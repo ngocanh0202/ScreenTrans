@@ -20,6 +20,7 @@ from app.glossary import COMMON_GLOSSARY, Glossary, games_dir
 from app.gui.fullscreen import FullscreenOverlay
 from app.gui.hotkeys import HotkeyManager
 from app.gui.live_overlay import AreaOverlay
+from app.gui.main_window import MainWindow, MainWindowState
 from app.gui.overlay import ResultOverlay, physical_to_logical
 from app.gui.selector import RegionSelector
 from app.gui.win32 import cursor_pos_physical, monitor_rect_at
@@ -30,7 +31,7 @@ from app.cache import normalize
 from app.gui.correct_dialog import CorrectDialog
 from app.gui.models_dialog import ModelsDialog
 from app.gui.terms_dialog import TermsDialog
-from app.gui.settings_dialog import SettingsDialog, SettingsValues, load_settings, save_settings
+from app.gui.settings_dialog import SCALES, SettingsDialog, SettingsValues, load_settings, save_settings
 from app.gui.foreground import current_game, game_window
 from app.profiles import DEFAULT_ID, Profile, ProfileStore, _rel, to_rel
 from app.paths import default_config_path
@@ -135,12 +136,15 @@ class TrayApp(QObject):
         self._select_ctx = None
         self._last_segments: list = []   # last one-shot result, for "edit the last translation"
         self._dialog_factory = CorrectDialog
-        self._settings_factory = lambda values: SettingsDialog(values, self._profile().name, on_terms=self.edit_terms,
-                                                               models=self._model_ids(), on_models=self.open_models)
+        self._settings_dialog_game = ""
+        self._settings_factory = lambda values: SettingsDialog(values, self._settings_dialog_game or self._profile().name,
+                                                               on_terms=self.edit_terms, models=self._model_ids(),
+                                                               on_models=self.open_models)
         self._terms_factory = TermsDialog
         self._models_factory = ModelsDialog
         self._apply_saved_settings()
         self._build_tray()
+        self._build_window()
         if timers:
             self._game_timer = QTimer(self)
             self._game_timer.timeout.connect(self._check_foreground)
@@ -154,9 +158,13 @@ class TrayApp(QObject):
         self.tray.setToolTip("ScreenTrans")
         menu = QMenu()
         hk = self.config.hotkeys
-        menu.addAction(f"Dịch vùng ({display_combo(hk.translate_region)})", self.translate_region)
-        menu.addAction(f"Toàn màn hình ({display_combo(hk.translate_fullscreen)})", self.translate_fullscreen)
-        self.live_action = menu.addAction(f"Live ({display_combo(hk.toggle_live)})", self.toggle_live)
+        self.open_action = menu.addAction("Mở ScreenTrans", self.show_window)
+        menu.addAction(f"Dịch vùng ({display_combo(hk.translate_region)})",
+                       lambda: self._run_from_window(self.translate_region))
+        menu.addAction(f"Toàn màn hình ({display_combo(hk.translate_fullscreen)})",
+                       lambda: self._run_from_window(self.translate_fullscreen))
+        self.live_action = menu.addAction(f"Live ({display_combo(hk.toggle_live)})",
+                                          lambda: self._run_from_window(self.toggle_live))
         self.live_action.setCheckable(True)
         scopes = menu.addMenu("Live dịch")
         scope_group = QActionGroup(menu)
@@ -177,9 +185,9 @@ class TrayApp(QObject):
             style_group.addAction(action)
             self.live_style_actions[style] = action
         regions = menu.addMenu("Vùng Live")
-        regions.addAction("Chọn vùng Live…", self.select_live_region)
-        regions.addAction("Thêm vùng Live", self.add_live_region)
-        regions.addAction("Thêm vùng bỏ qua", self.add_ignore_region)
+        regions.addAction("Chọn vùng Live…", lambda: self._run_from_window(self.select_live_region))
+        regions.addAction("Thêm vùng Live", lambda: self._run_from_window(self.add_live_region))
+        regions.addAction("Thêm vùng bỏ qua", lambda: self._run_from_window(self.add_ignore_region))
         regions.addAction("Xóa vùng Live", self.clear_live_regions)
         menu.addAction(f"Sửa bản dịch gần nhất ({display_combo(hk.edit_last)})", self.edit_last)
         menu.addAction("Thuật ngữ của game…", self.edit_terms)
@@ -199,6 +207,66 @@ class TrayApp(QObject):
         menu.addAction("Thoát", self.quit)
         self._menu = menu
         self.tray.setContextMenu(menu)
+        self.tray.activated.connect(self._on_tray_activated)
+
+    def _build_window(self) -> None:
+        from app.ocr import engines
+
+        options = [(e.name, e.label, engines.available(e.name)) for e in engines.WINDOWS]
+        self.window = MainWindow(app_icon(), options)
+        self.window.translate_region.connect(lambda: self._run_from_window(self.translate_region))
+        self.window.translate_fullscreen.connect(lambda: self._run_from_window(self.translate_fullscreen))
+        self.window.toggle_live.connect(lambda: self._run_from_window(self.toggle_live))
+        self.window.open_settings.connect(self.open_window_settings)
+        self.window.edit_terms.connect(self.edit_terms)
+        self.window.open_models.connect(self.open_models)
+        self.window.open_data_dir.connect(self._open_data_dir)
+        self.window.quit_requested.connect(self.quit)
+        self.window.style_changed.connect(self.set_window_style)
+        self.window.scale_changed.connect(self.set_text_scale)
+        self.window.long_text_changed.connect(self.set_long_text)
+        self.window.ocr_changed.connect(self.set_ocr)
+        self.refresh_window()
+
+    def show_window(self) -> None:
+        self.refresh_window()
+        self.window.showNormal()
+        self.window.raise_()
+        self.window.activateWindow()
+
+    def _window_state(self) -> MainWindowState:
+        from app.translate.remote import NAMES
+
+        live_running = self.live is not None and self.live.running
+        p = self._window_profile()
+        hk = self.config.hotkeys
+        engine = NAMES.get(p.engine, p.engine) if p.engine != "local" else f"Máy ({self.config.translator.model})"
+        return MainWindowState(
+            status=self.status_action.text(), game=p.name or p.id, model=self.config.translator.model, engine=engine,
+            live_running=live_running, live_scope=p.scope, style=p.style, text_scale=self.config.overlay.text_scale,
+            long_text=self.config.overlay.long_text, ocr=p.ocr if p.ocr != "auto" else "windows",
+            region_hotkey=display_combo(hk.translate_region), fullscreen_hotkey=display_combo(hk.translate_fullscreen),
+            live_hotkey=display_combo(hk.toggle_live),
+        )
+
+    def refresh_window(self) -> None:
+        self.window.render(self._window_state())
+
+    def _on_tray_activated(self, reason) -> None:
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self.show_window()
+
+    def _run_from_window(self, action: Callable[[], None]) -> None:
+        """Any capture entry point: hide a visible control window first; preserve the old path when already hidden."""
+        self._remember_game()  # same game context as the hotkey path; our own window is ignored by current_game
+        if not self.window.isVisible():
+            action()
+            return
+        self.window.hide()
+        if self._capture_delay_ms <= 0:
+            action()
+        else:
+            QTimer.singleShot(self._capture_delay_ms, action)
 
     def notify(self, message: str) -> None:
         self.last_message = message
@@ -215,6 +283,7 @@ class TrayApp(QObject):
     # ---- lifecycle ----------------------------------------------------------------------------
     def start(self) -> None:
         self.tray.show()
+        self.show_window()
         failed = []
         for name, attr in HOTKEYS:
             combo = getattr(self.config.hotkeys, attr)
@@ -237,6 +306,7 @@ class TrayApp(QObject):
         self.ready, self.error = False, None
         self.status_action.setText(LOADING)
         self.retry_action.setVisible(False)
+        self.refresh_window()
         cfg = copy.deepcopy(self.config)
         glossaries = game_glossaries()
 
@@ -244,8 +314,7 @@ class TrayApp(QObject):
             return factory.build_pipeline(cfg, None, glossaries, progress)
 
         self._thread, self.worker = self._worker_factory(pipeline_factory, connect=self._connect)
-        if self.live is not None and self.live.running:
-            self.start_live()  # jobs of the retired worker never come back: start over on the new one
+        self._restart_live()  # jobs of the retired worker never come back: restart on the new one, same game
 
     def _connect(self, worker) -> None:
         # Connected before the worker thread starts, to bound methods of this UI-thread object.
@@ -295,6 +364,7 @@ class TrayApp(QObject):
                                       self.config.translator.model, self.switch_model)
         dialog.exec()
         self._fill_model_menu()
+        self.refresh_window()
 
     def _current(self) -> bool:
         """Only the active worker may change app state; a retired one (model switch) is ignored."""
@@ -326,6 +396,7 @@ class TrayApp(QObject):
         self.status_action.setText(f"Sẵn sàng: {self.config.translator.model}")
         if self._region_job is not None and self.region_overlay is not None and self.region_overlay.isVisible():
             self.region_overlay.show_loading(TRANSLATING)
+        self.refresh_window()
 
     @Slot(str)
     def _on_failed(self, message: str) -> None:
@@ -335,12 +406,14 @@ class TrayApp(QObject):
         self.status_action.setText(f"Lỗi: {message[:80]}")
         self.retry_action.setVisible(True)
         self.notify(message)
+        self.refresh_window()
 
     @Slot(int, int)
     def _on_progress(self, done: int, total: int) -> None:
         if not self._current():
             return
         self.status_action.setText(f"{LOADING} {done / 1e6:.0f}/{total / 1e6:.0f} MB")
+        self.refresh_window()
 
     @Slot(int, object)
     def _on_segment(self, job_id: int, segment) -> None:
@@ -412,14 +485,14 @@ class TrayApp(QObject):
     # ---- hotkeys --------------------------------------------------------------------------------
     @Slot(str)
     def _on_hotkey(self, name: str) -> None:
-        self._remember_game()  # the game is in the foreground when its hotkey is pressed
         if name == "translate_region":
-            self.translate_region()
+            self._run_from_window(self.translate_region)
         elif name == "translate_fullscreen":
-            self.translate_fullscreen()
+            self._run_from_window(self.translate_fullscreen)
         elif name == "toggle_live":
-            self.toggle_live()
+            self._run_from_window(self.toggle_live)
         elif name == "edit_last":
+            self._remember_game()  # the game is in the foreground when its hotkey is pressed
             self.edit_last()
 
     def _close_overlays(self) -> None:
@@ -501,6 +574,7 @@ class TrayApp(QObject):
                 action.setChecked(sc == p.scope)
             for st, action in self.live_style_actions.items():
                 action.setChecked(st == p.style)
+            self.refresh_window()
         return self._game
 
     def _profile(self, gw=None) -> Profile:
@@ -511,6 +585,15 @@ class TrayApp(QObject):
 
     def _live_profile(self) -> Profile:
         return self.profiles.get_or_default(self._live_game or DEFAULT_ID)
+
+    def _window_profile(self) -> Profile:
+        """The profile the main window shows and edits: active Live first, then the foreground/default game."""
+        return self._live_profile() if self.live is not None and self.live.running else self._profile()
+
+    def _restart_live(self) -> None:
+        """Restart for settings/model changes without moving Live to whichever game is now in front."""
+        if self.live is not None and self.live.running:
+            self.start_live(game_id=self._live_game)
 
     def _frame_of(self, gw) -> tuple[int, int, int, int]:
         """Regions are relative to the game window's client area (or the monitor under the mouse)."""
@@ -585,6 +668,7 @@ class TrayApp(QObject):
         self.profiles.save(p)
         if self.live is not None and self.live.running:
             self.start_live()  # restart with the new scope
+        self.refresh_window()
 
     def set_live_style(self, style: str) -> None:
         p = self._profile()
@@ -592,16 +676,24 @@ class TrayApp(QObject):
         self.profiles.save(p)
         if self.live is not None and self.live.running:
             self.start_live()  # redraw with the new colours
+        self.refresh_window()
 
-    def start_live(self) -> None:
+    def set_window_style(self, style: str) -> None:
+        p = self._window_profile()
+        p.style = style
+        self.profiles.save(p)
+        self._restart_live()
+        self.refresh_window()
+
+    def start_live(self, game_id: str | None = None) -> None:
         gw = self._game
-        p = self._profile(gw)
+        p = self._profile(gw) if game_id is None else self.profiles.get_or_default(game_id)
         if p.scope == "region" and not p.regions:
             self.select_live_region()
             return
         self.stop_live()
-        exe = gw.exe if gw is not None else None
-        fixed = None if gw is not None else self._monitor_at(*self._cursor())
+        exe = (gw.exe if gw is not None else None) if game_id is None else game_id
+        fixed = None if exe is not None else self._monitor_at(*self._cursor())
 
         def frame():
             if exe is None:
@@ -628,8 +720,47 @@ class TrayApp(QObject):
         self._live_game = p.id
         self._send_set_game(p)
         self.live_action.setChecked(True)
+        self.refresh_window()
 
     # ---- settings window ----------------------------------------------------------------------------
+    def _save_display_settings(self) -> None:
+        """Merge quick display choices; never discard the remote-engine settings beside them."""
+        values = load_settings(self._data_dir())
+        values.update({"text_scale": self.config.overlay.text_scale, "long_text": self.config.overlay.long_text,
+                       "model": self.config.translator.model})
+        save_settings(self._data_dir(), values)
+
+    def set_text_scale(self, value: float) -> None:
+        if value not in [scale for scale, _ in SCALES]:
+            raise ValueError(f"Unknown text scale: {value}")
+        self.config.overlay.text_scale = float(value)
+        self._save_display_settings()
+        self._restart_live()
+        self.refresh_window()
+
+    def set_long_text(self, value: str) -> None:
+        if value not in ("grow", "shrink"):
+            raise ValueError(f"Unknown long-text mode: {value}")
+        self.config.overlay.long_text = value
+        self._save_display_settings()
+        self._restart_live()
+        self.refresh_window()
+
+    def set_ocr(self, engine: str) -> None:
+        from app.ocr import engines
+
+        if engine not in [e.name for e in engines.WINDOWS] or not engines.available(engine):
+            engine = "windows"
+        p = self._window_profile()
+        p.ocr = engine
+        self.profiles.save(p)
+        self._worker_game = None
+        if self.live is not None and self.live.running:
+            self._restart_live()
+        else:
+            self._send_set_game(p)
+        self.refresh_window()
+
     def _apply_saved_settings(self) -> None:
         """data_dir/settings.json (written by the settings window) overrides config.yaml."""
         s = load_settings(self._data_dir())
@@ -661,13 +792,17 @@ class TrayApp(QObject):
                 "daily_limit": llm["daily_limit"], "data_dir": str(self._data_dir()), "notes": p.llm_notes,
                 "live_model": llm["live_models"].get(p.engine, "")}
 
-    def open_settings(self) -> None:
+    def open_window_settings(self) -> None:
+        self.open_settings(use_live_profile=True)
+
+    def open_settings(self, use_live_profile: bool = False) -> None:
         from app.secrets import KeyStore
         from app.translate.remote import NAMES
         from app.usage import Usage
 
         hk = self.config.hotkeys
-        p0 = self._profile()
+        p0 = self._window_profile() if use_live_profile else self._profile()
+        self._settings_dialog_game = p0.name
         llm = self._llm_settings()
         keys = KeyStore(self._data_dir())
         shown = SettingsValues(p0.style, self.config.overlay.text_scale, self.config.overlay.long_text,
@@ -686,7 +821,7 @@ class TrayApp(QObject):
         if not dialog.exec():
             return
         v = dialog.values()
-        p = self._profile()
+        p = p0  # save back to the same profile that populated the dialog, even if foreground changed meanwhile
         for engine in v.delete_keys:
             keys.set(engine, "")
         for engine, key in v.keys.items():  # encrypted, never in settings.json
@@ -711,9 +846,10 @@ class TrayApp(QObject):
                 self.model_actions[v.model].setChecked(True)
             self.switch_model(v.model)  # restarts the worker, and Live with it
         elif self.live is not None and self.live.running:
-            self.start_live()
+            self._restart_live()
         elif ocr_changed:
             self._send_set_game(p)
+        self.refresh_window()
 
     def _send_set_game(self, p: Profile) -> None:
         if self.worker is None or self._worker_game == p.id:
@@ -733,6 +869,7 @@ class TrayApp(QObject):
         if self.live is not None:
             self.live.stop()
         self.live_action.setChecked(False)
+        self.refresh_window()
 
     @staticmethod
     def _on_screen(region: tuple[int, int, int, int]) -> bool:
@@ -813,6 +950,7 @@ class TrayApp(QObject):
         if self._worker_game == p.id:  # reload the game's glossaries in the worker
             self._worker_game = None
             self._send_set_game(p)
+        self.refresh_window()
 
     def _known_terms(self, game_id: str) -> set[str]:
         """Terms already in the game's own glossary (not suggested again in the correction window)."""

@@ -1,5 +1,7 @@
+import pytest
 from PIL import Image
 from PySide6.QtCore import QObject, Signal
+from PySide6.QtWidgets import QSystemTrayIcon
 
 from app.config import Config
 from app.gui.worker import Job
@@ -730,3 +732,302 @@ def test_manage_models_switches_to_a_new_model_and_lists_it_in_the_tray(qtbot, t
     assert app.config.translator.model == "screentrans-en-vi" and len(factory.workers) == workers_before + 1
     assert app.model_actions["screentrans-en-vi"].isChecked()
     assert "Quản lý model…" in [a.text() for a in app.models_menu.actions()]
+
+
+def test_startup_close_and_tray_reopen(qtbot):
+    app, *_ = _app(qtbot)
+
+    assert app.window.isVisible()
+    app.window.close()
+    assert not app.window.isVisible() and app.tray.isVisible()
+    app.show_window()
+    assert app.window.isVisible()
+
+    app.window.hide()
+    app.open_action.trigger()
+    assert app.window.isVisible()
+
+    app.window.hide()
+    app.tray.activated.emit(QSystemTrayIcon.Trigger)
+    assert app.window.isVisible()
+
+
+def test_region_button_hides_window_before_selection(qtbot):
+    app, factory, _, selector, captures = _app(qtbot)
+
+    app.window.translate_region.emit()
+
+    qtbot.waitUntil(lambda: selector.begun == 1)
+    assert not app.window.isVisible()
+    selector.selected.emit((10, 10, 200, 100))
+    qtbot.waitUntil(lambda: bool(factory.workers[0].jobs))
+    assert factory.workers[0].jobs[0].mode == "region"
+    assert captures == [(10, 10, 200, 100)]
+
+
+def test_fullscreen_button_hides_window_before_capture(qtbot):
+    app, factory, _, _, _ = _app(qtbot)
+    factory.workers[0].ready.emit()
+    visible_at_capture = []
+    original = app._capture
+    app._capture = lambda *rect: (visible_at_capture.append(app.window.isVisible()), original(*rect))[1]
+
+    app.window.translate_fullscreen.emit()
+
+    qtbot.waitUntil(lambda: bool(factory.workers[0].jobs))
+    assert visible_at_capture == [False]
+    assert factory.workers[0].jobs[0].mode == "fullscreen"
+
+
+def test_live_button_hides_window_and_starts_existing_live_flow(qtbot, tmp_path):
+    from app.profiles import ProfileStore
+
+    _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
+    app, *_ = _live_app(qtbot, tmp_path, game())
+
+    app.window.toggle_live.emit()
+
+    qtbot.waitUntil(lambda: app.live is not None and app.live.running)
+    assert not app.window.isVisible() and app.live_action.isChecked()
+    assert ProfileStore(tmp_path / "profiles").get("game.exe").regions == [(0.0, 0.0, 0.5, 0.5)]
+
+
+def test_worker_and_dialog_changes_refresh_window(qtbot, tmp_path):
+    from app.gui.settings_dialog import SettingsValues
+    from app.profiles import ProfileStore
+
+    _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
+    _saved(tmp_path, exe="b.exe", regions=[(0.0, 0.0, 0.5, 0.5)])
+    store = ProfileStore(tmp_path / "profiles")
+    second_profile = store.get("b.exe")
+    second_profile.name = "Second Game"
+    store.save(second_profile)
+    first = game()
+    app, factory, _, _, _, fg = _live_app(qtbot, tmp_path, first)
+
+    factory.workers[0].progress.emit(120_000_000, 439_000_000)
+    assert "120/439 MB" in app.window.status_label.text()
+    factory.workers[0].ready.emit()
+    assert app._window_state().status == f"Sẵn sàng: {app.config.translator.model}"
+
+    app.switch_model("opus-mt-en-vi")
+    assert app._window_state().model == "opus-mt-en-vi"
+    factory.workers[-1].failed.emit("boom")
+    assert app.window.status_label.text() == "Lỗi: boom"
+
+    second = game("b.exe", title="Second Game")
+    fg.game, fg.windows["b.exe"] = second, second
+    app._check_foreground()
+    assert app._window_state().game == "Second Game"
+    assert app.window.game_label.text() == "Game: Second Game"
+
+    app.start_live()
+    assert app._window_state().live_running and app._window_state().live_scope == "region"
+    app.stop_live()
+    assert not app._window_state().live_running
+
+    class FakeSettings:
+        def __init__(self, values):
+            self.shown = values
+
+        def exec(self):
+            return True
+
+        def values(self):
+            return SettingsValues("classic", 1.25, "shrink", self.shown.model, self.shown.hotkeys, "rapid")
+
+    app._settings_factory = FakeSettings
+    app.open_settings()
+    state = app._window_state()
+    assert (state.style, state.text_scale, state.long_text, state.ocr) == ("classic", 1.25, "shrink", "rapid")
+    assert app.window.scale_label.text() == "125%"
+
+
+def test_self_test_does_not_create_main_window(monkeypatch):
+    import app.main as m
+
+    def forbidden_window(*args, **kwargs):
+        raise AssertionError("self-test must stay headless")
+
+    monkeypatch.setattr(m, "MainWindow", forbidden_window)
+    assert m.main(["--self-test"]) == 0
+
+
+def test_quick_display_settings_preserve_llm_and_restart_live(qtbot, tmp_path):
+    import json
+
+    llm = {"models": {"gemini": "gemini-test"}, "live_models": {}, "kaggle_url": "", "daily_limit": 1234}
+    (tmp_path / "settings.json").write_text(json.dumps({
+        "text_scale": 1.0, "long_text": "grow", "model": "vinai-en2vi", "llm": llm,
+    }), encoding="utf-8")
+    _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
+    app, _, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
+    hotkeys.triggered.emit("toggle_live")
+    assert app.live.running
+
+    app.window.scale_changed.emit(1.25)
+    app.window.long_text_changed.emit("shrink")
+
+    saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    assert app.live.running
+    assert (app.config.overlay.text_scale, app.config.overlay.long_text) == (1.25, "shrink")
+    assert (app._window_state().text_scale, app._window_state().long_text) == (1.25, "shrink")
+    assert saved["llm"] == llm and saved["model"] == "vinai-en2vi"
+    assert (saved["text_scale"], saved["long_text"]) == (1.25, "shrink")
+
+
+def test_quick_style_and_ocr_update_profile_and_worker(qtbot, tmp_path, monkeypatch):
+    from app.ocr import engines
+    from app.profiles import ProfileStore
+
+    monkeypatch.setattr(engines, "available", lambda name: name in ("windows", "rapid"))
+    _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
+    app, factory, _, _, _, _ = _live_app(qtbot, tmp_path, game())
+    app._remember_game()
+    app._send_set_game(app._profile())
+    jobs_before = len(factory.workers[0].all_jobs)
+
+    app.window.style_changed.emit("classic")
+    app.window.ocr_changed.emit("rapid")
+
+    profile = ProfileStore(tmp_path / "profiles").get("game.exe")
+    assert (profile.style, profile.ocr) == ("classic", "rapid")
+    reload_jobs = factory.workers[0].all_jobs[jobs_before:]
+    assert [job.mode for job in reload_jobs] == ["set_game"]
+    assert reload_jobs[0].payload["ocr"] == "rapid"
+    assert (app._window_state().style, app._window_state().ocr) == ("classic", "rapid")
+    assert app.window.ocr_combo.currentData() == "rapid"
+
+
+def test_unavailable_ocr_falls_back_to_windows(qtbot, tmp_path, monkeypatch):
+    from app.ocr import engines
+    from app.profiles import ProfileStore
+
+    monkeypatch.setattr(engines, "available", lambda name: name == "windows")
+    app, *_ = _live_app(qtbot, tmp_path, game())
+    app._remember_game()
+
+    app.set_ocr("rapid")
+
+    assert ProfileStore(tmp_path / "profiles").get("game.exe").ocr == "windows"
+    assert app._window_state().ocr == "windows"
+
+
+def test_invalid_quick_values_are_rejected(qtbot, tmp_path):
+    app, *_ = _app(qtbot, tmp_path=tmp_path)
+    path = tmp_path / "settings.json"
+    before = path.read_bytes() if path.exists() else None
+
+    with pytest.raises(ValueError):
+        app.set_text_scale(1.1)
+    with pytest.raises(ValueError):
+        app.set_long_text("invalid")
+
+    after = path.read_bytes() if path.exists() else None
+    assert after == before
+
+
+def test_fullscreen_hotkey_hides_visible_window_before_capture(qtbot):
+    app, factory, hotkeys, _, _ = _app(qtbot)
+    factory.workers[0].ready.emit()
+    visible_at_capture = []
+    original = app._capture
+    app._capture = lambda *rect: (visible_at_capture.append(app.window.isVisible()), original(*rect))[1]
+    app.show_window()
+
+    hotkeys.triggered.emit("translate_fullscreen")
+
+    qtbot.waitUntil(lambda: bool(factory.workers[0].jobs))
+    assert visible_at_capture == [False]
+
+
+def test_region_tray_action_hides_visible_window_before_selection(qtbot):
+    app, _, _, selector, _ = _app(qtbot)
+    app.show_window()
+    action = next(a for a in app._menu.actions() if a.text().startswith("Dịch vùng"))
+
+    action.trigger()
+
+    qtbot.waitUntil(lambda: selector.begun == 1)
+    assert not app.window.isVisible()
+
+
+def _live_a_foreground_b(qtbot, tmp_path):
+    from app.profiles import Profile, ProfileStore
+
+    store = ProfileStore(tmp_path / "profiles")
+    store.save(Profile("a.exe", "Live Game", regions=[(0.0, 0.0, 0.5, 0.5)]))
+    store.save(Profile("b.exe", "Other Game"))  # no regions: existing logic keeps Live on a.exe
+    a = game("a.exe", title="Live Game")
+    app, factory, hotkeys, selector, captures, fg = _live_app(qtbot, tmp_path, a)
+    hotkeys.triggered.emit("toggle_live")
+    qtbot.waitUntil(lambda: app.live is not None and app.live.running)
+    b = game("b.exe", title="Other Game")
+    fg.game, fg.windows["b.exe"] = b, b
+    app._check_foreground()
+    assert app.live.running and app._live_game == "a.exe"
+    app.show_window()
+    return app, factory, selector
+
+
+def test_window_style_and_scale_keep_live_profile_when_foreground_changes(qtbot, tmp_path):
+    from app.profiles import ProfileStore
+
+    app, _, selector = _live_a_foreground_b(qtbot, tmp_path)
+
+    app.window.style_changed.emit("classic")
+    app.window.scale_changed.emit(1.25)
+
+    store = ProfileStore(tmp_path / "profiles")
+    assert store.get("a.exe").style == "classic"
+    assert store.get("b.exe").style == "match"
+    assert app.live.running and app._live_game == "a.exe" and selector.begun == 0
+    assert app.config.overlay.text_scale == 1.25
+
+
+def test_window_ocr_keeps_live_profile_when_foreground_changes(qtbot, tmp_path, monkeypatch):
+    from app.ocr import engines
+    from app.profiles import ProfileStore
+
+    monkeypatch.setattr(engines, "available", lambda name: name in ("windows", "rapid"))
+    app, _, selector = _live_a_foreground_b(qtbot, tmp_path)
+
+    app.window.ocr_changed.emit("rapid")
+
+    store = ProfileStore(tmp_path / "profiles")
+    assert store.get("a.exe").ocr == "rapid"
+    assert store.get("b.exe").ocr == "auto"
+    assert app.live.running and app._live_game == "a.exe" and selector.begun == 0
+
+
+def test_window_full_settings_edits_live_profile_when_foreground_changes(qtbot, tmp_path):
+    from app.gui.settings_dialog import SettingsValues
+    from app.profiles import ProfileStore
+
+    app, _, selector = _live_a_foreground_b(qtbot, tmp_path)
+    shown = []
+
+    class FakeSettings:
+        def __init__(self, values):
+            self.v = values
+            shown.append(values)
+
+        def exec(self):
+            return True
+
+        def values(self):
+            v = self.v
+            return SettingsValues(v.style, v.text_scale, v.long_text, v.model, v.hotkeys, v.ocr,
+                                  engine="claude", llm_models=v.llm_models, llm_live_models=v.llm_live_models,
+                                  kaggle_url=v.kaggle_url, daily_limit=v.daily_limit, saved_keys=v.saved_keys,
+                                  used_today=v.used_today, llm_notes="Live profile notes")
+
+    app._settings_factory = FakeSettings
+    app.open_window_settings()
+
+    store = ProfileStore(tmp_path / "profiles")
+    assert store.get("a.exe").engine == "claude"
+    assert store.get("a.exe").llm_notes == "Live profile notes"
+    assert store.get("b.exe").engine == "local" and store.get("b.exe").llm_notes == ""
+    assert shown[0].engine == "local"
+    assert app.live.running and app._live_game == "a.exe" and selector.begun == 0

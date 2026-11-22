@@ -2,6 +2,8 @@
 
 ## Chưa phát hành
 
+- **Windows có cửa sổ chính theo UI Android**: mở app là thấy cửa sổ trên taskbar với các nút Dịch vùng / Toàn màn hình / Live, cài đặt nhanh (kiểu dịch, cỡ chữ, bản dịch dài, OCR) và công cụ Dịch bằng / Thuật ngữ / Model. X hoặc thu nhỏ chỉ ẩn xuống tray, Live và phím tắt vẫn chạy; click tray để mở lại, chọn Thoát mới dừng app.
+
 - Live kiểu "Giống game": cỡ chữ bản dịch không còn to nhỏ theo từng câu — cỡ được nhớ theo vị trí như màu (chiều cao dòng OCR phụ thuộc chữ cái: "Thy" cao hơn "ace"); chỉ đổi khi chữ gốc đổi cỡ thật (> 30%).
 
 - Live kiểu "Giống game": màu bản dịch không còn đổi liên tục — màu được nhớ theo vị trí (lưới 6×6 của vùng Live, theo loại tên / lời thoại), câu sau trong hộp thoại dùng lại màu câu trước; lấy màu thất bại (chữ đang hiện dần) thì lần sau lấy lại.
