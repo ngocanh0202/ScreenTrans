@@ -34,7 +34,7 @@ Vừa chơi game vừa đọc bản dịch tiếng Việt của chữ tiếng An
 | Thành phần | Windows | Android |
 |---|---|---|
 | Ngôn ngữ | Python 3.11 | Kotlin |
-| UI / overlay | PySide6 (frameless, always-on-top, tray) | View overlay `TYPE_APPLICATION_OVERLAY`, nút nổi |
+| UI / overlay | PySide6 (cửa sổ chính + tray; overlay frameless, always-on-top) | View overlay `TYPE_APPLICATION_OVERLAY`, nút nổi |
 | Chụp màn hình | `mss` (đa màn hình, DPI) | MediaProjection (foreground service) |
 | OCR chính | Windows OCR qua `winocr` | ML Kit Text Recognition (Latin, bundled) |
 | OCR dự phòng | RapidOCR (model PaddleOCR trên onnxruntime) | — |
@@ -61,7 +61,7 @@ screentrans/
 │   ├── requirements.txt
 │   ├── config.yaml
 │   ├── app/
-│   │   ├── main.py              # tray + hotkey + vòng đời
+│   │   ├── main.py              # cửa sổ chính + tray + hotkey + vòng đời
 │   │   ├── cli.py               # python -m app.cli --image sample.png
 │   │   ├── config.py
 │   │   ├── capture.py           # mss, DPI
@@ -169,7 +169,8 @@ Test bằng fixtures trong `shared/fixtures/postprocess/`: nhiều đoạn, gạ
 - Overlay Live **click-through** (Windows `WS_EX_TRANSPARENT`; Android `FLAG_NOT_TOUCHABLE`), có nút nhỏ tạm ẩn / chuyển sang chế độ tương tác để sửa bản dịch.
 - **Overlay đặt cạnh khung thoại, không che chữ gốc** (mặc định phía trên, tràn thì đặt dưới) và **không bao giờ nằm trong vùng chụp** (tránh OCR chính bản dịch). Windows thêm `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`. Android: nếu buộc phải chồng thì cắt vùng chụp tránh phần overlay.
 - Overlay chung: nền tối bán trong suốt, chữ trắng, font hỗ trợ tiếng Việt (Windows: Segoe UI), cỡ chữ và độ trong cấu hình được, tùy chọn hiện bản gốc song song.
-- Windows một lần: `Ctrl+Alt+T` chọn vùng → overlay (Esc / click ngoài để đóng, nút copy, nút sửa). `Ctrl+Alt+L` bật/tắt Live. Tray: bật/tắt Live, đổi engine OCR/dịch, mở cài đặt, thoát.
+- Windows có **cửa sổ chính theo UI Android** (cập nhật 2026-11-22): khởi động hiện trên taskbar, có các nút **Dịch vùng / Toàn màn hình / Bật Live**, cài đặt nhanh (kiểu dịch, cỡ chữ, bản dịch dài, OCR) và công cụ Dịch bằng / Thuật ngữ / Model. **X hoặc minimize chỉ ẩn xuống tray**, Live và hotkey tiếp tục chạy; click tray hoặc "Mở ScreenTrans" để mở lại, "Thoát" mới dừng app. Các nút từ cửa sổ, hotkey và tray đều tự ẩn cửa sổ đang hiện trước khi chọn/chụp; khi cửa sổ đã ẩn thì giữ đường thực thi ngay như cũ. Cài đặt từ cửa sổ chỉnh đúng profile đang hiển thị; đổi model/cài đặt không chuyển Live sang game foreground khác.
+- Windows một lần: `Ctrl+Alt+T` chọn vùng → overlay (Esc / click ngoài để đóng, nút copy, nút sửa). `Ctrl+Alt+L` bật/tắt Live. Tray: mở lại cửa sổ, bật/tắt Live, đổi engine OCR/dịch, mở cài đặt, thoát.
 - Android: nút nổi — chạm mở menu: **Dịch vùng Live** / **Toàn màn hình** / **Chọn vùng mới**; thông báo foreground service có nút dừng.
 - **Toàn màn hình (một lần):** Windows `Ctrl+Alt+F`; Android: menu nút nổi → "Toàn màn hình". Chụp cả màn hình → OCR → nhóm **khối chữ** theo vị trí → lọc khối chỉ số/ký hiệu → cache → dịch batch → overlay **đè đúng vị trí từng khối**; hiện "Đang dịch…", khối nào xong hiện trước. Esc / chạm ra ngoài để đóng. Chạm một khối: bản gốc, copy, sửa, **"Dùng khối này làm vùng Live"** (lưu vào hồ sơ game). **Không có Live toàn màn hình.**
 - Xử lý đúng DPI scaling (125%, 150%) và nhiều màn hình trên Windows.
