@@ -773,7 +773,7 @@ class TrayApp(QObject):
             self.config.translator.model = s["model"]
 
     def _llm_settings(self) -> dict:
-        """Non-secret remote-engine settings from settings.json: models, Kaggle URL, daily limit."""
+        """Non-secret remote-engine settings from settings.json: models, Custom server URL, daily limit."""
         from app.gui.settings_dialog import DAILY_LIMIT
 
         llm = load_settings(self._data_dir()).get("llm")

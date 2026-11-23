@@ -14,7 +14,7 @@ Vừa chơi game vừa đọc bản dịch tiếng Việt của chữ tiếng An
 
 ## 2. Phạm vi
 
-- Nguồn mặc định: **tiếng Anh, dịch trên máy**. Ngôn ngữ khác (trước hết **tiếng Nhật**) dịch qua **engine từ xa trên Kaggle** (LLM). Đích: tiếng Việt.
+- Nguồn mặc định: **tiếng Anh, dịch trên máy**. Ngôn ngữ khác (trước hết **tiếng Nhật**) dịch qua **engine từ xa Custom server** (LLM). Đích: tiếng Việt.
 - Kiến trúc đa ngôn ngữ từ đầu: hồ sơ game có `source_lang`; OCR, hậu xử lý, model chọn theo ngôn ngữ; manifest model ghi cặp ngôn ngữ.
 - Nền tảng: Windows + Android. Các nền tảng khác làm sau.
 - Không cần: đăng nhập, cloud, đồng bộ, API dịch online.
@@ -23,7 +23,7 @@ Vừa chơi game vừa đọc bản dịch tiếng Việt của chữ tiếng An
 
 - Laptop: GTX 1650 Ti 4 GB VRAM, 16 GB RAM → **không dùng GPU cho OCR/dịch** (để dành cho game). Dịch chạy CPU, int8, giới hạn luồng.
 - Điện thoại: POCO X8 Pro → dịch trên máy bằng CPU, 2 luồng.
-- Không gọi API dịch online của bên thứ ba. Dịch **mặc định trên máy**. Kaggle dùng để fine-tune và làm **engine từ xa tùy chọn** (mục 7) — không bao giờ là đường bắt buộc.
+- Không gọi API dịch online của bên thứ ba. Dịch **mặc định trên máy**. Kaggle dùng để fine-tune; Custom server làm **engine từ xa tùy chọn** (mục 7) — không bao giờ là đường bắt buộc.
 - File cài đặt không chứa model; model tải lần đầu từ repo model public trên Hugging Face Hub.
 - Chỉ dùng cá nhân; không cần ký code Windows.
 - Game Windows chạy **cửa sổ / borderless**. Fullscreen độc quyền không hỗ trợ (không hook DirectX); phát hiện được thì hiện hướng dẫn đổi sang borderless.
@@ -299,7 +299,7 @@ Ngoài ra: hiển thị đúng tiếng Việt có dấu; vùng không lệch ở
 ### Phase 5 — Model: model lớn từ xa + tối ưu model
 > Chỉ tập trung vào chất lượng / tốc độ dịch (người dùng chọn 2026-11-19).
 - [ ] **Engine dịch từ xa bằng mô hình ngôn ngữ lớn** (người dùng chọn 2026-11-19), cả Windows + Android, *(5a Windows xong — [plan](docs/superpowers/plans/2026-11-19-phase5a-llm-windows.md), chờ thử thật bằng key Gemini; 5b (Android + ngữ cảnh game) chưa làm, xem mục dưới; Claude mặc định `claude-opus-5-5` theo người dùng chọn 2026-11-19)* chọn theo từng game trong hồ sơ (`translator.engine`: `local` mặc định | `gemini` | `openai` | `claude` | `kaggle`):
-  - Nhà cung cấp: **Gemini**, **OpenAI**, **Claude** (API chính thức, key của người dùng) và **Kaggle** (`training/kaggle_serve.ipynb`, LLM ~7B 4-bit qua ngrok, token riêng). Tên model cấu hình được (mặc định: model rẻ/nhanh của mỗi hãng, ví dụ Claude `claude-haiku-5-5`).
+  - Nhà cung cấp: **Gemini**, **OpenAI**, **Claude** (API chính thức, key của người dùng) và **Custom server** (hiển thị trong app; `training/kaggle_serve.ipynb`, LLM ~7B 4-bit qua ngrok, token riêng). Tên model cấu hình được (mặc định: model rẻ/nhanh của mỗi hãng, ví dụ Claude `claude-haiku-5-5`).
   - Mục đích: hết "dịch cứng" / dịch thiếu của model nhỏ. Prompt gửi kèm **ngữ cảnh**: 2–3 câu thoại trước, tên nhân vật đang nói, bảng thuật ngữ của game (keep/map), yêu cầu dịch tự nhiên đúng giọng nhân vật, giữ nguyên tên riêng; trả JSON một bản dịch cho mỗi câu (gom các câu của một lần OCR vào một lần gọi).
   - Thứ tự vẫn là `overrides` → cache → engine; cache khóa theo engine + model. Bản dịch từ xa vẫn hiện từng câu (stream hoặc theo lô nhỏ).
   - **Fallback:** lỗi mạng / hết hạn mức / quá thời gian (mặc định 2,5 s cho Live, 6 s cho dịch 1 lần) → dịch bằng model local ngay, báo một lần; sai key → báo rõ, không thử lại liên tục.
@@ -308,13 +308,13 @@ Ngoài ra: hiển thị đúng tiếng Việt có dấu; vùng không lệch ở
   - Test: client giả lập (đúng / chậm / lỗi 401, 429, 5xx / JSON sai) → fallback đúng; prompt có ngữ cảnh + thuật ngữ; cache theo engine. So sánh chất lượng bằng `windows/scripts/compare_engines.py` (thêm các engine này).
   - Ghi chú: Firefox Translations (Bergamot) hiện chỉ có Việt → Anh, chưa có Anh → Việt (kiểm tra 2026-11-19) — theo dõi, chưa dùng. Lingva công khai không dùng được (bị chặn); Lingva tự chạy Docker có thể thêm như một engine `google` tùy chọn.
 - [ ] **5b — Android + ngữ cảnh game cho LLM** (người dùng chọn 2026-11-19: gộp vào 5b). *5b-1 (dùng chung + Windows) xong — [plan](docs/superpowers/plans/2026-11-19-phase5b1-llm-context-windows.md); 5b-2 (Android) xong — [plan](docs/superpowers/plans/2026-11-19-phase5b2-llm-android.md); chờ thử thật bằng key Gemini trên cả hai nền tảng.*
-  - Android: port 5a (luật câu lệnh qua `shared/fixtures/llm`, client Gemini / OpenAI / Kaggle bằng HTTP, Claude bằng SDK Java chính thức, fallback / back-off 30 s / sai key / giới hạn ngày, timeout cả cuộc gọi 2,5 s Live / 6 s dịch 1 lần, key bằng Android Keystore, mục "Dịch bằng" trong ⚙). Làm đúng ngay các lỗi review 5a (key không lộ, deadline toàn cuộc gọi, đếm ký tự trước khi gọi, Gemini 400 sai key).
+  - Android: port 5a (luật câu lệnh qua `shared/fixtures/llm`, client Gemini / OpenAI / Custom server bằng HTTP, Claude bằng SDK Java chính thức, fallback / back-off 30 s / sai key / giới hạn ngày, timeout cả cuộc gọi 2,5 s Live / 6 s dịch 1 lần, key bằng Android Keystore, mục "Dịch bằng" trong ⚙). Làm đúng ngay các lỗi review 5a (key không lộ, deadline toàn cuộc gọi, đếm ký tự trước khi gọi, Gemini 400 sai key).
   - **Ghi chú game trong hồ sơ** (`llm_notes`): bối cảnh + nhân vật và cách xưng hô (vd "Vertin: nữ, gọi Sonetto là 'em'"), gửi kèm mọi lần gọi; sửa trong Cài đặt (Windows + Android). Fixtures prompt thêm mục này.
   - **Ngữ cảnh riêng từng game, lưu xuống đĩa**: câu trước (8–10 câu, kèm người nói của từng câu) theo game, đổi game thì dùng ngữ cảnh của game đó, mở lại app vẫn còn; không mang ngữ cảnh game cũ sang game mới.
   - Cân nhắc prompt caching (Claude; Gemini / OpenAI tương tự) khi ghi chú game dài.
   - **Câu đã sửa làm ví dụ cho LLM**: gửi kèm vài câu sửa gần nhất của game (gốc → bản của người dùng) để mô hình theo đúng giọng / xưng hô; thuật ngữ đã được gửi sẵn.
   - **Thêm thuật ngữ bằng cách chọn chữ** trong cửa sổ "Sửa" (người dùng chọn 2026-11-19, thay cho gõ `nguồn = đích`): bấm một từ / kéo qua nhiều từ của câu gốc → "Giữ nguyên" (một chạm) hoặc "Dịch cố định" (chỉ gõ phần tiếng Việt); thuật ngữ đã thêm hiện thành thẻ có ✕; gợi ý tên riêng lặp lại (bộ đếm tên riêng có sẵn) một chạm để giữ nguyên. Windows + Android, lưu vào bảng thuật ngữ của game như hiện tại.
-  - Các lỗi nhỏ để lại từ 5a (báo cáo merge `phase-5a`): tên model mặc định bị lưu như lựa chọn, chưa xóa được key, chặn sai key chỉ hết khi nhập key mới, cache chung cho mọi server Kaggle, Live mất hiện từng câu khi fallback, bản dịch fallback không được cache, `usage.json` ghi không an toàn, đổi engine lỗi giữ engine cũ, toàn màn hình dùng một người nói.
+  - Các lỗi nhỏ để lại từ 5a (báo cáo merge `phase-5a`): tên model mặc định bị lưu như lựa chọn, chưa xóa được key, chặn sai key chỉ hết khi nhập key mới, cache chung cho mọi Custom server, Live mất hiện từng câu khi fallback, bản dịch fallback không được cache, `usage.json` ghi không an toàn, đổi engine lỗi giữ engine cũ, toàn màn hình dùng một người nói.
 - [ ] *(Người dùng chọn 2026-11-20: chất lượng cao hơn = gọi LLM qua API như 5a/5b; **không** chạy model nặng / LLM trên máy, không tải model lớn về để đo; chỉ dùng model giấy phép mở — bỏ NLLB. Mục dưới chỉ còn tinh chỉnh model nhỏ đang có, không đổi sang model lớn.)* **Tối ưu model trên máy:** *(2026-11-20: `windows/scripts/bench_models.py` đo beam 1/2/4 × luồng 1/2/4 — kết quả trong báo cáo cho người dùng; chờ người dùng chọn mặc định; nút đo trên Android chưa làm.)* đo lại bằng `windows/scripts/compare_engines.py` trên câu thoại thật; Android: thử vinai lượng tử hóa int8 / ONNX (độ trễ trên POCO X8 Pro) hoặc model en→vi khác tốt hơn opus-mt cùng cỡ; Windows: beam / số luồng; dịch theo lô câu của một lần OCR. Chỉ thay model mặc định khi tốt hơn rõ trên bộ câu thật.
 
 ### Phase 6 — Model dịch nhỏ tốt hơn (fine-tune `opus-mt-en-vi` trên Kaggle)
@@ -338,7 +338,7 @@ Ngoài ra: hiển thị đúng tiếng Việt có dấu; vùng không lệch ở
   CT2 Windows), cập nhật manifest.
 
 ### Phase 7 — Tiếng Nhật
-- [ ] OCR tiếng Nhật (Windows OCR gói Japanese / RapidOCR japan; ML Kit Japanese), lọc furigana, hậu xử lý riêng (không khoảng trắng, tách câu theo 。！？), fixtures tiếng Nhật; dịch qua engine LLM từ xa của Phase 5 (Gemini / OpenAI / Claude / Kaggle).
+- [ ] OCR tiếng Nhật (Windows OCR gói Japanese / RapidOCR japan; ML Kit Japanese), lọc furigana, hậu xử lý riêng (không khoảng trắng, tách câu theo 。！？), fixtures tiếng Nhật; dịch qua engine LLM từ xa của Phase 5 (Gemini / OpenAI / Claude / Custom server).
 
 ## 16. Ghi chú cho Claude Code
 

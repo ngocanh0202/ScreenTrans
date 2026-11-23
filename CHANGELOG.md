@@ -2,6 +2,8 @@
 
 ## Chưa phát hành
 
+- **Đổi tên hiển thị "Kaggle" → "Custom server"** ở cả Windows và Android (dropdown engine dịch LLM, label URL, thông báo lỗi); mã cấu hình `kaggle` giữ nguyên nên hồ sơ/cài đặt cũ không đổi.
+
 - **Đổi mặc định Windows**: model dịch mặc định từ `vinai-en2vi` sang `opus-mt-en-vi` cho bản cài mới; `vinai-en2vi` vẫn chọn được trong Cài đặt và vẫn là comparator khi đánh giá (người dùng đã lưu model thì giữ nguyên lựa chọn).
 
 - **Windows có cửa sổ chính theo UI Android**: mở app là thấy cửa sổ trên taskbar với các nút Dịch vùng / Toàn màn hình / Live, cài đặt nhanh (kiểu dịch, cỡ chữ, bản dịch dài, OCR) và công cụ Dịch bằng / Thuật ngữ / Model. X hoặc thu nhỏ chỉ ẩn xuống tray, Live và phím tắt vẫn chạy; click tray để mở lại, chọn Thoát mới dừng app.
@@ -19,8 +21,8 @@
 
 - **Công cụ huấn luyện model dịch (Phase 6)**: notebook Kaggle tinh chỉnh `opus-mt-en-vi` bằng dữ liệu giấy phép mở (ghi giấy phép kèm model), export bằng `models.export --hf-id`; công cụ tạo dữ liệu riêng từ LLM bằng key của bạn (không phát hành). Xem `training/README.md`.
 
-- **Dịch bằng mô hình lớn qua mạng (Windows)**: chọn theo game trong Cài đặt → "Dịch bằng": Gemini, OpenAI, Claude (mặc định `claude-opus-5-5`, đổi được) hoặc server Kaggle riêng (`training/kaggle_serve.ipynb`). Gửi kèm 3 câu trước, người nói và thuật ngữ của game; Live gom các câu của một lần đọc vào một lần gọi. Lỗi / quá thời gian (Live 2,5 s, dịch 1 lần 6 s) / hết hạn mức → dùng model trên máy ngay, thử lại server sau 30 s; sai key → báo, không thử lại. Key mã hóa DPAPI; giới hạn ký tự mỗi ngày.
-- **Dịch bằng mô hình lớn qua mạng trên Android**: ⚙ → "🌐 Dịch bằng" chọn theo game (Gemini / OpenAI / Claude / Kaggle), cùng ngữ cảnh, ghi chú game, câu đã sửa làm ví dụ, tự dùng model trên máy khi lỗi, giới hạn ký tự mỗi ngày như Windows; key mã hóa bằng Android Keystore. Màn "Sửa": chạm chữ ở câu gốc để thêm thuật ngữ, có gợi ý tên riêng.
+- **Dịch bằng mô hình lớn qua mạng (Windows)**: chọn theo game trong Cài đặt → "Dịch bằng": Gemini, OpenAI, Claude (mặc định `claude-opus-5-5`, đổi được) hoặc Custom server (`training/kaggle_serve.ipynb`). Gửi kèm 3 câu trước, người nói và thuật ngữ của game; Live gom các câu của một lần đọc vào một lần gọi. Lỗi / quá thời gian (Live 2,5 s, dịch 1 lần 6 s) / hết hạn mức → dùng model trên máy ngay, thử lại server sau 30 s; sai key → báo, không thử lại. Key mã hóa DPAPI; giới hạn ký tự mỗi ngày.
+- **Dịch bằng mô hình lớn qua mạng trên Android**: ⚙ → "🌐 Dịch bằng" chọn theo game (Gemini / OpenAI / Claude / Custom server), cùng ngữ cảnh, ghi chú game, câu đã sửa làm ví dụ, tự dùng model trên máy khi lỗi, giới hạn ký tự mỗi ngày như Windows; key mã hóa bằng Android Keystore. Màn "Sửa": chạm chữ ở câu gốc để thêm thuật ngữ, có gợi ý tên riêng.
 - **Ngữ cảnh game cho LLM (Windows)**: ghi chú game (bối cảnh, nhân vật, cách xưng hô) trong Cài đặt; 10 câu trước kèm người nói, lưu riêng từng game (mở lại app vẫn còn, không lẫn giữa các game); các câu bạn đã sửa được gửi làm ví dụ giọng dịch. Xóa được key đã lưu; khi máy chủ lỗi, Live vẫn hiện từng câu bằng model trên máy.
 - **Sửa bản dịch: chọn chữ thay vì gõ**: bấm / Shift+bấm / kéo các từ của câu gốc → "Giữ nguyên" hoặc "Dịch cố định"; gợi ý tên riêng một chạm.
 - **Bản dịch luôn hiện đủ**: không cắt bằng "…" nữa, bỏ nút ⤢ (Android). Khung giữ cỡ chữ gốc và dài ra theo nội dung, được tràn ra ngoài chữ gốc; gần đáy màn hình thì đẩy lên. Chế độ "Thu nhỏ chữ" thu nhỏ trước, nhỏ hết mức thì cũng tràn ra. Áp dụng cho Live và dịch toàn màn hình.
