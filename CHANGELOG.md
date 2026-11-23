@@ -2,7 +2,7 @@
 
 ## Chưa phát hành
 
-- **Công cụ phát hành model Windows**: workflow `models` export + verify Opus/Vinai CT2 rồi đăng lên Hugging Face, merge giữ các model đã có; sửa `models.manifest --merge-from` để model mới luôn được stage dưới đúng ID/định dạng của nó.
+- **Công cụ phát hành model Windows**: workflow `models` export + verify Opus/Vinai CT2 rồi đăng lên Hugging Face, merge giữ các model đã có; sửa `models.manifest --merge-from` để model mới luôn được stage dưới đúng ID/định dạng của nó và từ chối publish khi không đọc được/kiểm chứng được manifest nguồn (không làm mất catalog hiện có khi mạng lỗi).
 
 - **Đổi tên hiển thị "Kaggle" → "Custom server"** ở cả Windows và Android (dropdown engine dịch LLM, label URL, thông báo lỗi); mã cấu hình `kaggle` giữ nguyên nên hồ sơ/cài đặt cũ không đổi.
 

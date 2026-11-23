@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 import jsonschema
+import pytest
 
 from models.manifest import build_manifest
 
@@ -140,3 +141,34 @@ def test_main_with_merge_stages_new_exports_under_their_own_model_id(tmp_path, m
     published = json.loads((stage / "manifest.json").read_text(encoding="utf-8"))
     assert [(m["id"], m["version"]) for m in published["models"]] == [
         ("screentrans-en-vi", "old"), ("opus-mt-en-vi", "7")]
+
+
+@pytest.mark.parametrize("contents", [None, "{broken", '{"models": {}}'])
+def test_main_refuses_to_publish_without_a_valid_merge_source(tmp_path, monkeypatch, contents):
+    """An unreadable merge source must never turn into an empty catalog and be uploaded."""
+    import sys
+
+    from models import manifest as mm
+
+    out = tmp_path / "out"
+    out.mkdir()
+    _export(out, "opus-ct2", {"id": "opus-mt-en-vi", "format": "ct2"}, {"model.bin": b"opus"})
+    old = tmp_path / "old.json"
+    if contents is not None:
+        old.write_text(contents, encoding="utf-8")
+    stage = tmp_path / "stage"
+    uploads = []
+    monkeypatch.setattr(mm, "OUT", out)
+    monkeypatch.setattr(mm, "upload", lambda *args: uploads.append(args))
+    monkeypatch.setattr(sys, "argv", [
+        "models.manifest", "--version", "7", "--stage", str(stage),
+        "--base-url", "https://hf.example/resolve/main", "--merge-from", str(old),
+        "--upload", "anhbui02/screentrans-models", "--yes",
+    ])
+
+    with pytest.raises(SystemExit) as exc:
+        mm.main()
+
+    assert "refusing to publish" in str(exc.value)
+    assert uploads == []
+    assert not stage.exists()

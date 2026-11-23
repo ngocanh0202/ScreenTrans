@@ -93,7 +93,8 @@ def main() -> None:
     ap.add_argument("--version", required=True)
     ap.add_argument("--stage", type=Path, required=True)
     ap.add_argument("--only", default="", help="comma-separated model ids (default: every export)")
-    ap.add_argument("--merge-from", default="", help="the published manifest.json (URL or file): keep its other models")
+    ap.add_argument("--merge-from", default="",
+                    help="the published manifest.json (URL or file): keep its other models; abort if unreadable")
     ap.add_argument("--upload", metavar="OWNER/REPO", default="", help=f"Hugging Face repo (e.g. {DEFAULT_REPO})")
     ap.add_argument("--yes", action="store_true", help="really upload (write token in HF_TOKEN)")
     args = ap.parse_args()
@@ -105,7 +106,11 @@ def main() -> None:
     manifest = build_manifest(exports, base_url, args.version, LICENSES, asset_url=asset_url)
     new_entries = manifest
     if args.merge_from:
-        manifest = merge_manifest(_read_json(args.merge_from), manifest)
+        old = _read_json(args.merge_from)
+        if not isinstance(old, dict) or not isinstance(old.get("models"), list):
+            raise SystemExit(f"Cannot read a valid model manifest from {args.merge_from}; refusing to publish. "
+                             "Fix the URL/network, or omit --merge-from only for a first publication.")
+        manifest = merge_manifest(old, manifest)
     args.stage.mkdir(parents=True, exist_ok=True)
     for d, m in zip(exports, new_entries["models"]):
         if args.github_release:
