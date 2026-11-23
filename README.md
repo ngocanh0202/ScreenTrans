@@ -116,7 +116,7 @@ Mã thoát: 0 xong (kể cả không có chữ), 2 thiếu/không tải được
 - `ci`: test Python + test JVM Android trên mỗi lần push.
 - `build-windows`, `build-android`: build exe / APK (trên `main` và nhánh `phase-*`); trên `main` cập nhật release **`nightly`**.
 - `release`: đẩy tag `v*` → release chính thức kèm exe zip + APK.
-- `models`: (chạy tay) export và đăng model lên GitHub release `models-v1` (cũ; app giờ đọc manifest trên Hugging Face — đăng bằng `models.manifest --upload` ở trên).
+- `models`: (chạy tay) export + verify Opus/Vinai CT2 rồi đăng lên Hugging Face `anhbui02/screentrans-models` bằng secret `HF_TOKEN`, merge giữ các model đã có trên manifest.
 
 ## Bản quyền
 

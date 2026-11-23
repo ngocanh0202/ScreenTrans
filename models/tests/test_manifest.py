@@ -108,3 +108,35 @@ def test_labels_and_upload(tmp_path):
     upload(tmp_path, "anhbui02/screentrans-models", Api())
     assert calls == [("create", "anhbui02/screentrans-models", True),
                      ("upload", "anhbui02/screentrans-models", str(tmp_path))]
+
+
+def test_main_with_merge_stages_new_exports_under_their_own_model_id(tmp_path, monkeypatch):
+    """A kept manifest entry must not steal the directory of the export being published."""
+    import sys
+
+    from models import manifest as mm
+
+    out = tmp_path / "out"
+    out.mkdir()
+    _export(out, "opus-ct2", {"id": "opus-mt-en-vi", "format": "ct2"}, {"model.bin": b"opus"})
+    old = tmp_path / "old.json"
+    old.write_text(json.dumps({"version": 1, "models": [{
+        "id": "screentrans-en-vi", "platform": "windows", "format": "ct2", "version": "old",
+        "license": "apache-2.0",
+        "files": [{"path": "model.bin", "url": "https://hf.example/old/model.bin",
+                   "sha256": hashlib.sha256(b"old").hexdigest(), "size": 3}],
+    }]}), encoding="utf-8")
+    stage = tmp_path / "stage"
+    monkeypatch.setattr(mm, "OUT", out)
+    monkeypatch.setattr(sys, "argv", [
+        "models.manifest", "--version", "7", "--stage", str(stage),
+        "--base-url", "https://hf.example/resolve/main", "--merge-from", str(old),
+    ])
+
+    mm.main()
+
+    assert (stage / "opus-mt-en-vi" / "ct2" / "7" / "model.bin").read_bytes() == b"opus"
+    assert not (stage / "screentrans-en-vi").exists()
+    published = json.loads((stage / "manifest.json").read_text(encoding="utf-8"))
+    assert [(m["id"], m["version"]) for m in published["models"]] == [
+        ("screentrans-en-vi", "old"), ("opus-mt-en-vi", "7")]
