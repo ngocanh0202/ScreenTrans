@@ -119,7 +119,7 @@ def test_without_model_dir_downloads_from_manifest(image, tmp_path, monkeypatch,
 
     monkeypatch.setattr(factory, "ensure_model", fake_ensure)
     assert cli.main(["--image", str(image), "--config", str(_cfg(tmp_path))]) == 2  # empty dir -> ModelNotFound
-    assert calls == [("vinai-en2vi", tmp_path)]
+    assert calls == [("opus-mt-en-vi", tmp_path)]
 
 
 def test_download_error_exit_2(image, tmp_path, monkeypatch, capsys):

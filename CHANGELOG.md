@@ -2,6 +2,8 @@
 
 ## Chưa phát hành
 
+- **Đổi mặc định Windows**: model dịch mặc định từ `vinai-en2vi` sang `opus-mt-en-vi` cho bản cài mới; `vinai-en2vi` vẫn chọn được trong Cài đặt và vẫn là comparator khi đánh giá (người dùng đã lưu model thì giữ nguyên lựa chọn).
+
 - **Windows có cửa sổ chính theo UI Android**: mở app là thấy cửa sổ trên taskbar với các nút Dịch vùng / Toàn màn hình / Live, cài đặt nhanh (kiểu dịch, cỡ chữ, bản dịch dài, OCR) và công cụ Dịch bằng / Thuật ngữ / Model. X hoặc thu nhỏ chỉ ẩn xuống tray, Live và phím tắt vẫn chạy; click tray để mở lại, chọn Thoát mới dừng app.
 
 - Live kiểu "Giống game": cỡ chữ bản dịch không còn to nhỏ theo từng câu — cỡ được nhớ theo vị trí như màu (chiều cao dòng OCR phụ thuộc chữ cái: "Thy" cao hơn "ace"); chỉ đổi khi chữ gốc đổi cỡ thật (> 30%).

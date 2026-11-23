@@ -489,7 +489,7 @@ def test_i3_switching_model_restarts_live_so_no_job_stays_stuck(qtbot, tmp_path)
     app, factory, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
     hotkeys.triggered.emit("toggle_live")
     app.live.ocr_job = 900
-    app.switch_model("opus-mt-en-vi")
+    app.switch_model("vinai-en2vi")  # any model other than the default (opus-mt-en-vi) forces a switch
     assert app.live.running and app.live.ocr_job is None
     assert [j.mode for j in factory.workers[1].all_jobs] == ["set_game"]
 
@@ -533,14 +533,14 @@ def test_settings_window_applies_and_remembers(qtbot, tmp_path):
             return True
 
         def values(self):
-            return SettingsValues("classic", 1.25, "shrink", "opus-mt-en-vi", self.shown.hotkeys, "rapid")
+            return SettingsValues("classic", 1.25, "shrink", "vinai-en2vi", self.shown.hotkeys, "rapid")
 
     app._settings_factory = FakeSettings
     app.open_settings()
     assert ProfileStore(tmp_path / "profiles").get("game.exe").style == "classic"
     assert (app.config.overlay.text_scale, app.config.overlay.long_text) == (1.25, "shrink")
-    assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["model"] == "opus-mt-en-vi"
-    assert len(factory.workers) == 2 and app.config.translator.model == "opus-mt-en-vi"  # model switched
+    assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["model"] == "vinai-en2vi"
+    assert len(factory.workers) == 2 and app.config.translator.model == "vinai-en2vi"  # model switched
     assert app.live.running and app.live.style == "classic"
     assert ProfileStore(tmp_path / "profiles").get("game.exe").ocr == "rapid"
     sets = [j for j in factory.workers[-1].all_jobs if j.mode == "set_game"]

@@ -30,7 +30,7 @@ class Ocr:
 
 @dataclass
 class TranslatorCfg:
-    model: str = "vinai-en2vi"
+    model: str = "opus-mt-en-vi"
     model_dir: str | None = None
     beam_size: int = 2
     intra_threads: int = 2
