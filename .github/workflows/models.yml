@@ -1,18 +1,17 @@
 name: models
 
-# Manual: export the translation models, verify them, and publish them with manifest.json
-# as assets of the GitHub release models-v<version> (the repo is public, so the app downloads
-# them without a token).
+# Manual: export the Windows translation models, verify them, and publish them with manifest.json
+# to the public Hugging Face model repo read by the app. Existing entries for other models are kept.
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Model release version (release tag models-v<version>)"
+        description: "Model version stored in manifest.json"
         required: true
         default: "1"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   publish:
@@ -38,7 +37,6 @@ jobs:
         run: |
           .venv/bin/python -m models.export ct2 vinai-en2vi
           .venv/bin/python -m models.export ct2 opus-mt-en-vi
-          .venv/bin/python -m models.export onnx opus-mt-en-vi
 
       - name: Verify CT2 against transformers
         run: |
@@ -46,21 +44,13 @@ jobs:
           .venv/bin/python -m models.verify ct2 opus-mt-en-vi
           rm -f models/out/verify_*.json
 
-      - name: Stage + manifest
+      - name: Stage + manifest + publish Hugging Face
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: >
           .venv/bin/python -m models.manifest
-          --github-release "${{ github.repository }}"
           --version "${{ inputs.version }}"
-          --stage models/out/release
-
-      - name: Publish GitHub release models-v${{ inputs.version }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="models-v${{ inputs.version }}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" models/out/release/* --clobber
-          else
-            gh release create "$TAG" models/out/release/* --title "Models v${{ inputs.version }}"               --notes "Translation models for ScreenTrans (opus-mt-en-vi: Apache-2.0, vinai-en2vi: AGPL-3.0). See NOTICE.md."
-          fi
-          echo "Manifest: https://github.com/${{ github.repository }}/releases/download/$TAG/manifest.json"
+          --stage models/out/hf
+          --merge-from https://huggingface.co/anhbui02/screentrans-models/resolve/main/manifest.json
+          --upload anhbui02/screentrans-models
+          --yes

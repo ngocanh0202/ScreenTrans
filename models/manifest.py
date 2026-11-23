@@ -107,7 +107,7 @@ def main() -> None:
     if args.merge_from:
         manifest = merge_manifest(_read_json(args.merge_from), manifest)
     args.stage.mkdir(parents=True, exist_ok=True)
-    for d, m in zip(exports, manifest["models"]):
+    for d, m in zip(exports, new_entries["models"]):
         if args.github_release:
             for f in m["files"]:
                 shutil.copy2(d / f["path"], args.stage / github_asset_name(m["id"], m["format"], f["path"]))

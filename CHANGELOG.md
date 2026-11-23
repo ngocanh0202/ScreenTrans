@@ -2,6 +2,8 @@
 
 ## Chưa phát hành
 
+- **Công cụ phát hành model Windows**: workflow `models` export + verify Opus/Vinai CT2 rồi đăng lên Hugging Face, merge giữ các model đã có; sửa `models.manifest --merge-from` để model mới luôn được stage dưới đúng ID/định dạng của nó.
+
 - **Đổi tên hiển thị "Kaggle" → "Custom server"** ở cả Windows và Android (dropdown engine dịch LLM, label URL, thông báo lỗi); mã cấu hình `kaggle` giữ nguyên nên hồ sơ/cài đặt cũ không đổi.
 
 - **Đổi mặc định Windows**: model dịch mặc định từ `vinai-en2vi` sang `opus-mt-en-vi` cho bản cài mới; `vinai-en2vi` vẫn chọn được trong Cài đặt và vẫn là comparator khi đánh giá (người dùng đã lưu model thì giữ nguyên lựa chọn).
