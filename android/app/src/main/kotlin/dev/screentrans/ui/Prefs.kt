@@ -70,7 +70,7 @@ class Prefs(context: Context) {
         }
         set(v) = sp.edit().putString("llm_live_models", com.google.gson.Gson().toJson(v)).apply()
 
-    /** The Kaggle server URL (training/kaggle_serve.ipynb). */
+    /** The custom-server URL (training/kaggle_serve.ipynb). */
     var kaggleUrl: String
         get() = sp.getString("kaggle_url", "") ?: ""
         set(v) = sp.edit().putString("kaggle_url", v).apply()

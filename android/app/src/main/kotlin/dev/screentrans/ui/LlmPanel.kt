@@ -44,8 +44,8 @@ data class LlmEdit(
 )
 
 /**
- * "🌐 Dịch bằng" (Phase 5): the game's translation engine [Máy | Gemini | OpenAI | Claude | Kaggle], key (a saved
- * key is never shown), model name, Kaggle URL, daily limit, characters used today, privacy warning, game notes.
+ * "🌐 Dịch bằng" (Phase 5): the game's translation engine [Máy | Gemini | OpenAI | Claude | Custom server], key (a saved
+ * key is never shown), model name, Custom server URL, daily limit, characters used today, privacy warning, game notes.
  * A focusable overlay (keyboard) that scrolls. Same fields as the Windows settings window.
  */
 @SuppressLint("ViewConstructor")
@@ -58,7 +58,7 @@ class LlmPanel(
 ) : LinearLayout(context) {
     private val blue = Color.rgb(37, 99, 235)
     private val idle = Color.argb(45, 255, 255, 255)
-    private val engines = listOf("local" to "Máy", "gemini" to "Gemini", "openai" to "OpenAI", "claude" to "Claude", "kaggle" to "Kaggle")
+    private val engines = listOf("local" to "Máy", "gemini" to "Gemini", "openai" to "OpenAI", "claude" to "Claude", "kaggle" to "Custom server")
     private var engine = v.engine
     private var deleteKey = false
     private val segments = engines.associate { (id, label) -> id to segment(label) { pick(id) } }
@@ -121,7 +121,7 @@ class LlmPanel(
             addView(liveModel)
             addView(liveChips)
         })
-        urlRow = row("URL server Kaggle", url)
+        urlRow = row("URL Custom server", url)
         row("Giới hạn mỗi ngày (đã dùng hôm nay: ${v.usedToday} ký tự)", limit)
         body.addView(privacy)
         remoteRows.add(privacy)

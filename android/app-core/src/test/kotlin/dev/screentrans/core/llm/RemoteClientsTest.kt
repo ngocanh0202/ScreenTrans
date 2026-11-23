@@ -34,6 +34,12 @@ class RemoteClientsTest {
         makeClient(engine, k, url = "https://abc.ngrok.app", transport = t)
 
     @Test
+    fun `kaggle engine is displayed as Custom server`() {
+        assertEquals("Custom server", NAMES["kaggle"])
+        assertEquals("Custom server", client("kaggle", Fake()).name)
+    }
+
+    @Test
     fun `http clients return the reply text`() {
         for (engine in listOf("gemini", "openai", "kaggle")) {
             val t = Fake(body = ok.getValue(engine))
