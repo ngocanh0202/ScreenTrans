@@ -34,7 +34,9 @@ the model and `docs/superpowers/reports/2026-11-20-en-vi-licenses.md` in the rep
 4. On your PC: `python -m models.export ct2 screentrans-en-vi --hf-id <folder or repo>` (Windows) and `onnx` (Android).
 
 A private model from LLM-generated data: run `training/distill_data.py` on your PC with your own key, upload
-`distilled.tsv` as a Kaggle Dataset and set `EXTRA_TSV` below. **Do not publish that model** (provider terms).
+`distilled.tsv` as a Kaggle Dataset and set `EXTRA_TSV` below. That model is still backed up, but **only** to
+`PRIVATE_PUSH_TO` (a **private** Hugging Face repo, with `training_metadata.json` recording the data and scores)
+— never to `PUSH_TO` or the apps' public model list (provider terms).
 '''),
     code('''
 # ---- settings ----
@@ -48,7 +50,8 @@ LR = 5e-5
 BATCH = 64
 EVAL_SAMPLES = 500               # dev sentences scored during training (generation is slow)
 OUT = "/kaggle/working/screentrans-en-vi"
-PUSH_TO = ""                     # e.g. "yourname/screentrans-en-vi" (needs the HF_TOKEN secret)
+PUSH_TO = "anhbui02/screentrans-en-vi"   # plain HF copy of the trained model: pushed right after training so it is never lost
+PRIVATE_PUSH_TO = "anhbui02/screentrans-en-vi-private"  # EXTRA_TSV models: private HF backup ("" = no backup)
 APP_MODELS_REPO = "anhbui02/screentrans-models"  # the apps' model list: exported + published here ("" = off)
 '''),
     code('''
@@ -157,8 +160,8 @@ for s, a, b in zip(SAMPLES, translate(base, SAMPLES), translate(trainer.model.ev
     print(f"EN  {s}\\nOLD {a}\\nNEW {b}\\n")
 '''),
     code('''
-# ---- save (+ licenses and a model card) ----
-import shutil
+# ---- save (+ licenses, a model card and training metadata) ----
+import datetime, shutil
 trainer.save_model(OUT)
 tok.save_pretrained(OUT)
 shutil.copy("/kaggle/working/data/DATA_LICENSES.md", OUT)
@@ -173,22 +176,34 @@ base_model: {BASE}
 
 `{BASE}` (Helsinki-NLP / OPUS-MT, Tiedemann & Thottingal 2020) fine-tuned for game dialogue in ScreenTrans
 on openly licensed data listed in DATA_LICENSES.md.
-{"**PRIVATE: trained with LLM-generated data — do not publish.**" if private else ""}
+{"**PRIVATE: trained with LLM-generated data — do not publish publicly.**" if private else ""}
 """, encoding="utf-8")
+# what went into this model: kept next to the weights (and inside the zip / HF backup)
+metadata = {
+    "base_model": BASE, "private": private, "extra_tsv": EXTRA_TSV,
+    "extra_pairs": len(extra["en"]) if EXTRA_TSV else 0,
+    "corpora": CORPORA_ON, "allow_share_alike": ALLOW_SHARE_ALIKE,
+    "epochs": EPOCHS, "lr": LR, "eval_samples": EVAL_SAMPLES,
+    "base_scores": base_scores, "fine_scores": fine_scores,
+    "trained_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+}
+Path(OUT, "training_metadata.json").write_text(json.dumps(metadata, indent=2, default=str), encoding="utf-8")
 shutil.make_archive("/kaggle/working/screentrans-en-vi", "zip", OUT)
 print("saved", OUT)
 '''),
     code('''
-# ---- optional: publish to Hugging Face ----
-if PUSH_TO and not EXTRA_TSV:
+# ---- publish the trained model to Hugging Face (backup: ONNX/CT2 can be re-exported from it any time) ----
+# open data only -> PUSH_TO (public); with EXTRA_TSV -> PRIVATE_PUSH_TO (always a private repo, never the apps)
+target = PRIVATE_PUSH_TO if EXTRA_TSV else PUSH_TO
+if target:
     from huggingface_hub import HfApi
     from kaggle_secrets import UserSecretsClient
     api = HfApi(token=UserSecretsClient().get_secret("HF_TOKEN"))
-    api.create_repo(PUSH_TO, exist_ok=True)
-    api.upload_folder(folder_path=OUT, repo_id=PUSH_TO)
-    print("published https://huggingface.co/" + PUSH_TO)
-elif PUSH_TO:
-    print("not published: this model used private (LLM-generated) data")
+    api.create_repo(target, exist_ok=True, private=bool(EXTRA_TSV))
+    api.upload_folder(folder_path=OUT, repo_id=target)
+    print("published https://huggingface.co/" + target + (" (private)" if EXTRA_TSV else ""))
+elif EXTRA_TSV:
+    print("no backup: set PRIVATE_PUSH_TO to keep a private HF copy of this model")
 '''),
     code('''
 # ---- publish to the apps: export CTranslate2 (Windows) + ONNX (Android), upload with a new version ----
@@ -221,7 +236,11 @@ elif token:
     sh(sys.executable, "-m", "pip", "-q", "install", "ctranslate2", "sentencepiece", "sacremoses")
     sh(sys.executable, "-m", "models.export", "ct2", "screentrans-en-vi", "--hf-id", OUT)
     # ONNX needs optimum: if this Kaggle image's libraries do not fit, Windows still gets the model
+    # Kaggle's preinstalled diffusers needs a newer huggingface-hub than optimum allows and optimum imports it:
+    # uninstall it (not used here) before installing optimum
+    sh(sys.executable, "-m", "pip", "-q", "uninstall", "-y", "diffusers", check=False)
     onnx_ok = (sh(sys.executable, "-m", "pip", "-q", "install", "optimum[onnxruntime]", "onnx", check=False) == 0
+               and sh(sys.executable, "-m", "pip", "-q", "uninstall", "-y", "diffusers", check=False) == 0
                and sh(sys.executable, "-m", "models.export", "onnx", "screentrans-en-vi", "--hf-id", OUT, check=False) == 0)
     if not onnx_ok:
         print("ONNX export failed: only the Windows model is published this time")

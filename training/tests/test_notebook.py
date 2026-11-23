@@ -26,6 +26,27 @@ def test_notebook_uses_only_catalogued_open_corpora():
         assert banned not in src
 
 
+def test_private_models_are_backed_up_to_a_private_repo_only():
+    """With EXTRA_TSV the model goes to PRIVATE_PUSH_TO (created private), never to the public PUSH_TO."""
+    from training.make_finetune_notebook import CELLS
+
+    cell = next("".join(c["source"]) for c in CELLS if "publish the trained model" in "".join(c["source"]))
+    assert "target = PRIVATE_PUSH_TO if EXTRA_TSV else PUSH_TO" in cell
+    assert "private=bool(EXTRA_TSV)" in cell
+    settings = next("".join(c["source"]) for c in CELLS if "PRIVATE_PUSH_TO = " in "".join(c["source"]))
+    assert "APP_MODELS_REPO" not in settings.split("PRIVATE_PUSH_TO = ")[1].splitlines()[0]
+
+
+def test_save_cell_writes_training_metadata():
+    """The saved model carries what went into it (base model, EXTRA_TSV, scores) next to the weights."""
+    from training.make_finetune_notebook import CELLS
+
+    cell = next("".join(c["source"]) for c in CELLS if "save (+ licenses" in "".join(c["source"]))
+    assert "training_metadata.json" in cell
+    for key in ('"base_model"', '"extra_tsv"', '"extra_pairs"', '"base_scores"', '"fine_scores"'):
+        assert key in cell
+
+
 def test_publishing_to_the_apps_is_guarded():
     """Only a model better than the base one, never with private LLM data or share-alike data, needs a token."""
     from training.make_finetune_notebook import CELLS
