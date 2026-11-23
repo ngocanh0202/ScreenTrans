@@ -77,6 +77,10 @@ def test_openai_request_shape_and_stripped_key():  # RF2
     assert body["messages"] == [{"role": "system", "content": "SYS"}, {"role": "user", "content": "USER"}]
 
 
+def test_custom_server_client_reports_its_display_name():
+    assert make_client("kaggle", "tok", url="https://abc.ngrok.app/").name == "Custom server"
+
+
 def test_kaggle_request_carries_the_sentences_and_token():
     op = Opener(body=OK["kaggle"])
     make_client("kaggle", "tok", url="https://abc.ngrok.app/", opener=op).complete("SYS", 'Dịch các câu sau:\n["Hi."]', 6)

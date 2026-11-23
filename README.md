@@ -1,7 +1,7 @@
 # ScreenTrans
 
 OCR màn hình và dịch **Anh → Việt** khi chơi game, cho **Windows** và **Android**. Mặc định dịch **ngay trên máy**
-(không cần mạng sau khi có model); tùy chọn dịch bằng mô hình ngôn ngữ lớn qua mạng (Gemini / OpenAI / Claude / Kaggle).
+(không cần mạng sau khi có model); tùy chọn dịch bằng mô hình ngôn ngữ lớn qua mạng (Gemini / OpenAI / Claude / Custom server).
 Thiết kế: [docs/superpowers/specs/2026-11-16-screentrans-design.md](docs/superpowers/specs/2026-11-16-screentrans-design.md) · Đặc tả triển khai: [AGENT.md](AGENT.md) · Thay đổi: [CHANGELOG.md](CHANGELOG.md).
 
 ## Tải về
@@ -37,7 +37,7 @@ Windows: cửa sổ chính có các nút **Dịch vùng / Toàn màn hình / B�
 
 Dịch qua mạng: nhập key trong Cài đặt (Windows: mã hóa DPAPI; Android: Android Keystore; không ghi ra file cấu hình
 hay nhật ký). Chữ trong game được gửi tới nhà cung cấp đã chọn; có giới hạn ký tự mỗi ngày (mặc định 50 000).
-Server Kaggle miễn phí: chạy [training/kaggle_serve.ipynb](training/kaggle_serve.ipynb), dán URL + token vào Cài đặt.
+Custom server miễn phí: chạy [training/kaggle_serve.ipynb](training/kaggle_serve.ipynb), dán URL + token vào Cài đặt.
 
 Dữ liệu Windows ở `%LOCALAPPDATA%\ScreenTrans` (tray → "Mở thư mục dữ liệu"), cấu hình ở [windows/config.yaml](windows/config.yaml).
 
@@ -65,7 +65,7 @@ Hướng dẫn: [training/README.md](training/README.md).
 | `android/` | App Android (Kotlin; module `text-core`, `mt-core`, `app-core` test được trên JVM, `app`) |
 | `shared/` | Schema, thuật ngữ, **fixtures dùng chung** (hậu xử lý, Live, bố cục, thuật ngữ, danh sách model, câu lệnh LLM) — Python là chuẩn, Kotlin pass cùng bộ |
 | `models/` | Export / verify model (CTranslate2, ONNX), manifest và đăng lên Hugging Face |
-| `training/` | Fine-tune (dữ liệu mở, notebook Kaggle), dữ liệu riêng từ LLM, server dịch Kaggle |
+| `training/` | Fine-tune (dữ liệu mở, notebook Kaggle), dữ liệu riêng từ LLM, server dịch Custom server |
 | `spikes/` | Mã thử nghiệm (Phase 0, OpenCV) |
 
 ## Phát triển

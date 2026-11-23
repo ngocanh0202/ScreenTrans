@@ -17,7 +17,7 @@ FILE = "settings.json"
 SCALES = [(0.8, "80%"), (1.0, "100%"), (1.25, "125%"), (1.5, "150%")]
 MODELS = [("vinai-en2vi", "vinai-en2vi (chất lượng cao)"), ("opus-mt-en-vi", "opus-mt-en-vi (nhanh, nhẹ)")]
 ENGINES = [("local", "Model trên máy"), ("gemini", "Gemini"), ("openai", "OpenAI"), ("claude", "Claude"),
-           ("kaggle", "Kaggle (server riêng)")]
+           ("kaggle", "Custom server")]
 DAILY_LIMIT = 50000
 
 
@@ -132,7 +132,7 @@ class SettingsDialog(QDialog):
         form.addRow("Key / token:", key_row)
         form.addRow("Tên model:", self.model_combo)
         form.addRow("Model cho Live:", self.live_combo)
-        form.addRow("URL server Kaggle:", self.kaggle_url)
+        form.addRow("URL Custom server:", self.kaggle_url)
         form.addRow("Giới hạn mỗi ngày:", self.limit)
         form.addRow("", self.usage_label)
         form.addRow("", self.privacy)

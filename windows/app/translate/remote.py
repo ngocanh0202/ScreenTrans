@@ -1,4 +1,4 @@
-"""Remote LLM clients (Phase 5): Gemini / OpenAI / Kaggle over stdlib HTTP, Claude through the official SDK.
+"""Remote LLM clients (Phase 5): Gemini / OpenAI / Custom server over stdlib HTTP, Claude through the official SDK.
 
 Every client turns (system, user) into the model's reply text; errors become RemoteError with a kind and a
 message that never contains the key or the request.
@@ -14,7 +14,7 @@ from typing import Callable, Literal, Protocol
 from app.translate.llm_prompt import REPLY_SCHEMA
 
 Kind = Literal["auth", "quota", "timeout", "network", "server", "bad_reply"]
-NAMES = {"gemini": "Gemini", "openai": "OpenAI", "claude": "Claude", "kaggle": "Kaggle"}
+NAMES = {"gemini": "Gemini", "openai": "OpenAI", "claude": "Claude", "kaggle": "Custom server"}
 # shown as suggestions in the settings ("Tên model"); any other name of the provider can be typed
 SUGGESTED_MODELS = {
     "gemini": ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"],
@@ -134,7 +134,7 @@ class OpenAiClient(_HttpClient):
 class KaggleClient(_HttpClient):
     """Our own server (training/kaggle_serve.ipynb): it receives the built prompt and answers
     {"translations": [...]}; the reply is handed back as JSON text so parsing stays shared."""
-    name = "Kaggle"
+    name = "Custom server"
 
     def __init__(self, key: str, model: str, url: str, opener: Callable | None):
         super().__init__(key, model, opener)

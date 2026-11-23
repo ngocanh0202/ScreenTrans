@@ -46,6 +46,20 @@ def test_an_engine_missing_on_this_machine_is_never_returned(qtbot, monkeypatch)
     assert d.values().ocr == "windows"
 
 
+def test_kaggle_engine_is_displayed_as_custom_server(qtbot):
+    from PySide6.QtWidgets import QLabel
+    from app.gui.settings_dialog import ENGINES
+    from app.translate.remote import NAMES
+
+    assert dict(ENGINES)["kaggle"] == "Custom server"
+    assert NAMES["kaggle"] == "Custom server"
+    d = SettingsDialog(V)
+    qtbot.addWidget(d)
+    assert d.engine.itemData(d.engine.findData("kaggle")) == "kaggle"  # internal id kept
+    assert d.engine.itemText(d.engine.findData("kaggle")) == "Custom server"
+    assert any(label.text() == "URL Custom server:" for label in d.findChildren(QLabel))
+
+
 def test_translation_engines_key_model_and_privacy_warning(qtbot):
     d = SettingsDialog(SettingsValues(**{**V.__dict__, "saved_keys": ("gemini",), "used_today": 1234}), game="game.exe")
     qtbot.addWidget(d)
