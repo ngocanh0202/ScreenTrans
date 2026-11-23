@@ -195,8 +195,9 @@ def test_job_failure_shows_error(qtbot):
 
 def test_switch_model_restarts_worker(qtbot):
     app, factory, _, _, _ = _app(qtbot)
-    app.model_actions["opus-mt-en-vi"].trigger()
-    assert app.config.translator.model == "opus-mt-en-vi" and len(factory.workers) == 2
+    other = next(m for m in app.model_actions if m != app.config.translator.model)
+    app.model_actions[other].trigger()
+    assert app.config.translator.model == other and len(factory.workers) == 2
 
 
 def test_progress_updates_status(qtbot):
@@ -242,14 +243,15 @@ def test_self_test_failure_is_reported_not_raised(tmp_path, monkeypatch):
 def test_retired_worker_signals_are_ignored(qtbot):
     app, factory, _, _, _ = _app(qtbot)
     old = factory.workers[0]
-    app.model_actions["opus-mt-en-vi"].trigger()
+    other = next(m for m in app.model_actions if m != app.config.translator.model)
+    app.model_actions[other].trigger()
     old.progress.emit(1, 2)
     old.ready.emit()
     assert not app.ready and "1/0 MB" not in app.status_action.text()
     old.failed.emit("old model broke")
     assert app.error is None and not app.retry_action.isVisible()
     factory.workers[1].ready.emit()
-    assert app.ready and "opus-mt-en-vi" in app.status_action.text()
+    assert app.ready and other in app.status_action.text()
 
 
 def test_quit_waits_for_threads_and_force_exits_if_stuck(qtbot, monkeypatch):
