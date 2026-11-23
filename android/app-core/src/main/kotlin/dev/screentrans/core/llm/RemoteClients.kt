@@ -12,7 +12,7 @@ import java.net.URI
 import java.net.URL
 
 /**
- * Remote LLM clients (Phase 5): Gemini / OpenAI / Kaggle over HttpURLConnection, Claude through the official SDK.
+ * Remote LLM clients (Phase 5): Gemini / OpenAI / Custom server over HttpURLConnection, Claude through the official SDK.
  * Same behaviour as windows/app/translate/remote.py: the reply text, or a [RemoteError] whose message never
  * holds the key or the request.
  */
@@ -50,7 +50,7 @@ object UrlConnectionTransport : HttpTransport {
     }
 }
 
-val NAMES = mapOf("gemini" to "Gemini", "openai" to "OpenAI", "claude" to "Claude", "kaggle" to "Kaggle")
+val NAMES = mapOf("gemini" to "Gemini", "openai" to "OpenAI", "claude" to "Claude", "kaggle" to "Custom server")
 /** Shown as suggestions in "🌐 Dịch bằng"; any other model name of the provider can be typed. */
 val SUGGESTED_MODELS = mapOf(
     "gemini" to listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"),
@@ -143,7 +143,7 @@ private class OpenAiClient(key: String, model: String, t: HttpTransport) : HttpC
 
 /** Our own server (training/kaggle_serve.ipynb): it gets the built prompt, answers {"translations": [...]}. */
 private class KaggleClient(key: String, model: String, private val url: String, t: HttpTransport) : HttpClient(key, model, t) {
-    override val name = "Kaggle"
+    override val name = "Custom server"
     override fun complete(system: String, user: String, timeoutMs: Int): String {
         if (url.isEmpty()) throw RemoteError("network", name, "chưa có URL server")
         val body = JsonParser.parseString(gson.toJson(mapOf("system" to system, "prompt" to user, "source_lang" to "en"))).asJsonObject
