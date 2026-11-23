@@ -6,7 +6,7 @@ hotkeys:
 ocr:
   engine: windows          # windows (rapid: deferred, too slow in Phase 0)
 translator:
-  model: vinai-en2vi       # vinai-en2vi | opus-mt-en-vi (theo manifest)
+  model: opus-mt-en-vi    # vinai-en2vi | opus-mt-en-vi (theo manifest)
   model_dir: null          # thư mục model local; null = tải theo manifest
   beam_size: 2
   intra_threads: 2
