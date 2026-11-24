@@ -143,6 +143,69 @@ def test_main_with_merge_stages_new_exports_under_their_own_model_id(tmp_path, m
         ("screentrans-en-vi", "old"), ("opus-mt-en-vi", "7")]
 
 
+def test_remove_entries_drops_the_model_on_every_platform():
+    from models.manifest import remove_entries
+
+    old = {"version": 1, "models": [{"id": "vinai-en2vi", "platform": "windows", "version": "1"},
+                                    {"id": "vinai-en2vi", "platform": "android", "version": "1"},
+                                    {"id": "opus-mt-en-vi", "platform": "windows", "version": "1"}]}
+    got = remove_entries(old, {"vinai-en2vi"})
+    assert [(m["id"], m["platform"]) for m in got["models"]] == [("opus-mt-en-vi", "windows")]
+    assert remove_entries(None, {"vinai-en2vi"}) == {"version": 1, "models": []}
+
+
+def test_main_remove_requires_a_merge_source(tmp_path, monkeypatch):
+    """Removing from an unreadable/empty base would publish a catalog missing every other model."""
+    import sys
+
+    from models import manifest as mm
+
+    out = tmp_path / "out"
+    out.mkdir()
+    _export(out, "opus-ct2", {"id": "opus-mt-en-vi", "format": "ct2"}, {"model.bin": b"opus"})
+    stage = tmp_path / "stage"
+    monkeypatch.setattr(mm, "OUT", out)
+    monkeypatch.setattr(sys, "argv", [
+        "models.manifest", "--version", "7", "--stage", str(stage),
+        "--base-url", "https://hf.example/resolve/main", "--remove", "vinai-en2vi",
+    ])
+
+    with pytest.raises(SystemExit) as exc:
+        mm.main()
+
+    assert "--remove" in str(exc.value) and "--merge-from" in str(exc.value)
+    assert not stage.exists()
+
+
+def test_main_remove_drops_entries_from_the_published_manifest(tmp_path, monkeypatch):
+    import sys
+
+    from models import manifest as mm
+
+    out = tmp_path / "out"
+    out.mkdir()
+    _export(out, "opus-ct2", {"id": "opus-mt-en-vi", "format": "ct2"}, {"model.bin": b"opus"})
+    old = tmp_path / "old.json"
+    old.write_text(json.dumps({"version": 1, "models": [
+        {"id": "vinai-en2vi", "platform": "windows", "format": "ct2", "version": "old", "files": []},
+        {"id": "screentrans-en-vi", "platform": "windows", "format": "ct2", "version": "old", "files": []},
+    ]}), encoding="utf-8")
+    stage = tmp_path / "stage"
+    monkeypatch.setattr(mm, "OUT", out)
+    monkeypatch.setattr(sys, "argv", [
+        "models.manifest", "--version", "7", "--stage", str(stage),
+        "--base-url", "https://hf.example/resolve/main", "--merge-from", str(old),
+        "--remove", "vinai-en2vi",
+    ])
+
+    mm.main()
+
+    published = json.loads((stage / "manifest.json").read_text(encoding="utf-8"))
+    assert [(m["id"], m["version"]) for m in published["models"]] == [
+        ("screentrans-en-vi", "old"), ("opus-mt-en-vi", "7")]
+    assert not (stage / "vinai-en2vi").exists()
+
+
 @pytest.mark.parametrize("contents", [None, "{broken", '{"models": {}}'])
 def test_main_refuses_to_publish_without_a_valid_merge_source(tmp_path, monkeypatch, contents):
     """An unreadable merge source must never turn into an empty catalog and be uploaded."""

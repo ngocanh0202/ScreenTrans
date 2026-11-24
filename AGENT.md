@@ -106,7 +106,7 @@ Interface: `Translator.translate(list[str]) -> list[str]` — luôn dịch **the
 | Model | Ghi chú |
 |---|---|
 | `Helsinki-NLP/opus-mt-en-vi` (Marian, ~75M) | Nhanh. **Mặc định Android** (ONNX, CPU 2 luồng: 53 ms/câu trên POCO X8 Pro). Trên Windows là tùy chọn nhanh (CT2: ~250 ms/đoạn 50 từ) |
-| `vinai/vinai-translate-en2vi-v2` (mBART) | **Tùy chọn chất lượng Windows** (người dùng chọn 2026-11-17; **mặc định đã đổi sang `opus-mt-en-vi` ngày 2026-11-23** theo thiết kế natural-translation — Vinai vẫn là lựa chọn và comparator). CT2: ~260–300 ms/câu, ~1,2 s/đoạn 50 từ, 439 MB, +454 MB RAM. Tokenizer `src_lang="en_XX"`, decode với `target_prefix=[["vi_VN"]]`. **Bắt buộc** `models/verify.py` so output CT2/ONNX với `transformers` gốc. |
+| `vinai/vinai-translate-en2vi-v2` (mBART) | **Đã loại khỏi app 2026-11-24** (người dùng xác nhận yếu hơn Opus): workflow `models` không export nữa, `models.manifest --remove vinai-en2vi` xoá khỏi manifest HF — app không còn hiện để tải/chọn; chỉ còn làm comparator offline (`models/registry.py`). Bản đã tải trước vẫn dùng được. CT2: ~260–300 ms/câu, ~1,2 s/đoạn 50 từ, 439 MB, +454 MB RAM. Tokenizer `src_lang="en_XX"`, decode với `target_prefix=[["vi_VN"]]`. **Bắt buộc** `models/verify.py` so output CT2/ONNX với `transformers` gốc. |
 
 - **Model mặc định đã chốt sau Phase 0:** Windows = vinai (chấp nhận phím tắt dịch đoạn dài ~1–1,5 s, vượt ngân sách 500 ms ở mục 13 — ngân sách đó áp cho opus-mt); Android = opus-mt ONNX. *(Đã đổi 2026-11-23: mặc định Windows = `opus-mt-en-vi`, xem `docs/superpowers/specs/2026-11-23-natural-translation-llm-analysis-design.md`.)* Hiển thị "Đang dịch…" khi bản dịch mất > 300 ms.
 - `beam_size` cấu hình được (mặc định 2). Windows: `intra_threads=2`, `inter_threads=1`.
@@ -179,6 +179,7 @@ Test bằng fixtures trong `shared/fixtures/postprocess/`: nhiều đoạn, gạ
 
 - Cache LRU (key = câu đã chuẩn hóa + model id) + SQLite giữ giữa các lần chạy.
 - Ghi `translations.jsonl` (gốc, dịch, model, game) và `corrections.jsonl` — có thể tắt trong cấu hình.
+- **Android ghi dữ liệu từ 2026-11-24:** ⚙ → **📊 Dữ liệu** → "Bật ghi dữ liệu" (**mặc định TẮT**, bật mới ghi cả 2 file; `Prefs.savePairs`). `Pipeline.pairLogger` chỉ ghi câu dịch mới (không ghi cache hit / bản người dùng tự sửa), credit đúng model (remote hay local fallback) và game; `DataLogger` (app-core) ghi JSONL cùng schema Windows vào `filesDir`. Nút **Chia sẻ** từng file qua FileProvider để mang sang PC/Kaggle làm `EXTRA_TSV`.
 - Model đăng trên **repo model public ở Hugging Face Hub** (repo code private nên không dùng Release để chứa model), kèm `manifest.json` (tên, nền tảng, định dạng, URL, SHA-256, kích thước, phiên bản). App đọc manifest từ URL cố định, **chỉ tải model người dùng chọn**, kiểm SHA-256, lưu vào thư mục dữ liệu app; xóa/đổi model trong cài đặt. Kiểm tra giấy phép từng model trước khi đăng lại.
 - Dung lượng đo ở Phase 0: CT2 opus-mt 78 MB, CT2 vinai 439 MB, ONNX opus-mt (Android) 131 MB. App Windows ước tính ~250–350 MB, `.apk` ước tính ~40–60 MB (chưa gồm model).
 - ONNX Android: nén int8 **per-channel**, nén encoder + 2 decoder **trước** rồi mới merge. `onnxruntime` Python và `ortVersion` Gradle **phải cùng phiên bản** (hiện 1.32.0).
@@ -193,7 +194,7 @@ hotkeys:
 ocr:
   engine: windows          # windows | rapid
 translator:
-  model: opus-mt-en-vi    # vinai-en2vi | opus-mt-en-vi (theo manifest)
+  model: opus-mt-en-vi    # opus-mt-en-vi | screentrans-en-vi (theo manifest; vinai-en2vi đã bỏ 2026-11-24)
   beam_size: 2
   intra_threads: 2
 overlay:

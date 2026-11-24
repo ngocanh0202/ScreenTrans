@@ -79,6 +79,11 @@ def merge_manifest(old: dict | None, new: dict) -> dict:
     return {"version": 1, "models": kept + new["models"]}
 
 
+def remove_entries(manifest: dict | None, ids: set[str]) -> dict:
+    """The manifest without every entry of [ids] (all platforms): the apps stop offering those models."""
+    return {"version": 1, "models": [m for m in (manifest or {}).get("models", []) if m.get("id") not in ids]}
+
+
 def upload(stage: Path, repo: str, api) -> None:
     """The staged folders and manifest.json to a Hugging Face model repo (created when missing)."""
     api.create_repo(repo, repo_type="model", exist_ok=True)
@@ -95,10 +100,16 @@ def main() -> None:
     ap.add_argument("--only", default="", help="comma-separated model ids (default: every export)")
     ap.add_argument("--merge-from", default="",
                     help="the published manifest.json (URL or file): keep its other models; abort if unreadable")
+    ap.add_argument("--remove", default="",
+                    help="comma-separated model ids to drop from the published manifest (needs --merge-from)")
     ap.add_argument("--upload", metavar="OWNER/REPO", default="", help=f"Hugging Face repo (e.g. {DEFAULT_REPO})")
     ap.add_argument("--yes", action="store_true", help="really upload (write token in HF_TOKEN)")
     args = ap.parse_args()
     only = {x.strip() for x in args.only.split(",") if x.strip()}
+    remove = {x.strip() for x in args.remove.split(",") if x.strip()}
+    if remove and not args.merge_from:
+        raise SystemExit("--remove needs --merge-from: dropping models from an unknown base would "
+                         "publish a catalog missing every other model; refusing to publish.")
     exports = sorted(d for d in OUT.iterdir() if d.is_dir() and (d / META_FILE).is_file()
                      and (not only or json.loads((d / META_FILE).read_text(encoding="utf-8"))["id"] in only))
     asset_url = github_asset_url(args.github_release) if args.github_release else None
@@ -111,6 +122,8 @@ def main() -> None:
             raise SystemExit(f"Cannot read a valid model manifest from {args.merge_from}; refusing to publish. "
                              "Fix the URL/network, or omit --merge-from only for a first publication.")
         manifest = merge_manifest(old, manifest)
+    if remove:
+        manifest = remove_entries(manifest, remove)
     args.stage.mkdir(parents=True, exist_ok=True)
     for d, m in zip(exports, new_entries["models"]):
         if args.github_release:
