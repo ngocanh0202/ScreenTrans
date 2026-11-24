@@ -80,6 +80,11 @@ class Prefs(context: Context) {
         get() = sp.getString("model_id", "opus-mt-en-vi") ?: "opus-mt-en-vi"
         set(v) = sp.edit().putString("model_id", v).apply()
 
+    /** "📊 Dữ liệu": record translations.jsonl + corrections.jsonl for fine-tuning (default off, on-device only). */
+    var savePairs: Boolean
+        get() = sp.getBoolean("save_pairs", false)
+        set(v) = sp.edit().putBoolean("save_pairs", v).apply()
+
     /** Characters sent to remote engines per day. */
     var dailyLimit: Int
         get() = sp.getInt("llm_daily_limit", 50_000)

@@ -108,6 +108,11 @@ data class Segment(
     val angle: Float = 0f,
 )
 
+/** Training data: every freshly translated sentence (never cache hits or the user's own fixes). */
+fun interface PairLogger {
+    fun log(game: String, model: String, source: String, translation: String)
+}
+
 /** Port of windows/app/pipeline.py (without OCR). Use one instance from a single thread. */
 class Pipeline(
     private val translator: SentenceTranslator,
@@ -117,9 +122,14 @@ class Pipeline(
     private val tracker: ProperNounTracker? = null,
     private val modelVersion: String = "0",
     overrides: Map<String, String> = emptyMap(),
+    private val pairLogger: PairLogger? = null,
 ) {
     private val overrides = LinkedHashMap<String, String>().apply { overrides.forEach { (k, v) -> put(normalizeText(k), v) } }
     private var engine: RemoteEngine? = null
+
+    /** The game being translated (credits the training rows), updated on each setGame. */
+    var game: String = ""
+        private set
 
     /** Cache key prefix: a new model version or glossary edit must not reuse old translations. */
     val cacheNs: String get() = ns(engine?.modelId ?: modelId)
@@ -145,7 +155,8 @@ class Pipeline(
     }
 
     /** Switch to another game's glossary and the user's translations for it. */
-    fun setGame(glossary: Glossary, overrides: Map<String, String>) {
+    fun setGame(glossary: Glossary, overrides: Map<String, String>, game: String = this.game) {
+        this.game = game
         this.glossary = glossary
         this.overrides.clear()
         overrides.forEach { (k, v) -> this.overrides[normalizeText(k)] = v }
@@ -194,21 +205,26 @@ class Pipeline(
             val outputs = if (remoteOk) e.translateCtx(todo, glossary.termsIn(todo)) else null
             if (outputs == null && !fallback) return null
             if (outputs != null) {
-                todo.forEachIndexed { i, s -> done[s] = cleanOutput(s, outputs[i]).also { cache.put(ns, s, it) } }
+                todo.forEachIndexed { i, s ->
+                    done[s] = cleanOutput(s, outputs[i]).also {
+                        cache.put(ns, s, it)
+                        pairLogger?.log(game, e.modelId, s, it)
+                    }
+                }
                 return done
             }
             // unavailable right now: the on-device model, cached under its own name (never the remote one)
             val localNs = ns(e.localModelId)
             val rest = todo.filter { s -> cache.get(localNs, s)?.also { done[s] = it } == null }
-            if (rest.isNotEmpty()) done.putAll(translateLocal(rest, e.local, localNs))
+            if (rest.isNotEmpty()) done.putAll(translateLocal(rest, e.local, localNs, e.localModelId))
             return done
         }
-        done.putAll(translateLocal(todo, translator, ns))
+        done.putAll(translateLocal(todo, translator, ns, modelId))
         return done
     }
 
     /** An on-device model with glossary placeholders; cached under [ns]. */
-    private fun translateLocal(todo: List<String>, translator: SentenceTranslator, ns: String): Map<String, String> {
+    private fun translateLocal(todo: List<String>, translator: SentenceTranslator, ns: String, model: String): Map<String, String> {
         val done = HashMap<String, String>()
         val protected = todo.map { glossary.protect(it) }
         val outputs = translator.translate(protected.map { it.first })
@@ -221,7 +237,10 @@ class Pipeline(
         if (retry.isNotEmpty()) {  // the model damaged a placeholder: translate without glossary protection
             translator.translate(retry).forEachIndexed { i, out -> done[retry[i]] = out }
         }
-        for (s in todo) if (s !in retry) cache.put(ns, s, done.getValue(s))  // never cache the degraded retry
+        for (s in todo) {
+            if (s !in retry) cache.put(ns, s, done.getValue(s))  // never cache the degraded retry
+            pairLogger?.log(game, model, s, done.getValue(s))
+        }
         return done
     }
 

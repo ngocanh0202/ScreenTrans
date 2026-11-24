@@ -70,6 +70,32 @@ class PipelineTest {
     }
 
     @Test
+    fun `pair logger gets fresh local pairs once, with game and model`() {
+        val tr = FakeTranslator { "VI:$it" }
+        val logged = mutableListOf<List<String>>()
+        val p = Pipeline(tr, "fake", Glossary(emptyList()), TranslationCache(100), null,
+            pairLogger = { game, model, source, translation -> logged.add(listOf(game, model, source, translation)) })
+        p.setGame(Glossary(emptyList()), emptyMap(), "com.example.game")
+        p.translateParagraphs(listOf(text("One. Two.")))
+        assertEquals(listOf(
+            listOf("com.example.game", "fake", "One.", "VI:One."),
+            listOf("com.example.game", "fake", "Two.", "VI:Two.")), logged)
+        p.translateParagraphs(listOf(text("One. Two.")))  // cache hits: nothing new is logged
+        assertEquals(2, logged.size)
+    }
+
+    @Test
+    fun `pair logger skips the user's own fixes`() {
+        val tr = FakeTranslator { "VI:$it" }
+        val logged = mutableListOf<List<String>>()
+        val p = Pipeline(tr, "fake", Glossary(emptyList()), TranslationCache(100), null,
+            pairLogger = { _, _, s, t -> logged.add(listOf(s, t)) })
+        p.correct("One.", "Tự sửa")
+        p.translateParagraphs(listOf(text("One. Two.")))
+        assertEquals(listOf(listOf("Two.", "VI:Two.")), logged)
+    }
+
+    @Test
     fun `iter segments translates paragraph by paragraph`() {
         val tr = FakeTranslator { it.uppercase() }
         val it = pipeline(tr).iterSegments(listOf(name, text("One. Two.", 20f), text("Three.", 40f))).iterator()

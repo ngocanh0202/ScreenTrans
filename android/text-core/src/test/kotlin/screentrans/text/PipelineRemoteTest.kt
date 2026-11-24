@@ -98,6 +98,19 @@ class PipelineRemoteTest {
     }
 
     @Test
+    fun `pair logger credits the remote engine, or the local model on fallback`() {
+        val e = FakeEngine()
+        val logged = mutableListOf<Pair<String, String>>()  // model to source
+        val p = Pipeline(e.local, "opus", keep, TranslationCache(100),
+            pairLogger = { _, model, s, _ -> logged.add(model to s) }).apply { setEngine(e) }
+        p.translateParagraphs(dialogue)
+        assertEquals(listOf("gemini:x" to "Druvis III waits.", "gemini:x" to "We should go.", "gemini:x" to "Now."), logged)
+        e.up = false
+        p.translateParagraphs(listOf(text("Fresh.")))
+        assertEquals("opus" to "Fresh.", logged.last())
+    }
+
+    @Test
     fun `terms in texts`() {
         assertEquals(mapOf("Druvis III" to null), keep.termsIn(listOf("Hi, Druvis III.")))
         assertFalse(keep.termsIn(listOf("Nobody.")).isNotEmpty())
