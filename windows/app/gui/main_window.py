@@ -35,6 +35,7 @@ class MainWindow(QMainWindow):
     edit_terms = Signal()
     open_models = Signal()
     open_data_dir = Signal()
+    update_clicked = Signal()
     quit_requested = Signal()
     style_changed = Signal(str)
     scale_changed = Signal(float)
@@ -72,6 +73,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(title)
         layout.addWidget(self.status_label)
         layout.addWidget(self.game_label)
+        self.update_button = self._action("", self.update_clicked.emit, "primary")
+        self.update_button.setMinimumHeight(44)
+        self.update_button.hide()  # only shown while a nightly update is available/downloading/ready
+        layout.addWidget(self.update_button)
 
         self.region_button = self._action("▶  Dịch vùng", self.translate_region.emit, "primary")
         self.fullscreen_button = self._action("⛶  Toàn màn hình", self.translate_fullscreen.emit)
@@ -181,6 +186,12 @@ class MainWindow(QMainWindow):
         finally:
             for widget, blocked in zip(watched, previous):
                 widget.blockSignals(blocked)
+
+    def show_update(self, text: str | None) -> None:
+        """Nightly update row: hidden with None, otherwise the given action/progress label."""
+        self.update_button.setVisible(bool(text))
+        if text:
+            self.update_button.setText(text)
 
     def _action(self, text: str, slot, role: str = "") -> QPushButton:
         button = QPushButton(text)
