@@ -1,0 +1,446 @@
+{
+  "rows": [
+    {
+      "en": "Where are you going? The station is closed today.",
+      "real": false,
+      "opus": "Sở đóng cửa hôm nay.",
+      "opus_s": 0.058,
+      "hy": "Bạn sẽ đi đâu? Trạm xe hôm nay đã đóng cửa.",
+      "hy_s": 1.92
+    },
+    {
+      "en": "I told you not to touch that, didn't I?",
+      "real": false,
+      "opus": "Tôi đã bảo anh đừng đụng vào nó, phải không?",
+      "opus_s": 0.093,
+      "hy": "Tôi đã bảo bạn đừng chạm vào cái đó, phải không?",
+      "hy_s": 1.58
+    },
+    {
+      "en": "We have to leave before the storm reaches the harbor.",
+      "real": false,
+      "opus": "Chúng ta phải rời khỏi đây trước khi cơn bão tới cảng.",
+      "opus_s": 0.104,
+      "hy": "Chúng ta phải rời đi trước khi cơn bão đến cảng.",
+      "hy_s": 1.35
+    },
+    {
+      "en": "Don't worry about me. I'll catch up with you later.",
+      "real": false,
+      "opus": "Đừng lo cho em, em sẽ gặp anh sau.",
+      "opus_s": 0.082,
+      "hy": "Đừng lo lắng về tôi. Tôi sẽ đuổi kịp bạn sau này.",
+      "hy_s": 2.07
+    },
+    {
+      "en": "Your inventory is full. Discard an item to continue.",
+      "real": false,
+      "opus": "Đã đầy đủ, thẻ tín dụng cần tiếp tục.",
+      "opus_s": 0.083,
+      "hy": "Hàng tồn kho của bạn đã đầy rồi. Hãy vứt bỏ một món đồ để có thể tiếp tục.",
+      "hy_s": 2.93
+    },
+    {
+      "en": "Are you sure you want to overwrite this save file?",
+      "real": false,
+      "opus": "Bạn có chắc muốn ghi lưu tập tin này không?",
+      "opus_s": 0.072,
+      "hy": "Bạn có chắc muốn ghi đè tập tin lưu này không?",
+      "hy_s": 1.39
+    },
+    {
+      "en": "The old clockmaker hasn't opened his shop in years.",
+      "real": false,
+      "opus": "Ông già không mở cửa hàng nhiều năm rồi.",
+      "opus_s": 0.069,
+      "hy": "Người thợ chế tạo đồng hồ già kia đã không mở cửa hàng của mình trong nhiều năm rồi.",
+      "hy_s": 2.28
+    },
+    {
+      "en": "That's easier said than done.",
+      "real": false,
+      "opus": "Nói thì dễ hơn làm.",
+      "opus_s": 0.085,
+      "hy": "Đó dễ nói hơn là làm được.",
+      "hy_s": 1.1
+    },
+    {
+      "en": "Hold your horses, we're not there yet!",
+      "real": false,
+      "opus": "Giữ yên ngựa, chúng tôi chưa tới đó!",
+      "opus_s": 0.077,
+      "hy": "Đừng vội, chúng ta còn chưa đến nơi đâu!",
+      "hy_s": 1.36
+    },
+    {
+      "en": "If you hadn't come back for me, I would have been lost forever.",
+      "real": false,
+      "opus": "Nếu anh không quay lại vì em, em đã mất anh mãi mãi.",
+      "opus_s": 0.103,
+      "hy": "Nếu bạn không trở lại vì tôi, tôi sẽ mất tích mãi mãi.",
+      "hy_s": 1.62
+    },
+    {
+      "en": "She smiled, but her eyes told a different story.",
+      "real": false,
+      "opus": "Cô mỉm cười, nhưng đôi mắt của cô kể một câu chuyện khác.",
+      "opus_s": 0.11,
+      "hy": "Cô ấy mỉm cười, nhưng ánh mắt của cô lại kể một câu chuyện khác.",
+      "hy_s": 2.15
+    },
+    {
+      "en": "Press any key to start.",
+      "real": false,
+      "opus": "Nhấn bất cứ phím nào để khởi động.",
+      "opus_s": 0.065,
+      "hy": "Nhấn bất kỳ phím nào để bắt đầu.",
+      "hy_s": 1.31
+    },
+    {
+      "en": "Quest completed: Return the lost letter to the innkeeper.",
+      "real": false,
+      "opus": "Hoàn tất: ghi lại bức thư bị mất cho chủ nhà trọ.",
+      "opus_s": 0.098,
+      "hy": "Nhiệm vụ hoàn thành: Trả lại lá thư bị mất cho chủ quán trọ.",
+      "hy_s": 1.94
+    },
+    {
+      "en": "It's raining cats and dogs out there.",
+      "real": false,
+      "opus": "Ngoài kia toàn là lũ mèo và lũ chó.",
+      "opus_s": 0.084,
+      "hy": "Trên kia đang có mưa lớn.",
+      "hy_s": 0.88
+    },
+    {
+      "en": "I owe you one.",
+      "real": false,
+      "opus": "Tôi nợ anh lần này.",
+      "opus_s": 0.046,
+      "hy": "Tôi nợ bạn một điều.",
+      "hy_s": 0.7
+    },
+    {
+      "en": "Let's call it a day.",
+      "real": false,
+      "opus": "Hôm nay vậy là đủ rồi.",
+      "opus_s": 0.06,
+      "hy": "Chúng ta hãy kết thúc buổi học này thôi.",
+      "hy_s": 1.23
+    },
+    {
+      "en": "The ritual must be finished before the clock strikes midnight, or everything we have done will be for nothing.",
+      "real": false,
+      "opus": "Nghi lễ phải được hoàn thành trước khi buổi họp bắt đầu vào nửa đêm, hoặc tất cả những gì chúng ta đã làm sẽ trở nên vô nghĩa.",
+      "opus_s": 0.17,
+      "hy": "Buổi lễ phải hoàn thành trước khi đồng hồ điểm nửa đêm; nếu không, mọi việc chúng ta đã làm sẽ trở thành vô ích.",
+      "hy_s": 3.33
+    },
+    {
+      "en": "Who goes there? State your name and business.",
+      "real": false,
+      "opus": "Tên và việc làm.",
+      "opus_s": 0.04,
+      "hy": "Ai đó? Hãy nói tên và mục đích của bạn.",
+      "hy_s": 1.39
+    },
+    {
+      "en": "You can't judge a book by its cover.",
+      "real": false,
+      "opus": "Anh không thể đánh giá một cuốn sách qua vỏ bọc của nó.",
+      "opus_s": 0.094,
+      "hy": "Bạn không thể phán xét một cuốn sách chỉ qua bìa của nó.",
+      "hy_s": 1.76
+    },
+    {
+      "en": "Equip the silver ring to increase your resistance to curses.",
+      "real": false,
+      "opus": "Hãy đeo chiếc nhẫn bạc để gia tăng sự chống đối của ngươi để nguyền rủa.",
+      "opus_s": 0.108,
+      "hy": "Sử dụng chiếc nhẫn bạc để tăng khả năng chống lại những lời nguyền.",
+      "hy_s": 1.92
+    },
+    {
+      "en": "He's been acting strange ever since he came back from the north.",
+      "real": false,
+      "opus": "Anh ấy đã cư xử rất lạ kể từ khi trở về từ phương Bắc.",
+      "opus_s": 0.106,
+      "hy": "Kể từ khi anh ấy trở về từ miền Bắc, anh ấy có hành vi kỳ lạ.",
+      "hy_s": 2.31
+    },
+    {
+      "en": "Wait... did you hear that?",
+      "real": false,
+      "opus": "Chờ đã... Anh có nghe thấy không?",
+      "opus_s": 0.063,
+      "hy": "Chờ đã… bạn có nghe thấy không?",
+      "hy_s": 0.89
+    },
+    {
+      "en": "Thanks, but I can manage on my own.",
+      "real": false,
+      "opus": "Cảm ơn, nhưng tôi tự lo được.",
+      "opus_s": 0.064,
+      "hy": "Cảm ơn, nhưng tôi có thể tự giải quyết được.",
+      "hy_s": 1.17
+    },
+    {
+      "en": "The bridge collapsed, so we'll have to take the long way around.",
+      "real": false,
+      "opus": "Cây cầu bị sập, nên chúng ta phải đi vòng qua một đoạn đường dài.",
+      "opus_s": 0.125,
+      "hy": "Cầu đã sập, vì vậy chúng tôi sẽ phải đi đường dài hơn.",
+      "hy_s": 1.55
+    },
+    {
+      "en": "Level up! Your attack has increased by five.",
+      "real": false,
+      "opus": "Cuộc tấn công của anh đã tăng lên 5 lần.",
+      "opus_s": 0.083,
+      "hy": "Nâng cấp lên mức cao hơn! Sức tấn công của bạn đã tăng thêm 5 điểm.",
+      "hy_s": 2.15
+    },
+    {
+      "en": "Is the computer to access the url?",
+      "real": true,
+      "opus": "Có phải máy tính có thể truy cập rl?",
+      "opus_s": 0.105,
+      "hy": "Máy tính có thể truy cập vào URL đó không?",
+      "hy_s": 1.14
+    },
+    {
+      "en": "Attempt 6 - retrying in 7s",
+      "real": true,
+      "opus": "6 tháng 4 - 4 / 12 / 12",
+      "opus_s": 0.095,
+      "hy": "Thử lần 6 – tiếp tục thử lại trong 7 giây",
+      "hy_s": 1.36
+    },
+    {
+      "en": "Attempt 6 - retrying in 6s",
+      "real": true,
+      "opus": "Đã thử thử lại & 6",
+      "opus_s": 0.048,
+      "hy": "Thử lần 6 – tiếp tục thử lại trong 6 giây",
+      "hy_s": 1.31
+    },
+    {
+      "en": "Attempt 6 - retrying in 4s",
+      "real": true,
+      "opus": "Gặp tập thử thử thử thử lại 4",
+      "opus_s": 0.067,
+      "hy": "Thử lần 6 – tiếp tục thử lại trong 4 giây",
+      "hy_s": 1.25
+    },
+    {
+      "en": "Attempt 6 - retrying in 2s",
+      "real": true,
+      "opus": "& 2",
+      "opus_s": 0.029,
+      "hy": "Thực hiện lần 6 – tái thử trong 2 giây",
+      "hy_s": 1.19
+    },
+    {
+      "en": "Attempt 6 - retrying in Is",
+      "real": true,
+      "opus": "Việc thử lại & 6 - 4",
+      "opus_s": 0.063,
+      "hy": "Thử lần 6 – tiếp tục thử lại trong hàm Is",
+      "hy_s": 1.59
+    },
+    {
+      "en": "Attempt 6 - retrying",
+      "real": true,
+      "opus": "Comment",
+      "opus_s": 0.092,
+      "hy": "Thử lần 6 – tiếp tục thử lại",
+      "hy_s": 0.93
+    },
+    {
+      "en": "ScreenTrans Game dä thu nhå hoöc d6ng — Live tam dung.",
+      "real": true,
+      "opus": "Màn hình trò chơi thời gian trước khi bắt đầu.",
+      "opus_s": 0.087,
+      "hy": "ScreenTrans Game là một công cụ xử lý dữ liệu – hoạt động trực tiếp.",
+      "hy_s": 1.64
+    },
+    {
+      "en": "Step 7: suite dåy dü + smoke test.",
+      "real": true,
+      "opus": "Bước 7: phòng dy dy d smoke khói thuốc.",
+      "opus_s": 0.088,
+      "hy": "Bước 7: chuỗi dåy dü + kiểm thử khói.",
+      "hy_s": 1.61
+    },
+    {
+      "en": "Setup: teo worksoace/ledaer cho Olan nåv vå chav baseline test lién aua ScreenTrans",
+      "real": true,
+      "opus": "miền: • mai: mai: maio worko workoace/daer for naymn nnnn nnnnnnnnnnnnnnnnnvvvvvvvvvvvvdDDDDDDdDdAmComment",
+      "opus_s": 0.384,
+      "hy": "Thiết lập: teo worksoace/ledaer cho Olan nåv vå chav baseline test lién aua ScreenTrans",
+      "hy_s": 2.86
+    }
+  ],
+  "paragraph": {
+    "sentences": [
+      "The ritual must be finished before the clock strikes midnight, or everything we have done will be for nothing.",
+      "Who goes there? State your name and business.",
+      "You can't judge a book by its cover."
+    ],
+    "words": 35,
+    "opus_s": 0.24,
+    "hy_s": 5.74,
+    "opus": [
+      "Nghi lễ phải được hoàn thành trước khi buổi họp bắt đầu vào nửa đêm, hoặc tất cả những gì chúng ta đã làm sẽ trở nên vô nghĩa.",
+      "Tên và việc làm.",
+      "Anh không thể đánh giá một cuốn sách qua vỏ bọc của nó."
+    ],
+    "hy": [
+      "Buổi lễ phải hoàn thành trước khi đồng hồ điểm nửa đêm; nếu không, mọi việc chúng ta đã làm sẽ trở thành vô ích.",
+      "Ai đó? Hãy nói tên và lĩnh vực kinh doanh của bạn.",
+      "Bạn không thể phán xét một cuốn sách chỉ qua bề ngoài của nó."
+    ]
+  },
+  "pairs": [
+    {
+      "i": 0,
+      "hy_first": false
+    },
+    {
+      "i": 1,
+      "hy_first": false
+    },
+    {
+      "i": 2,
+      "hy_first": true
+    },
+    {
+      "i": 3,
+      "hy_first": false
+    },
+    {
+      "i": 4,
+      "hy_first": false
+    },
+    {
+      "i": 5,
+      "hy_first": true
+    },
+    {
+      "i": 6,
+      "hy_first": false
+    },
+    {
+      "i": 7,
+      "hy_first": true
+    },
+    {
+      "i": 8,
+      "hy_first": true
+    },
+    {
+      "i": 9,
+      "hy_first": true
+    },
+    {
+      "i": 10,
+      "hy_first": false
+    },
+    {
+      "i": 11,
+      "hy_first": false
+    },
+    {
+      "i": 12,
+      "hy_first": true
+    },
+    {
+      "i": 13,
+      "hy_first": false
+    },
+    {
+      "i": 14,
+      "hy_first": false
+    },
+    {
+      "i": 15,
+      "hy_first": false
+    },
+    {
+      "i": 16,
+      "hy_first": false
+    },
+    {
+      "i": 17,
+      "hy_first": false
+    },
+    {
+      "i": 18,
+      "hy_first": true
+    },
+    {
+      "i": 19,
+      "hy_first": true
+    },
+    {
+      "i": 20,
+      "hy_first": false
+    },
+    {
+      "i": 21,
+      "hy_first": false
+    },
+    {
+      "i": 22,
+      "hy_first": false
+    },
+    {
+      "i": 23,
+      "hy_first": false
+    },
+    {
+      "i": 24,
+      "hy_first": false
+    },
+    {
+      "i": 25,
+      "hy_first": true
+    },
+    {
+      "i": 26,
+      "hy_first": false
+    },
+    {
+      "i": 27,
+      "hy_first": false
+    },
+    {
+      "i": 28,
+      "hy_first": true
+    },
+    {
+      "i": 29,
+      "hy_first": false
+    },
+    {
+      "i": 30,
+      "hy_first": true
+    },
+    {
+      "i": 31,
+      "hy_first": false
+    },
+    {
+      "i": 32,
+      "hy_first": false
+    },
+    {
+      "i": 33,
+      "hy_first": true
+    },
+    {
+      "i": 34,
+      "hy_first": true
+    }
+  ]
+}
