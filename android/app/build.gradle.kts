@@ -14,8 +14,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // CI (build-android.yml) passes -PversionCode=<run_number> -PversionName=nightly-<sha7>
-        versionCode = providers.gradleProperty("versionCode").orElse("1").toInt()
-        versionName = providers.gradleProperty("versionName").orElse("0.1.0")
+        versionCode = providers.gradleProperty("versionCode").orElse("1").get().toInt()
+        versionName = providers.gradleProperty("versionName").orElse("0.1.0").get()
     }
 
     signingConfigs {

@@ -108,7 +108,32 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         PanelTile("📖", "Thuật ngữ", ::showTerms),
         PanelTile("🧠", "Model: ${localModelName()}", ::showModels),
         PanelTile("📊", "Dữ liệu${if (prefs.savePairs) ": đang ghi" else ""}", ::showData),
-    )
+    ) + updateTiles()
+
+    // ---- nightly update (⬆ Cập nhật) ------------------------------------------------------------
+    private var updatePanel: dev.screentrans.ui.UpdatePanel? = null
+
+    /** Only shown while an update is available/downloading/ready (signed CI builds only, see UpdateCenter). */
+    private fun updateTiles(): List<PanelTile> {
+        val flow = UpdateCenter.flow
+        val info = flow.info ?: return emptyList()
+        if (flow.phase == "idle") return emptyList()
+        return listOf(PanelTile("⬆", "Cập nhật: ${info.sha.take(7)}", ::showUpdate))
+    }
+
+    fun showUpdate() {
+        val panel = dev.screentrans.ui.UpdatePanel(context,
+            onDownload = { UpdateCenter.download(context, scope, ::renderUpdate) },
+            onInstall = { UpdateCenter.install(context) },
+            onClose = host::dismiss)
+        updatePanel = panel
+        host.present(panel, focusable = false)
+        renderUpdate()
+    }
+
+    private fun renderUpdate() {
+        updatePanel?.render(UpdateCenter.flow)
+    }
 
     // ---- training data (📊 Dữ liệu) -----------------------------------------------------------
     /** 📊 Dữ liệu: the recording switch (default off) and sharing the two JSONL files by hand. */

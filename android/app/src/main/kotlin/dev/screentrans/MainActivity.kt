@@ -97,6 +97,13 @@ class MainActivity : Activity() {
             insets
         }
         setContentView(root)
+        // Nightly auto-update: finding a new build adds the "⬆ Cập nhật" tile (rebuild the settings panel).
+        UpdateCenter.maybeCheck(this, scope) {
+            val index = root.indexOfChild(settings)
+            root.removeView(settings)
+            settings = screens.settingsPanel(emptyList(), onClose = null)
+            root.addView(settings, index, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(16) })
+        }
     }
 
     override fun onResume() {
