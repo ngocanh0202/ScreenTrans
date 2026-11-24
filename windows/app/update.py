@@ -48,6 +48,42 @@ def _json(url: str, opener) -> dict:
     return json.loads(opener(url).decode("utf-8"))
 
 
+class UpdateState:
+    """Pure UI state machine: idle → available → downloading → ready, errors back to idle.
+
+    Qt code drives this from worker-thread callbacks; rendering stays in the GUI layer.
+    """
+
+    def __init__(self) -> None:
+        self.phase = "idle"
+        self.info: UpdateInfo | None = None
+        self.percent = 0
+        self.error: str | None = None
+
+    @property
+    def can_apply(self) -> bool:
+        return self.phase == "ready" and self.info is not None
+
+    def on_found(self, info: UpdateInfo) -> None:
+        self.info = info
+        self.phase = "available"
+        self.percent = 0
+        self.error = None
+
+    def on_progress(self, done: int, total: int) -> None:
+        self.phase = "downloading"
+        self.percent = int(done * 100 / total) if total > 0 else 0
+
+    def on_downloaded(self) -> None:
+        self.phase = "ready"
+        self.percent = 100
+
+    def on_error(self, message: str) -> None:
+        self.phase = "idle"
+        self.percent = 0
+        self.error = message
+
+
 def should_check(now: float, last: float) -> bool:
     """At most one update check per 24h (last is an epoch timestamp; 0 = never checked)."""
     return now - last >= DAY

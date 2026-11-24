@@ -6,7 +6,7 @@ import zipfile
 
 import pytest
 
-from app.update import UpdateError, UpdateInfo, check_for_update, download_update, prepare_apply, should_check
+from app.update import UpdateError, UpdateInfo, UpdateState, check_for_update, download_update, prepare_apply, should_check
 
 REPO = "ngocanh0202/ScreenTrans"
 SHA = "a" * 40
@@ -131,6 +131,32 @@ def test_prepare_apply_refuses_data_dir_inside_install(tmp_path):
         prepare_apply(tmp_path / "z.zip", install, install / "data")
     with pytest.raises(UpdateError):
         prepare_apply(tmp_path / "z.zip", install, install)
+
+
+def test_update_state_flow():
+    s = UpdateState()
+    assert s.phase == "idle" and not s.can_apply
+    s.on_found(UpdateInfo(SHA, "ScreenTrans-windows.zip", "https://dl/zip", 100, None))
+    assert s.phase == "available" and not s.can_apply
+    s.on_progress(50, 100)
+    assert s.phase == "downloading" and s.percent == 50
+    s.on_downloaded()
+    assert s.phase == "ready" and s.can_apply
+
+
+def test_update_state_download_error_returns_to_idle():
+    s = UpdateState()
+    s.on_found(UpdateInfo(SHA, "ScreenTrans-windows.zip", "https://dl/zip", 100, None))
+    s.on_progress(50, 100)
+    s.on_error("mất mạng")
+    assert s.phase == "idle" and not s.can_apply
+    assert s.error == "mất mạng"
+
+
+def test_update_state_progress_without_size_is_zero():
+    s = UpdateState()
+    s.on_progress(10, 0)
+    assert s.percent == 0
 
 
 def test_prepare_apply_refuses_a_package_without_the_exe(tmp_path):

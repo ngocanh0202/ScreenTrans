@@ -6,10 +6,12 @@ import itertools
 import json
 import os
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, QRect, QTimer, QUrl, Slot
+from PySide6.QtCore import QObject, QProcess, QRect, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
@@ -35,6 +37,8 @@ from app.gui.settings_dialog import SCALES, SettingsDialog, SettingsValues, load
 from app.gui.foreground import current_game, game_window
 from app.profiles import DEFAULT_ID, Profile, ProfileStore, _rel, to_rel
 from app.paths import default_config_path
+from app.build_info import BUILD_SHA
+from app.update import UpdateError, UpdateState, check_for_update, download_update, prepare_apply, should_check
 
 MODELS = ["vinai-en2vi", "opus-mt-en-vi"]
 HOTKEYS = [("translate_region", "translate_region"), ("translate_fullscreen", "translate_fullscreen"),
@@ -81,6 +85,12 @@ def game_glossaries() -> list[Path]:
 
 
 class TrayApp(QObject):
+    # Nightly update: worker threads only emit; the slots touch Qt state on the GUI thread.
+    update_found = Signal(object)
+    update_progress = Signal(int, int)
+    update_done = Signal()
+    update_failed = Signal(str)
+
     def __init__(
         self,
         config: Config,
@@ -142,6 +152,12 @@ class TrayApp(QObject):
                                                                on_models=self.open_models)
         self._terms_factory = TermsDialog
         self._models_factory = ModelsDialog
+        self._update = UpdateState()
+        self._update_zip: Path | None = None
+        self.update_found.connect(self._on_update_found)
+        self.update_progress.connect(self._on_update_progress)
+        self.update_done.connect(self._on_update_done)
+        self.update_failed.connect(self._on_update_failed)
         self._apply_saved_settings()
         self._build_tray()
         self._build_window()
@@ -201,6 +217,8 @@ class TrayApp(QObject):
         self.models_menu = menu.addMenu("Model")
         self.model_actions: dict[str, QAction] = {}
         self._fill_model_menu()
+        self.update_action = menu.addAction("", self._on_update_clicked)
+        self.update_action.setVisible(False)
         menu.addAction("Cài đặt…", self.open_settings)
         menu.addAction("Mở thư mục dữ liệu", self._open_data_dir)
         menu.addSeparator()
@@ -222,6 +240,7 @@ class TrayApp(QObject):
         self.window.open_models.connect(self.open_models)
         self.window.open_data_dir.connect(self._open_data_dir)
         self.window.quit_requested.connect(self.quit)
+        self.window.update_clicked.connect(self._on_update_clicked)
         self.window.style_changed.connect(self.set_window_style)
         self.window.scale_changed.connect(self.set_text_scale)
         self.window.long_text_changed.connect(self.set_long_text)
@@ -296,6 +315,97 @@ class TrayApp(QObject):
         if failed:
             self.notify("Không đăng ký được " + ", ".join(failed) + " (phím đang bị app khác dùng?)")
         self.restart_worker()
+        self._maybe_check_update()
+
+    # ---- nightly update -------------------------------------------------------------------------
+    def _maybe_check_update(self) -> None:
+        """At startup: surface a previous apply error, then check the nightly tag at most once/24h."""
+        marker = self._data_dir() / "update" / "update-error.txt"
+        if marker.is_file():
+            self.notify("Cập nhật lần trước lỗi; hãy tải bản mới từ trang phát hành.")
+            marker.unlink(missing_ok=True)
+        stamp = self._data_dir() / "update" / "last_check"
+        try:
+            last = float(stamp.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            last = 0.0
+        if not should_check(time.time(), last):
+            return
+        def run() -> None:
+            try:
+                stamp.parent.mkdir(parents=True, exist_ok=True)
+                stamp.write_text(str(time.time()), encoding="utf-8")
+            except OSError:
+                pass
+            info = check_for_update(BUILD_SHA)
+            if info is not None:
+                self.update_found.emit(info)
+        threading.Thread(target=run, name="update-check", daemon=True).start()
+
+    def _render_update(self) -> None:
+        s = self._update
+        if s.phase == "idle":
+            text = None
+        elif s.phase == "available":
+            text = f"⬆  Có bản mới {s.info.sha[:7]} — Tải cập nhật"
+        elif s.phase == "downloading":
+            text = f"Đang tải cập nhật… {s.percent}%"
+        else:
+            text = f"⬆  Cập nhật & khởi động lại ({s.info.sha[:7]})"
+        self.update_action.setVisible(text is not None)
+        self.update_action.setEnabled(s.phase != "downloading")
+        if text:
+            self.update_action.setText(text)
+        self.window.show_update(text)
+
+    @Slot(object)
+    def _on_update_found(self, info) -> None:
+        self._update.on_found(info)
+        self._render_update()
+
+    @Slot(int, int)
+    def _on_update_progress(self, done: int, total: int) -> None:
+        self._update.on_progress(done, total)
+        self._render_update()
+
+    @Slot()
+    def _on_update_done(self) -> None:
+        self._update.on_downloaded()
+        self._render_update()
+
+    @Slot(str)
+    def _on_update_failed(self, message: str) -> None:
+        self._update.on_error(message)
+        self._render_update()
+        self.notify(f"Cập nhật: {message}")
+
+    def _on_update_clicked(self) -> None:
+        if self._update.phase == "available":
+            info = self._update.info
+            def run() -> None:
+                try:
+                    self._update_zip = download_update(
+                        info, self._data_dir() / "update",
+                        progress=lambda done, total: self.update_progress.emit(done, total))
+                except UpdateError as e:
+                    self.update_failed.emit(str(e))
+                    return
+                self.update_done.emit()
+            threading.Thread(target=run, name="update-download", daemon=True).start()
+        elif self._update.can_apply:
+            self._apply_update()
+
+    def _apply_update(self) -> None:
+        if not getattr(sys, "frozen", False):
+            self.notify("Chỉ bản đóng gói (exe) mới cập nhật được.")
+            return
+        try:
+            cmd = prepare_apply(self._update_zip, Path(sys.executable).resolve().parent, self._data_dir())
+        except UpdateError as e:
+            self.notify(f"Cập nhật: {e}")
+            return
+        QProcess.startDetached("cmd", ["/c", str(cmd)])
+        self.quit()
 
     def restart_worker(self) -> None:
         self._worker_game = None  # a new pipeline starts with the default glossary
