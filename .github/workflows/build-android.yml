@@ -87,7 +87,14 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          ./gradlew :app:assembleRelease
+          SIGNED=false
+          if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then SIGNED=true; fi
+          if [ "$SIGNED" != "true" ]; then
+            echo "::warning::No release keystore: the APK gets a per-run debug key; auto-update is disabled for it."
+          fi
+          SHORT=$(echo "${{ github.sha }}" | cut -c1-7)
+          printf '{"sha":"%s","build":%s,"signed":%s}\n' "${{ github.sha }}" "${{ github.run_number }}" "$SIGNED" > app/src/main/assets/build_info.json
+          ./gradlew :app:assembleRelease -PversionCode=${{ github.run_number }} -PversionName=nightly-$SHORT
           cp app/build/outputs/apk/release/*.apk $GITHUB_WORKSPACE/ScreenTrans-android.apk
       - uses: actions/upload-artifact@v4
         with:
@@ -111,4 +118,4 @@ jobs:
       - name: Publish to the nightly release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/publish-nightly.sh ScreenTrans-android.apk
+        run: bash .github/scripts/publish-nightly.sh nightly-android ScreenTrans-android.apk

@@ -23,3 +23,7 @@ spikes/ocr/data/*
 windows/out/
 windows/dist/
 windows/build/
+
+# CI build stamps (nightly auto-update)
+windows/app/_build.py
+android/app/src/main/assets/build_info.json

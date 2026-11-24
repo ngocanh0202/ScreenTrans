@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
-# Upload build outputs to the rolling pre-release "nightly" and move its tag to this commit.
-# Usage: publish-nightly.sh <file>...   (needs GH_TOKEN, GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF_NAME)
+# Upload build outputs to the rolling pre-release <tag> and move that tag to this commit.
+# Usage: publish-nightly.sh <tag> <file>...   (needs GH_TOKEN, GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF_NAME)
+# Skips the publish when this run's commit is no longer the branch head (a newer run publishes instead).
 set -euo pipefail
-TAG=nightly
+TAG="$1"; shift
 REPO="$GITHUB_REPOSITORY"
+git fetch origin "+refs/heads/$GITHUB_REF_NAME:refs/remotes/origin/$GITHUB_REF_NAME" >/dev/null 2>&1 || true
+if [ "$(git rev-parse "origin/$GITHUB_REF_NAME")" != "$GITHUB_SHA" ]; then
+  echo "stale run: $GITHUB_REF_NAME has moved past $GITHUB_SHA, skipping publish"
+  exit 0
+fi
 if gh api "repos/$REPO/git/refs/tags/$TAG" >/dev/null 2>&1; then
   gh api -X PATCH "repos/$REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null
 else
