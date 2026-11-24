@@ -89,7 +89,10 @@ object AppEngine {
         val games = context.assets.list("glossary/games").orEmpty().sorted().map { asset(context, "glossary/games/$it") }
         val glossary = Glossary.load(*(games + asset(context, "glossary/common.json")).toTypedArray())
         val common = asset(context, "glossary/common_words_en.txt").lines().map { it.trim().lowercase() }.toSet()
-        val pipeline = Pipeline(translator, modelId, glossary, TranslationCache(5000), ProperNounTracker(common))
+        // training data (📊 Dữ liệu, default off): fresh pairs -> filesDir/translations.jsonl, same fields as Windows
+        val dataLogger = dev.screentrans.core.DataLogger(context.filesDir) { dev.screentrans.ui.Prefs(context).savePairs }
+        val pipeline = Pipeline(translator, modelId, glossary, TranslationCache(5000), ProperNounTracker(common),
+            pairLogger = { game, model, source, translation -> dataLogger.logPair(game, model, source, translation) })
         val ocr = MlKitOcr()
         // remote LLM engines per game (Phase 5): keys from the Android Keystore, context / usage under filesDir/llm
         val llm = dev.screentrans.core.llm.LlmEngines(File(context.filesDir, "llm"), KeyVault(context), translator, modelId)

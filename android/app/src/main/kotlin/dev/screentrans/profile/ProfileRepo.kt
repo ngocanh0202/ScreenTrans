@@ -81,14 +81,11 @@ class ProfileRepo(private val context: Context) {
         }
     }
 
-    /** corrections.jsonl (training data for Phase 6), same fields as Windows. */
-    fun logCorrection(game: String, model: String, source: String, machine: String, corrected: String) {
-        val row = JSONObject().apply {
-            put("ts", System.currentTimeMillis() / 1000.0)
-            put("game", game); put("model", model); put("source", source); put("machine", machine); put("corrected", corrected)
-        }
-        File(context.filesDir, "corrections.jsonl").appendText(row.toString() + "\n")
-    }
+    /** corrections.jsonl (training data for Phase 6), same fields as Windows; only while "Ghi dữ liệu dịch" is on. */
+    private val dataLogger = dev.screentrans.core.DataLogger(context.filesDir) { Prefs(context).savePairs }
+
+    fun logCorrection(game: String, model: String, source: String, machine: String, corrected: String) =
+        dataLogger.logCorrection(game, model, source, machine, corrected)
 
     fun label(id: String): String = if (id == Profile.DEFAULT_ID) "Mặc định" else runCatching {
         val pm = context.packageManager

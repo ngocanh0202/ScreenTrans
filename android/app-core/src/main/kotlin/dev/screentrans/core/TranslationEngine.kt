@@ -235,7 +235,7 @@ class TranslationEngine<I>(
                     return
                 }
                 is EngineControl.SetGame -> {
-                    b.pipeline.setGame(Glossary.load(*c.glossaryJson.toTypedArray()), c.overrides)
+                    b.pipeline.setGame(Glossary.load(*c.glossaryJson.toTypedArray()), c.overrides, c.game.orEmpty())
                     remote = try {
                         b.llm?.use(c.game, c.engine, c.llm, b.pipeline.examples())
                     } catch (e: Throwable) {  // e.g. the SDK cannot start: never block the game, never show the error

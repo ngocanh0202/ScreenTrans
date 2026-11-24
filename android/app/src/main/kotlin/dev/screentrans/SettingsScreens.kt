@@ -55,6 +55,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private var modelsPanel: ModelsPanel? = null
     private var manifest: List<ManifestModel>? = null
     private var modelBusy: String? = null
+    private var dataPanel: dev.screentrans.ui.DataPanel? = null
 
     fun profile(id: String = host.gameId()) = repo.getOrDefault(id, repo.label(id))
 
@@ -106,7 +107,44 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         PanelTile("🌐", "Dịch bằng: ${dev.screentrans.core.llm.NAMES[profile().engine] ?: "máy (${localModelName()})"}", ::showLlm),
         PanelTile("📖", "Thuật ngữ", ::showTerms),
         PanelTile("🧠", "Model: ${localModelName()}", ::showModels),
+        PanelTile("📊", "Dữ liệu${if (prefs.savePairs) ": đang ghi" else ""}", ::showData),
     )
+
+    // ---- training data (📊 Dữ liệu) -----------------------------------------------------------
+    /** 📊 Dữ liệu: the recording switch (default off) and sharing the two JSONL files by hand. */
+    fun showData() {
+        val panel = dev.screentrans.ui.DataPanel(context,
+            onToggle = {
+                prefs.savePairs = !prefs.savePairs
+                renderData()
+            },
+            onShare = ::shareData,
+            onClose = host::dismiss)
+        dataPanel = panel
+        host.present(panel, focusable = false)
+        renderData()
+    }
+
+    private fun renderData() {
+        val files = listOf("translations.jsonl", "corrections.jsonl").map { name ->
+            val f = File(context.filesDir, name)
+            name to if (f.isFile) f.length() else -1L
+        }
+        dataPanel?.render(prefs.savePairs, files)
+    }
+
+    private fun shareData(name: String) {
+        val f = File(context.filesDir, name)
+        if (!f.isFile) return
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(android.content.Intent.createChooser(send, "Chia sẻ $name")
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
 
     /** 🌐 Dịch bằng: the game's engine (on-device or a remote LLM), key, model, limit, notes. */
     fun showLlm() {

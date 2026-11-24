@@ -69,5 +69,6 @@ dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android:$ortVersion")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("androidx.core:core:1.13.1")  // FileProvider: share the training JSONL files
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }
