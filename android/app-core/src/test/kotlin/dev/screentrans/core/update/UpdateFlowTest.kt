@@ -1,0 +1,53 @@
+package dev.screentrans.core.update
+
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class UpdateFlowTest {
+    private val info = UpdateInfo("a".repeat(40), "ScreenTrans-android.apk", "https://dl/apk", 100, null)
+
+    @Test
+    fun `idle to available to downloading to ready`() {
+        val f = UpdateFlow()
+        assertEquals("idle", f.phase)
+        assertFalse(f.canInstall)
+        f.onFound(info)
+        assertEquals("available", f.phase)
+        assertFalse(f.canInstall)
+        f.onProgress(50, 100)
+        assertEquals("downloading", f.phase)
+        assertEquals(50, f.percent)
+        f.onDownloaded()
+        assertEquals("ready", f.phase)
+        assertTrue(f.canInstall)
+    }
+
+    @Test
+    fun `download error returns to idle and keeps the message`() {
+        val f = UpdateFlow()
+        f.onFound(info)
+        f.onProgress(50, 100)
+        f.onError("mất mạng")
+        assertEquals("idle", f.phase)
+        assertFalse(f.canInstall)
+        assertEquals("mất mạng", f.error)
+    }
+
+    @Test
+    fun `progress without a size is zero`() {
+        val f = UpdateFlow()
+        f.onProgress(10, 0)
+        assertEquals(0, f.percent)
+    }
+
+    @Test
+    fun `a new found clears the previous error`() {
+        val f = UpdateFlow()
+        f.onError("x")
+        f.onFound(info)
+        assertNull(f.error)
+    }
+}

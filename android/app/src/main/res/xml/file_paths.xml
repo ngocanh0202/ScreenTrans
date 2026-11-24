@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <!-- only the JSONL files the user picks in 📊 Dữ liệu are ever shared -->
+    <!-- the JSONL files the user picks in 📊 Dữ liệu, and the verified nightly APK in update/ for the installer -->
     <files-path name="training_data" path="." />
 </paths>
