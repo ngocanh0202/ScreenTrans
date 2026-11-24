@@ -80,6 +80,11 @@ class Prefs(context: Context) {
         get() = sp.getString("model_id", "opus-mt-en-vi") ?: "opus-mt-en-vi"
         set(v) = sp.edit().putString("model_id", v).apply()
 
+    /** Last nightly update check (epoch ms, 0 = never): throttled to once per 24h. */
+    var lastUpdateCheck: Long
+        get() = sp.getLong("last_update_check", 0L)
+        set(v) = sp.edit().putLong("last_update_check", v).apply()
+
     /** "📊 Dữ liệu": record translations.jsonl + corrections.jsonl for fine-tuning (default off, on-device only). */
     var savePairs: Boolean
         get() = sp.getBoolean("save_pairs", false)
