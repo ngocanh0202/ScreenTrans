@@ -1,0 +1,95 @@
+package dev.screentrans.core.backup
+
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class BackupTest {
+    @TempDir
+    lateinit var tmp: File
+    private val filesDir by lazy { File(tmp, "files").apply { mkdirs() } }
+    private val prefs by lazy { File(tmp, "shared_prefs/screentrans.xml") }
+    private val backup by lazy { Backup(filesDir, prefs) }
+
+    private fun fakeData() {
+        File(filesDir, "profiles/game.json").apply { parentFile.mkdirs(); writeText("{\"id\":\"game\"}") }
+        File(filesDir, "glossary/game.json").apply { parentFile.mkdirs(); writeText("[]") }
+        File(filesDir, "llm/usage.json").apply { parentFile.mkdirs(); writeText("{}") }
+        File(filesDir, "translations.jsonl").writeText("{\"en\":\"a\"}\n")
+        File(filesDir, "corrections.jsonl").writeText("{\"en\":\"b\"}\n")
+        File(filesDir, "models/big/model.bin").apply { parentFile.mkdirs(); writeText("not backed up") }
+        File(filesDir, "update/app.apk").apply { parentFile.mkdirs(); writeText("not backed up") }
+        prefs.parentFile.mkdirs()
+        prefs.writeText("<map/>")
+    }
+
+    private fun zipOf(entries: Map<String, String>): ByteArrayInputStream {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            for ((name, body) in entries) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(body.toByteArray())
+                zip.closeEntry()
+            }
+        }
+        return ByteArrayInputStream(out.toByteArray())
+    }
+
+    @Test
+    fun `round trip restores every user file and skips models`() {
+        fakeData()
+        val out = ByteArrayOutputStream()
+        backup.writeZip(out)
+        val bytes = out.toByteArray()
+        val names = mutableListOf<String>()
+        java.util.zip.ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+            var e = zip.nextEntry
+            while (e != null) { names += e.name; e = zip.nextEntry }
+        }
+        assertTrue("profiles/game.json" in names && "glossary/game.json" in names && "llm/usage.json" in names)
+        assertTrue("translations.jsonl" in names && "corrections.jsonl" in names && "shared_prefs/screentrans.xml" in names)
+        assertFalse(names.any { it.startsWith("models/") || it.startsWith("update/") })
+
+        filesDir.deleteRecursively()
+        prefs.delete()
+        backup.restore(ByteArrayInputStream(bytes))
+        assertEquals("{\"id\":\"game\"}", File(filesDir, "profiles/game.json").readText())
+        assertEquals("[]", File(filesDir, "glossary/game.json").readText())
+        assertEquals("{}", File(filesDir, "llm/usage.json").readText())
+        assertEquals("{\"en\":\"a\"}\n", File(filesDir, "translations.jsonl").readText())
+        assertEquals("{\"en\":\"b\"}\n", File(filesDir, "corrections.jsonl").readText())
+        assertEquals("<map/>", prefs.readText())
+    }
+
+    @Test
+    fun `zip slip entries are rejected and nothing escapes`() {
+        val evil = File(tmp, "evil.txt")
+        for (name in listOf("../evil.txt", "/abs/evil.txt", "profiles/../../evil.txt")) {
+            assertFailsWith<IOException> { backup.restore(zipOf(mapOf(name to "x", "profiles/a.json" to "{}"))) }
+            assertFalse(evil.exists(), name)
+            assertFalse(File(filesDir, "profiles/a.json").exists(), "partial restore for $name")
+        }
+    }
+
+    @Test
+    fun `a zip without the backup structure is rejected`() {
+        assertFailsWith<IOException> { backup.restore(zipOf(emptyMap())) }
+        assertFailsWith<IOException> { backup.restore(zipOf(mapOf("random.txt" to "x"))) }
+        assertFailsWith<IOException> { backup.restore(ByteArrayInputStream("not a zip".toByteArray())) }
+    }
+
+    @Test
+    fun `profiles alone is a valid backup`() {
+        backup.restore(zipOf(mapOf("profiles/game.json" to "{}")))
+        assertEquals("{}", File(filesDir, "profiles/game.json").readText())
+    }
+}

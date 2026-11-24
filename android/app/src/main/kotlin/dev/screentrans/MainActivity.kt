@@ -201,6 +201,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (screens.onActivityResult(requestCode, resultCode, data)) return  // backup/restore via SAF
         if (requestCode == REQ_CAPTURE && resultCode == RESULT_OK && data != null) {
             CaptureService.start(this, resultCode, data)
             moveTaskToBack(true)  // back to the game; the bubble is on screen now
