@@ -6,7 +6,7 @@ import zipfile
 
 import pytest
 
-from app.update import UpdateError, UpdateInfo, check_for_update, download_update, should_check
+from app.update import UpdateError, UpdateInfo, check_for_update, download_update, prepare_apply, should_check
 
 REPO = "ngocanh0202/ScreenTrans"
 SHA = "a" * 40
@@ -82,3 +82,63 @@ def test_download_bad_zip_is_rejected(tmp_path):
     with pytest.raises(UpdateError):
         download_update(info, tmp_path, opener=lambda url: io.BytesIO(b"not a zip"))
     assert not list(tmp_path.iterdir())
+
+
+# ---- apply: guards + apply.cmd (never runs the cmd in tests) ---------------------------------
+
+
+def _install(tmp_path):
+    d = tmp_path / "ScreenTrans"
+    d.mkdir()
+    (d / "ScreenTrans.exe").write_bytes(b"old")
+    return d
+
+
+def _update_zip(path):
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("ScreenTrans/ScreenTrans.exe", b"new")
+        z.writestr("ScreenTrans/_internal/x.dll", b"dll")
+
+
+def test_prepare_apply_stages_and_writes_cmd(tmp_path):
+    install = _install(tmp_path)
+    data = tmp_path / "data"
+    zip_path = data / "update.zip"
+    data.mkdir()
+    _update_zip(zip_path)
+    cmd = prepare_apply(zip_path, install, data)
+    staged = data / "update" / "app" / "ScreenTrans"
+    assert (staged / "ScreenTrans.exe").read_bytes() == b"new"
+    assert (staged / "_internal" / "x.dll").read_bytes() == b"dll"
+    text = cmd.read_text(encoding="utf-8")
+    assert "tasklist" in text and f"PID eq {__import__('os').getpid()}" in text
+    assert f'move "{install}"' in text and ".old-" in text
+    assert f'move "{staged}" "{install}"' in text
+    assert f'start "" "{install / "ScreenTrans.exe"}"' in text
+    assert "update-error.txt" in text
+
+
+def test_prepare_apply_requires_the_exe(tmp_path):
+    d = tmp_path / "empty"
+    d.mkdir()
+    with pytest.raises(UpdateError):
+        prepare_apply(tmp_path / "z.zip", d, tmp_path / "data")
+
+
+def test_prepare_apply_refuses_data_dir_inside_install(tmp_path):
+    install = _install(tmp_path)
+    with pytest.raises(UpdateError):
+        prepare_apply(tmp_path / "z.zip", install, install / "data")
+    with pytest.raises(UpdateError):
+        prepare_apply(tmp_path / "z.zip", install, install)
+
+
+def test_prepare_apply_refuses_a_package_without_the_exe(tmp_path):
+    install = _install(tmp_path)
+    data = tmp_path / "data"
+    data.mkdir()
+    zip_path = data / "update.zip"
+    with zipfile.ZipFile(zip_path, "w") as z:
+        z.writestr("Other/file.txt", b"x")
+    with pytest.raises(UpdateError):
+        prepare_apply(zip_path, install, data)

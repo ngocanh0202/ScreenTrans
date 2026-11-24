@@ -6,6 +6,9 @@ deleted and raises UpdateError, never touching the running app.
 """
 import hashlib
 import json
+import os
+import shutil
+import time
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -102,3 +105,59 @@ def download_update(info: UpdateInfo, dest_dir: Path, progress=lambda done, tota
         if isinstance(e, UpdateError):
             raise
         raise UpdateError(str(e)) from e
+
+
+def prepare_apply(zip_path: Path, install_dir: Path, data_dir: Path) -> Path:
+    """Stage the zip and write apply.cmd (the caller starts it, then exits).
+
+    The cmd waits for this process's PID to exit, renames the install dir to
+    <install>.old-<timestamp> (a full backup, nothing deleted), moves the staged
+    ScreenTrans in, and starts the new exe. On failure it restores the backup and
+    writes update-error.txt. Guards: the exe exists, data_dir is not inside the
+    install dir (it would be moved away), the install dir is writable.
+    """
+    zip_path, install_dir, data_dir = Path(zip_path), Path(install_dir), Path(data_dir)
+    if not (install_dir / "ScreenTrans.exe").is_file():
+        raise UpdateError("Thư mục cài app không có ScreenTrans.exe.")
+    if data_dir == install_dir or install_dir in data_dir.parents:
+        raise UpdateError("Thư mục dữ liệu nằm trong thư mục cài app; không cập nhật được.")
+    try:
+        probe = install_dir / ".update-write-test"
+        probe.write_bytes(b"")
+        probe.unlink()
+    except OSError as e:
+        raise UpdateError("Thư mục cài app không ghi được.") from e
+    staging = data_dir / "update" / "app"
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.mkdir(parents=True)
+    with zipfile.ZipFile(zip_path) as z:
+        z.extractall(staging)
+    staged = staging / "ScreenTrans"
+    if not (staged / "ScreenTrans.exe").is_file():
+        raise UpdateError("Gói cập nhật không có ScreenTrans/ScreenTrans.exe.")
+    backup = install_dir.with_name(install_dir.name + ".old-" + time.strftime("%Y%m%d-%H%M"))
+    cmd = data_dir / "update" / "apply.cmd"
+    cmd.write_text(f"""@echo off
+setlocal
+set TRIES=0
+:wait
+timeout /t 1 /nobreak >nul
+set /a TRIES+=1
+if %TRIES% GTR 60 goto failwait
+tasklist /FI "PID eq {os.getpid()}" | find "{os.getpid()}" >nul && goto wait
+move "{install_dir}" "{backup}" || goto failold
+move "{staged}" "{install_dir}" || goto restore
+start "" "{install_dir}\\ScreenTrans.exe"
+goto cleanup
+:restore
+move "{backup}" "{install_dir}"
+:failold
+echo apply failed> "%~dp0update-error.txt"
+goto cleanup
+:failwait
+echo old process did not exit> "%~dp0update-error.txt"
+:cleanup
+del "%~f0"
+""", encoding="utf-8")
+    return cmd
