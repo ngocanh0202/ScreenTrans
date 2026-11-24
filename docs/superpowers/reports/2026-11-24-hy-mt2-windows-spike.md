@@ -39,12 +39,18 @@ your name and business." → lược "business"; đại từ "của bạn" hơi 
 Các câu REAL trong log chủ yếu là chữ hệ thống/dev của chính máy người dùng (không phải thoại game) — hạn chế
 của tập này, cần chấm thêm khi có dữ liệu game thật từ mobile (📊 Dữ liệu).
 
+## Verdict của người dùng (chấm mù 2026-11-24)
+
+**Hy-MT2 thắng 24/33 hàng (73%), Opus thắng 9, 2 hàng cả hai đều không ổn** (#30, #31 — input "Attempt 6 -
+retrying in 2s/Is" lỗi OCR). Chi tiết từng hàng trong `2026-11-24-hy-mt2-windows-results.json` (`user_picks`).
+Người dùng chọn Opus ở một số câu dù Opus dịch chữ/sai nhẹ (#9, #13), cho thấy sở thích cá nhân quyết định cuối
+cùng — nhưng tổng thể 24–9 là đủ rõ để đi tiếp.
+
 ## Kết luận spike
 
 - **Chất lượng: Hy-MT2 vượt rõ Opus** trên tập mẫu (thành ngữ, câu UI game, câu hệ thống ngắn) — đúng mục tiêu
-  "dịch tự nhiên" của roadmap. Chờ người dùng chấm bảng A/B mù để chốt định lượng.
+  "dịch tự nhiên" của roadmap. Đã chấm mù xong: 24–9.
 - **Tốc độ: chậm ~18× Opus** → chỉ đề xuất làm lựa chọn "chất lượng (chậm)" cho **one-shot Windows**, giữ Opus
   cho Live và mặc định; **không mobile** (xem báo cáo mobile).
-- Nếu tích hợp (chờ quyết định sau khi chấm A/B): engine sidecar `llama-server` (OpenAI-compatible) + format
-  `gguf` mới trong `models/export` / manifest + tải Q4_K_M 1,13 GB — cần plan riêng, ước tính phạm vi lớn hơn
-  một engine CT2 thông thường vì runtime mới.
+- Việc tích hợp (engine sidecar `llama-server` + format `gguf` trong `models/export` / manifest + tải Q4_K_M
+  1,13 GB) là project riêng, làm **sau** auto-update nightly (`docs/superpowers/specs/2026-11-24-nightly-auto-update-design.md`).
