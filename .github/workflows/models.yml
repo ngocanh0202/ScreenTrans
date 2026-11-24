@@ -35,12 +35,10 @@ jobs:
 
       - name: Export
         run: |
-          .venv/bin/python -m models.export ct2 vinai-en2vi
           .venv/bin/python -m models.export ct2 opus-mt-en-vi
 
       - name: Verify CT2 against transformers
         run: |
-          .venv/bin/python -m models.verify ct2 vinai-en2vi
           .venv/bin/python -m models.verify ct2 opus-mt-en-vi
           rm -f models/out/verify_*.json
 
@@ -52,5 +50,6 @@ jobs:
           --version "${{ inputs.version }}"
           --stage models/out/hf
           --merge-from https://huggingface.co/anhbui02/screentrans-models/resolve/main/manifest.json
+          --remove vinai-en2vi
           --upload anhbui02/screentrans-models
           --yes

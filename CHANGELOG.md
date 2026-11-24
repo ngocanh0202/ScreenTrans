@@ -2,11 +2,17 @@
 
 ## Chưa phát hành
 
+- **Android ghi dữ liệu dịch phục vụ fine-tune**: màn hình mới ⚙ → **📊 Dữ liệu** với công tắc "Bật ghi dữ liệu" (**mặc định tắt**) ghi cả `translations.jsonl` (cặp câu máy dịch mới, kèm model + game, không ghi cache hit) lẫn `corrections.jsonl` (trước đây ghi luôn, giờ cũng theo công tắc) — cùng schema Windows; nút **Chia sẻ** từng file JSONL (FileProvider) để đưa lên PC/Kaggle làm `EXTRA_TSV`.
+
+- **Loại Vinai khỏi app** (người dùng xác nhận 2026-11-24: Vinai yếu hơn Opus): workflow `models` không export/verify Vinai nữa và `models.manifest --remove vinai-en2vi` xoá nó khỏi manifest Hugging Face ở lần publish tới, nên app không còn hiện Vinai để tải/chọn (bản đã tải trước đó vẫn dùng/xoá được; Vinai vẫn là comparator offline trong `models/registry.py`). `--remove` bắt buộc `--merge-from` để không publish catalog thiếu model khi nguồn merge không đọc được.
+
+- **Notebook fine-tune backup model private**: `training/kaggle_finetune.ipynb` train với `EXTRA_TSV` (dữ liệu LLM riêng) giờ được đăng lên `PRIVATE_PUSH_TO` — repo Hugging Face **private** — kèm `training_metadata.json` (base model, file EXTRA_TSV, số cặp, điểm chrF/BLEU base/fine-tuned); không bao giờ đẩy model private lên `PUSH_TO` public hay manifest của app.
+
 - **Công cụ phát hành model Windows**: workflow `models` export + verify Opus/Vinai CT2 rồi đăng lên Hugging Face, merge giữ các model đã có; sửa `models.manifest --merge-from` để model mới luôn được stage dưới đúng ID/định dạng của nó và từ chối publish khi không đọc được/kiểm chứng được manifest nguồn (không làm mất catalog hiện có khi mạng lỗi).
 
 - **Đổi tên hiển thị "Kaggle" → "Custom server"** ở cả Windows và Android (dropdown engine dịch LLM, label URL, thông báo lỗi); mã cấu hình `kaggle` giữ nguyên nên hồ sơ/cài đặt cũ không đổi.
 
-- **Đổi mặc định Windows**: model dịch mặc định từ `vinai-en2vi` sang `opus-mt-en-vi` cho bản cài mới; `vinai-en2vi` vẫn chọn được trong Cài đặt và vẫn là comparator khi đánh giá (người dùng đã lưu model thì giữ nguyên lựa chọn).
+- **Đổi mặc định Windows**: model dịch mặc định từ `vinai-en2vi` sang `opus-mt-en-vi` cho bản cài mới; `vinai-en2vi` vẫn là comparator khi đánh giá (người dùng đã lưu model thì giữ nguyên lựa chọn). *(Đến 2026-11-24 Vinai bị loại khỏi app — xem mục đầu.)*
 
 - **Windows có cửa sổ chính theo UI Android**: mở app là thấy cửa sổ trên taskbar với các nút Dịch vùng / Toàn màn hình / Live, cài đặt nhanh (kiểu dịch, cỡ chữ, bản dịch dài, OCR) và công cụ Dịch bằng / Thuật ngữ / Model. X hoặc thu nhỏ chỉ ẩn xuống tray, Live và phím tắt vẫn chạy; click tray để mở lại, chọn Thoát mới dừng app.
 
