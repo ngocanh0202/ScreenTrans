@@ -2,6 +2,8 @@
 
 ## Chưa phát hành
 
+- **Tự động cập nhật kênh nightly (Windows + Android)**: app kiểm tra bản mới khi mở (tối đa 1 lần/24h), tải nền có kiểm chứng SHA-256/zip và cập nhật bằng 1 chạm. Windows: nút "Cập nhật & khởi động lại" trong cửa sổ chính + tray, thư mục cũ giữ làm backup `ScreenTrans.old-*`. Android: tile ⚙ → ⬆ Cập nhật mở trình cài đặt hệ thống (chỉ bản ký keystore release). Hai workflow đăng tag riêng `nightly-windows`/`nightly-android`, run trễ tự bỏ publish; Android `versionCode` = run number. Kèm **Sao lưu/Khôi phục dữ liệu** (⚙ → 📊 Dữ liệu, zip qua SAF, chống zip-slip) để đổi chữ ký 1 lần không mất dữ liệu. Runbook: `docs/superpowers/reports/2026-11-24-auto-update-runbook.md`.
+
 - **Android ghi dữ liệu dịch phục vụ fine-tune**: màn hình mới ⚙ → **📊 Dữ liệu** với công tắc "Bật ghi dữ liệu" (**mặc định tắt**) ghi cả `translations.jsonl` (cặp câu máy dịch mới, kèm model + game, không ghi cache hit) lẫn `corrections.jsonl` (trước đây ghi luôn, giờ cũng theo công tắc) — cùng schema Windows; nút **Chia sẻ** từng file JSONL (FileProvider) để đưa lên PC/Kaggle làm `EXTRA_TSV`.
 
 - **Loại Vinai khỏi app** (người dùng xác nhận 2026-11-24: Vinai yếu hơn Opus): workflow `models` không export/verify Vinai nữa và `models.manifest --remove vinai-en2vi` xoá nó khỏi manifest Hugging Face ở lần publish tới, nên app không còn hiện Vinai để tải/chọn (bản đã tải trước đó vẫn dùng/xoá được; Vinai vẫn là comparator offline trong `models/registry.py`). `--remove` bắt buộc `--merge-from` để không publish catalog thiếu model khi nguồn merge không đọc được.

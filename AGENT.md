@@ -237,8 +237,9 @@ Ngoài ra: hiển thị đúng tiếng Việt có dấu; vùng không lệch ở
 ## 14. CI/CD (GitHub Actions)
 
 - `ci.yml` — mỗi push/PR: pytest (`windows-latest`), `./gradlew test`, fixtures dùng chung.
-- `build-windows.yml` — PyInstaller `--noconsole` → artifact `.zip`.
-- `build-android.yml` — `assembleRelease`, ký bằng keystore từ Secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) → artifact `.apk`.
+- `build-windows.yml` — PyInstaller `--noconsole` → artifact `.zip`; đóng dấu `app/_build.py` (`BUILD_SHA`) và đăng pre-release `nightly-windows` (run trễ, commit không còn là head → bỏ publish).
+- `build-android.yml` — `assembleRelease`, ký bằng keystore từ Secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) → artifact `.apk`; đóng dấu `build_info.json` (`sha`/`build`/`signed`) + `versionCode=run_number`, đăng pre-release `nightly-android`.
+- **Auto-update kênh nightly**: app tự kiểm tra bản mới (mở app, tối đa 1 lần/24h, so SHA với tag của nền tảng), tải nền có kiểm chứng SHA-256/zip và cập nhật bằng 1 chạm — Windows đổi thư mục cài có backup `ScreenTrans.old-*` (không `/MIR`), Android mở system installer (chỉ build `signed=true`; backup/restore dữ liệu qua SAF trong ⚙ → 📊 Dữ liệu). Runbook: `docs/superpowers/reports/2026-11-24-auto-update-runbook.md`.
 - `release.yml` — push tag `v*`: chạy hai build và đính kèm vào GitHub Release.
 - `models.yml` — chạy tay: tải model HF, export CT2 int8 + ONNX int8, chạy `models/verify.py`, tạo manifest, upload lên repo model public trên HF Hub (secret `HF_TOKEN`).
 - Repo GitHub do người dùng tạo (đề xuất private).
