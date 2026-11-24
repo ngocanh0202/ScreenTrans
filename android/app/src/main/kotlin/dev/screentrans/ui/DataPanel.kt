@@ -19,6 +19,8 @@ class DataPanel(
     context: Context,
     private val onToggle: () -> Unit,
     private val onShare: (String) -> Unit,
+    private val onBackup: () -> Unit,
+    private val onRestore: () -> Unit,
     private val onClose: () -> Unit,
 ) : LinearLayout(context) {
     private val blue = Color.rgb(37, 99, 235)
@@ -42,9 +44,14 @@ class DataPanel(
         })
     }
 
-    fun render(enabled: Boolean, files: List<Pair<String, Long>>) {
+    fun render(enabled: Boolean, files: List<Pair<String, Long>>, message: String? = null) {
         list.removeAllViews()
         list.addView(action(if (enabled) "Tắt ghi dữ liệu (đang ghi)" else "Bật ghi dữ liệu (mặc định tắt)", true) { onToggle() })
+        list.addView(action("Sao lưu dữ liệu…", true) { onBackup() })
+        list.addView(action("Khôi phục từ bản sao lưu…", true) { onRestore() })
+        if (message != null) list.addView(TextView(context).apply {
+            text = message; textSize = 12f; setTextColor(Color.rgb(180, 180, 190)); setPadding(0, context.dp(4), 0, context.dp(4))
+        })
         for ((name, size) in files) {
             list.addView(LinearLayout(context).apply {
                 orientation = VERTICAL

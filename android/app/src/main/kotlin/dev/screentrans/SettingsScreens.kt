@@ -1,6 +1,8 @@
 package dev.screentrans
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.os.SystemClock
 import android.view.View
 import android.widget.Toast
@@ -25,6 +27,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import screentrans.text.TermEdit
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** What a settings change needs from the running app (engine / Live). */
 enum class SettingsChange { STYLE, GAME, MODEL }
@@ -48,6 +53,11 @@ interface SettingsHost {
  * app's start screen: this class saves, the [host] shows the panels and applies the changes.
  */
 class SettingsScreens(private val context: Context, private val scope: CoroutineScope, private val host: SettingsHost) {
+    companion object {
+        const val REQ_BACKUP = 3
+        const val REQ_RESTORE = 4
+    }
+
     private val prefs = Prefs(context)
     private val repo = ProfileRepo(context)
     private val keyVault by lazy { KeyVault(context) }
@@ -144,18 +154,86 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
                 renderData()
             },
             onShare = ::shareData,
+            onBackup = ::backupData,
+            onRestore = ::restoreData,
             onClose = host::dismiss)
         dataPanel = panel
         host.present(panel, focusable = false)
         renderData()
     }
 
+    private var dataMessage: String? = null
+
     private fun renderData() {
         val files = listOf("translations.jsonl", "corrections.jsonl").map { name ->
             val f = File(context.filesDir, name)
             name to if (f.isFile) f.length() else -1L
         }
-        dataPanel?.render(prefs.savePairs, files)
+        dataPanel?.render(prefs.savePairs, files, dataMessage)
+    }
+
+    // ---- backup/restore (đổi chữ ký release, spec §7) --------------------------------------------
+    // SAF needs an Activity: from the floating panel we point the user to the app's start screen.
+    private fun backupStore() = dev.screentrans.core.backup.Backup(
+        context.filesDir, File(context.filesDir.parentFile, "shared_prefs/screentrans.xml"))
+
+    private fun backupData() {
+        val activity = context as? Activity
+        if (activity == null) {
+            dataMessage = "Mở app ScreenTrans từ màn hình chính để sao lưu/khôi phục."
+            renderData()
+            return
+        }
+        val name = "screentrans-backup-${SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())}.zip"
+        activity.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/zip"
+            putExtra(Intent.EXTRA_TITLE, name)
+        }, REQ_BACKUP)
+    }
+
+    private fun restoreData() {
+        val activity = context as? Activity
+        if (activity == null) {
+            dataMessage = "Mở app ScreenTrans từ màn hình chính để sao lưu/khôi phục."
+            renderData()
+            return
+        }
+        activity.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/zip"
+        }, REQ_RESTORE)
+    }
+
+    /** The host Activity forwards its result; returns true when the request was ours. */
+    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode != REQ_BACKUP && requestCode != REQ_RESTORE) return false
+        val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+        if (uri == null) {
+            dataMessage = "Đã hủy."
+            renderData()
+            return true
+        }
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (requestCode == REQ_BACKUP) {
+                        context.contentResolver.openOutputStream(uri)!!.use { backupStore().writeZip(it) }
+                    } else {
+                        context.contentResolver.openInputStream(uri)!!.use { backupStore().restore(it) }
+                    }
+                }
+            }
+            dataMessage = result.fold(
+                onSuccess = {
+                    if (requestCode == REQ_BACKUP) "Đã sao lưu. Giữ file zip này để khôi phục khi cài lại app."
+                    else "Đã khôi phục xong — hãy đóng và mở lại app (khóa LLM cần nhập lại)."
+                },
+                onFailure = { "Lỗi: ${it.message}" },
+            )
+            renderData()
+        }
+        return true
     }
 
     private fun shareData(name: String) {
