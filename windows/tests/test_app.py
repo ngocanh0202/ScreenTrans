@@ -720,7 +720,7 @@ def test_manage_models_switches_to_a_new_model_and_lists_it_in_the_tray(qtbot, t
     seen = []
 
     class FakeModels:
-        def __init__(self, data_dir, url, active, on_use):
+        def __init__(self, data_dir, url, active, on_use, **kw):
             seen.append((url, active))
             self.on_use = on_use
 
@@ -1089,7 +1089,7 @@ def test_settings_terms_and_models_open_as_pages_of_the_one_window(qtbot, tmp_pa
     from app.gui.settings_dialog import SettingsDialog
 
     app, *_ = _live_app(qtbot, tmp_path, game())
-    app._models_factory = lambda *args: QDialog()  # no network in tests
+    app._models_factory = lambda *args, **kw: QDialog()  # no network in tests
     app.show_window()
     app.open_settings()
     app.open_settings()  # clicked again (tray / window): still one settings page
@@ -1112,3 +1112,27 @@ def test_saving_the_settings_page_applies_it(qtbot, tmp_path):
     page.opacity.setCurrentIndex(page.opacity.findData(1.0))
     page.accept()
     assert app.config.overlay.opacity == 1.0 and app.window.pages() == []
+
+
+def test_models_page_gets_the_encrypted_token_store_and_the_private_repo(qtbot, tmp_path):
+    import json
+
+    from app.secrets import KeyStore
+
+    (tmp_path / "settings.json").write_text(json.dumps({"private_models_repo": "me/private-models"}), encoding="utf-8")
+    app, *_ = _live_app(qtbot, tmp_path, game())
+    got = {}
+
+    class FakeModels:
+        def __init__(self, data_dir, url, active, on_use, **kw):
+            got.update(kw)
+
+        def exec(self):
+            return 0
+
+    app._models_factory = FakeModels
+    app.open_models()
+    assert isinstance(got["token_store"], KeyStore) and got["private_repo"] == "me/private-models"
+    got["save_repo"]("me/other")
+    saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    assert saved["private_models_repo"] == "me/other" and "hf" not in json.dumps(saved).replace("me/", "")
