@@ -1081,3 +1081,34 @@ def test_window_full_settings_edits_live_profile_when_foreground_changes(qtbot, 
     assert store.get("b.exe").engine == "local" and store.get("b.exe").llm_notes == ""
     assert shown[0].engine == "local"
     assert app.live.running and app._live_game == "a.exe" and selector.begun == 0
+
+
+def test_settings_terms_and_models_open_as_pages_of_the_one_window(qtbot, tmp_path):
+    from PySide6.QtWidgets import QApplication, QDialog
+
+    from app.gui.settings_dialog import SettingsDialog
+
+    app, *_ = _live_app(qtbot, tmp_path, game())
+    app._models_factory = lambda *args: QDialog()  # no network in tests
+    app.show_window()
+    app.open_settings()
+    app.open_settings()  # clicked again (tray / window): still one settings page
+    pages = app.window.pages()
+    assert len(pages) == 1 and isinstance(pages[0], SettingsDialog)
+    pages[0].models_button.click()  # Cài đặt → Quản lý model…: stacked inside the window
+    pages[0].terms_button.click()
+    assert len(app.window.pages()) == 3
+    shown = [w for w in QApplication.topLevelWidgets() if w.isVisible() and isinstance(w, QDialog)]
+    assert shown == []  # no dialog window on top of another
+    for page in reversed(app.window.pages()):
+        page.reject()
+    assert app.window.pages() == [] and app.window.stack.currentWidget() is app.window.home
+
+
+def test_saving_the_settings_page_applies_it(qtbot, tmp_path):
+    app, *_ = _live_app(qtbot, tmp_path, game())
+    app.open_settings()
+    page = app.window.pages()[0]
+    page.opacity.setCurrentIndex(page.opacity.findData(1.0))
+    page.accept()
+    assert app.config.overlay.opacity == 1.0 and app.window.pages() == []

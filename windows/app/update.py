@@ -143,14 +143,57 @@ def download_update(info: UpdateInfo, dest_dir: Path, progress=lambda done, tota
         raise UpdateError(str(e)) from e
 
 
-def prepare_apply(zip_path: Path, install_dir: Path, data_dir: Path) -> Path:
-    """Stage the zip and write apply.cmd (the caller starts it, then exits).
+@dataclass(frozen=True)
+class ApplyPlan:
+    cmd: Path             # apply.cmd: ASCII only, every path comes from `env`
+    env: dict[str, str]   # ST_INSTALL / ST_BACKUP / ST_STAGED / ST_EXE, added to the cmd's environment
+
+
+# cmd.exe reads a batch file in the OEM code page, so a path written into it ("C:\\Games\\Trò chơi") came out
+# garbled and `move` failed; a "%" in a path was expanded as a variable. The script holds no path at all: they
+# arrive as environment variables (Unicode), and %VAR% is expanded once, never again inside the value.
+# Tools by full path: a Git / MSYS folder in PATH has its own timeout and find (seen: the wait was skipped).
+# The 1 s wait is ping, not timeout.exe: timeout exits at once without a console ("Input redirection is not
+# supported"), and the 60-try wait for the old app ran out in moments.
+APPLY_CMD = r"""@echo off
+setlocal
+set TRIES=0
+:wait
+"%SystemRoot%\System32\PING.EXE" -n 2 127.0.0.1 >nul
+set /a TRIES+=1
+if %TRIES% GTR 60 goto failwait
+"%SystemRoot%\System32\tasklist.exe" /FI "PID eq {pid}" | "%SystemRoot%\System32\find.exe" "{pid}" >nul && goto wait
+move "%ST_INSTALL%" "%ST_BACKUP%" || goto failold
+move "%ST_STAGED%" "%ST_INSTALL%" || goto restore
+start "" "%ST_EXE%"
+goto cleanup
+:restore
+move "%ST_BACKUP%" "%ST_INSTALL%"
+:failold
+echo apply failed> "%~dp0update-error.txt"
+goto cleanup
+:failwait
+echo old process did not exit> "%~dp0update-error.txt"
+:cleanup
+del "%~f0"
+"""
+
+
+def old_backups(install_dir: Path) -> list[Path]:
+    """Earlier `<install>.old-*` backups beside the install folder."""
+    install_dir = Path(install_dir)
+    return sorted(p for p in install_dir.parent.glob(install_dir.name + ".old-*") if p.is_dir())
+
+
+def prepare_apply(zip_path: Path, install_dir: Path, data_dir: Path) -> ApplyPlan:
+    """Stage the zip and write apply.cmd (the caller starts it with `env`, then exits).
 
     The cmd waits for this process's PID to exit, renames the install dir to
-    <install>.old-<timestamp> (a full backup, nothing deleted), moves the staged
-    ScreenTrans in, and starts the new exe. On failure it restores the backup and
-    writes update-error.txt. Guards: the exe exists, data_dir is not inside the
-    install dir (it would be moved away), the install dir is writable.
+    <install>.old-<timestamp> (a full backup), moves the staged ScreenTrans in, and
+    starts the new exe. On failure it restores the backup and writes update-error.txt.
+    Only the newest backup is kept: older `.old-*` folders are deleted here (best effort).
+    Guards: the exe exists, data_dir is not inside the install dir (it would be moved
+    away), the install dir is writable.
     """
     zip_path, install_dir, data_dir = Path(zip_path), Path(install_dir), Path(data_dir)
     if not (install_dir / "ScreenTrans.exe").is_file():
@@ -172,28 +215,10 @@ def prepare_apply(zip_path: Path, install_dir: Path, data_dir: Path) -> Path:
     staged = staging / "ScreenTrans"
     if not (staged / "ScreenTrans.exe").is_file():
         raise UpdateError("Gói cập nhật không có ScreenTrans/ScreenTrans.exe.")
-    backup = install_dir.with_name(install_dir.name + ".old-" + time.strftime("%Y%m%d-%H%M"))
+    for old in old_backups(install_dir):  # the install about to become the backup is newer than all of them
+        shutil.rmtree(old, ignore_errors=True)
+    backup = install_dir.with_name(install_dir.name + ".old-" + time.strftime("%Y%m%d-%H%M%S"))
     cmd = data_dir / "update" / "apply.cmd"
-    cmd.write_text(f"""@echo off
-setlocal
-set TRIES=0
-:wait
-timeout /t 1 /nobreak >nul
-set /a TRIES+=1
-if %TRIES% GTR 60 goto failwait
-tasklist /FI "PID eq {os.getpid()}" | find "{os.getpid()}" >nul && goto wait
-move "{install_dir}" "{backup}" || goto failold
-move "{staged}" "{install_dir}" || goto restore
-start "" "{install_dir}\\ScreenTrans.exe"
-goto cleanup
-:restore
-move "{backup}" "{install_dir}"
-:failold
-echo apply failed> "%~dp0update-error.txt"
-goto cleanup
-:failwait
-echo old process did not exit> "%~dp0update-error.txt"
-:cleanup
-del "%~f0"
-""", encoding="utf-8")
-    return cmd
+    cmd.write_text(APPLY_CMD.replace("{pid}", str(os.getpid())), encoding="ascii", newline="\r\n")
+    return ApplyPlan(cmd, {"ST_INSTALL": str(install_dir), "ST_BACKUP": str(backup), "ST_STAGED": str(staged),
+                           "ST_EXE": str(install_dir / "ScreenTrans.exe")})
