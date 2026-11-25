@@ -137,6 +137,22 @@ class TranslationWorker(QObject):
         while (job := self._take()) is not None:
             self._run(job)
 
+    def _load_analysis(self, data_dir: str | None, game: str | None) -> None:
+        """The game's speaker list and the encounter log (game-context analyser), when the app gives a data dir."""
+        if not data_dir or not game:
+            return
+        from pathlib import Path
+
+        from app.analysis.encounters import EncounterLog
+        from app.analysis.speakers import SpeakerBook
+        from app.glossary import load_common_words
+
+        if getattr(self, "_common_words", None) is None:
+            self._common_words = load_common_words()
+        if self._pipeline.encounters is None:
+            self._pipeline.encounters = EncounterLog(Path(data_dir))
+        self._pipeline.speakers = SpeakerBook.load(Path(data_dir), game, self._common_words)
+
     def set_ocr_scale(self, scale: float) -> None:
         """Thread-safe ("Độ nhận diện chữ"): each Windows OCR reads its `upscale` once per image."""
         self._ocr_scale = float(scale)
@@ -167,7 +183,8 @@ class TranslationWorker(QObject):
                 continue
             self.job_started.emit(job.id)
             try:
-                per_region = [postprocess(self._live_ocr.recognize(img)) if img is not None else None
+                known = self._pipeline.known_speakers() if self._pipeline is not None else frozenset()
+                per_region = [postprocess(self._live_ocr.recognize(img), known) if img is not None else None
                               for img in job.images or []]  # None: that region could not be captured
             except Exception as e:
                 traceback.print_exc()
@@ -258,14 +275,17 @@ class TranslationWorker(QObject):
                 from app.glossary import Glossary
 
                 glossary = Glossary.load(*(Path(g) for g in job.payload.get("glossaries", [])))
-                self._pipeline.set_game(job.payload.get("game"), glossary, job.payload.get("overrides", {}))
+                self._pipeline.set_game(job.payload.get("game"), glossary, job.payload.get("overrides", {}),
+                                        job.payload.get("auto_overrides") or {})
+                self._load_analysis(job.payload.get("data_dir"), job.payload.get("game"))
                 self._use_ocr(job.payload.get("ocr", "auto"))
                 self._use_engine(job.payload.get("engine", "local"), job.payload.get("llm") or {},
                                  job.payload.get("game"))
                 self.job_done.emit(job.id, [])
                 return
             if job.mode == "live_ocr":
-                per_region = [postprocess(self._fast_ocr.recognize(img)) if img is not None else None
+                per_region = [postprocess(self._fast_ocr.recognize(img), self._pipeline.known_speakers())
+                              if img is not None else None
                               for img in job.images or []]  # None: that region could not be captured
                 self.ocr_done.emit(job.id, per_region)
                 return
@@ -288,7 +308,7 @@ class TranslationWorker(QObject):
                 self.job_done.emit(job.id, last)
                 return
             if job.mode == "fullscreen":
-                paragraphs = postprocess(self._pipeline.ocr.recognize(job.image))
+                paragraphs = postprocess(self._pipeline.ocr.recognize(job.image), self._pipeline.known_speakers())
                 segments = []
                 for seg in self._pipeline.iter_segments(paragraphs):
                     segments.append(seg)

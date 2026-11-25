@@ -1034,8 +1034,14 @@ class TrayApp(QObject):
         self._set_game_job = next(self._ids)
         self.worker.submit(Job(self._set_game_job, "set_game", None, (0, 0),
                                payload={"game": p.id, "glossaries": glossaries, "overrides": dict(p.overrides),
-                                        "ocr": p.ocr, "engine": p.engine, "llm": self._llm_payload(p)}))
+                                        "ocr": p.ocr, "engine": p.engine, "llm": self._llm_payload(p),
+                                        "auto_overrides": self._auto_overrides(p.id), "data_dir": str(self._data_dir())}))
         self._worker_game = p.id
+
+    def _auto_overrides(self, game_id: str) -> dict[str, str]:
+        from app.analysis.auto_overrides import AutoOverrides
+
+        return AutoOverrides.load(self._data_dir(), game_id).as_dict()
 
     def _user_glossary(self, game_id: str) -> Path:
         return self._data_dir() / "glossary" / "games" / f"{game_id}.json"
