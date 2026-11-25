@@ -37,9 +37,9 @@ class ModelsPanel(
     private val note = TextView(context).apply {
         textSize = 12f; setTextColor(Color.rgb(160, 160, 170)); setPadding(0, context.dp(4), 0, context.dp(6))
     }
-    val repoField = field("anhbui02/screentrans-models-private", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+    val repoField = textField("anhbui02/screentrans-models-private", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
         .apply { setText(repo.ifBlank { "anhbui02/screentrans-models-private" }) }
-    val tokenField = field("Dán token Hugging Face (chỉ đọc)",
+    val tokenField = textField("Dán token Hugging Face (chỉ đọc)",
         InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
     private val deleteToken = TextView(context)
 
@@ -127,7 +127,7 @@ class ModelsPanel(
 
     private fun mb(bytes: Long) = "${bytes / 1_000_000} MB"
 
-    private fun field(hint: String, type: Int) = EditText(context).apply {
+    private fun textField(hint: String, type: Int) = EditText(context).apply {
         this.hint = hint
         setHintTextColor(Color.GRAY)
         setTextColor(Color.WHITE)

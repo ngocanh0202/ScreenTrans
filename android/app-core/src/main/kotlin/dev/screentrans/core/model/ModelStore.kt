@@ -182,7 +182,7 @@ class ModelStore(private val root: File, private val open: (String, String?) -> 
                 val location = getHeaderField("Location")
                 when {
                     code in 300..399 && location != null -> { disconnect(); Hop.Redirect(location) }
-                    code !in 200..299 -> throw IOException("HTTP $code")
+                    code !in 200..299 -> { disconnect(); throw IOException("HTTP $code") }
                     else -> Hop.Body(inputStream)
                 }
             }
