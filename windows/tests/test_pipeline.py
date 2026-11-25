@@ -243,3 +243,15 @@ def test_speakers_learned_and_used_to_split(tmp_path):
         p.translate_paragraphs([__import__("app.text.postprocess", fromlist=["Paragraph"]).Paragraph(
             "name", name[0], [], 0, 0, 1, 1)])
     assert "Druvis III" in p.known_speakers()
+
+
+def test_live_speaker_names_are_learned(tmp_path):
+    """Live sends text blocks only, with the speaker beside them: that name is learned as a layout name."""
+    from app.analysis.speakers import SpeakerBook
+    from app.text.postprocess import Paragraph
+
+    p = _pipeline([], FakeTranslator(lambda s: "VI:" + s))
+    p.speakers = SpeakerBook.load(tmp_path, "g.exe", set())
+    for i in range(3):
+        list(p.iter_sentences([Paragraph("text", f"Line {i}.", [f"Line {i}."], 0, 0, 1, 1)], speaker="Druvis III"))
+    assert "Druvis III" in p.known_speakers()
