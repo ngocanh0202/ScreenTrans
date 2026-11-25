@@ -17,10 +17,54 @@ class ModelDownloadError(Exception):
     pass
 
 
-def _fetch_manifest(url: str) -> dict:
+HF_HOST = "huggingface.co"
+MAX_REDIRECTS = 5
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Redirects come back as HTTPError: open_url follows them itself, deciding the token per hop."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _default_opener():
+    return urllib.request.build_opener(_NoRedirect).open
+
+
+def private_manifest_url(repo: str) -> str:
+    """The manifest of a private model list (docs/superpowers/specs/2026-11-25-private-model-list-design.md)."""
+    return f"https://{HF_HOST}/{repo.strip().strip('/')}/resolve/main/manifest.json"
+
+
+def open_url(url: str, token: str | None = None, timeout: float = 60, opener=None):
+    """GET `url` following redirects by hand: `Authorization: Bearer <token>` is sent only on https hops to
+    huggingface.co, never to the CDN a private file redirects to (urllib would forward it)."""
+    import urllib.parse
+
+    if token and urllib.parse.urlsplit(url).scheme != "https":
+        raise ModelDownloadError(f"Refusing to send the Hugging Face token over plain http ({url}): https only.")
+    open_ = opener or _default_opener()
+    for _ in range(MAX_REDIRECTS + 1):
+        parts = urllib.parse.urlsplit(url)
+        req = urllib.request.Request(url)
+        if token and parts.scheme == "https" and parts.hostname == HF_HOST:
+            req.add_header("Authorization", f"Bearer {token}")
+        try:
+            return open_(req, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            if e.code not in (301, 302, 303, 307, 308) or not e.headers.get("Location"):
+                raise
+            url = urllib.parse.urljoin(url, e.headers["Location"])
+    raise ModelDownloadError(f"Too many redirects while downloading {url}.")
+
+
+def _fetch_manifest(url: str, token: str | None = None) -> dict:
     try:
-        with urllib.request.urlopen(url, timeout=30) as r:
+        with open_url(url, token, timeout=30) as r:
             return json.loads(r.read().decode("utf-8"))
+    except ModelDownloadError:
+        raise
     except (urllib.error.URLError, OSError, ValueError) as e:
         raise ModelDownloadError(
             f"Cannot read the model manifest at {url} ({e}). Check the network, or pass --model-dir "
@@ -28,12 +72,12 @@ def _fetch_manifest(url: str) -> dict:
         ) from e
 
 
-def _download(url: str, dest: Path, sha256: str, on_bytes: Callable[[int], None]) -> None:
+def _download(url: str, dest: Path, sha256: str, on_bytes: Callable[[int], None], token: str | None = None) -> None:
     part = dest.with_name(dest.name + ".part")
     dest.parent.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256()
     try:
-        with urllib.request.urlopen(url, timeout=60) as r, part.open("wb") as f:
+        with open_url(url, token, timeout=60) as r, part.open("wb") as f:
             while chunk := r.read(CHUNK):
                 f.write(chunk)
                 digest.update(chunk)
@@ -57,9 +101,10 @@ def ensure_model(
     data_dir: Path,
     platform: str = "windows",
     progress: Callable[[int, int], None] | None = None,
+    token: str | None = None,
 ) -> Path:
     try:
-        manifest = _fetch_manifest(manifest_url)
+        manifest = _fetch_manifest(manifest_url, token)
     except ModelDownloadError:
         local = _newest_complete(Path(data_dir) / "models" / model_id)
         if local is not None:  # offline: use what is already on disk
@@ -88,7 +133,7 @@ def ensure_model(
             progress(done, total)
 
     for f in missing:
-        _download(f["url"], model_dir / f["path"], f["sha256"], on_bytes)
+        _download(f["url"], model_dir / f["path"], f["sha256"], on_bytes, token)
     (model_dir / COMPLETE).write_text(entry["version"], encoding="utf-8")
     for old in model_dir.parent.iterdir():  # a new version replaces the old ones (disk space)
         if old.is_dir() and old != model_dir:
@@ -96,9 +141,9 @@ def ensure_model(
     return model_dir
 
 
-def fetch_manifest(manifest_url: str, platform: str = "windows") -> list[dict]:
-    """The manifest's models for this platform (raises ModelDownloadError offline)."""
-    return [m for m in _fetch_manifest(manifest_url).get("models", []) if m.get("platform") == platform]
+def fetch_manifest(manifest_url: str, platform: str = "windows", token: str | None = None) -> list[dict]:
+    """The manifest's models for this platform (raises ModelDownloadError offline / on a bad token)."""
+    return [m for m in _fetch_manifest(manifest_url, token).get("models", []) if m.get("platform") == platform]
 
 
 def installed(data_dir: Path) -> dict[str, list[str]]:
