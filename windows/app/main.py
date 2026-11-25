@@ -501,8 +501,18 @@ class TrayApp(QObject):
 
     def open_models(self) -> None:
         """Cài đặt → Quản lý model: download / update / delete / use, or add an exported model from a folder."""
+        from app.secrets import KeyStore
+
+        def save_repo(repo: str) -> None:  # not a secret: settings.json (the token stays in the key store)
+            values = load_settings(self._data_dir())
+            values["private_models_repo"] = repo
+            save_settings(self._data_dir(), values)
+
+        repo = load_settings(self._data_dir()).get("private_models_repo")
         dialog = self._models_factory(self._data_dir(), self.config.models.manifest_url,
-                                      self.config.translator.model, self.switch_model)
+                                      self.config.translator.model, self.switch_model,
+                                      token_store=KeyStore(self._data_dir()),
+                                      private_repo=repo if isinstance(repo, str) else "", save_repo=save_repo)
 
         def closed() -> None:
             self._fill_model_menu()
