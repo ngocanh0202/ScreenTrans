@@ -879,7 +879,7 @@ class TrayApp(QObject):
         params = LiveParams(p.interval_ms, lc.active_interval_ms, p.settle_ms, lc.max_wait_ms, p.change_threshold,
                             lc.partial_interval_ms)
         self.live = LiveController(
-            params, capture=self._capture, submit=lambda job: self.worker.submit(job),
+            params, capture=self._capture, submit=lambda job, gid=p.id: self._submit_live(gid, job),
             next_id=lambda: next(self._ids), notify=self.notify, overlay_factory=self._live_overlay,
             scope=p.scope, area_min_interval_ms=lc.area_min_interval_ms,
             area_max_blocks=lc.area_max_blocks, use_timer=self._live_timer_enabled, on_screen=self._on_screen,
@@ -1076,9 +1076,38 @@ class TrayApp(QObject):
                        daily_limit=llm["daily_limit"], progress=progress, stop=stop, images=images)
         return runner
 
+    LIVE_IMAGES = 3          # dialogue captures kept per game for "Gửi kèm ảnh" (memory only, never on disk)
+    LIVE_IMAGE_GAP_S = 5.0   # at most one every few seconds: the last ones show different lines
+
+    def _submit_live(self, game_id: str, job) -> None:
+        if job.mode == "live_ocr":
+            image = next((i for i in job.images or [] if i is not None), None)
+            self._remember_live_image(game_id, image)
+        self.worker.submit(job)
+
+    def _remember_live_image(self, game_id: str, image, now: float | None = None) -> None:
+        if image is None:
+            return
+        now = time.monotonic() if now is None else now
+        if not hasattr(self, "_live_images"):
+            self._live_images, self._live_image_ts = {}, {}
+        if now - self._live_image_ts.get(game_id, -1e9) < self.LIVE_IMAGE_GAP_S:
+            return
+        buf = self._live_images.setdefault(game_id, [])
+        buf.append(image)
+        del buf[:-self.LIVE_IMAGES]
+        self._live_image_ts[game_id] = now
+
     def _recent_images(self, game_id: str) -> list[bytes]:
-        """The last Live dialogue captures of the game (PNG), for multimodal engines; [] when none."""
-        return list(getattr(self, "_live_images", {}).get(game_id, []))
+        """The last Live dialogue captures of the game as PNG, for multimodal engines; [] when none."""
+        import io
+
+        out = []
+        for image in getattr(self, "_live_images", {}).get(game_id, []):
+            buf = io.BytesIO()
+            image.convert("RGB").save(buf, "PNG")
+            out.append(buf.getvalue())
+        return out
 
     def open_analysis(self) -> None:
         """🔍 Phân tích game: a page of the main window for the game it shows."""

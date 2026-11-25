@@ -1281,3 +1281,26 @@ def test_settings_auto_analysis_every_n_lines(qtbot, tmp_path):
     assert shown[0].auto_every == 0 and load_state(tmp_path, "game.exe").auto_every == 300
     app.open_settings()
     assert shown[1].auto_every == 300
+
+
+def test_recent_live_images_kept_in_memory_three_per_game(qtbot, tmp_path):
+    from PIL import Image
+
+    app, *_ = _live_app(qtbot, tmp_path, game())
+    for i in range(5):
+        app._remember_live_image("game.exe", Image.new("RGB", (4 + i, 4)), now=i * 10.0)
+    app._remember_live_image("game.exe", Image.new("RGB", (99, 4)), now=41.0)  # under 5 s after the last: skipped
+    imgs = app._recent_images("game.exe")
+    assert len(imgs) == 3 and all(b.startswith(b"\x89PNG") for b in imgs)
+    assert app._recent_images("other.exe") == []
+    assert not list(tmp_path.rglob("*.png"))  # never written to disk
+
+
+def test_live_jobs_feed_the_image_buffer(qtbot, tmp_path):
+    _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
+    app, factory, hotkeys, *_ = _live_app(qtbot, tmp_path, game())
+    hotkeys.triggered.emit("toggle_live")
+    for t in (0, 1000, 2000, 3000):
+        app.live.tick(t)
+    assert any(j.mode == "live_ocr" for j in factory.workers[-1].all_jobs)
+    assert app._recent_images("game.exe")
