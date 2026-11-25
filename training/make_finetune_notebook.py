@@ -348,7 +348,15 @@ elif token:
         print("ONNX export failed: only the Windows model is added this time")
     # the first upload starts the list; an existing list that cannot be read stops here (never replace it)
     merge = []
-    if HfApi(token=token).file_exists(PRIVATE_MODELS_REPO, "manifest.json"):
+    api = HfApi(token=token)
+    try:  # only "repository not found" means a first upload; a wrong token / network error stops here
+        api.repo_info(PRIVATE_MODELS_REPO)
+        exists = api.file_exists(PRIVATE_MODELS_REPO, "manifest.json")
+    except Exception as e:
+        if type(e).__name__ != "RepositoryNotFoundError":
+            raise
+        exists = False
+    if exists:
         merge = ["--merge-from", hf_hub_download(PRIVATE_MODELS_REPO, "manifest.json", token=token,
                                                  force_download=True)]
     version = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M")
