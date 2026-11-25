@@ -143,5 +143,22 @@ class ModelStoreTest {
             merged.map { it.id to it.label })
         assertEquals(setOf("screentrans-games", "screentrans-g-v1"), privateIds)
     }
+
+    @Test
+    fun `refresh keeps the previous public list when offline`() {
+        val pub = listOf(ManifestModel("screentrans-en-vi", "2", "ST", emptyList()))
+        val priv = listOf(ManifestModel("screentrans-games", "3", "Chung", emptyList()))
+        val (online, ids) = ModelCatalog.refreshLists(null, emptySet(), pub, priv)
+        assertEquals(setOf("screentrans-games"), ids)
+        // offline, no token (private list empty): the remembered public rows stay ("Có bản mới" still known)
+        val (offline, ids2) = ModelCatalog.refreshLists(online, ids, null, emptyList())
+        assertEquals(listOf("screentrans-en-vi"), offline!!.map { it.id })
+        assertEquals(emptySet(), ids2)
+        // offline, token still fine: remembered public rows + the private list
+        val (both, _) = ModelCatalog.refreshLists(online, ids, null, priv)
+        assertEquals(listOf("screentrans-en-vi", "screentrans-games"), both!!.map { it.id })
+        // never read anything: nothing to show from the network
+        assertEquals(null, ModelCatalog.refreshLists(null, emptySet(), null, null).first)
+    }
 }
 

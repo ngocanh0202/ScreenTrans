@@ -352,8 +352,8 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             val privateList = if (token == null || repo.isEmpty()) emptyList<ManifestModel>() else withContext(Dispatchers.IO) {
                 runCatching { modelStore.manifest(ModelStore.privateManifestUrl(repo), token = token) }.getOrNull()
             }
-            val (merged, ids) = ModelCatalog.mergeLists(publicList.orEmpty(), privateList.orEmpty())
-            if (publicList != null || privateList != null) manifest = merged
+            val (merged, ids) = ModelCatalog.refreshLists(manifest, privateIds, publicList, privateList)
+            if (merged != null) manifest = merged  // offline: the remembered public rows stay
             privateIds = ids
             val notes = mutableListOf(if (publicList == null) "Không đọc được danh sách model trên mạng: chỉ hiện model trên máy."
                 else "Model tải về nằm trong bộ nhớ của app. Đang tải thì vẫn đóng bảng này được.")

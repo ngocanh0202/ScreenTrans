@@ -21,6 +21,18 @@ data class ModelRow(
 )
 
 object ModelCatalog {
+    /**
+     * The rows' manifest after reading the lists again: an unreadable public list ([publicList] null) keeps the
+     * remembered public rows (offline: "Có bản mới" stays known); the private list is the one just read ([privateList]
+     * null = unreadable → none). Returns null when nothing was ever read.
+     */
+    fun refreshLists(previous: List<ManifestModel>?, previousPrivate: Set<String>, publicList: List<ManifestModel>?,
+                     privateList: List<ManifestModel>?): Pair<List<ManifestModel>?, Set<String>> {
+        val pub = publicList ?: previous?.filter { it.id !in previousPrivate }
+        if (pub == null && privateList.isNullOrEmpty()) return null to emptySet()
+        return mergeLists(pub.orEmpty(), privateList.orEmpty())
+    }
+
     /** The public list + the private one (labels marked 🔒); a public model keeps its id. Returns the private ids. */
     fun mergeLists(public: List<ManifestModel>, private: List<ManifestModel>): Pair<List<ManifestModel>, Set<String>> {
         val publicIds = public.map { it.id }.toSet()
