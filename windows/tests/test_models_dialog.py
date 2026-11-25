@@ -21,7 +21,7 @@ def _dialog(qtbot, tmp_path, used, fetch=lambda url: MANIFEST, download=None, pi
         _installed(tmp_path, model_id, next(m["version"] for m in MANIFEST if m["id"] == model_id))
 
     d = ModelsDialog(tmp_path, "https://hf/manifest.json", "opus-mt-en-vi", used.append, fetch=fetch,
-                     download=download or fake_download, pick_folder=pick)
+                     download=download or fake_download, pick_folder=pick, background=False)
     qtbot.addWidget(d)
     return d
 
@@ -121,9 +121,12 @@ class _Tokens:
         self.values[name] = value
 
 
-def _private_dialog(qtbot, tmp_path, tokens, private=PRIVATE, private_error=None, downloads=None, fetches=None):
+def _private_dialog(qtbot, tmp_path, tokens, private=PRIVATE, private_error=None, downloads=None, fetches=None,
+                    background=False, gate=None):
     def fetch(url, token=None):
         (fetches if fetches is not None else []).append((url, token))
+        if gate is not None:
+            gate.wait(5)
         if url == PRIVATE_URL:
             assert token == tokens.get("hf")
             if private_error:
@@ -138,7 +141,7 @@ def _private_dialog(qtbot, tmp_path, tokens, private=PRIVATE, private_error=None
 
     _installed(tmp_path, "opus-mt-en-vi", "1")
     d = ModelsDialog(tmp_path, "https://hf/manifest.json", "opus-mt-en-vi", [].append, fetch=fetch, download=download,
-                     token_store=tokens, private_repo="me/screentrans-models-private")
+                     token_store=tokens, private_repo="me/screentrans-models-private", background=background)
     qtbot.addWidget(d)
     return d
 
@@ -190,3 +193,24 @@ def test_no_token_no_private_request(qtbot, tmp_path):
     fetches = []
     _private_dialog(qtbot, tmp_path, _Tokens(""), fetches=fetches)
     assert [u for u, _ in fetches] == ["https://hf/manifest.json"]
+
+
+def test_lists_load_in_the_background(qtbot, tmp_path):
+    """Reading the lists never freezes the window (2 x 30 s timeouts when offline)."""
+    import threading
+
+    gate = threading.Event()
+    d = _private_dialog(qtbot, tmp_path, _Tokens("hf_read"), background=True, gate=gate)
+    assert "Đang đọc" in d.note.text()  # the constructor returned while the lists are still loading
+    gate.set()
+    qtbot.waitUntil(lambda: any("🔒" in r.label for r in d.rows), timeout=5000)
+
+
+def test_download_uses_the_repo_the_list_came_from(qtbot, tmp_path):
+    downloads = []
+    d = _private_dialog(qtbot, tmp_path, _Tokens("hf_read"), downloads=downloads)
+    d.repo_edit.setText("someone/else")  # edited, not saved
+    d.table.selectRow([r.id for r in d.rows].index("screentrans-reverse1999-v2-3"))
+    d.download_selected()
+    qtbot.waitUntil(lambda: bool(downloads), timeout=3000)
+    assert downloads[0][1] == PRIVATE_URL

@@ -94,6 +94,7 @@ def test_private_publish_merge_rule():
     assert order == sorted(order)
     for needle in ('"eval_game_chrf" if "eval_game_chrf" in fine_scores else "eval_general_chrf"',
                    "file_exists(PRIVATE_MODELS_REPO, \"manifest.json\")", "hf_hub_download(", '"--private"',
+                   "repo_info(PRIVATE_MODELS_REPO)", '"RepositoryNotFoundError"',
                    '"--license", f"{NAME}=private"', '"--name", NAME', '"--only", NAME', '"--label"'):
         assert needle in cell, needle
     settings = next("".join(c["source"]) for c in CELLS if "# ---- settings ----" in "".join(c["source"]))
