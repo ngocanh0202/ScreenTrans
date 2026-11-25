@@ -161,13 +161,16 @@ class MainWindow(QMainWindow):
         self.analysis_notice.hide()  # an auto-analysis result waits for review
         layout.addWidget(self.analysis_notice)
 
-        # ---- Dịch -------------------------------------------------------------------------------------
-        translate = self._card(layout, "Dịch")
+        # ---- Dịch 1 lần -------------------------------------------------------------------------------
+        translate_once = self._card(layout, "Dịch 1 lần")
         self.region_button = self._action("", self.translate_region.emit, "primary")
         self.fullscreen_button = self._action("", self.translate_fullscreen.emit)
-        translate.addLayout(self._pair(self.region_button, self.fullscreen_button))
+        translate_once.addLayout(self._pair(self.region_button, self.fullscreen_button))
+
+        # ---- Dịch live --------------------------------------------------------------------------------
+        translate_live = self._card(layout, "Dịch live")
         self.live_button = self._action("", self.toggle_live.emit, "live")
-        translate.addWidget(self.live_button)
+        translate_live.addWidget(self.live_button)
         self.scope_region_button = self._segment("▭  Vùng", lambda: self.live_scope_changed.emit("region"))
         self.scope_screen_button = self._segment("⛶  Cả màn hình", lambda: self.live_scope_changed.emit("screen"))
         group = QButtonGroup(self)
@@ -183,8 +186,8 @@ class MainWindow(QMainWindow):
         scope_row.addWidget(self._label("Live dịch:"))
         scope_row.addWidget(self.scope_region_button, 1)
         scope_row.addWidget(self.scope_screen_button, 1)
-        translate.addLayout(scope_row)
-        translate.addWidget(self.select_region_button)
+        translate_live.addLayout(scope_row)
+        translate_live.addWidget(self.select_region_button)
 
         # ---- Hiển thị ---------------------------------------------------------------------------------
         display = self._card(layout, "Hiển thị", "Chữ trắng trên nền tối, dễ đọc trên mọi game.")
@@ -266,6 +269,8 @@ class MainWindow(QMainWindow):
             self.live_button.setProperty("running", state.live_running)
             self.scope_region_button.setChecked(state.live_scope != "screen")
             self.scope_screen_button.setChecked(state.live_scope == "screen")
+            # Disable "Chọn vùng Live" when live scope is "screen" (full screen)
+            self.select_region_button.setEnabled(state.live_scope != "screen")
             self.scale_stepper.set_value(state.text_scale)
             self.opacity_stepper.set_value(state.opacity)
             self.ocr_combo.setCurrentIndex(max(0, self.ocr_combo.findData(state.ocr)))
@@ -273,7 +278,7 @@ class MainWindow(QMainWindow):
             self._set_tool(self.engine_button, f"🌐  Dịch bằng: {state.engine}")
             self._set_tool(self.model_button, f"🧠  Model: {state.model}")
             self._set_tool(self.edit_button, "✏  Sửa bản dịch", state.edit_hotkey)
-            for widget in (self.live_button, self.scope_region_button, self.scope_screen_button):
+            for widget in (self.live_button, self.scope_region_button, self.scope_screen_button, self.select_region_button):
                 widget.style().unpolish(widget)
                 widget.style().polish(widget)
         finally:

@@ -93,10 +93,15 @@ def app_icon() -> QIcon:
 
 
 def screen_for_physical(x: int, y: int):
-    """QScreen whose physical area contains (x, y); Qt keeps each screen's native origin."""
+    """QScreen whose physical area contains (x, y); Qt keeps each screen's native origin.
+    x, y are in physical pixels (virtual screen coords). Screen geometry is logical; convert to physical for comparison."""
     for screen in QGuiApplication.screens():
         g, dpr = screen.geometry(), screen.devicePixelRatio()
-        if g.left() <= x < g.left() + g.width() * dpr and g.top() <= y < g.top() + g.height() * dpr:
+        phys_left = round(g.left() * dpr)
+        phys_top = round(g.top() * dpr)
+        phys_right = round((g.left() + g.width()) * dpr)
+        phys_bottom = round((g.top() + g.height()) * dpr)
+        if phys_left <= x < phys_right and phys_top <= y < phys_bottom:
             return screen
     return QGuiApplication.primaryScreen()
 
@@ -1266,10 +1271,15 @@ class TrayApp(QObject):
 
     @staticmethod
     def _on_screen(region: tuple[int, int, int, int]) -> bool:
+        """Region is in physical pixels (virtual screen coords). Check against each screen's physical bounds."""
         x, y, w, h = region
         for screen in QGuiApplication.screens():
             g, dpr = screen.geometry(), screen.devicePixelRatio()
-            if x < g.left() + g.width() * dpr and x + w > g.left() and y < g.top() + g.height() * dpr and y + h > g.top():
+            phys_left = round(g.left() * dpr)
+            phys_top = round(g.top() * dpr)
+            phys_right = round((g.left() + g.width()) * dpr)
+            phys_bottom = round((g.top() + g.height()) * dpr)
+            if x < phys_right and x + w > phys_left and y < phys_bottom and y + h > phys_top:
                 return True
         return False
 

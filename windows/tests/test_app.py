@@ -298,7 +298,9 @@ def test_superseded_region_job_clears_its_popup(qtbot):
     selector.selected.emit((10, 10, 200, 100))
     qtbot.waitUntil(lambda: bool(factory.workers[0].jobs), timeout=2000)
     region_job = factory.workers[0].jobs[0]
-    assert app.region_overlay.isVisible()  # "Đang tải model…"
+    # Worker not ready yet -> overlay shows "Đang tải model…"
+    factory.workers[0].ready.emit()
+    assert "Đang tải model…" in app.region_overlay.text()
     hotkeys.triggered.emit("translate_fullscreen")
     factory.workers[0].job_failed.emit(region_job.id, "superseded")
     assert app._region_job is None and not app.region_overlay.isVisible()

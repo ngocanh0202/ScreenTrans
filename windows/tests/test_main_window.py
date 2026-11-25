@@ -14,7 +14,7 @@ BASE = MainWindowState(
     model="vinai-en2vi",
     engine="Gemini",
     live_running=True,
-    live_scope="screen",
+    live_scope="region",
     text_scale=1.25,
     opacity=0.94,
     ocr="windows",
@@ -42,11 +42,11 @@ def test_render_populates_mobile_style_controls(qtbot):
     assert "vinai-en2vi" in window.model_button.full_text
     assert "Gemini" in window.engine_button.full_text
     assert "Dừng Live" in window.live_button.text()
-    assert "Cả màn hình" in window.live_button.text()
+    assert "Vùng" in window.live_button.text()
     assert "Ctrl+Alt+T" in window.region_button.text()
     assert "Ctrl+Alt+F" in window.fullscreen_button.text()
     assert "Ctrl+Alt+E" in window.edit_button.toolTip()
-    assert window.scope_screen_button.isChecked() and not window.scope_region_button.isChecked()
+    assert window.scope_region_button.isChecked() and not window.scope_screen_button.isChecked()
     assert window.scale_stepper.label.text() == "125%"
     assert window.opacity_stepper.label.text() == "94%"
     assert window.ocr_combo.currentData() == "windows"
@@ -138,6 +138,21 @@ def test_render_does_not_emit_change_signals(qtbot):
     window.render(replace(BASE, live_scope="region", text_scale=0.8, opacity=1.0, ocr="rapid", ocr_scale=2.0))
 
     assert emitted == []
+
+
+def test_select_region_button_disabled_when_live_scope_is_screen(qtbot):
+    """When live scope is 'screen' (full screen), the 'Chọn vùng Live' button should be disabled."""
+    window = _window(qtbot)
+    # Default BASE has live_scope="region", so button should be enabled
+    assert window.select_region_button.isEnabled()
+
+    # Switch to screen scope
+    window.render(replace(BASE, live_scope="screen"))
+    assert not window.select_region_button.isEnabled()
+
+    # Switch back to region scope
+    window.render(replace(BASE, live_scope="region"))
+    assert window.select_region_button.isEnabled()
 
 
 def test_window_has_scrollable_content_and_reasonable_minimum(qtbot):
