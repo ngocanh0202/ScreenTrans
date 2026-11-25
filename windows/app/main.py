@@ -1009,8 +1009,11 @@ class TrayApp(QObject):
         self.config.overlay.text_scale, self.config.overlay.opacity = v.text_scale, v.opacity
         scale_changed = v.ocr_scale != self.config.ocr.upscale
         self.config.ocr.upscale = v.ocr_scale
-        save_settings(self._data_dir(), {"text_scale": v.text_scale, "opacity": v.opacity, "ocr_scale": v.ocr_scale,
-                                         "model": v.model, "llm": new_llm})
+        values = load_settings(self._data_dir())  # keep keys this page does not edit (e.g. private_models_repo)
+        values.pop("long_text", None)
+        values.update({"text_scale": v.text_scale, "opacity": v.opacity, "ocr_scale": v.ocr_scale, "model": v.model,
+                       "llm": new_llm})
+        save_settings(self._data_dir(), values)
         if scale_changed:
             self._send_ocr_scale()
         if v.model != self.config.translator.model:
