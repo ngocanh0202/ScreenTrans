@@ -49,4 +49,16 @@ này chỉ để bạn dùng, không đưa lên repo hay Hugging Face công khai
 ```
 
 Có thể chạy nhiều lần: câu đã dịch được bỏ qua. Tải `D:\my-data\distilled.tsv` lên Kaggle (Dataset riêng tư), đặt
-`EXTRA_TSV` trong notebook; notebook sẽ không đẩy model này lên Hugging Face.
+`EXTRA_TSV` trong notebook; model này chỉ được sao lưu vào `PRIVATE_PUSH_TO` (repo riêng tư), không bao giờ lên repo
+công khai hay danh sách model của app.
+
+## Train thêm bằng dữ liệu của bạn
+
+`EXTRA_TSV` nhận một file hoặc cả thư mục: `en<TAB>vi` mỗi dòng (`.tsv`/`.txt`), hoặc `corrections.jsonl` của app.
+Mỗi cặp là một câu hoặc một dòng thoại ngắn; tiếng Việt tự nhiên, xưng hô và thuật ngữ nhất quán, tên riêng giữ
+nguyên. Nên có từ 2k cặp trở lên (10k–50k là tốt).
+
+Notebook tự làm sạch dữ liệu, giữ riêng `EXTRA_DEV` cặp để chấm trên đúng loại câu của bạn, trộn với dữ liệu mở để
+model không quên tiếng Anh chung, rồi train nhẹ (LR 2e-5, early stopping). Nếu điểm trên dữ liệu mở giảm quá
+`MAX_GENERAL_DROP`, notebook in cảnh báo. Muốn train tiếp từ model lần trước thì đặt `START_FROM` là repo của model đó.
+Chi tiết và lý do: [báo cáo](../docs/superpowers/reports/2026-11-25-finetune-your-data-and-context.md).
