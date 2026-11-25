@@ -2,6 +2,10 @@
 
 ## Chưa phát hành
 
+- **Windows: cửa sổ chính gọn hơn, bỏ kiểu "Giống game" và tùy chọn bản dịch dài**: cửa sổ chia thẻ Dịch / Hiển thị / Nhận diện chữ / Công cụ, rộng 460 px, co được tới 340 px; chọn phạm vi Live (Vùng / Cả màn hình) và **✎ Chọn vùng Live…** ngay trong cửa sổ (trước chỉ có ở tray), thêm nút **✏ Sửa bản dịch**. Bản dịch luôn là chữ trắng trên nền tối (hồ sơ cũ để "Giống game" cũng vẽ kiểu này); bản dịch dài luôn kéo dài khung. Nền **tối hơn**: màu gần đen, mặc định 94% (trước 85%), chỉnh được ở "Độ tối nền" (80 / 88 / 94 / 100%).
+
+- **Windows: "Độ nhận diện chữ" cho OCR**: Windows OCR không có độ nhạy riêng; cài đặt mới phóng ảnh ×1 / ×1,5 / ×2 trước khi đọc (chữ nhỏ đọc tốt hơn, chậm hơn 2–3 lần), có hiệu lực ngay cho cả dịch 1 lần và Live. Số đo: `docs/superpowers/reports/2026-11-25-ocr-upscale.md`.
+
 - **Tự động cập nhật kênh nightly (Windows + Android)**: app kiểm tra bản mới khi mở (tối đa 1 lần/24h), tải nền có kiểm chứng SHA-256/zip và cập nhật bằng 1 chạm. Windows: nút "Cập nhật & khởi động lại" trong cửa sổ chính + tray, thư mục cũ giữ làm backup `ScreenTrans.old-*`. Android: tile ⚙ → ⬆ Cập nhật mở trình cài đặt hệ thống (chỉ bản ký keystore release). Hai workflow đăng tag riêng `nightly-windows`/`nightly-android`, run trễ tự bỏ publish; Android `versionCode` = run number. Kèm **Sao lưu/Khôi phục dữ liệu** (⚙ → 📊 Dữ liệu, zip qua SAF, chống zip-slip) để đổi chữ ký 1 lần không mất dữ liệu. Runbook: `docs/superpowers/reports/2026-11-24-auto-update-runbook.md`.
 
 - **Android ghi dữ liệu dịch phục vụ fine-tune**: màn hình mới ⚙ → **📊 Dữ liệu** với công tắc "Bật ghi dữ liệu" (**mặc định tắt**) ghi cả `translations.jsonl` (cặp câu máy dịch mới, kèm model + game, không ghi cache hit) lẫn `corrections.jsonl` (trước đây ghi luôn, giờ cũng theo công tắc) — cùng schema Windows; nút **Chia sẻ** từng file JSONL (FileProvider) để đưa lên PC/Kaggle làm `EXTRA_TSV`.

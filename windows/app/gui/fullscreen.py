@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import QWidget
 
 from app.config import Overlay as OverlayCfg
-from app.gui.overlay import FONT, ResultOverlay, physical_to_logical
+from app.gui.overlay import FONT, ResultOverlay, background, physical_to_logical
 from app.gui.win32 import exclude_from_capture
 from app.pipeline import Segment
 
@@ -89,7 +89,6 @@ class FullscreenOverlay(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        alpha = round(255 * self.cfg.opacity)
         for b in self.blocks:
             area = QRect(b.rect.left(), b.rect.top(), b.rect.width(), b.draw_height)
             tilted = bool(b.angle) and b.pivot is not None
@@ -104,7 +103,7 @@ class FullscreenOverlay(QWidget):
                 p.drawText(area, Qt.AlignLeft | Qt.AlignVCenter, b.text)
             else:
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor(20, 20, 24, alpha))
+                p.setBrush(background(self.cfg.opacity))
                 p.drawRoundedRect(area, 4, 4)
                 p.setPen(Qt.white)
                 p.drawText(area.adjusted(PAD, PAD, -PAD, -PAD), Qt.TextWordWrap, b.text)
@@ -114,7 +113,7 @@ class FullscreenOverlay(QWidget):
             p.setFont(QFont(FONT, 10))
             chip = QRect(self.width() - 140, 12, 128, 26)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(20, 20, 24, 220))
+            p.setBrush(background(0.9))
             p.drawRoundedRect(chip, 6, 6)
             p.setPen(Qt.white)
             p.drawText(chip, Qt.AlignCenter, "Đang dịch…")

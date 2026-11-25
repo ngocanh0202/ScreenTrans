@@ -58,6 +58,7 @@ class TranslationWorker(QObject):
         self._ocr_cv = threading.Condition()
         self._ocr_slot: Job | None = None
         self._live_ocr = None
+        self._ocr_scale: float | None = None  # set_ocr_scale before the pipeline exists: applied in start()
         threading.Thread(target=self._ocr_loop, name="live-ocr", daemon=True).start()
 
     @Slot()
@@ -77,6 +78,8 @@ class TranslationWorker(QObject):
         self._pipeline = pipeline
         self._fast_ocr = pipeline.ocr  # Live always reads with the fast default engine
         self._live_ocr = self._own_ocr(pipeline.ocr)
+        if self._ocr_scale is not None:
+            self.set_ocr_scale(self._ocr_scale)
         self._local = pipeline.translator  # the local model: default engine and fallback of the remote ones
         self._translators: dict = {}
         self._no_key_noticed: set[str] = set()
@@ -134,6 +137,13 @@ class TranslationWorker(QObject):
         while (job := self._take()) is not None:
             self._run(job)
 
+    def set_ocr_scale(self, scale: float) -> None:
+        """Thread-safe ("Độ nhận diện chữ"): each Windows OCR reads its `upscale` once per image."""
+        self._ocr_scale = float(scale)
+        for ocr in (getattr(self, "_fast_ocr", None), self._live_ocr):
+            if ocr is not None and hasattr(ocr, "upscale"):
+                ocr.upscale = self._ocr_scale
+
     @staticmethod
     def _own_ocr(ocr):
         """A separate Windows OCR instance for the Live OCR thread (never shared across threads)."""
@@ -141,7 +151,7 @@ class TranslationWorker(QObject):
             from app.ocr.windows_ocr import WindowsOcr
 
             if isinstance(ocr, WindowsOcr):
-                return WindowsOcr()
+                return WindowsOcr(ocr.lang, ocr.min_height, ocr.upscale)
         except Exception:
             pass
         return ocr
