@@ -114,7 +114,9 @@ def test_prepare_apply_stages_and_writes_cmd(tmp_path):
     text = plan.cmd.read_text(encoding="ascii")
     assert "tasklist" in text and f"PID eq {__import__('os').getpid()}" in text
     assert 'move "%ST_INSTALL%" "%ST_BACKUP%"' in text
-    assert 'move "%ST_STAGED%" "%ST_INSTALL%"' in text
+    # staged -> install may cross drives (move cannot): robocopy /E, never /MIR (nothing deleted)
+    assert r'robocopy.exe" "%ST_STAGED%" "%ST_INSTALL%" /E' in text and "/MIR" not in text
+    assert "if errorlevel 8 goto restore" in text
     assert 'start "" "%ST_EXE%"' in text
     assert "update-error.txt" in text
     assert r'"%SystemRoot%\System32\PING.EXE" -n 2 127.0.0.1' in text and "timeout" not in text and r"%SystemRoot%\System32\find.exe" in text
