@@ -473,15 +473,17 @@ def test_edit_last_saves_overrides_terms_and_tells_the_worker(qtbot, tmp_path):
     assert opened[0] == set() and "Arcanist" in opened[-1]
 
 
-def test_style_menu_is_saved_in_the_game_profile_and_used_by_live(qtbot, tmp_path):
+def test_live_always_uses_the_readable_style(qtbot, tmp_path):
+    """"Giống game" was removed: Live draws white text on a dark background, even for an old profile."""
     from app.profiles import ProfileStore
 
     _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
+    store = ProfileStore(tmp_path / "profiles")
+    p = store.get("game.exe")
+    p.style = "match"
+    store.save(p)
     app, _, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
-    app._remember_game()
-    assert app.live_style_actions["match"].isChecked()  # default: like the game
-    app.live_style_actions["classic"].trigger()
-    assert ProfileStore(tmp_path / "profiles").get("game.exe").style == "classic"
+    assert not any(a.text() == "Kiểu bản dịch" for a in app._menu.actions())
     hotkeys.triggered.emit("toggle_live")
     assert app.live.style == "classic"
 
@@ -535,12 +537,13 @@ def test_settings_window_applies_and_remembers(qtbot, tmp_path):
             return True
 
         def values(self):
-            return SettingsValues("classic", 1.25, "shrink", "vinai-en2vi", self.shown.hotkeys, "rapid")
+            return SettingsValues(1.25, "vinai-en2vi", self.shown.hotkeys, "rapid", opacity=1.0, ocr_scale=2.0)
 
     app._settings_factory = FakeSettings
     app.open_settings()
-    assert ProfileStore(tmp_path / "profiles").get("game.exe").style == "classic"
-    assert (app.config.overlay.text_scale, app.config.overlay.long_text) == (1.25, "shrink")
+    assert (app.config.overlay.text_scale, app.config.overlay.opacity, app.config.ocr.upscale) == (1.25, 1.0, 2.0)
+    saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    assert (saved["opacity"], saved["ocr_scale"]) == (1.0, 2.0) and "long_text" not in saved
     assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["model"] == "vinai-en2vi"
     assert len(factory.workers) == 2 and app.config.translator.model == "vinai-en2vi"  # model switched
     assert app.live.running and app.live.style == "classic"
@@ -572,7 +575,7 @@ def test_settings_window_saves_the_remote_engine_and_its_key_apart(qtbot, tmp_pa
 
         def values(self):
             v = shown[-1]
-            return SettingsValues(v.style, v.text_scale, v.long_text, v.model, v.hotkeys, v.ocr, engine="claude",
+            return SettingsValues(v.text_scale, v.model, v.hotkeys, v.ocr, engine="claude",
                                   llm_models={"claude": "claude-haiku-5-5"}, daily_limit=1000,
                                   llm_live_models={"claude": "claude-haiku-5-5-fast"},
                                   keys={"claude": "sk-ant-SECRET"}, llm_notes="Vertin: nữ.")
@@ -635,7 +638,7 @@ def test_settings_window_deletes_a_saved_key(qtbot, tmp_path):
 
         def values(self):
             v = self.v
-            return SettingsValues(v.style, v.text_scale, v.long_text, v.model, v.hotkeys, v.ocr, engine="gemini",
+            return SettingsValues(v.text_scale, v.model, v.hotkeys, v.ocr, engine="gemini",
                                   delete_keys=("gemini",))
 
     app._settings_factory = FakeSettings
@@ -836,13 +839,15 @@ def test_worker_and_dialog_changes_refresh_window(qtbot, tmp_path):
             return True
 
         def values(self):
-            return SettingsValues("classic", 1.25, "shrink", self.shown.model, self.shown.hotkeys, "rapid")
+            return SettingsValues(1.25, self.shown.model, self.shown.hotkeys, "rapid", opacity=0.8, ocr_scale=1.5)
 
     app._settings_factory = FakeSettings
     app.open_settings()
     state = app._window_state()
-    assert (state.style, state.text_scale, state.long_text, state.ocr) == ("classic", 1.25, "shrink", "rapid")
-    assert app.window.scale_label.text() == "125%"
+    assert (state.text_scale, state.opacity, state.ocr, state.ocr_scale) == (1.25, 0.8, "rapid", 1.5)
+    assert app.window.scale_stepper.label.text() == "125%"
+    assert app.window.opacity_stepper.label.text() == "80%"
+    assert app.window.ocr_scale_combo.currentData() == 1.5
 
 
 def test_self_test_does_not_create_main_window(monkeypatch):
@@ -863,22 +868,39 @@ def test_quick_display_settings_preserve_llm_and_restart_live(qtbot, tmp_path):
         "text_scale": 1.0, "long_text": "grow", "model": "vinai-en2vi", "llm": llm,
     }), encoding="utf-8")
     _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
-    app, _, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
+    app, factory, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
     hotkeys.triggered.emit("toggle_live")
     assert app.live.running
+    scales = []
+    factory.workers[-1].set_ocr_scale = scales.append
 
     app.window.scale_changed.emit(1.25)
-    app.window.long_text_changed.emit("shrink")
+    app.window.opacity_changed.emit(1.0)
+    app.window.ocr_scale_changed.emit(2.0)
 
     saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
     assert app.live.running
-    assert (app.config.overlay.text_scale, app.config.overlay.long_text) == (1.25, "shrink")
-    assert (app._window_state().text_scale, app._window_state().long_text) == (1.25, "shrink")
+    assert (app.config.overlay.text_scale, app.config.overlay.opacity, app.config.ocr.upscale) == (1.25, 1.0, 2.0)
+    state = app._window_state()
+    assert (state.text_scale, state.opacity, state.ocr_scale) == (1.25, 1.0, 2.0)
     assert saved["llm"] == llm and saved["model"] == "vinai-en2vi"
-    assert (saved["text_scale"], saved["long_text"]) == (1.25, "shrink")
+    assert (saved["text_scale"], saved["opacity"], saved["ocr_scale"]) == (1.25, 1.0, 2.0)
+    assert "long_text" not in saved  # the removed option is dropped from the file
+    assert scales == [2.0]  # the running worker reads small text harder at once
 
 
-def test_quick_style_and_ocr_update_profile_and_worker(qtbot, tmp_path, monkeypatch):
+def test_saved_display_settings_are_applied_at_start(qtbot, tmp_path):
+    import json
+
+    (tmp_path / "settings.json").write_text(json.dumps({"opacity": 0.8, "ocr_scale": 1.5}), encoding="utf-8")
+    app, *_ = _live_app(qtbot, tmp_path, game())
+    assert (app.config.overlay.opacity, app.config.ocr.upscale) == (0.8, 1.5)
+    (tmp_path / "settings.json").write_text(json.dumps({"opacity": 7, "ocr_scale": "x"}), encoding="utf-8")
+    app2, *_ = _live_app(qtbot, tmp_path, game())
+    assert (app2.config.overlay.opacity, app2.config.ocr.upscale) == (0.94, 1.0)  # junk: the defaults
+
+
+def test_quick_ocr_updates_profile_and_worker(qtbot, tmp_path, monkeypatch):
     from app.ocr import engines
     from app.profiles import ProfileStore
 
@@ -889,15 +911,14 @@ def test_quick_style_and_ocr_update_profile_and_worker(qtbot, tmp_path, monkeypa
     app._send_set_game(app._profile())
     jobs_before = len(factory.workers[0].all_jobs)
 
-    app.window.style_changed.emit("classic")
     app.window.ocr_changed.emit("rapid")
 
     profile = ProfileStore(tmp_path / "profiles").get("game.exe")
-    assert (profile.style, profile.ocr) == ("classic", "rapid")
+    assert profile.ocr == "rapid"
     reload_jobs = factory.workers[0].all_jobs[jobs_before:]
     assert [job.mode for job in reload_jobs] == ["set_game"]
     assert reload_jobs[0].payload["ocr"] == "rapid"
-    assert (app._window_state().style, app._window_state().ocr) == ("classic", "rapid")
+    assert app._window_state().ocr == "rapid"
     assert app.window.ocr_combo.currentData() == "rapid"
 
 
@@ -923,7 +944,11 @@ def test_invalid_quick_values_are_rejected(qtbot, tmp_path):
     with pytest.raises(ValueError):
         app.set_text_scale(1.1)
     with pytest.raises(ValueError):
-        app.set_long_text("invalid")
+        app.set_opacity(0.5)
+    with pytest.raises(ValueError):
+        app.set_ocr_scale(4.0)
+    with pytest.raises(ValueError):
+        app.set_window_scope("everywhere")
 
     after = path.read_bytes() if path.exists() else None
     assert after == before
@@ -972,19 +997,42 @@ def _live_a_foreground_b(qtbot, tmp_path):
     return app, factory, selector
 
 
-def test_window_style_and_scale_keep_live_profile_when_foreground_changes(qtbot, tmp_path):
+def test_window_scope_and_scale_keep_live_profile_when_foreground_changes(qtbot, tmp_path):
     from app.profiles import ProfileStore
 
     app, _, selector = _live_a_foreground_b(qtbot, tmp_path)
 
-    app.window.style_changed.emit("classic")
+    app.window.live_scope_changed.emit("screen")
     app.window.scale_changed.emit(1.25)
 
     store = ProfileStore(tmp_path / "profiles")
-    assert store.get("a.exe").style == "classic"
-    assert store.get("b.exe").style == "match"
+    assert store.get("a.exe").scope == "screen"
+    assert store.get("b.exe").scope == "region"
     assert app.live.running and app._live_game == "a.exe" and selector.begun == 0
+    assert app.live.scope == "screen"
     assert app.config.overlay.text_scale == 1.25
+
+
+def test_window_region_scope_without_a_region_asks_for_one(qtbot, tmp_path):
+    from app.profiles import Profile, ProfileStore
+
+    ProfileStore(tmp_path / "profiles").save(Profile("game.exe", "Game", scope="screen"))
+    app, _, _, selector, _, _ = _live_app(qtbot, tmp_path, game())
+    app._remember_game()
+
+    app.window.live_scope_changed.emit("region")
+
+    qtbot.waitUntil(lambda: selector.begun == 1)
+
+
+def test_window_select_region_and_edit_last_buttons(qtbot, tmp_path):
+    app, _, _, selector, _, _ = _live_app(qtbot, tmp_path, game())
+    app.show_window()
+    app.window.select_region_button.click()
+    qtbot.waitUntil(lambda: selector.begun == 1)
+    assert not app.window.isVisible()
+    app.window.edit_button.click()
+    assert app.last_message == "Chưa có bản dịch nào để sửa."
 
 
 def test_window_ocr_keeps_live_profile_when_foreground_changes(qtbot, tmp_path, monkeypatch):
@@ -1019,7 +1067,7 @@ def test_window_full_settings_edits_live_profile_when_foreground_changes(qtbot, 
 
         def values(self):
             v = self.v
-            return SettingsValues(v.style, v.text_scale, v.long_text, v.model, v.hotkeys, v.ocr,
+            return SettingsValues(v.text_scale, v.model, v.hotkeys, v.ocr,
                                   engine="claude", llm_models=v.llm_models, llm_live_models=v.llm_live_models,
                                   kaggle_url=v.kaggle_url, daily_limit=v.daily_limit, saved_keys=v.saved_keys,
                                   used_today=v.used_today, llm_notes="Live profile notes")

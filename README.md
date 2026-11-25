@@ -24,7 +24,7 @@ Windows: cửa sổ chính có các nút **Dịch vùng / Toàn màn hình / B�
 | Dịch vùng | Dịch chữ trong vùng đã chọn | Cửa sổ chính → "Dịch vùng", hoặc `Ctrl+Alt+T` | Nút nổi → "Dịch 1 lần" + "Vùng" |
 | Toàn màn hình | Dịch mọi chữ trên màn hình một lần, bản dịch đè đúng chỗ | Cửa sổ chính → "Toàn màn hình", hoặc `Ctrl+Alt+F` | Nút nổi → "Toàn màn hình" |
 | Live | Tự dịch khi chữ đổi, bản dịch đè lên chữ gốc từng câu ngay khi câu hiện xong; câu đã dịch không gửi dịch lại; khung không nhảy, không đè nhau, câu ngắn không rớt chữ | Cửa sổ chính → "Bật Live", hoặc `Ctrl+Alt+L` | Nút nổi → "Tự động" |
-| Kiểu bản dịch | "Giống game" (cỡ chữ + màu lấy từ game, màu giữ nguyên trong cả hộp thoại) hoặc "Dễ đọc" (chữ trắng nền tối); cỡ chữ; bản dịch dài → kéo dài khung hoặc thu nhỏ chữ | Cửa sổ chính (áp dụng ngay), hoặc Cài đặt | ⚙ Cài đặt, hoặc màn hình mở app |
+| Hiển thị bản dịch | Windows: chữ trắng trên nền tối (dễ đọc), chỉnh cỡ chữ và độ tối nền; bản dịch dài thì khung kéo dài, không cắt chữ. Android: "Giống game" hoặc "Dễ đọc" | Cửa sổ chính → "Hiển thị" (áp dụng ngay), hoặc Cài đặt | ⚙ Cài đặt, hoặc màn hình mở app |
 | Phạm vi Live | Toàn màn hình, hoặc chỉ các vùng đã chọn (kèm vùng bỏ qua); chữ nghiêng được vẽ nghiêng theo | Tray → "Live dịch", "Vùng Live" | Nút nổi → "Vùng" / "Toàn màn hình", "Chọn vùng", ⚙ → "Vùng bỏ qua" |
 | Hồ sơ theo game | Tự nhận game; nhớ vùng, kiểu, bộ dịch, bản sửa, thuật ngữ riêng từng game | Tự động | Usage Access hoặc chọn tay (⚙ → "🎮 Game") |
 | Sửa bản dịch | Lần sau gặp đúng câu sẽ dùng bản của bạn; chọn chữ ở câu gốc để thêm thuật ngữ (giữ nguyên / dịch cố định), có gợi ý tên riêng | `Ctrl+Alt+E` | Nút nổi → "✍ Sửa bản dịch" |
@@ -32,7 +32,7 @@ Windows: cửa sổ chính có các nút **Dịch vùng / Toàn màn hình / B�
 | Quản lý model | Danh sách model trên Hugging Face và trên máy: tải về (kiểm tra SHA-256), cập nhật, xóa, dùng; thêm model tự export từ thư mục (Windows) | Cài đặt → "Quản lý model…", tray → "Model" | ⚙ → "🧠 Model", hoặc "🌐 Dịch bằng" → Máy |
 | Model trên máy | `vinai-en2vi` (chất lượng), `opus-mt-en-vi` (nhanh, mặc định), `screentrans-en-vi` (opus-mt tinh chỉnh cho thoại game, Phase 6) | Cả ba | opus-mt (có sẵn) + model tải về |
 | Dịch bằng mô hình lớn qua mạng | Dịch tự nhiên hơn: nhớ 10 câu trước của từng game, người nói, ghi chú game (nhân vật, xưng hô) và các câu bạn đã sửa; model riêng cho Live; lỗi / hết hạn mức → tự dùng model trên máy | Cài đặt → "Dịch bằng" (theo game) | ⚙ → "🌐 Dịch bằng" (theo game) |
-| Bộ OCR | Windows OCR (mặc định) hoặc RapidOCR | Cửa sổ chính → "Bộ OCR", hoặc Cài đặt | ML Kit |
+| Bộ OCR | Windows OCR (mặc định) hoặc RapidOCR; **Độ nhận diện chữ** (Thường / Chữ nhỏ ×1,5 / Chữ rất nhỏ ×2: phóng ảnh trước khi đọc, giúp chữ nhỏ, chậm hơn) | Cửa sổ chính → "Nhận diện chữ", hoặc Cài đặt | ML Kit |
 | Tắt nhanh | Dừng ScreenTrans (X trên cửa sổ Windows chỉ ẩn xuống tray) | Cửa sổ chính hoặc tray → "Thoát" | Nút nổi → "✖ Tắt", hoặc "■ Dừng" ở màn hình mở app |
 
 Dịch qua mạng: nhập key trong Cài đặt (Windows: mã hóa DPAPI; Android: Android Keystore; không ghi ra file cấu hình

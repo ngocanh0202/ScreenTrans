@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QWidget
 
 from app.config import Overlay as OverlayCfg
 from app.gui.fullscreen import PAD, block_rect
-from app.gui.overlay import FONT, physical_to_logical
+from app.gui.overlay import FONT, background, physical_to_logical
 from app.gui.win32 import exclude_from_capture
 from app.live.layout import separate, widen
 from app.live.style import BlockStyle
@@ -88,7 +88,7 @@ class AreaOverlay(QWidget):
         if colors is not None:
             fg, bg = QColor(*colors.text), QColor(*colors.bg)  # opaque: the translation replaces the source
         else:
-            fg, bg = QColor(255, 255, 255), QColor(20, 20, 24, round(255 * self.cfg.opacity))
+            fg, bg = QColor(255, 255, 255), background(self.cfg.opacity)
         pivot = physical_to_logical((origin[0], origin[1], 0, 0), self.screen_geometry, self.dpr).topLeft()
         pivot -= self.screen_geometry.topLeft()
         if kind == "name":
@@ -103,7 +103,7 @@ class AreaOverlay(QWidget):
                     return max(1, round(h / max(1, fm.lineSpacing())))
 
                 r.setWidth(widen(r.width(), lines, self.width() - r.left(), max(base, MIN_PX)))
-            px, fitted, h = fit_px(text, r.width(), r.height(), base, grow=self.cfg.long_text != "shrink")
+            px, fitted, h = fit_px(text, r.width(), r.height(), base)
             lift = min(round(px * LIFT), r.top()) if not angle else round(px * LIFT)  # never above the screen
             r.setTop(r.top() - lift)
             h += lift

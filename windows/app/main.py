@@ -33,7 +33,7 @@ from app.cache import normalize
 from app.gui.correct_dialog import CorrectDialog
 from app.gui.models_dialog import ModelsDialog
 from app.gui.terms_dialog import TermsDialog
-from app.gui.settings_dialog import SCALES, SettingsDialog, SettingsValues, load_settings, save_settings
+from app.gui.settings_dialog import OPACITIES, SCALES, SettingsDialog, SettingsValues, load_settings, save_settings
 from app.gui.foreground import current_game, game_window
 from app.profiles import DEFAULT_ID, Profile, ProfileStore, _rel, to_rel
 from app.paths import default_config_path
@@ -44,7 +44,7 @@ MODELS = ["vinai-en2vi", "opus-mt-en-vi"]
 HOTKEYS = [("translate_region", "translate_region"), ("translate_fullscreen", "translate_fullscreen"),
            ("toggle_live", "toggle_live"), ("edit_last", "edit_last")]
 LIVE_SCOPES = [("screen", "Toàn màn hình"), ("region", "Vùng")]
-LIVE_STYLES = [("match", "Giống game"), ("classic", "Dễ đọc (chữ trắng nền tối)")]
+LIVE_STYLE = "classic"  # the only translation look: white text on a dark background ("Dễ đọc")
 TRANSLATING_DELAY_MS = 300
 CAPTURE_DELAY_MS = 80  # let the selector shade disappear from the screen before capturing
 QUIT_WAIT_MS = 3000
@@ -191,15 +191,6 @@ class TrayApp(QObject):
             action.triggered.connect(lambda checked=False, sc=scope: self.set_live_scope(sc))
             scope_group.addAction(action)
             self.live_scope_actions[scope] = action
-        styles = menu.addMenu("Kiểu bản dịch")
-        style_group = QActionGroup(menu)
-        self.live_style_actions: dict[str, QAction] = {}
-        for style, label in LIVE_STYLES:
-            action = styles.addAction(label)
-            action.setCheckable(True)
-            action.triggered.connect(lambda checked=False, st=style: self.set_live_style(st))
-            style_group.addAction(action)
-            self.live_style_actions[style] = action
         regions = menu.addMenu("Vùng Live")
         regions.addAction("Chọn vùng Live…", lambda: self._run_from_window(self.select_live_region))
         regions.addAction("Thêm vùng Live", lambda: self._run_from_window(self.add_live_region))
@@ -241,10 +232,13 @@ class TrayApp(QObject):
         self.window.open_data_dir.connect(self._open_data_dir)
         self.window.quit_requested.connect(self.quit)
         self.window.update_clicked.connect(self._on_update_clicked)
-        self.window.style_changed.connect(self.set_window_style)
+        self.window.select_live_region.connect(lambda: self._run_from_window(self.select_live_region))
+        self.window.edit_last.connect(self.edit_last)
+        self.window.live_scope_changed.connect(self.set_window_scope)
         self.window.scale_changed.connect(self.set_text_scale)
-        self.window.long_text_changed.connect(self.set_long_text)
+        self.window.opacity_changed.connect(self.set_opacity)
         self.window.ocr_changed.connect(self.set_ocr)
+        self.window.ocr_scale_changed.connect(self.set_ocr_scale)
         self.refresh_window()
 
     def show_window(self) -> None:
@@ -259,13 +253,14 @@ class TrayApp(QObject):
         live_running = self.live is not None and self.live.running
         p = self._window_profile()
         hk = self.config.hotkeys
-        engine = NAMES.get(p.engine, p.engine) if p.engine != "local" else f"Máy ({self.config.translator.model})"
+        engine = NAMES.get(p.engine, p.engine) if p.engine != "local" else "Máy"  # the model has its own tile
         return MainWindowState(
             status=self.status_action.text(), game=p.name or p.id, model=self.config.translator.model, engine=engine,
-            live_running=live_running, live_scope=p.scope, style=p.style, text_scale=self.config.overlay.text_scale,
-            long_text=self.config.overlay.long_text, ocr=p.ocr if p.ocr != "auto" else "windows",
+            live_running=live_running, live_scope=p.scope, text_scale=self.config.overlay.text_scale,
+            opacity=self.config.overlay.opacity, ocr=p.ocr if p.ocr != "auto" else "windows",
+            ocr_scale=self.config.ocr.upscale,
             region_hotkey=display_combo(hk.translate_region), fullscreen_hotkey=display_combo(hk.translate_fullscreen),
-            live_hotkey=display_combo(hk.toggle_live),
+            live_hotkey=display_combo(hk.toggle_live), edit_hotkey=display_combo(hk.edit_last),
         )
 
     def refresh_window(self) -> None:
@@ -682,8 +677,6 @@ class TrayApp(QObject):
             p = self._profile()
             for sc, action in self.live_scope_actions.items():
                 action.setChecked(sc == p.scope)
-            for st, action in self.live_style_actions.items():
-                action.setChecked(st == p.style)
             self.refresh_window()
         return self._game
 
@@ -780,18 +773,19 @@ class TrayApp(QObject):
             self.start_live()  # restart with the new scope
         self.refresh_window()
 
-    def set_live_style(self, style: str) -> None:
-        p = self._profile()
-        p.style = style
-        self.profiles.save(p)
-        if self.live is not None and self.live.running:
-            self.start_live()  # redraw with the new colours
-        self.refresh_window()
-
-    def set_window_style(self, style: str) -> None:
+    def set_window_scope(self, scope: str) -> None:
+        """Live scope from the main window: the profile it shows (Live's game while Live runs)."""
+        if scope not in [sc for sc, _ in LIVE_SCOPES]:
+            raise ValueError(f"Unknown Live scope: {scope}")
         p = self._window_profile()
-        p.style = style
+        p.scope = scope
         self.profiles.save(p)
+        for sc, action in self.live_scope_actions.items():
+            action.setChecked(sc == p.scope)
+        if p.scope == "region" and not p.regions:
+            self.refresh_window()
+            self._run_from_window(self.select_live_region)  # nothing to watch yet: pick the region now
+            return
         self._restart_live()
         self.refresh_window()
 
@@ -824,7 +818,7 @@ class TrayApp(QObject):
             next_id=lambda: next(self._ids), notify=self.notify, overlay_factory=self._live_overlay,
             scope=p.scope, area_min_interval_ms=lc.area_min_interval_ms,
             area_max_blocks=lc.area_max_blocks, use_timer=self._live_timer_enabled, on_screen=self._on_screen,
-            style=p.style)
+            style=LIVE_STYLE)
         rel = p.regions if p.scope == "region" else [(0.0, 0.0, 1.0, 1.0)]
         self.live.start_relative(rel, frame, p.ignore)
         self._live_game = p.id
@@ -836,8 +830,9 @@ class TrayApp(QObject):
     def _save_display_settings(self) -> None:
         """Merge quick display choices; never discard the remote-engine settings beside them."""
         values = load_settings(self._data_dir())
-        values.update({"text_scale": self.config.overlay.text_scale, "long_text": self.config.overlay.long_text,
-                       "model": self.config.translator.model})
+        values.pop("long_text", None)  # removed option
+        values.update({"text_scale": self.config.overlay.text_scale, "opacity": self.config.overlay.opacity,
+                       "ocr_scale": self.config.ocr.upscale, "model": self.config.translator.model})
         save_settings(self._data_dir(), values)
 
     def set_text_scale(self, value: float) -> None:
@@ -848,13 +843,28 @@ class TrayApp(QObject):
         self._restart_live()
         self.refresh_window()
 
-    def set_long_text(self, value: str) -> None:
-        if value not in ("grow", "shrink"):
-            raise ValueError(f"Unknown long-text mode: {value}")
-        self.config.overlay.long_text = value
+    def set_opacity(self, value: float) -> None:
+        if value not in [v for v, _ in OPACITIES]:
+            raise ValueError(f"Unknown background darkness: {value}")
+        self.config.overlay.opacity = float(value)
         self._save_display_settings()
         self._restart_live()
         self.refresh_window()
+
+    def set_ocr_scale(self, value: float) -> None:
+        from app.ocr.windows_ocr import OCR_SCALES
+
+        if value not in [v for v, _ in OCR_SCALES]:
+            raise ValueError(f"Unknown OCR scale: {value}")
+        self.config.ocr.upscale = float(value)
+        self._save_display_settings()
+        self._send_ocr_scale()
+        self.refresh_window()
+
+    def _send_ocr_scale(self) -> None:
+        setter = getattr(self.worker, "set_ocr_scale", None)  # test fakes may not have it
+        if callable(setter):
+            setter(self.config.ocr.upscale)
 
     def set_ocr(self, engine: str) -> None:
         from app.ocr import engines
@@ -877,8 +887,10 @@ class TrayApp(QObject):
         o = self.config.overlay
         if isinstance(s.get("text_scale"), (int, float)) and 0.5 <= s["text_scale"] <= 2:
             o.text_scale = float(s["text_scale"])
-        if s.get("long_text") in ("grow", "shrink"):
-            o.long_text = s["long_text"]
+        if isinstance(s.get("opacity"), (int, float)) and 0.5 <= s["opacity"] <= 1:
+            o.opacity = float(s["opacity"])
+        if isinstance(s.get("ocr_scale"), (int, float)) and 1 <= s["ocr_scale"] <= 3:
+            self.config.ocr.upscale = float(s["ocr_scale"])
         if isinstance(s.get("model"), str) and s["model"] in self._model_ids():
             self.config.translator.model = s["model"]
 
@@ -915,8 +927,7 @@ class TrayApp(QObject):
         self._settings_dialog_game = p0.name
         llm = self._llm_settings()
         keys = KeyStore(self._data_dir())
-        shown = SettingsValues(p0.style, self.config.overlay.text_scale, self.config.overlay.long_text,
-                               self.config.translator.model,
+        shown = SettingsValues(self.config.overlay.text_scale, self.config.translator.model,
                                {"Dịch vùng": display_combo(hk.translate_region),
                                 "Toàn màn hình": display_combo(hk.translate_fullscreen),
                                 "Bật/tắt Live": display_combo(hk.toggle_live),
@@ -926,7 +937,8 @@ class TrayApp(QObject):
                                kaggle_url=llm["kaggle_url"],
                                daily_limit=llm["daily_limit"],
                                saved_keys=tuple(e for e in NAMES if keys.get(e)),
-                               used_today=Usage(self._data_dir()).used(), llm_notes=p0.llm_notes)
+                               used_today=Usage(self._data_dir()).used(), llm_notes=p0.llm_notes,
+                               opacity=self.config.overlay.opacity, ocr_scale=self.config.ocr.upscale)
         dialog = self._settings_factory(shown)
         if not dialog.exec():
             return
@@ -941,16 +953,17 @@ class TrayApp(QObject):
         engine_changed = (v.engine != p.engine or bool(v.keys) or bool(v.delete_keys) or new_llm != llm
                           or v.llm_notes != p.llm_notes)
         ocr_changed = v.ocr != (p.ocr if p.ocr != "auto" else "windows") or engine_changed
-        if v.style != p.style or ocr_changed:
-            p.style, p.ocr, p.engine, p.llm_notes = v.style, v.ocr, v.engine, v.llm_notes
-            self.profiles.save(p)
         if ocr_changed:
+            p.ocr, p.engine, p.llm_notes = v.ocr, v.engine, v.llm_notes
+            self.profiles.save(p)
             self._worker_game = None  # send the game (with its OCR engine) to the worker again
-        self.config.overlay.text_scale, self.config.overlay.long_text = v.text_scale, v.long_text
-        save_settings(self._data_dir(), {"text_scale": v.text_scale, "long_text": v.long_text, "model": v.model,
-                                         "llm": new_llm})
-        for st, action in self.live_style_actions.items():
-            action.setChecked(st == v.style)
+        self.config.overlay.text_scale, self.config.overlay.opacity = v.text_scale, v.opacity
+        scale_changed = v.ocr_scale != self.config.ocr.upscale
+        self.config.ocr.upscale = v.ocr_scale
+        save_settings(self._data_dir(), {"text_scale": v.text_scale, "opacity": v.opacity, "ocr_scale": v.ocr_scale,
+                                         "model": v.model, "llm": new_llm})
+        if scale_changed:
+            self._send_ocr_scale()
         if v.model != self.config.translator.model:
             if v.model in self.model_actions:
                 self.model_actions[v.model].setChecked(True)

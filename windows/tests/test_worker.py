@@ -419,3 +419,18 @@ def test_live_jobs_use_the_live_model(qtbot, run_worker, monkeypatch, tmp_path):
     w.submit(Job(3, "live_translate", None, (0, 0), paragraphs=[[para]]))
     qtbot.waitUntil(lambda: any(e[1] == 3 for e in rec.of("done")), timeout=5000)
     assert clients["m1"].timeouts == [6.0] and clients["lite"].timeouts == [2.5]
+
+
+def test_ocr_scale_reaches_both_windows_ocr_engines_before_and_after_start():
+    from app.ocr.windows_ocr import WindowsOcr
+
+    def factory(progress):
+        return Pipeline(WindowsOcr(), FakeTranslator(lambda s: s), Glossary([]), TranslationCache(10, None))
+
+    w = TranslationWorker(factory)
+    w.set_ocr_scale(2.0)  # chosen while the model is still loading
+    w.start()
+    assert w._pipeline.ocr.upscale == 2.0 and w._live_ocr.upscale == 2.0
+    assert w._live_ocr is not w._pipeline.ocr  # Live keeps its own instance
+    w.set_ocr_scale(1.5)
+    assert w._pipeline.ocr.upscale == 1.5 and w._live_ocr.upscale == 1.5
