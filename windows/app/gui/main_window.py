@@ -1,13 +1,18 @@
-"""Desktop main window: an Android-like control surface over TrayApp's real state."""
+"""Desktop main window: a compact control surface over TrayApp's real state.
+
+Sections, most used first: Dịch (one-shot + Live, with the Live region right there), Hiển thị (text size,
+background darkness), Nhận diện chữ (OCR engine and how hard it looks at small text), Công cụ.
+"""
 from dataclasses import dataclass
 
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QFont, QGuiApplication, QIcon
 from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow,
-                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
+                               QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from app.gui.overlay import FONT
-from app.gui.settings_dialog import SCALES
+from app.gui.settings_dialog import OPACITIES, SCALES, nearest
+from app.ocr.windows_ocr import OCR_SCALES
 
 
 @dataclass(frozen=True)
@@ -17,52 +22,113 @@ class MainWindowState:
     model: str
     engine: str
     live_running: bool
-    live_scope: str
-    style: str
+    live_scope: str        # "region" | "screen"
     text_scale: float
-    long_text: str
+    opacity: float
     ocr: str
+    ocr_scale: float
     region_hotkey: str
     fullscreen_hotkey: str
     live_hotkey: str
+    edit_hotkey: str = ""
+
+
+class _Stepper(QWidget):
+    """[−] value [+] over a fixed list of (value, label); emits the neighbouring value, never past the ends."""
+
+    def __init__(self, options: list[tuple[float, str]], emit, parent=None):
+        super().__init__(parent)
+        self._options = options
+        self._emit = emit
+        self._index = 0
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        self.down = QPushButton("−")
+        self.up = QPushButton("+")
+        self.label = QLabel()
+        self.label.setAlignment(Qt.AlignCenter)
+        self.label.setObjectName("value")
+        for button, step in ((self.down, -1), (self.up, 1)):
+            button.setFixedSize(38, 34)
+            button.setProperty("step", True)
+            button.clicked.connect(lambda checked=False, s=step: self._step(s))
+        row.addWidget(self.down)
+        row.addWidget(self.label, 1)
+        row.addWidget(self.up)
+
+    def set_value(self, value: float) -> None:
+        self._index = nearest(self._options, value)
+        self.label.setText(self._options[self._index][1])
+        self.down.setEnabled(self._index > 0)
+        self.up.setEnabled(self._index < len(self._options) - 1)
+
+    def _step(self, direction: int) -> None:
+        new = max(0, min(len(self._options) - 1, self._index + direction))
+        if new != self._index:
+            self._emit(self._options[new][0])
+
+
+class _ToolButton(QPushButton):
+    """A tool button whose label is elided to its width (a long model name never widens the window)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.full_text = ""
+
+    def set_full_text(self, text: str) -> None:
+        self.full_text = text
+        self._elide()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._elide()
+
+    def _elide(self) -> None:
+        width = max(self.width() - 24, 40)
+        self.setText(self.fontMetrics().elidedText(self.full_text, Qt.ElideRight, width))
 
 
 class MainWindow(QMainWindow):
     translate_region = Signal()
     translate_fullscreen = Signal()
     toggle_live = Signal()
+    select_live_region = Signal()
+    edit_last = Signal()
     open_settings = Signal()
     edit_terms = Signal()
     open_models = Signal()
     open_data_dir = Signal()
     update_clicked = Signal()
     quit_requested = Signal()
-    style_changed = Signal(str)
     scale_changed = Signal(float)
-    long_text_changed = Signal(str)
+    opacity_changed = Signal(float)
     ocr_changed = Signal(str)
+    ocr_scale_changed = Signal(float)
+    live_scope_changed = Signal(str)
 
     def __init__(self, icon: QIcon, ocr_options: list[tuple[str, str, bool]], parent=None):
         super().__init__(parent)
         self.setWindowTitle("ScreenTrans")
         self.setWindowIcon(icon)
         self.setFont(QFont(FONT, 10))
-        self.setMinimumSize(360, 320)
+        self.setMinimumSize(340, 300)
         available = QGuiApplication.primaryScreen().availableGeometry()
-        self.resize(min(560, available.width()), min(720, available.height()))
-        self._text_scale = 1.0
-        self._scale_values = [float(value) for value, _ in SCALES]
+        self.resize(min(460, available.width()), min(700, available.height()))
 
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # everything shrinks to the window width
         content = QWidget()
+        content.setObjectName("content")
         scroll.setWidget(content)
         self.setCentralWidget(scroll)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(24, 22, 24, 20)
+        layout.setContentsMargins(16, 14, 16, 12)
         layout.setSpacing(10)
 
+        # ---- header: what the app is doing, for which game -------------------------------------------
         title = QLabel("🌐  ScreenTrans")
         title.setObjectName("title")
         self.status_label = QLabel()
@@ -70,80 +136,88 @@ class MainWindow(QMainWindow):
         self.status_label.setWordWrap(True)
         self.game_label = QLabel()
         self.game_label.setObjectName("muted")
+        self.game_label.setWordWrap(True)
         layout.addWidget(title)
         layout.addWidget(self.status_label)
         layout.addWidget(self.game_label)
         self.update_button = self._action("", self.update_clicked.emit, "primary")
-        self.update_button.setMinimumHeight(44)
+        self.update_button.setMinimumHeight(40)
         self.update_button.hide()  # only shown while a nightly update is available/downloading/ready
         layout.addWidget(self.update_button)
 
-        self.region_button = self._action("▶  Dịch vùng", self.translate_region.emit, "primary")
-        self.fullscreen_button = self._action("⛶  Toàn màn hình", self.translate_fullscreen.emit)
+        # ---- Dịch -------------------------------------------------------------------------------------
+        translate = self._card(layout, "Dịch")
+        self.region_button = self._action("", self.translate_region.emit, "primary")
+        self.fullscreen_button = self._action("", self.translate_fullscreen.emit)
+        translate.addLayout(self._pair(self.region_button, self.fullscreen_button))
         self.live_button = self._action("", self.toggle_live.emit, "live")
-        layout.addWidget(self.region_button)
-        layout.addWidget(self.fullscreen_button)
-        layout.addWidget(self.live_button)
+        translate.addWidget(self.live_button)
+        self.scope_region_button = self._segment("▭  Vùng", lambda: self.live_scope_changed.emit("region"))
+        self.scope_screen_button = self._segment("⛶  Cả màn hình", lambda: self.live_scope_changed.emit("screen"))
+        group = QButtonGroup(self)
+        group.setExclusive(True)
+        group.addButton(self.scope_region_button)
+        group.addButton(self.scope_screen_button)
+        self.select_region_button = QPushButton("✎  Chọn vùng Live…")
+        self.select_region_button.setProperty("segment", True)
+        self.select_region_button.setMinimumHeight(34)
+        self.select_region_button.clicked.connect(self.select_live_region.emit)
+        scope_row = QHBoxLayout()
+        scope_row.setSpacing(5)
+        scope_row.addWidget(self._label("Live dịch:"))
+        scope_row.addWidget(self.scope_region_button, 1)
+        scope_row.addWidget(self.scope_screen_button, 1)
+        translate.addLayout(scope_row)
+        translate.addWidget(self.select_region_button)
 
-        layout.addWidget(self._caption("⚙  Cài đặt", title=True))
-        layout.addWidget(self._caption("Kiểu bản dịch"))
-        self.readable_button = self._segment("👁  Dễ đọc", lambda: self.style_changed.emit("classic"))
-        self.match_button = self._segment("🎮  Giống game", lambda: self.style_changed.emit("match"))
-        style_group = QButtonGroup(self)
-        style_group.setExclusive(True)
-        style_group.addButton(self.readable_button)
-        style_group.addButton(self.match_button)
-        layout.addLayout(self._pair(self.readable_button, self.match_button))
+        # ---- Hiển thị ---------------------------------------------------------------------------------
+        display = self._card(layout, "Hiển thị", "Chữ trắng trên nền tối, dễ đọc trên mọi game.")
+        self.scale_stepper = _Stepper(SCALES, self.scale_changed.emit)
+        self.opacity_stepper = _Stepper(OPACITIES, self.opacity_changed.emit)
+        display.addLayout(self._rows([("Cỡ chữ", self.scale_stepper), ("Độ tối nền", self.opacity_stepper)]))
 
-        layout.addWidget(self._caption("Cỡ chữ bản dịch"))
-        scale_row = QHBoxLayout()
-        self.scale_down_button = self._square("−", lambda: self._step_scale(-1))
-        self.scale_label = QLabel()
-        self.scale_label.setAlignment(Qt.AlignCenter)
-        self.scale_up_button = self._square("+", lambda: self._step_scale(1))
-        scale_row.addWidget(self.scale_down_button)
-        scale_row.addWidget(self.scale_label, 1)
-        scale_row.addWidget(self.scale_up_button)
-        layout.addLayout(scale_row)
-
-        layout.addWidget(self._caption("Khi bản dịch dài"))
-        self.grow_button = self._segment("↕  Kéo dài khung", lambda: self.long_text_changed.emit("grow"))
-        self.shrink_button = self._segment("🔍  Thu nhỏ chữ", lambda: self.long_text_changed.emit("shrink"))
-        long_group = QButtonGroup(self)
-        long_group.setExclusive(True)
-        long_group.addButton(self.grow_button)
-        long_group.addButton(self.shrink_button)
-        layout.addLayout(self._pair(self.grow_button, self.shrink_button))
-
-        layout.addWidget(self._caption("Bộ OCR"))
+        # ---- Nhận diện chữ ----------------------------------------------------------------------------
+        ocr = self._card(layout, "Nhận diện chữ (OCR)",
+                         "Bỏ sót chữ nhỏ? Tăng độ nhận diện (phóng ảnh trước khi đọc) — chậm hơn 2–3 lần.")
         self.ocr_combo = QComboBox()
-        for engine, label, available in ocr_options:
+        for engine, label, ok in ocr_options:
             self.ocr_combo.addItem(label, engine)
-            self.ocr_combo.model().item(self.ocr_combo.count() - 1).setEnabled(available)
+            self.ocr_combo.model().item(self.ocr_combo.count() - 1).setEnabled(ok)
         self.ocr_combo.currentIndexChanged.connect(self._ocr_selected)
-        layout.addWidget(self.ocr_combo)
+        self.ocr_scale_combo = QComboBox()
+        for value, label in OCR_SCALES:
+            self.ocr_scale_combo.addItem(label, value)
+        self.ocr_scale_combo.currentIndexChanged.connect(self._ocr_scale_selected)
+        for combo in (self.ocr_combo, self.ocr_scale_combo):  # a long engine name must not widen the window
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(8)
+        ocr.addLayout(self._rows([("Bộ OCR", self.ocr_combo), ("Độ nhận diện", self.ocr_scale_combo)]))
 
-        layout.addWidget(self._caption("Công cụ"))
+        # ---- Công cụ ----------------------------------------------------------------------------------
+        tools_box = self._card(layout, "Công cụ")
         tools = QGridLayout()
-        tools.setSpacing(8)
-        self.engine_button = self._tool("🌐", "Dịch bằng", self.open_settings.emit)
-        self.terms_button = self._tool("📖", "Thuật ngữ", self.edit_terms.emit)
-        self.model_button = self._tool("🧠", "Model", self.open_models.emit)
-        for column, button in enumerate((self.engine_button, self.terms_button, self.model_button)):
-            tools.addWidget(button, 0, column)
-        layout.addLayout(tools)
+        tools.setSpacing(6)
+        self.engine_button = self._tool(self.open_settings.emit)
+        self.model_button = self._tool(self.open_models.emit)
+        self.terms_button = self._tool(self.edit_terms.emit)
+        self._set_tool(self.terms_button, "📖  Thuật ngữ")
+        self.edit_button = self._tool(self.edit_last.emit)
+        for i, button in enumerate((self.engine_button, self.model_button, self.terms_button, self.edit_button)):
+            tools.addWidget(button, i // 2, i % 2)
+        tools_box.addLayout(tools)
 
+        layout.addStretch(1)
         footer = QHBoxLayout()
-        self.data_button = QPushButton("Thư mục dữ liệu")
+        self.data_button = QPushButton("📁  Dữ liệu")
         self.data_button.clicked.connect(self.open_data_dir.emit)
-        self.settings_button = QPushButton("Cài đặt đầy đủ")
+        self.settings_button = QPushButton("⚙  Cài đặt đầy đủ")
         self.settings_button.clicked.connect(self.open_settings.emit)
-        self.quit_button = QPushButton("Thoát")
-        self.quit_button.setObjectName("danger")
+        self.quit_button = QPushButton("⏻  Thoát")
         self.quit_button.clicked.connect(self.quit_requested.emit)
         for button in (self.data_button, self.settings_button, self.quit_button):
             button.setObjectName("link")
             footer.addWidget(button)
+        self.quit_button.setProperty("danger", True)
         layout.addLayout(footer)
         self.setStyleSheet(self._stylesheet())
 
@@ -159,7 +233,7 @@ class MainWindow(QMainWindow):
 
     def render(self, state: MainWindowState) -> None:
         """Replace every visible value from the controller's snapshot, without echoing change signals."""
-        watched = (self, self.ocr_combo, self.readable_button, self.match_button, self.grow_button, self.shrink_button)
+        watched = (self, self.ocr_combo, self.ocr_scale_combo, self.scope_region_button, self.scope_screen_button)
         previous = [widget.blockSignals(True) for widget in watched]
         try:
             self.status_label.setText(state.status)
@@ -168,19 +242,19 @@ class MainWindow(QMainWindow):
             self.fullscreen_button.setText(f"⛶  Toàn màn hình\n{state.fullscreen_hotkey}")
             live_action = "Dừng Live" if state.live_running else "Bật Live"
             live_icon = "■" if state.live_running else "∞"
-            live_scope = "Toàn màn hình" if state.live_scope == "screen" else "Vùng"
+            live_scope = "Cả màn hình" if state.live_scope == "screen" else "Vùng"
             self.live_button.setText(f"{live_icon}  {live_action} · {live_scope}\n{state.live_hotkey}")
             self.live_button.setProperty("running", state.live_running)
-            self.readable_button.setChecked(state.style == "classic")
-            self.match_button.setChecked(state.style == "match")
-            self._text_scale = state.text_scale
-            self.scale_label.setText(f"{round(state.text_scale * 100)}%")
-            self.grow_button.setChecked(state.long_text == "grow")
-            self.shrink_button.setChecked(state.long_text == "shrink")
+            self.scope_region_button.setChecked(state.live_scope != "screen")
+            self.scope_screen_button.setChecked(state.live_scope == "screen")
+            self.scale_stepper.set_value(state.text_scale)
+            self.opacity_stepper.set_value(state.opacity)
             self.ocr_combo.setCurrentIndex(max(0, self.ocr_combo.findData(state.ocr)))
-            self.engine_button.setText(f"🌐\nDịch bằng: {state.engine}")
-            self.model_button.setText(f"🧠\nModel: {state.model}")
-            for widget in (self.live_button, self.readable_button, self.match_button, self.grow_button, self.shrink_button):
+            self.ocr_scale_combo.setCurrentIndex(nearest(OCR_SCALES, state.ocr_scale))
+            self._set_tool(self.engine_button, f"🌐  Dịch bằng: {state.engine}")
+            self._set_tool(self.model_button, f"🧠  Model: {state.model}")
+            self._set_tool(self.edit_button, "✏  Sửa bản dịch", state.edit_hotkey)
+            for widget in (self.live_button, self.scope_region_button, self.scope_screen_button):
                 widget.style().unpolish(widget)
                 widget.style().polish(widget)
         finally:
@@ -193,11 +267,29 @@ class MainWindow(QMainWindow):
         if text:
             self.update_button.setText(text)
 
+    # ---- building blocks ---------------------------------------------------------------------------------
+    def _card(self, parent_layout: QVBoxLayout, title: str, hint: str = "") -> QVBoxLayout:
+        card = QFrame()
+        card.setObjectName("card")
+        box = QVBoxLayout(card)
+        box.setContentsMargins(12, 10, 12, 12)
+        box.setSpacing(7)
+        heading = QLabel(title)
+        heading.setObjectName("section")
+        box.addWidget(heading)
+        if hint:
+            note = QLabel(hint)
+            note.setObjectName("muted")
+            note.setWordWrap(True)
+            box.addWidget(note)
+        parent_layout.addWidget(card)
+        return box
+
     def _action(self, text: str, slot, role: str = "") -> QPushButton:
         button = QPushButton(text)
         button.setProperty("action", True)
         button.setProperty("role", role)
-        button.setMinimumHeight(56)
+        button.setMinimumHeight(52)
         button.clicked.connect(slot)
         return button
 
@@ -205,67 +297,80 @@ class MainWindow(QMainWindow):
         button = QPushButton(text)
         button.setCheckable(True)
         button.setProperty("segment", True)
-        button.setMinimumHeight(40)
+        button.setMinimumHeight(34)
         button.clicked.connect(slot)
         return button
 
-    def _square(self, text: str, slot) -> QPushButton:
-        button = QPushButton(text)
-        button.setFixedSize(48, 42)
-        button.clicked.connect(slot)
-        return button
-
-    def _tool(self, icon: str, label: str, slot) -> QPushButton:
-        button = QPushButton(f"{icon}\n{label}")
+    def _tool(self, slot) -> "_ToolButton":
+        button = _ToolButton()
         button.setProperty("tool", True)
-        button.setMinimumHeight(72)
+        button.setMinimumHeight(40)
+        button.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)  # long model names are elided, not widening
         button.clicked.connect(slot)
         return button
 
     @staticmethod
-    def _caption(text: str, title: bool = False) -> QLabel:
+    def _set_tool(button: "_ToolButton", text: str, hotkey: str = "") -> None:
+        button.set_full_text(text)
+        button.setToolTip(f"{text} ({hotkey})" if hotkey else text)
+
+    @staticmethod
+    def _label(text: str) -> QLabel:
         label = QLabel(text)
-        label.setObjectName("section" if title else "muted")
+        label.setObjectName("field")
         return label
+
+    def _rows(self, rows: list[tuple[str, QWidget]]) -> QGridLayout:
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(6)
+        grid.setColumnStretch(1, 1)
+        for i, (text, widget) in enumerate(rows):
+            grid.addWidget(self._label(text), i, 0)
+            grid.addWidget(widget, i, 1)
+        return grid
 
     @staticmethod
     def _pair(first: QWidget, second: QWidget) -> QHBoxLayout:
         row = QHBoxLayout()
-        row.setSpacing(5)
+        row.setSpacing(6)
         row.addWidget(first, 1)
         row.addWidget(second, 1)
         return row
-
-    def _step_scale(self, direction: int) -> None:
-        if self._text_scale not in self._scale_values:
-            return
-        current = self._scale_values.index(self._text_scale)
-        new = max(0, min(len(self._scale_values) - 1, current + direction))
-        if new != current:
-            self.scale_changed.emit(self._scale_values[new])
 
     def _ocr_selected(self, index: int) -> None:
         if index >= 0:
             self.ocr_changed.emit(str(self.ocr_combo.itemData(index)))
 
+    def _ocr_scale_selected(self, index: int) -> None:
+        if index >= 0:
+            self.ocr_scale_changed.emit(float(self.ocr_scale_combo.itemData(index)))
+
     @staticmethod
     def _stylesheet() -> str:
         return """
-            QMainWindow, QScrollArea, QScrollArea > QWidget > QWidget { background: #101016; color: #f4f4f5; }
+            QMainWindow, QScrollArea, QWidget#content { background: #0e0e13; color: #f4f4f5; }
+            QFrame#card { background: #17171e; border: 1px solid #23232c; border-radius: 12px; }
             QLabel { color: #f4f4f5; background: transparent; }
-            QLabel#title { font-size: 25px; font-weight: 700; padding-bottom: 4px; }
-            QLabel#status { font-size: 14px; font-weight: 600; }
-            QLabel#muted { color: #a0a0aa; font-size: 12px; }
-            QLabel#section { font-size: 17px; font-weight: 700; padding-top: 10px; }
-            QPushButton { background: #26262f; color: #f4f4f5; border: 0; border-radius: 9px; padding: 9px 12px; }
-            QPushButton:hover { background: #34343f; }
-            QPushButton:disabled { color: #6d6d76; background: #1c1c22; }
-            QPushButton[action="true"] { font-size: 15px; font-weight: 600; text-align: left; padding-left: 20px; }
+            QLabel#title { font-size: 21px; font-weight: 700; }
+            QLabel#status { font-size: 13px; font-weight: 600; color: #86efac; }
+            QLabel#muted { color: #9a9aa5; font-size: 11px; }
+            QLabel#field { color: #c9c9d1; }
+            QLabel#value { font-weight: 700; }
+            QLabel#section { font-size: 14px; font-weight: 700; }
+            QPushButton { background: #26262f; color: #f4f4f5; border: 0; border-radius: 8px; padding: 7px 10px; }
+            QPushButton:hover { background: #33333e; }
+            QPushButton:disabled { color: #5d5d66; background: #1c1c22; }
+            QPushButton[action="true"] { font-size: 13px; font-weight: 600; text-align: left; padding-left: 14px; }
             QPushButton[role="primary"] { background: #2563eb; }
+            QPushButton[role="primary"]:hover { background: #3b74f0; }
             QPushButton[role="live"][running="true"] { background: #16a34a; }
             QPushButton[segment="true"]:checked { background: #2563eb; font-weight: 700; }
-            QPushButton[tool="true"] { padding: 8px 4px; }
-            QPushButton#link { background: transparent; color: #b5b5bf; padding: 8px 2px; }
-            QComboBox { background: #26262f; color: #f4f4f5; border: 0; border-radius: 9px; padding: 10px; }
+            QPushButton[tool="true"] { text-align: left; padding-left: 10px; }
+            QPushButton[step="true"] { font-size: 16px; font-weight: 700; padding: 0; }
+            QPushButton#link { background: transparent; color: #b5b5bf; padding: 6px 2px; }
+            QPushButton#link:hover { color: #ffffff; }
+            QPushButton#link[danger="true"]:hover { color: #f87171; }
+            QComboBox { background: #26262f; color: #f4f4f5; border: 0; border-radius: 8px; padding: 7px 10px; }
             QComboBox QAbstractItemView { background: #26262f; color: #f4f4f5; selection-background-color: #2563eb; }
         """

@@ -1,4 +1,4 @@
-"""Windows settings window: translation style (per game), text size, long translations, model, hotkeys.
+"""Windows settings window: text size, background darkness, OCR, model, translation engine, hotkeys.
 
 App-wide choices are stored in data_dir/settings.json and override windows/config.yaml.
 """
@@ -8,13 +8,14 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QPlainTextEdit, QPushButton, QRadioButton, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from app.gui.overlay import FONT
 
 FILE = "settings.json"
 SCALES = [(0.8, "80%"), (1.0, "100%"), (1.25, "125%"), (1.5, "150%")]
+OPACITIES = [(0.8, "80%"), (0.88, "88%"), (0.94, "94%"), (1.0, "100% (đen đặc)")]  # background darkness
 MODELS = [("vinai-en2vi", "vinai-en2vi (chất lượng cao)"), ("opus-mt-en-vi", "opus-mt-en-vi (nhanh, nhẹ)")]
 ENGINES = [("local", "Model trên máy"), ("gemini", "Gemini"), ("openai", "OpenAI"), ("claude", "Claude"),
            ("kaggle", "Custom server")]
@@ -23,9 +24,7 @@ DAILY_LIMIT = 50000
 
 @dataclass
 class SettingsValues:
-    style: str             # "match" (like the game) | "classic" (white on dark) — for the current game
     text_scale: float
-    long_text: str         # "grow" | "shrink"
     model: str
     hotkeys: dict[str, str] = field(default_factory=dict)  # shown only
     ocr: str = "windows"   # OCR engine for the current game (one-shot translations)
@@ -39,6 +38,13 @@ class SettingsValues:
     used_today: int = 0
     llm_notes: str = ""   # about the game / characters, for the current game
     delete_keys: tuple[str, ...] = ()  # saved keys the user chose to delete
+    opacity: float = 0.94  # background darkness behind translations
+    ocr_scale: float = 1.0  # enlarge before Windows OCR ("Độ nhận diện chữ")
+
+
+def nearest(options: list[tuple[float, str]], value: float) -> int:
+    """Index of the option closest to `value` (a hand-edited config may hold any number)."""
+    return min(range(len(options)), key=lambda i: abs(options[i][0] - value))
 
 
 def load_settings(data_dir: Path) -> dict:
@@ -63,28 +69,23 @@ class SettingsDialog(QDialog):
         self.setFont(QFont(FONT, 10))
         self._hotkeys = dict(values.hotkeys)
 
-        def pair(a: str, b: str):
-            box = QWidget()
-            row = QHBoxLayout(box)
-            row.setContentsMargins(0, 0, 0, 0)
-            ra, rb = QRadioButton(a), QRadioButton(b)
-            group = QButtonGroup(box)
-            group.addButton(ra)
-            group.addButton(rb)
-            row.addWidget(ra)
-            row.addWidget(rb)
-            row.addStretch(1)
-            return box, ra, rb
+        from app.ocr import engines
+        from app.ocr.windows_ocr import OCR_SCALES
 
-        style_box, self.like_game, self.readable = pair("Giống game", "Dễ đọc (chữ trắng nền tối)")
-        (self.readable if values.style == "classic" else self.like_game).setChecked(True)
         self.scale = QComboBox()
         for v, label in SCALES:
             self.scale.addItem(label, v)
-        self.scale.setCurrentIndex(max(0, self.scale.findData(values.text_scale)))
-        long_box, self.grow, self.shrink = pair("Kéo dài khung", "Thu nhỏ chữ")
-        (self.shrink if values.long_text == "shrink" else self.grow).setChecked(True)
-        from app.ocr import engines
+        self.scale.setCurrentIndex(nearest(SCALES, values.text_scale))
+        self.opacity = QComboBox()
+        for v, label in OPACITIES:
+            self.opacity.addItem(label, v)
+        self.opacity.setCurrentIndex(nearest(OPACITIES, values.opacity))
+        self.ocr_scale = QComboBox()
+        for v, label in OCR_SCALES:
+            self.ocr_scale.addItem(label, v)
+        self.ocr_scale.setCurrentIndex(nearest(OCR_SCALES, values.ocr_scale))
+        self.ocr_scale.setToolTip("Windows OCR không có mức nhạy riêng. Phóng ảnh giúp đọc chữ nhỏ (cửa sổ game nhỏ, "
+                                  "chữ mảnh) nhưng chậm hơn 2–3 lần; chữ cỡ thường để mức Thường là tốt nhất.")
 
         self.ocr = QComboBox()
         notes = []
@@ -107,9 +108,8 @@ class SettingsDialog(QDialog):
         self.model.setCurrentIndex(max(0, self.model.findData(values.model)))
 
         form = QFormLayout()
-        form.addRow(f"Kiểu bản dịch{f' ({game})' if game else ''}:", style_box)
         form.addRow("Cỡ chữ bản dịch:", self.scale)
-        form.addRow("Khi bản dịch dài:", long_box)
+        form.addRow("Độ tối nền:", self.opacity)
         if on_models is not None:
             model_row = QWidget()
             model_box = QHBoxLayout(model_row)
@@ -123,6 +123,7 @@ class SettingsDialog(QDialog):
             form.addRow("Model dịch:", self.model)
         form.addRow(f"Bộ OCR{f' ({game})' if game else ''}:", self.ocr)
         form.addRow("", self.ocr_note)
+        form.addRow("Độ nhận diện chữ:", self.ocr_scale)
         form.addRow(f"Dịch bằng{f' ({game})' if game else ''}:", self.engine)
         key_row = QWidget()
         key_box = QHBoxLayout(key_row)
@@ -152,9 +153,7 @@ class SettingsDialog(QDialog):
 
     def values(self) -> SettingsValues:
         return SettingsValues(
-            style="classic" if self.readable.isChecked() else "match",
             text_scale=float(self.scale.currentData()),
-            long_text="shrink" if self.shrink.isChecked() else "grow",
             model=str(self.model.currentData()),
             hotkeys=self._hotkeys,
             ocr=str(self.ocr.currentData()) if self.ocr.currentData() in self._ocr_ok else "windows",
@@ -168,6 +167,8 @@ class SettingsDialog(QDialog):
             used_today=self._used_today,
             llm_notes=self.notes.toPlainText().strip(),
             delete_keys=tuple(self._deleted),
+            opacity=float(self.opacity.currentData()),
+            ocr_scale=float(self.ocr_scale.currentData()),
         )
 
     # ---- remote translation engines -------------------------------------------------------------------

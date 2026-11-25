@@ -87,3 +87,30 @@ def test_tilted_words_make_a_tilted_line():
     flat = line_from_words("Hi there", [{"x": 10, "y": 50, "width": 40, "height": 20},
                                         {"x": 60, "y": 50, "width": 40, "height": 20}], scale=2.0)
     assert flat.angle == 0 and (flat.left, flat.top, flat.width, flat.height) == (5, 25, 45, 10)
+
+
+# ---- "Độ nhận diện chữ": enlarge before OCR (docs/superpowers/reports/2026-11-25-ocr-upscale.md) ----------------
+def test_ocr_scale_uses_the_chosen_upscale_min_height_and_engine_limit():
+    from app.ocr.windows_ocr import MAX_DIMENSION, ocr_scale
+
+    assert ocr_scale(1920, 1080, 1.0, 32) == 1.0
+    assert ocr_scale(1920, 1080, 2.0, 32) == 2.0
+    assert ocr_scale(400, 16, 1.0, 32) == 2.0          # a thin strip is still enlarged to 32 px
+    assert ocr_scale(400, 16, 1.5, 32) == 2.0          # whichever is larger
+    assert ocr_scale(400, 10, 1.5, 32) == 3.2
+    assert ocr_scale(7680, 2160, 2.0, 32) == MAX_DIMENSION / 7680  # never past the engine's largest image
+    assert ocr_scale(12000, 100, 1.0, 32) == 1.0       # already too big: left as it is
+    assert ocr_scale(800, 600, 0.5, 32) == 1.0         # never shrinks
+
+
+def test_upscaled_boxes_come_back_in_source_pixels(monkeypatch):
+    seen = {}
+
+    def fake_recognize(img, lang):
+        seen["size"] = img.size
+        return {"lines": [{"text": "Hi", "words": [{"bounding_rect": {"x": 20, "y": 40, "width": 60, "height": 20}}]}]}
+
+    monkeypatch.setitem(sys.modules, "winocr", types.SimpleNamespace(recognize_pil_sync=fake_recognize))
+    lines = WindowsOcr(upscale=2.0).recognize(Image.new("RGB", (300, 100)))
+    assert seen["size"] == (600, 200)
+    assert (lines[0].left, lines[0].top, lines[0].width, lines[0].height) == (10, 20, 30, 10)

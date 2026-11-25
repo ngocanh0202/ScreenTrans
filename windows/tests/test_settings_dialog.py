@@ -1,20 +1,19 @@
 from app.gui.settings_dialog import SettingsDialog, SettingsValues
 
-V = SettingsValues(style="match", text_scale=1.0, long_text="grow", model="vinai-en2vi",
-                   hotkeys={"Dịch vùng": "Ctrl+Alt+T"}, ocr="windows")
+V = SettingsValues(text_scale=1.0, model="vinai-en2vi", hotkeys={"Dịch vùng": "Ctrl+Alt+T"}, ocr="windows")
 
 
 def test_dialog_shows_and_returns_the_values(qtbot):
     d = SettingsDialog(V)
     qtbot.addWidget(d)
     assert d.values() == V
-    d.readable.setChecked(True)
     d.scale.setCurrentIndex(d.scale.findData(1.25))
-    d.shrink.setChecked(True)
+    d.opacity.setCurrentIndex(d.opacity.findData(1.0))
+    d.ocr_scale.setCurrentIndex(d.ocr_scale.findData(2.0))
     d.model.setCurrentIndex(d.model.findData("opus-mt-en-vi"))
     d.ocr.setCurrentIndex(d.ocr.findData("rapid"))
     got = d.values()
-    assert (got.style, got.text_scale, got.long_text, got.model) == ("classic", 1.25, "shrink", "opus-mt-en-vi")
+    assert (got.text_scale, got.opacity, got.ocr_scale, got.model) == (1.25, 1.0, 2.0, "opus-mt-en-vi")
     assert got.ocr == ("rapid" if d.ocr.model().item(d.ocr.findData("rapid")).isEnabled() else "windows")
 
 

@@ -12,6 +12,11 @@ from app.pipeline import Segment
 GAP = 6
 MIN_WIDTH = 420
 FONT = "Segoe UI"
+BG_RGB = (8, 8, 10)  # background behind translations: near black, alpha = overlay.opacity
+
+
+def background(opacity: float) -> QColor:
+    return QColor(*BG_RGB, round(255 * max(0.0, min(1.0, opacity))))
 
 
 def place_overlay(region: QRect, size: QSize, screen: QRect, gap: int = GAP) -> QPoint:
@@ -74,7 +79,7 @@ class ResultOverlay(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(20, 20, 24, round(255 * self.cfg.opacity)))
+        p.setBrush(background(self.cfg.opacity))
         p.drawRoundedRect(self.rect(), 8, 8)
 
     def text(self) -> str:

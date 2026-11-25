@@ -26,6 +26,7 @@ class Hotkeys:
 @dataclass
 class Ocr:
     engine: str = "windows"
+    upscale: float = 1.0      # enlarge the image before Windows OCR (1 | 1.5 | 2): small text reads better
 
 
 @dataclass
@@ -39,10 +40,10 @@ class TranslatorCfg:
 @dataclass
 class Overlay:
     font_size: int = 14
-    opacity: float = 0.85
+    opacity: float = 0.94     # background behind the translation (main window "Độ tối nền")
     show_source: bool = False
     text_scale: float = 1.0   # translation text size factor (settings window)
-    long_text: str = "grow"   # Live: "grow" = extend the box downwards first, "shrink" = smaller font only
+    long_text: str = "grow"   # no longer used (Live always extends the box); kept so old config files load
 
 
 @dataclass

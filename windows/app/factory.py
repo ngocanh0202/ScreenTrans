@@ -32,7 +32,7 @@ def build_pipeline(config: Config, model_dir: Path | None, glossaries: list[Path
     glossary = Glossary.load(*glossaries, COMMON_GLOSSARY)  # game glossaries win over the common one
     cache = TranslationCache(config.cache.max_items, data_dir / "cache.sqlite" if config.cache.persist else None)
     return Pipeline(
-        WindowsOcr(), translator, glossary, cache,
+        WindowsOcr(upscale=config.ocr.upscale), translator, glossary, cache,
         tracker=ProperNounTracker(load_common_words()),
         pair_logger=PairLogger(data_dir / "translations.jsonl", config.logging.save_pairs),
         corrections=CorrectionLogger(data_dir / "corrections.jsonl", config.logging.save_corrections),
