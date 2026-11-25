@@ -212,3 +212,90 @@ def test_requests_ask_for_no_reasoning():  # review I2: Live needs fast answers
     op = Opener(body=OK["openai"])
     make_client("openai", KEY, opener=op).complete("S", "U", 1)
     assert json.loads(op.requests[0][0].data)["reasoning_effort"] == "minimal"
+
+
+# ---- game-context analyser: schema / max_tokens / images; Custom server OpenAI-compatible -----------------------
+SCHEMA = {"type": "object", "properties": {"notes": {"type": "string"}}, "required": ["notes"]}
+PNG = b"\x89PNG fake"
+
+
+class Router:
+    """url -> body; records (method, url, headers, json body)."""
+
+    def __init__(self, routes):
+        self.routes, self.seen = routes, []
+
+    def __call__(self, req, timeout):
+        body = json.loads(req.data) if req.data else None
+        self.seen.append((req.get_method(), req.full_url, dict(req.header_items()), body))
+        return io.BytesIO(self.routes[req.full_url])
+
+
+def test_claude_schema_max_tokens_and_images():
+    seen = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return httpx2.Response(200, json=message('{"notes": "x"}'))
+
+    c = claude(handler)
+    c.complete("S", "U", 1, schema=SCHEMA, max_tokens=16_000, images=[PNG])
+    body = seen[0]
+    assert body["output_config"]["format"]["schema"] == SCHEMA and body["max_tokens"] == 16_000
+    content = body["messages"][0]["content"]
+    assert content[0]["type"] == "image" and content[0]["source"]["media_type"] == "image/png"
+    assert content[-1] == {"type": "text", "text": "U"}
+    c.complete("S", "U", 1)  # defaults unchanged
+    assert seen[1]["output_config"]["format"]["schema"]["required"] == ["translations"]
+    assert seen[1]["messages"] == [{"role": "user", "content": "U"}]
+
+
+def test_gemini_and_openai_images_and_max_tokens():
+    import base64
+
+    g = Opener(body=gemini_ok("{}"))
+    make_client("gemini", KEY, opener=g).complete("S", "U", 1, schema=SCHEMA, max_tokens=900, images=[PNG])
+    body = json.loads(g.requests[0][0].data)
+    parts = body["contents"][0]["parts"]
+    assert parts[0]["inline_data"] == {"mime_type": "image/png", "data": base64.b64encode(PNG).decode()}
+    assert parts[-1] == {"text": "U"} and body["generationConfig"]["maxOutputTokens"] == 900
+    o = Opener(body=openai_ok("{}"))
+    make_client("openai", KEY, opener=o).complete("S", "U", 1, max_tokens=900, images=[PNG])
+    body = json.loads(o.requests[0][0].data)
+    content = body["messages"][1]["content"]
+    assert content[0] == {"type": "text", "text": "U"}
+    assert content[1]["image_url"]["url"].startswith("data:image/png;base64,")
+    assert body["max_completion_tokens"] == 900
+
+
+def test_custom_server_openai_compatible_v1():
+    from app.translate.remote import supports_analysis, supports_images
+
+    base = "http://127.0.0.1:1234/v1"
+    r = Router({base + "/models": json.dumps({"data": [{"id": "qwen3-vl-2b"}]}).encode(),
+                base + "/chat/completions": openai_ok(REPLY)})
+    c = make_client("kaggle", "lm-key", url=base, opener=r)
+    assert json.loads(c.complete("SYS", "USER", 5))["translations"] == ["Chào."]
+    method, url, headers, body = r.seen[-1]
+    assert (method, url) == ("POST", base + "/chat/completions") and body["model"] == "qwen3-vl-2b"
+    assert headers.get("Authorization") == "Bearer lm-key"
+    assert body["messages"] == [{"role": "system", "content": "SYS"}, {"role": "user", "content": "USER"}]
+    c.complete("S", "U", 5, images=[PNG])
+    assert r.seen[-1][3]["messages"][1]["content"][1]["type"] == "image_url"
+    assert supports_analysis(c) and supports_images(c)
+    named = make_client("kaggle", "", model="my-model", url=base + "/", opener=Router({base + "/chat/completions": openai_ok("{}")}))
+    named.complete("S", "U", 5)
+    assert named._open.seen[-1][3]["model"] == "my-model" and "Authorization" not in named._open.seen[-1][2]
+
+
+def test_old_custom_server_translate_and_complete():
+    from app.translate.remote import supports_analysis, supports_images
+
+    url = "https://abc.ngrok.app"
+    r = Router({url + "/translate": json.dumps({"translations": ["Chào."]}).encode(),
+                url + "/complete": json.dumps({"text": '{"notes": "x"}'}).encode()})
+    c = make_client("kaggle", KEY, url=url, opener=r)
+    assert json.loads(c.complete("S", "U", 5))["translations"] == ["Chào."]
+    assert c.complete("S", "U", 5, schema=SCHEMA, max_tokens=4000) == '{"notes": "x"}'
+    assert r.seen[-1][1] == url + "/complete" and r.seen[-1][3]["max_tokens"] == 4000
+    assert supports_analysis(c) and not supports_images(c)
