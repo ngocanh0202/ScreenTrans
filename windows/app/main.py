@@ -501,8 +501,18 @@ class TrayApp(QObject):
 
     def open_models(self) -> None:
         """Cài đặt → Quản lý model: download / update / delete / use, or add an exported model from a folder."""
+        from app.secrets import KeyStore
+
+        def save_repo(repo: str) -> None:  # not a secret: settings.json (the token stays in the key store)
+            values = load_settings(self._data_dir())
+            values["private_models_repo"] = repo
+            save_settings(self._data_dir(), values)
+
+        repo = load_settings(self._data_dir()).get("private_models_repo")
         dialog = self._models_factory(self._data_dir(), self.config.models.manifest_url,
-                                      self.config.translator.model, self.switch_model)
+                                      self.config.translator.model, self.switch_model,
+                                      token_store=KeyStore(self._data_dir()),
+                                      private_repo=repo if isinstance(repo, str) else "", save_repo=save_repo)
 
         def closed() -> None:
             self._fill_model_menu()
@@ -999,8 +1009,11 @@ class TrayApp(QObject):
         self.config.overlay.text_scale, self.config.overlay.opacity = v.text_scale, v.opacity
         scale_changed = v.ocr_scale != self.config.ocr.upscale
         self.config.ocr.upscale = v.ocr_scale
-        save_settings(self._data_dir(), {"text_scale": v.text_scale, "opacity": v.opacity, "ocr_scale": v.ocr_scale,
-                                         "model": v.model, "llm": new_llm})
+        values = load_settings(self._data_dir())  # keep keys this page does not edit (e.g. private_models_repo)
+        values.pop("long_text", None)
+        values.update({"text_scale": v.text_scale, "opacity": v.opacity, "ocr_scale": v.ocr_scale, "model": v.model,
+                       "llm": new_llm})
+        save_settings(self._data_dir(), values)
         if scale_changed:
             self._send_ocr_scale()
         if v.model != self.config.translator.model:

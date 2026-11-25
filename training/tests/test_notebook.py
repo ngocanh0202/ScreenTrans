@@ -81,3 +81,20 @@ def test_per_game_modes_name_and_privacy():
                    "--name {NAME}", '0.30 if MODE == "general"'):
         assert needle in src, needle
     assert 'raise SystemExit(f\'MODE "{MODE}" trains on your data' in src  # general / game need EXTRA_TSV
+
+
+def test_private_publish_merge_rule():
+    """Private fine-tunes go to the private model list: only when better than the start model, merged with the
+    existing private manifest (read with the token) only when it exists, uploaded with --private."""
+    from training.make_finetune_notebook import CELLS
+
+    cell = next("".join(c["source"]) for c in CELLS if "publish to your private model list" in "".join(c["source"]))
+    order = [cell.index(s) for s in ("if not PRIVATE_MODELS_REPO:", "elif not EXTRA_TSV:", "elif not better_private:",
+                                     "elif token:")]
+    assert order == sorted(order)
+    for needle in ('"eval_game_chrf" if "eval_game_chrf" in fine_scores else "eval_general_chrf"',
+                   "file_exists(PRIVATE_MODELS_REPO, \"manifest.json\")", "hf_hub_download(", '"--private"',
+                   '"--license", f"{NAME}=private"', '"--name", NAME', '"--only", NAME', '"--label"'):
+        assert needle in cell, needle
+    settings = next("".join(c["source"]) for c in CELLS if "# ---- settings ----" in "".join(c["source"]))
+    assert 'PRIVATE_MODELS_REPO = "anhbui02/screentrans-models-private"' in settings

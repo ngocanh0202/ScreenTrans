@@ -46,7 +46,7 @@ class ModelStoreTest {
         {"id":"st","platform":"android","version":"2","label":"ST","files":[{"path":"a","url":"u","sha256":"${"0".repeat(64)}","size":3}]},
         {"id":"st","platform":"windows","version":"2","files":[]}]}"""
 
-    private fun store(dir: File) = ModelStore(dir) { url ->
+    private fun store(dir: File) = ModelStore(dir) { url, _ ->
         if (url.endsWith("manifest.json")) manifestJson.byteInputStream()
         else files.getValue(url.removePrefix("https://x/")).inputStream()
     }
@@ -80,4 +80,85 @@ class ModelStoreTest {
         assertEquals(listOf("st" to "2"), m.map { it.id to it.version })
         assertEquals("ST", m.single().label)
     }
+
+    // ---- private model list: the token goes to huggingface.co only ----------------------------------------
+    private val hf = "https://huggingface.co/me/screentrans-models-private/resolve/main/"
+
+    @Test
+    fun `token only for huggingface co over https`() {
+        assertEquals("Bearer t", ModelStore.authFor(hf + "manifest.json", "t"))
+        assertEquals(null, ModelStore.authFor("https://cas-bridge.xethub.hf.co/f?sig=1", "t"))
+        assertEquals(null, ModelStore.authFor("http://huggingface.co/x", "t"))
+        assertEquals(null, ModelStore.authFor(hf + "manifest.json", null))
+        assertEquals(null, ModelStore.authFor(hf + "manifest.json", ""))
+    }
+
+    @Test
+    fun `token is not sent after a redirect`() {
+        val cdn = "https://cas-bridge.xethub.hf.co/file?sig=1"
+        val seen = mutableListOf<Pair<String, String?>>()
+        val body = ModelStore.openFollowing(hf + "m/enc.onnx", "t") { url, auth ->
+            seen.add(url to auth)
+            if (url == cdn) ModelStore.Hop.Body("w".byteInputStream()) else ModelStore.Hop.Redirect(cdn)
+        }.readBytes().toString(Charsets.UTF_8)
+        assertEquals("w", body)
+        assertEquals(listOf(hf + "m/enc.onnx" to "Bearer t", cdn to null), seen)
+    }
+
+    @Test
+    fun `relative redirects resolve and too many redirects fail`() {
+        val seen = mutableListOf<String>()
+        ModelStore.openFollowing(hf + "a", "t") { url, _ ->
+            seen.add(url)
+            if (url.endsWith("/b")) ModelStore.Hop.Body("b".byteInputStream())
+            else ModelStore.Hop.Redirect("/me/screentrans-models-private/resolve/main/b")
+        }
+        assertEquals(listOf(hf + "a", hf + "b"), seen)
+        assertFailsWith<IOException> { ModelStore.openFollowing(hf + "a", "t") { _, _ -> ModelStore.Hop.Redirect(hf + "a") } }
+        assertFailsWith<IOException> { ModelStore.openFollowing("http://huggingface.co/x", "t") { _, _ -> ModelStore.Hop.Body("".byteInputStream()) } }
+    }
+
+    @Test
+    fun `download passes the token for private models only`(@TempDir dir: File) {
+        val tokens = mutableListOf<String?>()
+        val s = ModelStore(dir) { url, token ->
+            tokens.add(token)
+            files.getValue(url.removePrefix("https://x/")).inputStream()
+        }
+        s.download(model("1"))
+        s.download(model("2"), token = "t")
+        assertEquals(listOf(null, null, "t", "t"), tokens)
+        assertEquals(hf + "manifest.json", ModelStore.privateManifestUrl(" me/screentrans-models-private "))
+    }
+
+    @Test
+    fun `merge lists marks private models and keeps the public one on a clash`() {
+        val pub = listOf(ManifestModel("opus-mt-en-vi", "1", "opus", emptyList()), ManifestModel("screentrans-en-vi", "2", "ST", emptyList()))
+        val priv = listOf(ManifestModel("screentrans-en-vi", "9", "Fake", emptyList()),
+            ManifestModel("screentrans-games", "3", "Model chung các game (riêng tư)", emptyList()),
+            ManifestModel("screentrans-g-v1", "4", null, emptyList()))
+        val (merged, privateIds) = ModelCatalog.mergeLists(pub, priv)
+        assertEquals(listOf("opus-mt-en-vi" to "opus", "screentrans-en-vi" to "ST",
+            "screentrans-games" to "🔒 Model chung các game (riêng tư)", "screentrans-g-v1" to "🔒 screentrans-g-v1"),
+            merged.map { it.id to it.label })
+        assertEquals(setOf("screentrans-games", "screentrans-g-v1"), privateIds)
+    }
+
+    @Test
+    fun `refresh keeps the previous public list when offline`() {
+        val pub = listOf(ManifestModel("screentrans-en-vi", "2", "ST", emptyList()))
+        val priv = listOf(ManifestModel("screentrans-games", "3", "Chung", emptyList()))
+        val (online, ids) = ModelCatalog.refreshLists(null, emptySet(), pub, priv)
+        assertEquals(setOf("screentrans-games"), ids)
+        // offline, no token (private list empty): the remembered public rows stay ("Có bản mới" still known)
+        val (offline, ids2) = ModelCatalog.refreshLists(online, ids, null, emptyList())
+        assertEquals(listOf("screentrans-en-vi"), offline!!.map { it.id })
+        assertEquals(emptySet(), ids2)
+        // offline, token still fine: remembered public rows + the private list
+        val (both, _) = ModelCatalog.refreshLists(online, ids, null, priv)
+        assertEquals(listOf("screentrans-en-vi", "screentrans-games"), both!!.map { it.id })
+        // never read anything: nothing to show from the network
+        assertEquals(null, ModelCatalog.refreshLists(null, emptySet(), null, null).first)
+    }
 }
+

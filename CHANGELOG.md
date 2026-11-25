@@ -2,6 +2,8 @@
 
 ## Chưa phát hành
 
+- **Danh sách model riêng tư (Windows + Android)**: notebook train xong (dữ liệu của bạn) tự export bản Windows + Android với tên riêng và đưa lên kho Hugging Face riêng tư `anhbui02/screentrans-models-private` (chỉ khi tốt hơn model bắt đầu; lần đầu tạo danh sách, các lần sau gộp; không bao giờ vào kho công khai). Hai app có ô token Hugging Face chỉ đọc (mã hóa: DPAPI / Android Keystore) trong Quản lý model: hiện thêm model 🔒, tải và kiểm SHA-256 như model thường. Token chỉ gửi tới huggingface.co — chuyển hướng sang CDN đi không kèm token. Model dữ liệu mở + dữ liệu của bạn đổi tên thành `screentrans-en-vi-mine` (không trùng model công khai).
+
 - **Train model chung cho thoại game và model theo game / phiên bản**: notebook có `MODE` (`open` / `general` / `game`), đọc dữ liệu theo `<game>/<phiên bản>/`, phiên bản mới lặp nhiều hơn và dùng để chấm, model chung giới hạn mỗi game 50k cặp; tên model và repo riêng tư tự đặt (`screentrans-games`, `screentrans-<game>-<phiên bản>`). Mới: `training/export_app_data.py` xuất câu bạn sửa (và câu dịch tự động đã duyệt) theo game; `models.export --name` để mỗi model có tên riêng (không dùng chung cache). Android chưa nạp được model riêng tư.
 
 - **Windows chỉ một cửa sổ, một app**: Cài đặt, Thuật ngữ, Quản lý model và Sửa bản dịch mở thành **trang trong cửa sổ chính** (← Quay lại), không còn cửa sổ chồng lên nhau; mở lại cùng trang thì quay về trang đang mở. Sửa bản dịch bằng `Ctrl+Alt+E` lúc đang chơi: cửa sổ hiện trên game, đóng trang là ẩn lại. Mở exe lần nữa khi app đang chạy → chỉ hiện cửa sổ của app đang chạy (không có app thứ hai, tray/phím tắt không bị đăng ký hai lần).

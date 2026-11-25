@@ -7,13 +7,15 @@ from typing import Callable
 
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
+from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
 from app import models as store
 from app.gui.overlay import FONT
 from app.model_catalog import ModelRow, catalog
 
+TOKEN_NAME = "hf"  # the Hugging Face read token in the encrypted key store
+PRIVATE_FAILED = "Không đọc được danh sách riêng tư (token sai / hết hạn / mất mạng)."
 STATUS = {"installed": "Đã tải", "missing": "Chưa tải", "update": "Có bản mới", "bundled": "Có sẵn"}
 
 
@@ -28,7 +30,8 @@ def _mb(n: int) -> str:
 
 class ModelsDialog(QDialog):
     def __init__(self, data_dir: Path, manifest_url: str, active: str, on_use: Callable[[str], None], parent=None,
-                 fetch=store.fetch_manifest, download=store.ensure_model, pick_folder=None):
+                 fetch=store.fetch_manifest, download=store.ensure_model, pick_folder=None, token_store=None,
+                 private_repo: str = "", save_repo: Callable[[str], None] | None = None):
         super().__init__(parent, Qt.WindowStaysOnTopHint)
         self.setWindowTitle("Quản lý model — ScreenTrans")
         self.setFont(QFont(FONT, 10))
@@ -38,6 +41,8 @@ class ModelsDialog(QDialog):
         self._pick_folder = pick_folder or (lambda: QFileDialog.getExistingDirectory(self, "Thư mục model (CTranslate2)"))
         self.rows: list[ModelRow] = []
         self._busy: str | None = None
+        self._tokens, self._save_repo = token_store, save_repo
+        self._private_ids: set[str] = set()
         self._bridge = _Bridge()
         self._bridge.progress.connect(self._on_progress)
         self._bridge.finished.connect(self._on_finished)
@@ -70,6 +75,8 @@ class ModelsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(self.note)
         layout.addWidget(self.table, 1)
+        if token_store is not None:
+            self._private_row(layout, private_repo)
         layout.addWidget(self.progress)
         layout.addLayout(tools)
         self.refresh()
@@ -87,16 +94,87 @@ class ModelsDialog(QDialog):
             return
         super().closeEvent(event)
 
+    # ---- private model list (docs/superpowers/specs/2026-11-25-private-model-list-design.md) -----------
+    def _private_row(self, layout: QVBoxLayout, repo: str) -> None:
+        title = QLabel("🔒 Model riêng tư")
+        title.setStyleSheet("font-weight: 700;")
+        self.repo_edit = QLineEdit(repo or "anhbui02/screentrans-models-private")
+        self.token_edit = QLineEdit()
+        self.token_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.token_save = QPushButton("Lưu token")
+        self.token_save.clicked.connect(self.save_token)
+        self.token_delete = QPushButton("Xóa token")
+        self.token_delete.clicked.connect(self.delete_token)
+        self._hint = QLabel()
+        self._hint.setWordWrap(True)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Kho:"))
+        row.addWidget(self.repo_edit, 1)
+        row.addWidget(self.token_edit, 1)
+        row.addWidget(self.token_save)
+        row.addWidget(self.token_delete)
+        layout.addWidget(title)
+        layout.addLayout(row)
+        layout.addWidget(self._hint)
+        self._show_token_state()
+
+    def _token(self) -> str:
+        return (self._tokens.get(TOKEN_NAME) or "") if self._tokens is not None else ""
+
+    def _repo(self) -> str:
+        return self.repo_edit.text().strip() if hasattr(self, "repo_edit") else ""
+
+    def _show_token_state(self) -> None:
+        saved = bool(self._token())
+        self.token_edit.setPlaceholderText("•••• (đã lưu — nhập để thay)" if saved else
+                                           "Dán token Hugging Face (chỉ đọc)")
+        self.token_delete.setEnabled(saved)
+        self._hint.setText(f"Tạo token fine-grained, chỉ đọc, chỉ cho kho {self._repo()} tại "
+                           "huggingface.co/settings/tokens. Token được mã hóa trên máy này.")
+
+    def save_token(self) -> None:
+        token = "".join(self.token_edit.text().split())
+        if token:
+            self._tokens.set(TOKEN_NAME, token)
+        self.token_edit.clear()
+        if self._save_repo is not None and self._repo():
+            self._save_repo(self._repo())
+        self._show_token_state()
+        self.refresh()
+
+    def delete_token(self) -> None:
+        self._tokens.set(TOKEN_NAME, "")
+        self.token_edit.clear()
+        self._show_token_state()
+        self.refresh()
+
+    def _private_manifest(self) -> list[dict]:
+        """The private list with labels marked 🔒 (raises ModelDownloadError); [] without a token."""
+        token, repo = self._token(), self._repo()
+        if not token or not repo:
+            return []
+        rows = self._fetch(store.private_manifest_url(repo), token=token)
+        return [{**m, "label": "🔒 " + (m.get("label") or m["id"])} for m in rows]
+
     # ---- data ------------------------------------------------------------------------------------
     def refresh(self) -> None:
         try:
             manifest = self._fetch(self.manifest_url)
-            self.note.setText("Model đã tải nằm trong thư mục dữ liệu của app. Model mới hơn được tải khi bấm "
-                              "\"Cập nhật\" (hoặc tự động khi mở app với model đang dùng).")
+            note = ("Model đã tải nằm trong thư mục dữ liệu của app. Model mới hơn được tải khi bấm "
+                    "\"Cập nhật\" (hoặc tự động khi mở app với model đang dùng).")
         except store.ModelDownloadError:
             manifest = []
-            self.note.setText("Không đọc được danh sách model trên mạng: chỉ hiện model đã có trên máy.")
-        self.rows = catalog(manifest, store.installed(self.data_dir), {}, self.active)
+            note = "Không đọc được danh sách model trên mạng: chỉ hiện model đã có trên máy."
+        try:
+            private = self._private_manifest()
+        except store.ModelDownloadError:  # its message may name the URL; the note never shows it (nor the token)
+            private = []
+            note += "\n" + PRIVATE_FAILED
+        public_ids = {m["id"] for m in manifest}
+        private = [m for m in private if m["id"] not in public_ids]  # a public model keeps its id
+        self._private_ids = {m["id"] for m in private}
+        self.note.setText(note)
+        self.rows = catalog(manifest + private, store.installed(self.data_dir), {}, self.active)
         selected = self.selected().id if self.selected() else self.active
         self.table.setRowCount(0)
         for r in self.rows:
@@ -134,10 +212,14 @@ class ModelsDialog(QDialog):
         self.note.setText(f"Đang tải {r.label}…")
         self._update_buttons()
 
+        private = r.id in self._private_ids
+        url = store.private_manifest_url(self._repo()) if private else self.manifest_url
+        extra = {"token": self._token()} if private else {}  # public models: never the token
+
         def run(model_id: str) -> None:
             try:
-                self._download(model_id, self.manifest_url, self.data_dir,
-                               progress=lambda done, total: self._bridge.progress.emit(done, total))
+                self._download(model_id, url, self.data_dir,
+                               progress=lambda done, total: self._bridge.progress.emit(done, total), **extra)
                 self._bridge.finished.emit(model_id, "")
             except Exception as e:  # shown to the user; the dialog stays usable
                 self._bridge.finished.emit(model_id, str(e))
