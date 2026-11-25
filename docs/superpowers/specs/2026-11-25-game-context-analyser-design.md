@@ -35,7 +35,7 @@ Bối cảnh đo đạc: model đa phương thức chạy trên máy không hợ
 ## Không làm (lần này)
 
 - Android (làm sau, cùng định dạng dữ liệu).
-- Tự chạy nền / tự áp dụng không qua duyệt.
+- Tự **áp dụng** thuật ngữ / câu dịch lại không qua duyệt (tự **chạy** thì có, là tùy chọn — xem "Tự động phân tích").
 - Train lại model bằng ngữ cảnh.
 - Dịch ngay câu mới gặp lần đầu theo ngữ cảnh khi offline (không thể với Opus; câu mới vẫn là bản của model).
 
@@ -163,6 +163,42 @@ Câu dịch lại (87)                         [Chọn tất cả]
 - Gửi cho worker: `set_game` payload thêm `"auto_overrides": {source: vi}`; Live đang chạy không cần khởi động lại.
 - Trang Thuật ngữ có thêm nút **"Xóa câu dịch tự động"** (xóa file của game) để lùi lại.
 
+### Danh sách người nói (tự học, offline)
+
+Người dùng chủ yếu dịch offline và gặp lỗi **tên người nói dính vào lời thoại**. Hiện tách tên chỉ dựa vào vị trí /
+hình dạng dòng (`app/text/postprocess._is_name`: 1–3 chữ viết hoa, không dấu câu cuối, nằm ngay trên lời thoại); với
+11 ảnh mẫu Reverse: 1999 nó tách đúng, nên lỗi người dùng gặp nằm ở bố cục khác (chưa có ảnh để xác định). App không
+biết game có những nhân vật nào — danh sách người nói cho nó biết.
+
+- `data_dir/analysis/<game>.speakers.json`: `{name: {"seen": n, "source": "layout" | "prefix" | "analyser"}}`.
+- **Tự học khi chơi, không cần LLM, không cần duyệt** (người dùng yêu cầu tự động):
+  - Mỗi lần tách được tên theo vị trí (luật hiện tại) → `seen += 1`, nguồn `layout`.
+  - Một cụm 1–3 chữ viết hoa đứng **đầu ít nhất 3 câu khác nhau** và theo sau là câu thoại (vd. "Sonetto I will…",
+    "Sonetto Yes.") → tên, nguồn `prefix`.
+  - Chặn tách nhầm: chỉ dùng tên có `seen >= 3` (hoặc nguồn `analyser`); không nhận từ thông dụng
+    (`shared/glossary/common_words_en.txt`, vd. Yes / Then / Okay).
+- **Analyser** trả thêm `"speakers": ["Sonetto", "Vertin", …]` → ghi thẳng (nguồn `analyser`), không qua ô tick (chỉ
+  ảnh hưởng tách tên, không đổi bản dịch).
+- **Dùng khi tách:** ngoài luật vị trí, một dòng / đoạn **bằng đúng** một tên đã biết, hoặc **bắt đầu bằng** tên đã biết
+  rồi tới câu thoại (có hoặc không có `:`), được tách thành `Paragraph("name", …)` + phần thoại. Áp dụng cho Live, dịch
+  vùng và toàn màn hình. Tên giữ nguyên, chỉ phần thoại đi dịch.
+- Xem / xóa danh sách trong trang Thuật ngữ (phòng học nhầm).
+- Luật tách theo danh sách nằm trong `postprocess` với fixtures mới trong `shared/fixtures/postprocess` (Android dùng
+  lại khi làm phần Android).
+- Nếu lỗi "dính" thực ra là **ô dịch vẽ đè lên nhau** (lỗi overlay) thì phần này không sửa được — cần ảnh chụp để xử lý
+  riêng.
+
+### Tự động phân tích (tùy chọn)
+
+- Mặc định: **bấm nút**. Cài đặt (theo game): "Tự phân tích khi có [300] câu mới" — tắt mặc định.
+- Khi bật: đếm câu mới (chưa phân tích) trong nhật ký thoại; đủ N và engine dùng được và còn hạn mức → chạy nền, không
+  làm gián đoạn game. *(Quyết định của người viết:)* kết quả **không tự áp dụng** thuật ngữ / câu dịch lại — lưu làm
+  "chờ duyệt" (`data_dir/analysis/<game>.pending.json`), tray + cửa sổ chính hiện "🔍 Có kết quả phân tích mới — bấm để
+  xem"; tên người nói và phần tóm tắt nhân vật (để lần sau dùng tiếp) thì ghi ngay. Lý do: thuật ngữ / câu dịch cố định
+  sai sẽ làm hỏng mọi lần dịch sau.
+- Lỗi / hết hạn mức khi chạy tự động: không thông báo dồn dập — ghi một dòng trạng thái trong trang Phân tích, thử lại
+  khi có thêm N câu.
+
 ### Lối vào
 
 - Cửa sổ chính, thẻ Công cụ: nút **🔍 Phân tích game** (cạnh Thuật ngữ).
@@ -183,6 +219,9 @@ khi chưa bấm. Không lưu ảnh xuống đĩa.
 - Nhật ký thoại ghi mỗi lần gặp (cả từ cache / override), có người nói, cắt ở 20.000 dòng; `translations.jsonl` không đổi.
 - Vòng đời câu tự động: bỏ qua câu đã có, thay khi duyệt bản mới, xóa khi thuật ngữ liên quan đổi.
 - Custom server: URL `/v1` dùng chuẩn OpenAI (server giả trong test), URL cũ dùng `/translate` + `/complete`.
+- Danh sách người nói: học từ vị trí và từ tiền tố lặp lại (≥ 3 câu), bỏ từ thông dụng, tách "Tên câu thoại" /
+  "Tên: câu thoại" / dòng chỉ có tên; fixtures dính tên trong `shared/fixtures/postprocess`.
+- Tự động phân tích: đếm câu mới, chạy khi đủ N, kết quả vào "chờ duyệt", không tự áp dụng thuật ngữ / câu dịch.
 
 ## Để người làm tự quyết
 
