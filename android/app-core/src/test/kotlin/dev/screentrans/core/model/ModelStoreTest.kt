@@ -46,7 +46,7 @@ class ModelStoreTest {
         {"id":"st","platform":"android","version":"2","label":"ST","files":[{"path":"a","url":"u","sha256":"${"0".repeat(64)}","size":3}]},
         {"id":"st","platform":"windows","version":"2","files":[]}]}"""
 
-    private fun store(dir: File) = ModelStore(dir) { url ->
+    private fun store(dir: File) = ModelStore(dir) { url, _ ->
         if (url.endsWith("manifest.json")) manifestJson.byteInputStream()
         else files.getValue(url.removePrefix("https://x/")).inputStream()
     }
@@ -79,5 +79,55 @@ class ModelStoreTest {
         val m = store(dir).manifest("https://hf/manifest.json")
         assertEquals(listOf("st" to "2"), m.map { it.id to it.version })
         assertEquals("ST", m.single().label)
+    }
+
+    // ---- private model list: the token goes to huggingface.co only ----------------------------------------
+    private val hf = "https://huggingface.co/me/screentrans-models-private/resolve/main/"
+
+    @Test
+    fun `token only for huggingface co over https`() {
+        assertEquals("Bearer t", ModelStore.authFor(hf + "manifest.json", "t"))
+        assertEquals(null, ModelStore.authFor("https://cas-bridge.xethub.hf.co/f?sig=1", "t"))
+        assertEquals(null, ModelStore.authFor("http://huggingface.co/x", "t"))
+        assertEquals(null, ModelStore.authFor(hf + "manifest.json", null))
+        assertEquals(null, ModelStore.authFor(hf + "manifest.json", ""))
+    }
+
+    @Test
+    fun `token is not sent after a redirect`() {
+        val cdn = "https://cas-bridge.xethub.hf.co/file?sig=1"
+        val seen = mutableListOf<Pair<String, String?>>()
+        val body = ModelStore.openFollowing(hf + "m/enc.onnx", "t") { url, auth ->
+            seen.add(url to auth)
+            if (url == cdn) ModelStore.Hop.Body("w".byteInputStream()) else ModelStore.Hop.Redirect(cdn)
+        }.readBytes().toString(Charsets.UTF_8)
+        assertEquals("w", body)
+        assertEquals(listOf(hf + "m/enc.onnx" to "Bearer t", cdn to null), seen)
+    }
+
+    @Test
+    fun `relative redirects resolve and too many redirects fail`() {
+        val seen = mutableListOf<String>()
+        ModelStore.openFollowing(hf + "a", "t") { url, _ ->
+            seen.add(url)
+            if (url.endsWith("/b")) ModelStore.Hop.Body("b".byteInputStream())
+            else ModelStore.Hop.Redirect("/me/screentrans-models-private/resolve/main/b")
+        }
+        assertEquals(listOf(hf + "a", hf + "b"), seen)
+        assertFailsWith<IOException> { ModelStore.openFollowing(hf + "a", "t") { _, _ -> ModelStore.Hop.Redirect(hf + "a") } }
+        assertFailsWith<IOException> { ModelStore.openFollowing("http://huggingface.co/x", "t") { _, _ -> ModelStore.Hop.Body("".byteInputStream()) } }
+    }
+
+    @Test
+    fun `download passes the token for private models only`(@TempDir dir: File) {
+        val tokens = mutableListOf<String?>()
+        val s = ModelStore(dir) { url, token ->
+            tokens.add(token)
+            files.getValue(url.removePrefix("https://x/")).inputStream()
+        }
+        s.download(model("1"))
+        s.download(model("2"), token = "t")
+        assertEquals(listOf(null, null, "t", "t"), tokens)
+        assertEquals(hf + "manifest.json", ModelStore.privateManifestUrl(" me/screentrans-models-private "))
     }
 }

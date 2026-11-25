@@ -44,11 +44,13 @@ object ModelCatalog {
 
 /**
  * Downloaded models under [root]/<id>/<version>/ (".complete" once every file is verified), like the Windows app.
- * [open] reads a URL (tests inject one).
+ * [open] reads a URL with an optional Hugging Face token (tests inject one); the token is only ever sent to
+ * huggingface.co (see [openFollowing]).
  */
-class ModelStore(private val root: File, private val open: (String) -> InputStream = ::httpOpen) {
-    fun manifest(url: String = MANIFEST_URL, platform: String = "android"): List<ManifestModel> {
-        val doc = JsonParser.parseString(open(url).use { it.readBytes().toString(Charsets.UTF_8) }).asJsonObject
+class ModelStore(private val root: File, private val open: (String, String?) -> InputStream = ::httpOpen) {
+    /** [token]: the private model list (docs/superpowers/specs/2026-11-25-private-model-list-design.md). */
+    fun manifest(url: String = MANIFEST_URL, platform: String = "android", token: String? = null): List<ManifestModel> {
+        val doc = JsonParser.parseString(open(url, token).use { it.readBytes().toString(Charsets.UTF_8) }).asJsonObject
         return doc["models"].asJsonArray.map { it.asJsonObject }.filter { it["platform"]?.asString == platform }.map { o ->
             ManifestModel(
                 o["id"].asString, o["version"].asString, o["label"]?.asString,
@@ -68,7 +70,7 @@ class ModelStore(private val root: File, private val open: (String) -> InputStre
     fun dirFor(id: String): File? = installed()[id]?.maxOrNull()?.let { File(File(root, id), it) }
 
     /** Every file of [m], verified by SHA-256; the old versions are removed afterwards. */
-    fun download(m: ManifestModel, progress: (Long, Long) -> Unit = { _, _ -> }): File {
+    fun download(m: ManifestModel, token: String? = null, progress: (Long, Long) -> Unit = { _, _ -> }): File {
         val dir = File(File(root, m.id), m.version)
         val missing = m.files.filter { File(dir, it.path).let { f -> !f.isFile || f.length() != it.size } }
         val total = missing.sumOf { it.size }
@@ -79,7 +81,7 @@ class ModelStore(private val root: File, private val open: (String) -> InputStre
             val part = File(dest.path + ".part")
             val digest = MessageDigest.getInstance("SHA-256")
             try {
-                open(f.url).use { input ->
+                open(f.url, token).use { input ->
                     part.outputStream().use { out ->
                         val buf = ByteArray(1 shl 16)
                         while (true) {
@@ -114,15 +116,57 @@ class ModelStore(private val root: File, private val open: (String) -> InputStre
         File(root, id).deleteRecursively()
     }
 
+    /** One step of a download: the server redirected, or here is the body. */
+    sealed class Hop {
+        data class Redirect(val location: String) : Hop()
+        class Body(val stream: InputStream) : Hop()
+    }
+
     companion object {
         const val COMPLETE = ".complete"
 
-        fun httpOpen(url: String): InputStream = (URL(url).openConnection() as HttpURLConnection).run {
-            connectTimeout = 30_000
-            readTimeout = 60_000
-            instanceFollowRedirects = true  // Hugging Face "resolve" URLs redirect to its file CDN
-            if (responseCode !in 200..299) throw IOException("HTTP $responseCode")
-            inputStream
+        private const val HF_HOST = "huggingface.co"
+        private const val MAX_REDIRECTS = 5
+
+        fun privateManifestUrl(repo: String): String =
+            "https://$HF_HOST/${repo.trim().trim('/')}/resolve/main/manifest.json"
+
+        /** The Authorization header for [url]: only https to huggingface.co, never a CDN a file redirects to. */
+        fun authFor(url: String, token: String?): String? {
+            if (token.isNullOrEmpty()) return null
+            val u = runCatching { URL(url) }.getOrNull() ?: return null
+            return if (u.protocol == "https" && u.host == HF_HOST) "Bearer $token" else null
+        }
+
+        /** Follows redirects by hand (max [MAX_REDIRECTS]), deciding the token per hop with [authFor]. */
+        fun openFollowing(url: String, token: String?, hop: (String, String?) -> Hop): InputStream {
+            if (!token.isNullOrEmpty() && !url.startsWith("https://")) {
+                throw IOException("Hugging Face token over plain http refused ($url): https only.")
+            }
+            var current = url
+            repeat(MAX_REDIRECTS + 1) {
+                when (val h = hop(current, authFor(current, token))) {
+                    is Hop.Body -> return h.stream
+                    is Hop.Redirect -> current = URL(URL(current), h.location).toString()
+                }
+            }
+            throw IOException("Too many redirects ($url).")
+        }
+
+        fun httpOpen(url: String, token: String? = null): InputStream = openFollowing(url, token) { hop, auth ->
+            (URL(hop).openConnection() as HttpURLConnection).run {
+                connectTimeout = 30_000
+                readTimeout = 60_000
+                instanceFollowRedirects = false  // Hugging Face "resolve" URLs redirect to its file CDN: no token there
+                if (auth != null) setRequestProperty("Authorization", auth)
+                val code = responseCode
+                val location = getHeaderField("Location")
+                when {
+                    code in 300..399 && location != null -> { disconnect(); Hop.Redirect(location) }
+                    code !in 200..299 -> throw IOException("HTTP $code")
+                    else -> Hop.Body(inputStream)
+                }
+            }
         }
     }
 }
