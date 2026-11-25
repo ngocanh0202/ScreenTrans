@@ -434,3 +434,22 @@ def test_ocr_scale_reaches_both_windows_ocr_engines_before_and_after_start():
     assert w._live_ocr is not w._pipeline.ocr  # Live keeps its own instance
     w.set_ocr_scale(1.5)
     assert w._pipeline.ocr.upscale == 1.5 and w._live_ocr.upscale == 1.5
+
+
+def test_set_game_loads_auto_overrides_and_speakers(qtbot, run_worker, tmp_path):
+    from app.analysis.speakers import SpeakerBook
+
+    book = SpeakerBook.load(tmp_path, "g.exe", set())
+    book.add(["Druvis III"])
+    book.save()
+    w, rec = run_worker()
+    qtbot.waitUntil(lambda: w.is_ready, timeout=5000)
+    w.submit(Job(1, "set_game", None, (0, 0), payload={
+        "game": "g.exe", "glossaries": [], "overrides": {}, "auto_overrides": {"Hello there.": "Chào cậu."},
+        "data_dir": str(tmp_path)}))
+    w.submit(Job(2, "region", IMG, (0, 0)))
+    qtbot.waitUntil(lambda: any(e[1] == 2 for e in rec.of("done")), timeout=5000)
+    segs = [e for e in rec.of("done") if e[1] == 2][0][2]
+    assert "Chào cậu." in [s.translation for s in segs]
+    assert "Druvis III" in w._pipeline.known_speakers()
+    assert w._pipeline.encounters is not None and w._pipeline.encounters.read("g.exe")
