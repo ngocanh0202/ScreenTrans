@@ -68,6 +68,8 @@ class AnalysisState:
     characters: list = field(default_factory=list)
     notes: str = ""
     auto_every: int = 0  # "Tự phân tích khi có [N] câu mới" (0 = off)
+    auto_retry_after: int = 0  # a failed auto run: new lines it saw; the next one waits for auto_every more
+    auto_error: str = ""       # why the last auto run failed (shown on the analysis page)
 
 
 def stats(encounters: list[Encounter]) -> list[LineStat]:
@@ -166,7 +168,8 @@ def load_state(data_dir: Path, game: str) -> AnalysisState:
         data = json.loads(game_file(data_dir, game, ".json").read_text(encoding="utf-8"))
         return AnalysisState(float(data.get("analysed_until", 0)), float(data.get("last_run", 0)),
                              list(data.get("characters") or []), str(data.get("notes") or ""),
-                             int(data.get("auto_every") or 0))
+                             int(data.get("auto_every") or 0), int(data.get("auto_retry_after") or 0),
+                             str(data.get("auto_error") or ""))
     except (OSError, ValueError, TypeError, AttributeError):
         return AnalysisState()
 

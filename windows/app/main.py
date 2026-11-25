@@ -1131,6 +1131,8 @@ class TrayApp(QObject):
             return estimate(ctx.new, retranslate_for(include), ctx.terms, p.llm_notes, ctx.state.characters)
 
         pending = session.load_pending(data_dir, p.id)
+        if ctx.state.auto_error:
+            self.notify(f"Lần tự phân tích trước không thành công: {ctx.state.auto_error}")
         page = self._analysis_factory(
             p.name or p.id, engines, default, ctx.new, retranslate_for, chars,
             max(0, llm["daily_limit"] - Usage(data_dir).used()), self._analysis_runner_for(p, ctx, llm),
@@ -1211,9 +1213,17 @@ class TrayApp(QObject):
         from app.glossary import load_common_words
 
         self._auto_running = False
-        if proposal is None or not (proposal.notes or proposal.terms or proposal.retranslations or proposal.speakers):
-            return
         data_dir = self._data_dir()
+        st = load_state(data_dir, game_id)
+        if proposal is None or not (proposal.notes or proposal.terms or proposal.retranslations or proposal.speakers):
+            # failed (bad reply / engine error / quota): no retry every minute — wait for N more lines (spec)
+            st.auto_retry_after = session.new_count(data_dir, game_id, st)
+            st.auto_error = (proposal.error if proposal is not None and proposal.error else
+                             "Tự phân tích không thành công.")
+            save_state(data_dir, game_id, st)
+            return
+        st.auto_retry_after, st.auto_error = 0, ""
+        save_state(data_dir, game_id, st)
         session.save_pending(data_dir, game_id, proposal)
         book = SpeakerBook.load(data_dir, game_id, load_common_words())  # names: applied at once (spec)
         book.add(proposal.speakers)
@@ -1222,6 +1232,10 @@ class TrayApp(QObject):
             st = load_state(data_dir, game_id)
             st.characters = proposal.characters
             save_state(data_dir, game_id, st)
+        p = self._window_profile()
+        if p.id == game_id:  # the worker reloads the speaker list now ("applied at once")
+            self._worker_game = None
+            self._send_set_game(p)
         self._show_analysis_notice("🔍 Có kết quả phân tích mới — bấm để xem")
 
     def _send_set_game(self, p: Profile) -> None:

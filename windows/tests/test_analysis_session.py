@@ -51,3 +51,13 @@ def test_auto_due(tmp_path):
     session.save_pending(tmp_path, "g.exe", Proposal())
     save_state(tmp_path, "g.exe", AnalysisState(auto_every=1))
     assert not session.auto_due(tmp_path, Profile("g.exe"))  # a result is waiting for review
+
+
+def test_a_failed_auto_analysis_waits_for_n_more_lines(tmp_path):
+    _log(tmp_path, 12)
+    save_state(tmp_path, "g.exe", AnalysisState(auto_every=10, auto_retry_after=12, auto_error="bad JSON"))
+    assert not session.auto_due(tmp_path, Profile("g.exe"))
+    log = EncounterLog(tmp_path, clock=iter(range(100, 200)).__next__)
+    for i in range(10):
+        log.log("g.exe", [f"More {i}."], None)
+    assert session.auto_due(tmp_path, Profile("g.exe"))

@@ -79,4 +79,5 @@ def apply_proposal(data_dir: Path, game: str, profile, store, proposal: Proposal
     old = load_state(data_dir, game)
     save_state(data_dir, game, AnalysisState(max(old.analysed_until, proposal.analysed_until), time.time(),
                                              proposal.characters or old.characters, choice.notes, old.auto_every))
+    # (a successful run clears the failed-auto-run marker: auto_retry_after / auto_error back to their defaults)
     return counts
