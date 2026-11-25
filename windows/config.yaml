@@ -5,6 +5,7 @@ hotkeys:
   edit_last: "ctrl+alt+e"     # sửa bản dịch gần nhất
 ocr:
   engine: windows          # windows (rapid: deferred, too slow in Phase 0)
+  upscale: 1.0             # phóng ảnh trước OCR: 1 (nhanh) | 1.5 | 2 (chữ nhỏ đọc tốt hơn, chậm hơn 2-3 lần)
 translator:
   model: opus-mt-en-vi    # opus-mt-en-vi | screentrans-en-vi (theo manifest; vinai-en2vi đã bỏ 2026-11-24)
   model_dir: null          # thư mục model local; null = tải theo manifest
@@ -12,9 +13,8 @@ translator:
   intra_threads: 2
 overlay:
   font_size: 14
-  opacity: 0.85
+  opacity: 0.94            # độ tối nền sau bản dịch (0.6 – 1)
   show_source: false
-  long_text: grow          # Live, bản dịch dài: grow = kéo dài khung | shrink = thu nhỏ chữ
 live:
   interval_ms: 300
   active_interval_ms: 100
