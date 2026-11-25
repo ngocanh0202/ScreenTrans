@@ -48,8 +48,12 @@ class SpeakerBook:
         return frozenset(n for n, e in self._entries.items()
                          if not e.get("removed") and (e.get("source") == "analyser" or e.get("seen", 0) >= MIN_SEEN))
 
+    def _is_common(self, name: str) -> bool:
+        """A phrase with any common word ("I’m", "Oh My") is not a name."""
+        return any(t.lower().replace("’", "'").strip(":") in self.common for t in name.split())
+
     def _bump(self, name: str, source: str, seen: int | None = None) -> None:
-        if not name or name.lower() in self.common:
+        if not name or self._is_common(name):
             return
         e = self._entries.setdefault(name, {"seen": 0, "source": source})
         if e.get("removed"):
@@ -64,7 +68,7 @@ class SpeakerBook:
                 self._bump(p.text, "layout")
             elif p.kind == "text":
                 name = _prefix_name(p.text)
-                if name is not None and name.lower() not in self.common:
+                if name is not None and not self._is_common(name):
                     sentences = self._prefix.setdefault(name, set())
                     if len(sentences) < MIN_SEEN:
                         sentences.add(" ".join(p.text.split()).casefold())
@@ -77,11 +81,13 @@ class SpeakerBook:
         return changed
 
     def add(self, names: list[str], source: str = "analyser") -> None:
+        """Names known at once; one the user removed stays removed (the analyser never brings it back)."""
         for n in names:
             n = " ".join(str(n).split())
-            if n and n.lower() not in self.common:
+            if n and not self._is_common(n):
                 e = self._entries.setdefault(n, {"seen": 0, "source": source})
-                e["source"], e["removed"] = source, False
+                if not e.get("removed"):
+                    e["source"] = source
         self._dirty = True
         self._known = self._compute()
 
@@ -91,8 +97,26 @@ class SpeakerBook:
         self._known = self._compute()
 
     def save(self) -> None:
+        """Merged with the file: names another book (the app window) added or removed meanwhile are kept."""
         if not self._dirty:
             return
+        try:
+            on_disk = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            on_disk = {}
+        for name, e in (on_disk.items() if isinstance(on_disk, dict) else []):
+            if not isinstance(e, dict):
+                continue
+            mine = self._entries.get(name)
+            if mine is None:
+                self._entries[name] = dict(e)
+            else:
+                if e.get("removed"):
+                    mine["removed"] = True
+                if e.get("source") == "analyser" and not mine.get("removed"):
+                    mine["source"] = "analyser"
+                mine["seen"] = max(mine.get("seen", 0), e.get("seen", 0))
+        self._known = self._compute()
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
