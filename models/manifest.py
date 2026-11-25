@@ -50,7 +50,7 @@ def github_asset_url(repo: str) -> AssetUrl:
 
 
 def build_manifest(export_dirs: list[Path], base_url: str, version: str, licenses: dict[str, str],
-                   asset_url: AssetUrl | None = None) -> dict:
+                   asset_url: AssetUrl | None = None, labels: dict[str, str] | None = None) -> dict:
     if asset_url is None:
         def asset_url(model_id: str, fmt: str, ver: str, rel: str) -> str:
             return f"{base_url.rstrip('/')}/{model_id}/{fmt}/{ver}/{rel}"
@@ -62,12 +62,16 @@ def build_manifest(export_dirs: list[Path], base_url: str, version: str, license
             rel = p.relative_to(d).as_posix()
             files.append({"path": rel, "url": asset_url(meta["id"], meta["format"], version, rel),
                           "sha256": _sha256(p), "size": p.stat().st_size})
+        if meta["id"] not in licenses:
+            raise SystemExit(f"No license for {meta['id']}: pass --license {meta['id']}=<license> "
+                             "(private fine-tunes: --license <id>=private).")
         entry = {
             "id": meta["id"], "platform": PLATFORM[meta["format"]], "format": meta["format"],
             "version": version, "license": licenses[meta["id"]], "files": files,
         }
-        if meta["id"] in LABELS:
-            entry["label"] = LABELS[meta["id"]]
+        label = (labels or {}).get(meta["id"]) or LABELS.get(meta["id"])
+        if label:
+            entry["label"] = label
         models.append(entry)
     return {"version": 1, "models": models}
 
@@ -84,9 +88,19 @@ def remove_entries(manifest: dict | None, ids: set[str]) -> dict:
     return {"version": 1, "models": [m for m in (manifest or {}).get("models", []) if m.get("id") not in ids]}
 
 
-def upload(stage: Path, repo: str, api) -> None:
-    """The staged folders and manifest.json to a Hugging Face model repo (created when missing)."""
-    api.create_repo(repo, repo_type="model", exist_ok=True)
+def upload(stage: Path, repo: str, api, private: bool = False) -> None:
+    """The staged folders and manifest.json to a Hugging Face model repo (created when missing). `private`: the repo
+    is created private, and an existing public repo is refused (private models never reach a public list)."""
+    if private:
+        try:
+            info = api.repo_info(repo, repo_type="model")
+        except Exception:  # not there yet: created private below
+            info = None
+        if info is not None and getattr(info, "private", None) is False:
+            raise SystemExit(f"{repo} is a public repo: private models are never uploaded there.")
+        api.create_repo(repo, repo_type="model", private=True, exist_ok=True)
+    else:
+        api.create_repo(repo, repo_type="model", exist_ok=True)
     api.upload_folder(folder_path=str(stage), repo_id=repo, repo_type="model", commit_message="ScreenTrans models")
 
 
@@ -104,7 +118,13 @@ def main() -> None:
                     help="comma-separated model ids to drop from the published manifest (needs --merge-from)")
     ap.add_argument("--upload", metavar="OWNER/REPO", default="", help=f"Hugging Face repo (e.g. {DEFAULT_REPO})")
     ap.add_argument("--yes", action="store_true", help="really upload (write token in HF_TOKEN)")
+    ap.add_argument("--private", action="store_true", help="upload to a private repo (refuses a public one)")
+    ap.add_argument("--license", action="append", default=[], metavar="ID=LICENSE",
+                    help="license of a model not in the built-in list, e.g. screentrans-games=private")
+    ap.add_argument("--label", action="append", default=[], metavar="ID=LABEL", help="the name the apps show")
     args = ap.parse_args()
+    licenses = {**LICENSES, **dict(x.split("=", 1) for x in args.license if "=" in x)}
+    labels = dict(x.split("=", 1) for x in args.label if "=" in x)
     only = {x.strip() for x in args.only.split(",") if x.strip()}
     remove = {x.strip() for x in args.remove.split(",") if x.strip()}
     if remove and not args.merge_from:
@@ -114,7 +134,7 @@ def main() -> None:
                      and (not only or json.loads((d / META_FILE).read_text(encoding="utf-8"))["id"] in only))
     asset_url = github_asset_url(args.github_release) if args.github_release else None
     base_url = args.base_url or (f"https://huggingface.co/{args.upload}/resolve/main" if args.upload else "")
-    manifest = build_manifest(exports, base_url, args.version, LICENSES, asset_url=asset_url)
+    manifest = build_manifest(exports, base_url, args.version, licenses, asset_url=asset_url, labels=labels)
     new_entries = manifest
     if args.merge_from:
         old = _read_json(args.merge_from)
@@ -144,7 +164,7 @@ def main() -> None:
 
         from huggingface_hub import HfApi
 
-        upload(args.stage, args.upload, HfApi(token=os.environ.get("HF_TOKEN") or None))
+        upload(args.stage, args.upload, HfApi(token=os.environ.get("HF_TOKEN") or None), private=args.private)
         print("uploaded")
 
 
