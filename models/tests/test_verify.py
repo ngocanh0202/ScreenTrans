@@ -49,3 +49,20 @@ def test_fine_tuned_model_exports_from_any_hf_id_or_folder():  # Phase 6 (RF5)
     assert spec_for("opus-mt-en-vi").hf_id == "Helsinki-NLP/opus-mt-en-vi"
     assert model_meta("screentrans-en-vi", "onnx") == {"id": "screentrans-en-vi", "kind": "marian", "format": "onnx",
                                                        "src_lang": None, "tgt_prefix": None}
+
+
+def test_a_named_export_gets_its_own_id_and_folder(monkeypatch, tmp_path):
+    """Per-game models: two fine-tunes must not share the id the app keys its translation cache by."""
+    import models.export as ex
+
+    assert ex.model_meta("screentrans-en-vi", "ct2", name="screentrans-reverse1999-v2-3")["id"] == \
+        "screentrans-reverse1999-v2-3"
+    assert ex.model_meta("screentrans-en-vi", "ct2", name="screentrans-reverse1999-v2-3")["kind"] == "marian"
+    monkeypatch.setattr(ex, "OUT", tmp_path)
+    assert ex.out_dir("screentrans-en-vi", "ct2", "screentrans-games") == tmp_path / "screentrans-games-ct2"
+    assert ex.out_dir("screentrans-en-vi", "onnx", None) == tmp_path / "screentrans-en-vi-onnx"
+    for bad in ("../x", "a b", ""):
+        import pytest
+
+        with pytest.raises(ValueError):
+            ex.check_name(bad)

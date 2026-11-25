@@ -63,9 +63,21 @@ def test_your_data_is_cleaned_mixed_and_scored_on_its_own_dev_set():
     from training.make_finetune_notebook import CELLS
 
     src = "\n".join("".join(c["source"]) for c in CELLS)
-    for needle in ("extra_data.clean(extra_data.read_pairs(EXTRA_TSV), heldout=set(SAMPLES))",
+    for needle in ("extra_data.read_tree(EXTRA_TSV)", "heldout=set(SAMPLES))", "set(SAMPLES),",
                    "extra_data.split_dev(mine, EXTRA_DEV)", "extra_data.mix(", "LR = LR or (2e-5 if EXTRA_TSV",
                    'best = "game_chrf" if "game" in evals', "EarlyStoppingCallback", "label_smoothing_factor",
                    "general_drop > MAX_GENERAL_DROP", 'fine_scores.get("eval_general_chrf", 0) > '):
         assert needle in src, needle
     assert "eval_steps=2000" not in src  # a small mix would never be evaluated
+
+
+def test_per_game_modes_name_and_privacy():
+    """MODE general / game read <root>/<game>/<version>, name the model after it, back it up privately only."""
+    from training.make_finetune_notebook import CELLS
+
+    src = "\n".join("".join(c["source"]) for c in CELLS)
+    for needle in ('MODE = "open"', "extra_data.gather(groups, MODE, GAME, GAME_VERSION", "NAME = extra_data.model_name(",
+                   'PRIVATE_PUSH_TO or f"{HF_USER}/{NAME}-private"', 'shutil.make_archive(f"/kaggle/working/{NAME}"',
+                   "--name {NAME}", '0.30 if MODE == "general"'):
+        assert needle in src, needle
+    assert 'raise SystemExit(f\'MODE "{MODE}" trains on your data' in src  # general / game need EXTRA_TSV
