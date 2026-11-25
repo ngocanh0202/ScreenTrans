@@ -177,3 +177,110 @@ def save_state(data_dir: Path, game: str, state: AnalysisState) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(asdict(state), ensure_ascii=False, indent=1), encoding="utf-8")
     tmp.replace(path)
+
+
+# ---- running an analysis ----------------------------------------------------------------------------------------
+AUTO_NOTES = "--- Phân tích tự động ---"  # the analyser's part of llm_notes: replaced on each run, the user's kept
+
+
+@dataclass
+class Proposal:
+    characters: list[dict] = field(default_factory=list)
+    notes: str = ""
+    terms: list[dict] = field(default_factory=list)
+    speakers: list[str] = field(default_factory=list)
+    retranslations: list[tuple[str, str, str]] = field(default_factory=list)  # (source, shown now, proposed)
+    failed_batches: int = 0
+    error: str | None = None
+    analysed_until: float = 0.0
+
+
+def notes_from(analysis: Analysis, old_notes: str) -> str:
+    """The user's notes, then the analyser's section (characters, how they address each other, context)."""
+    lines = [analysis.notes] if analysis.notes else []
+    for c in analysis.characters:
+        desc = ", ".join(x for x in (c.get("gender"), c.get("role")) if x)
+        lines.append(f"{c['name']}" + (f": {desc}." if desc else "."))
+        for a in c.get("address") or []:
+            lines.append(f"{c['name']} gọi {a['to']} là \"{a['other']}\", tự xưng \"{a['self']}\".")
+    mine = old_notes.split(AUTO_NOTES)[0].strip()
+    auto = "\n".join(lines)
+    return (mine + "\n\n" if mine else "") + (f"{AUTO_NOTES}\n{auto}" if auto else "")
+
+
+def _terms_dict(terms: list, new_terms: list[dict]) -> dict[str, str | None]:
+    out = {src: (tgt or None) for src, tgt, *_ in terms}
+    for t in new_terms:
+        out.setdefault(t["source"], t.get("target"))
+    return out
+
+
+def estimate(lines: list[LineStat], retranslate: list[LineStat], terms: list, notes: str,
+             characters: list[dict]) -> int:
+    """Characters the run would send (analysis prompt + every retranslation batch, without the new notes)."""
+    from app.translate.llm_prompt import build_messages
+
+    system, user = build_analysis_prompt(lines, terms, notes, characters)
+    total = len(system) + len(user)
+    glossary = _terms_dict(terms, [])
+    for i in range(0, len(retranslate), BATCH):
+        s, u = build_messages([r.source for r in retranslate[i:i + BATCH]], [], None, glossary, notes)
+        total += len(s) + len(u)
+    return total
+
+
+def run(client, lines: list[LineStat], retranslate: list[LineStat], terms: list, notes: str,
+        characters: list[dict], old_text, usage, daily_limit: int, progress, stop, images: list[bytes] = ()) -> Proposal:
+    """Analysis call, then retranslation batches with the new notes / terms and the lines before each batch as context.
+    Stops before a call that would pass the daily limit, on `stop`, or on an engine error — keeping what came back."""
+    from app.translate.llm_prompt import build_messages, parse_reply
+    from app.translate.remote import RemoteError
+
+    out = Proposal(analysed_until=max((r.last_ts for r in lines), default=0.0))
+    system, user = build_analysis_prompt(lines, terms, notes, characters)
+    size = len(system) + len(user)
+    if not usage.allows(size, daily_limit):
+        out.error = "Hết hạn mức ký tự hôm nay: chưa gửi gì."
+        return out
+    progress("Đang phân tích nhân vật và thuật ngữ…")
+    try:
+        reply = client.complete(system, user, TIMEOUT_S, schema=ANALYSIS_SCHEMA, max_tokens=ANALYSIS_MAX_TOKENS,
+                                images=list(images))
+    except RemoteError as e:
+        out.error = f"Không phân tích được ({e})."
+        return out
+    usage.add(size)
+    analysis = parse_analysis(reply)
+    if analysis is None:
+        out.error = "Phản hồi phân tích không đúng định dạng: thử lại hoặc đổi model."
+        return out
+    known = {src for src, *_ in terms}
+    out.characters, out.speakers = analysis.characters, analysis.speakers
+    out.terms = [t for t in analysis.terms if t["source"] not in known]
+    out.notes = notes_from(analysis, notes)
+    glossary = _terms_dict(terms, out.terms)
+    order = {r.source: i for i, r in enumerate(lines)}
+    for i in range(0, len(retranslate), BATCH):
+        if stop.is_set():
+            break
+        batch = retranslate[i:i + BATCH]
+        first = order.get(batch[0].source, 0)
+        context = [(r.speaker, r.source) for r in lines[max(0, first - 10):first]]
+        s, u = build_messages([r.source for r in batch], context, None, glossary, out.notes)
+        size = len(s) + len(u)
+        if not usage.allows(size, daily_limit):
+            out.error = "Hết hạn mức ký tự hôm nay: dừng giữa chừng, phần đã nhận vẫn duyệt được."
+            break
+        progress(f"Dịch lại {min(i + BATCH, len(retranslate))}/{len(retranslate)} câu…")
+        try:
+            reply = client.complete(s, u, TIMEOUT_S)
+        except RemoteError as e:
+            out.error = f"Dừng giữa chừng ({e}); phần đã nhận vẫn duyệt được."
+            break
+        usage.add(size)
+        got = parse_reply(reply, len(batch))
+        if got is None:
+            out.failed_batches += 1
+            continue
+        out.retranslations += [(r.source, old_text(r.source), vi) for r, vi in zip(batch, got)]
+    return out
