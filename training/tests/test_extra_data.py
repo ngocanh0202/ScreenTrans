@@ -53,3 +53,83 @@ def test_mix_repeats_yours_and_rehearses_open_data():
 
 def test_auto_repeat():
     assert (auto_repeat(1_000), auto_repeat(10_000), auto_repeat(50_000)) == (3, 2, 1)
+
+
+# ---- several games / versions (docs/superpowers/specs/2026-11-25-per-game-models-design.md) -------------------
+def _tree(tmp_path):
+    def write(rel, rows):
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("".join(f"{e}\t{v}\n" for e, v in rows), encoding="utf-8")
+
+    write("Reverse1999/v2.2/a.tsv", [(f"Old line {i} here.", f"Câu cũ {i} đây.") for i in range(100)]
+          + [("Shared line here.", "Bản cũ của câu chung.")])
+    write("Reverse1999/v2.3/b.tsv", [(f"New line {i} here.", f"Câu mới {i} đây.") for i in range(50)]
+          + [("Shared line here.", "Bản mới của câu chung.")])
+    write("OtherGame/c.tsv", [(f"Other line {i} here.", f"Game khác {i} đây.") for i in range(30)])
+    write("loose.tsv", [("Loose line here.", "Câu lẻ ở đây.")])
+    return tmp_path
+
+
+def test_read_tree_groups_by_game_and_version(tmp_path):
+    from training.extra_data import read_tree
+
+    groups = read_tree(_tree(tmp_path))
+    assert {k: len(v) for k, v in groups.items()} == {("Reverse1999", "v2.2"): 101, ("Reverse1999", "v2.3"): 51,
+                                                       ("OtherGame", ""): 30, ("", ""): 1}
+    single = read_tree(tmp_path / "loose.tsv")
+    assert list(single) == [("", "")]
+
+
+def test_gather_game_repeats_the_new_version_and_scores_on_it(tmp_path):
+    from training.extra_data import gather, read_tree
+
+    train, dev, stats = gather(read_tree(_tree(tmp_path)), "game", "Reverse1999", "v2.3", heldout=set(), dev_size=10,
+                               new_repeat=2)
+    assert len(dev) == 10 and all(e.startswith("New line") or e == "Shared line here." for e, _ in dev)
+    assert not any(e.startswith(("Other", "Loose")) for e, _ in train)  # only this game
+    shared = [v for e, v in train + dev if e == "Shared line here."]
+    assert shared and set(shared) == {"Bản mới của câu chung."}  # the newer version's translation wins
+    new_in_train = sum(e.startswith("New line") for e, _ in train)
+    assert new_in_train == 2 * sum(e.startswith("New line") for e, _ in dict.fromkeys(train))  # shown twice
+    assert sum(e.startswith("Old line") for e, _ in train) == 100  # older versions once, never forgotten
+    assert stats["groups"]["Reverse1999/v2.3"]["kept"] == 51
+
+
+def test_gather_game_unknown_raises(tmp_path):
+    import pytest
+
+    from training.extra_data import gather, read_tree
+
+    with pytest.raises(ValueError, match="OtherGames"):
+        gather(read_tree(_tree(tmp_path)), "game", "OtherGames", "", heldout=set(), dev_size=10)
+
+
+def test_gather_general_caps_each_game(tmp_path):
+    from training.extra_data import gather, read_tree
+
+    train, dev, stats = gather(read_tree(_tree(tmp_path)), "general", "", "", heldout=set(), dev_size=20,
+                               max_per_game=60)
+    games = {g: n for g, n in stats["per_game"].items()}
+    assert games == {"Reverse1999": 60, "OtherGame": 30, "": 1}  # a big game does not drown the others
+    assert len(train) + len(dev) == 91
+
+
+def test_model_name():
+    from training.extra_data import model_name
+
+    assert model_name("open") == "screentrans-en-vi"
+    assert model_name("general") == "screentrans-games"
+    assert model_name("game", "Reverse: 1999", "v2.3") == "screentrans-reverse-1999-v2-3"
+    assert model_name("game", "reverse1999.exe", "") == "screentrans-reverse1999-exe"
+
+
+def test_newer_version_by_number_wins_for_a_repeated_sentence(tmp_path):
+    from training.extra_data import gather, read_tree
+
+    for v, vi in (("v2.9", "Bản dịch của phiên bản 2.9."), ("v2.10", "Bản dịch của phiên bản 2.10.")):
+        p = tmp_path / "G" / v / "a.tsv"
+        p.parent.mkdir(parents=True)
+        p.write_text("Same sentence here.\t" + vi + "\n", encoding="utf-8")
+    train, dev, _ = gather(read_tree(tmp_path), "game", "G", "", heldout=set(), dev_size=0)
+    assert [v for e, v in train + dev] == ["Bản dịch của phiên bản 2.10."]
