@@ -133,3 +133,12 @@ def test_newer_version_by_number_wins_for_a_repeated_sentence(tmp_path):
         p.write_text("Same sentence here.\t" + vi + "\n", encoding="utf-8")
     train, dev, _ = gather(read_tree(tmp_path), "game", "G", "", heldout=set(), dev_size=0)
     assert [v for e, v in train + dev] == ["Bản dịch của phiên bản 2.10."]
+
+
+def test_open_data_with_your_data_gets_its_own_id():
+    """The same id as the public screentrans-en-vi would hide the private model and overwrite the public one."""
+    from training.extra_data import model_name
+
+    assert model_name("open", extra=True) == "screentrans-en-vi-mine"
+    assert model_name("open") == "screentrans-en-vi"
+    assert model_name("game", "G", "v1", extra=True) == "screentrans-g-v1"

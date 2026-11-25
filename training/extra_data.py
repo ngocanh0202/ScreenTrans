@@ -187,13 +187,14 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "x"
 
 
-def model_name(mode: str, game: str = "", version: str = "") -> str:
-    """screentrans-en-vi (open data), screentrans-games (general) or screentrans-<game>[-<version>]."""
+def model_name(mode: str, game: str = "", version: str = "", extra: bool = False) -> str:
+    """screentrans-en-vi (open data; screentrans-en-vi-mine with your data: a private model must never share the
+    public model's id), screentrans-games (general) or screentrans-<game>[-<version>]."""
     if mode == "general":
         return "screentrans-games"
     if mode == "game":
         return "screentrans-" + slug(game) + (f"-{slug(version)}" if version else "")
-    return "screentrans-en-vi"
+    return "screentrans-en-vi-mine" if extra else "screentrans-en-vi"
 
 
 def to_columns(pairs: list[tuple[str, str]]) -> dict[str, list[str]]:
