@@ -103,6 +103,7 @@ class MainWindow(QMainWindow):
     open_settings = Signal()
     edit_terms = Signal()
     open_models = Signal()
+    open_analysis = Signal()
     open_data_dir = Signal()
     update_clicked = Signal()
     quit_requested = Signal()
@@ -155,6 +156,10 @@ class MainWindow(QMainWindow):
         self.update_button.setMinimumHeight(40)
         self.update_button.hide()  # only shown while a nightly update is available/downloading/ready
         layout.addWidget(self.update_button)
+        self.analysis_notice = self._action("", self.open_analysis.emit, "primary")
+        self.analysis_notice.setMinimumHeight(40)
+        self.analysis_notice.hide()  # an auto-analysis result waits for review
+        layout.addWidget(self.analysis_notice)
 
         # ---- Dịch -------------------------------------------------------------------------------------
         translate = self._card(layout, "Dịch")
@@ -213,7 +218,10 @@ class MainWindow(QMainWindow):
         self.terms_button = self._tool(self.edit_terms.emit)
         self._set_tool(self.terms_button, "📖  Thuật ngữ")
         self.edit_button = self._tool(self.edit_last.emit)
-        for i, button in enumerate((self.engine_button, self.model_button, self.terms_button, self.edit_button)):
+        self.analysis_button = self._tool(self.open_analysis.emit)
+        self._set_tool(self.analysis_button, "🔍  Phân tích game")
+        for i, button in enumerate((self.engine_button, self.model_button, self.terms_button, self.edit_button,
+                                    self.analysis_button)):
             tools.addWidget(button, i // 2, i % 2)
         tools_box.addLayout(tools)
 
@@ -351,6 +359,12 @@ class MainWindow(QMainWindow):
         self.showNormal()
         self.raise_()
         self.activateWindow()
+
+    def show_analysis_notice(self, text: str | None) -> None:
+        """The "result waiting" row: hidden with None."""
+        self.analysis_notice.setVisible(bool(text))
+        if text:
+            self.analysis_notice.setText(text)
 
     def show_update(self, text: str | None) -> None:
         """Nightly update row: hidden with None, otherwise the given action/progress label."""

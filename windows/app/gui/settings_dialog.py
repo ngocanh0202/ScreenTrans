@@ -40,6 +40,7 @@ class SettingsValues:
     delete_keys: tuple[str, ...] = ()  # saved keys the user chose to delete
     opacity: float = 0.94  # background darkness behind translations
     ocr_scale: float = 1.0  # enlarge before Windows OCR ("Độ nhận diện chữ")
+    auto_every: int = 0     # the current game: auto-analysis after N new lines (0 = off, run it with the button)
 
 
 def nearest(options: list[tuple[float, str]], value: float) -> int:
@@ -63,7 +64,7 @@ def save_settings(data_dir: Path, values: dict) -> None:
 
 class SettingsDialog(QDialog):
     def __init__(self, values: SettingsValues, game: str = "", parent=None, on_terms=None, models=None,
-                 on_models=None):
+                 on_models=None, on_analysis=None):
         super().__init__(parent, Qt.WindowStaysOnTopHint)
         self.setWindowTitle("Cài đặt — ScreenTrans")
         self.setFont(QFont(FONT, 10))
@@ -142,6 +143,17 @@ class SettingsDialog(QDialog):
             self.terms_button = QPushButton("Xem / sửa thuật ngữ…")
             self.terms_button.clicked.connect(on_terms)
             form.addRow(f"Thuật ngữ{f' ({game})' if game else ''}:", self.terms_button)
+        self.auto_every = QSpinBox()
+        self.auto_every.setRange(0, 5000)
+        self.auto_every.setSingleStep(100)
+        self.auto_every.setSpecialValueText("tắt (bấm nút Phân tích game)")
+        self.auto_every.setSuffix(" câu mới")
+        self.auto_every.setValue(values.auto_every)
+        form.addRow(f"Tự phân tích khi có{f' ({game})' if game else ''}:", self.auto_every)
+        if on_analysis is not None:
+            self.analysis_button = QPushButton("Phân tích game…")
+            self.analysis_button.clicked.connect(on_analysis)
+            form.addRow("", self.analysis_button)
         for name, combo in values.hotkeys.items():
             form.addRow(f"{name}:", QLabel(combo))
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
@@ -169,6 +181,7 @@ class SettingsDialog(QDialog):
             delete_keys=tuple(self._deleted),
             opacity=float(self.opacity.currentData()),
             ocr_scale=float(self.ocr_scale.currentData()),
+            auto_every=int(self.auto_every.value()),
         )
 
     # ---- remote translation engines -------------------------------------------------------------------
