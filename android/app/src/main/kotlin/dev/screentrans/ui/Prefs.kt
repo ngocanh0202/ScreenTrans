@@ -75,6 +75,11 @@ class Prefs(context: Context) {
         get() = sp.getString("kaggle_url", "") ?: ""
         set(v) = sp.edit().putString("kaggle_url", v).apply()
 
+    /** The private model list's Hugging Face repo (its token is in KeyVault as "hf", never here). */
+    var privateModelsRepo: String
+        get() = sp.getString("private_models_repo", "anhbui02/screentrans-models-private") ?: ""
+        set(v) = sp.edit().putString("private_models_repo", v).apply()
+
     /** The on-device translation model (Settings → Model): the bundled one, or one downloaded from Hugging Face. */
     var modelId: String
         get() = sp.getString("model_id", "opus-mt-en-vi") ?: "opus-mt-en-vi"
