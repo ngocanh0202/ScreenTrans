@@ -108,6 +108,7 @@ def game_glossaries() -> list[Path]:
 class TrayApp(QObject):
     # Nightly update: worker threads only emit; the slots touch Qt state on the GUI thread.
     update_found = Signal(object)
+    analysis_done = Signal(str, object)  # game id, Proposal | None (auto-analysis thread)
     update_progress = Signal(int, int)
     update_done = Signal()
     update_failed = Signal(str)
@@ -170,9 +171,17 @@ class TrayApp(QObject):
         self._settings_dialog_game = ""
         self._settings_factory = lambda values: SettingsDialog(values, self._settings_dialog_game or self._profile().name,
                                                                on_terms=self.edit_terms, models=self._model_ids(),
-                                                               on_models=self.open_models)
+                                                               on_models=self.open_models,
+                                                               on_analysis=lambda: self.open_analysis())
         self._terms_factory = TermsDialog
         self._models_factory = ModelsDialog
+        from app.gui.analysis_page import AnalysisPage
+
+        self._analysis_factory = AnalysisPage
+        self._analysis_runner = None   # tests: a fake runner (engine, include, images, progress, stop) -> Proposal
+        self._auto_running = False
+        self._auto_ticks = 0
+        self.analysis_done.connect(self._on_analysis_done)
         self._update = UpdateState()
         self._update_zip: Path | None = None
         self.update_found.connect(self._on_update_found)
@@ -219,6 +228,9 @@ class TrayApp(QObject):
         regions.addAction("Xóa vùng Live", self.clear_live_regions)
         menu.addAction(f"Sửa bản dịch gần nhất ({display_combo(hk.edit_last)})", self.edit_last)
         menu.addAction("Thuật ngữ của game…", self.edit_terms)
+        menu.addAction("Phân tích game…", lambda: self.open_analysis())
+        self.analysis_action = menu.addAction("🔍 Có kết quả phân tích mới — bấm để xem", lambda: self.open_analysis())
+        self.analysis_action.setVisible(False)
         self.game_action = menu.addAction("Game: —")
         self.game_action.setEnabled(False)
         menu.addSeparator()
@@ -255,6 +267,7 @@ class TrayApp(QObject):
         self.window.update_clicked.connect(self._on_update_clicked)
         self.window.select_live_region.connect(lambda: self._run_from_window(self.select_live_region))
         self.window.edit_last.connect(self.edit_last)
+        self.window.open_analysis.connect(lambda: self.open_analysis())
         self.window.live_scope_changed.connect(self.set_window_scope)
         self.window.scale_changed.connect(self.set_text_scale)
         self.window.opacity_changed.connect(self.set_opacity)
@@ -753,6 +766,9 @@ class TrayApp(QObject):
 
     def _check_foreground(self) -> None:
         """Every second: follow the game in front; with Live on, switch to another game that has a profile."""
+        self._auto_ticks += 1
+        if self._auto_ticks % 60 == 0:  # once a minute: an auto-analysis that is due
+            self.maybe_auto_analyse()
         before = self._game.exe if self._game else None
         gw = self._remember_game()
         if gw is None or gw.exe == before:
@@ -863,7 +879,7 @@ class TrayApp(QObject):
         params = LiveParams(p.interval_ms, lc.active_interval_ms, p.settle_ms, lc.max_wait_ms, p.change_threshold,
                             lc.partial_interval_ms)
         self.live = LiveController(
-            params, capture=self._capture, submit=lambda job: self.worker.submit(job),
+            params, capture=self._capture, submit=lambda job, gid=p.id: self._submit_live(gid, job),
             next_id=lambda: next(self._ids), notify=self.notify, overlay_factory=self._live_overlay,
             scope=p.scope, area_min_interval_ms=lc.area_min_interval_ms,
             area_max_blocks=lc.area_max_blocks, use_timer=self._live_timer_enabled, on_screen=self._on_screen,
@@ -987,12 +1003,24 @@ class TrayApp(QObject):
                                daily_limit=llm["daily_limit"],
                                saved_keys=tuple(e for e in NAMES if keys.get(e)),
                                used_today=Usage(self._data_dir()).used(), llm_notes=p0.llm_notes,
-                               opacity=self.config.overlay.opacity, ocr_scale=self.config.ocr.upscale)
+                               opacity=self.config.overlay.opacity, ocr_scale=self.config.ocr.upscale,
+                               auto_every=self._auto_every(p0.id))
         dialog = self._settings_factory(shown)
         self._present(dialog, "settings", "⚙  Cài đặt", lambda: self._apply_settings(dialog.values(), p0, llm, keys))
 
+    def _auto_every(self, game_id: str) -> int:
+        from app.analysis.analyser import load_state
+
+        return load_state(self._data_dir(), game_id).auto_every
+
     def _apply_settings(self, v: SettingsValues, p: Profile, llm: dict, keys) -> None:
         """Save what the settings page returned, to the profile that filled it (even if the game in front changed)."""
+        if v.auto_every != self._auto_every(p.id):
+            from app.analysis.analyser import load_state, save_state
+
+            st = load_state(self._data_dir(), p.id)
+            st.auto_every = max(0, int(v.auto_every))
+            save_state(self._data_dir(), p.id, st)
         for engine in v.delete_keys:
             keys.set(engine, "")
         for engine, key in v.keys.items():  # encrypted, never in settings.json
@@ -1026,6 +1054,190 @@ class TrayApp(QObject):
             self._send_set_game(p)
         self.refresh_window()
 
+    # ---- game-context analyser (docs/superpowers/specs/2026-11-25-game-context-analyser-design.md) -------
+    def _analysis_runner_for(self, p: Profile, ctx, llm: dict):
+        if self._analysis_runner is not None:
+            return self._analysis_runner
+        from app.analysis.analyser import pick_retranslate, run
+        from app.secrets import KeyStore
+        from app.translate.remote import make_client
+        from app.usage import Usage
+
+        data_dir = self._data_dir()
+        auto = ctx.auto.as_dict()
+
+        def runner(engine, include_existing, send_images, progress, stop):
+            client = make_client(engine, KeyStore(data_dir).get(engine), model=llm["models"].get(engine, ""),
+                                 url=llm["kaggle_url"] if engine == "kaggle" else "")
+            retranslate = pick_retranslate(ctx.rows, p.overrides, auto, include_existing)
+            images = self._recent_images(p.id) if send_images else []
+            return run(client, ctx.new, retranslate, ctx.terms, p.llm_notes, ctx.state.characters,
+                       old_text=lambda src: auto.get(normalize(src), ""), usage=Usage(data_dir),
+                       daily_limit=llm["daily_limit"], progress=progress, stop=stop, images=images)
+        return runner
+
+    LIVE_IMAGES = 3          # dialogue captures kept per game for "Gửi kèm ảnh" (memory only, never on disk)
+    LIVE_IMAGE_GAP_S = 5.0   # at most one every few seconds: the last ones show different lines
+
+    def _submit_live(self, game_id: str, job) -> None:
+        if job.mode == "live_ocr":
+            image = next((i for i in job.images or [] if i is not None), None)
+            self._remember_live_image(game_id, image)
+        self.worker.submit(job)
+
+    def _remember_live_image(self, game_id: str, image, now: float | None = None) -> None:
+        if image is None:
+            return
+        now = time.monotonic() if now is None else now
+        if not hasattr(self, "_live_images"):
+            self._live_images, self._live_image_ts = {}, {}
+        if now - self._live_image_ts.get(game_id, -1e9) < self.LIVE_IMAGE_GAP_S:
+            return
+        buf = self._live_images.setdefault(game_id, [])
+        buf.append(image)
+        del buf[:-self.LIVE_IMAGES]
+        self._live_image_ts[game_id] = now
+
+    def _recent_images(self, game_id: str) -> list[bytes]:
+        """The last Live dialogue captures of the game as PNG, for multimodal engines; [] when none."""
+        import io
+
+        out = []
+        for image in getattr(self, "_live_images", {}).get(game_id, []):
+            buf = io.BytesIO()
+            image.convert("RGB").save(buf, "PNG")
+            out.append(buf.getvalue())
+        return out
+
+    def open_analysis(self) -> None:
+        """🔍 Phân tích game: a page of the main window for the game it shows."""
+        from app.analysis import session
+        from app.analysis.analyser import estimate, pick_retranslate
+        from app.secrets import KeyStore
+        from app.usage import Usage
+
+        p = self._window_profile()
+        data_dir = self._data_dir()
+        ctx = session.gather(data_dir, p)
+        llm = self._llm_settings()
+        engines = session.engines(KeyStore(data_dir).get, llm["kaggle_url"])
+        default = p.engine if p.engine in dict(engines) else (engines[0][0] if engines else "")
+        auto = ctx.auto.as_dict()
+
+        def retranslate_for(include: bool):
+            return pick_retranslate(ctx.rows, p.overrides, auto, include)
+
+        def chars(engine: str, include: bool) -> int:
+            return estimate(ctx.new, retranslate_for(include), ctx.terms, p.llm_notes, ctx.state.characters)
+
+        pending = session.load_pending(data_dir, p.id)
+        if ctx.state.auto_error:
+            self.notify(f"Lần tự phân tích trước không thành công: {ctx.state.auto_error}")
+        page = self._analysis_factory(
+            p.name or p.id, engines, default, ctx.new, retranslate_for, chars,
+            max(0, llm["daily_limit"] - Usage(data_dir).used()), self._analysis_runner_for(p, ctx, llm),
+            pending=pending, can_images=lambda e: e != "kaggle" or "/v1" in llm["kaggle_url"])
+        applied = []
+        page.apply_requested.connect(lambda choice: applied.append(self._apply_analysis(p, page.proposal(), choice)))
+
+        def closed() -> None:
+            if pending is not None:  # a waiting result was seen (applied or skipped): it no longer waits
+                session.clear_pending(data_dir, p.id)
+                self._show_analysis_notice(None)
+            if pending is not None and not applied:  # skipped: do not analyse the same lines again
+                from app.analysis.analyser import load_state, save_state
+
+                st = load_state(data_dir, p.id)
+                st.analysed_until = max(st.analysed_until, pending.analysed_until)
+                save_state(data_dir, p.id, st)
+
+        self._present(page, "analysis", f"🔍  Phân tích game — {p.name or p.id}", on_close=closed)
+
+    def _apply_analysis(self, p: Profile, proposal, choice) -> dict:
+        from app.analysis import session
+        from app.analysis.apply import apply_proposal
+
+        counts = apply_proposal(self._data_dir(), p.id, p, self.profiles, proposal, choice)
+        session.clear_pending(self._data_dir(), p.id)
+        self._show_analysis_notice(None)
+        self._worker_game = None  # the worker reloads the glossary, auto translations and speakers
+        self._send_set_game(p)
+        self.notify(f"Đã áp dụng: {counts['terms_added']} thuật ngữ, {counts['auto_saved']} câu dịch theo ngữ cảnh.")
+        return counts
+
+    def _show_analysis_notice(self, text: str | None) -> None:
+        self.window.show_analysis_notice(text)
+        self.analysis_action.setVisible(bool(text))
+
+    def maybe_auto_analyse(self) -> None:
+        """"Tự phân tích khi có N câu mới": run in the background when due; the result waits for review."""
+        import threading
+
+        from app.analysis import session
+        from app.analysis.analyser import estimate, pick_retranslate
+        from app.secrets import KeyStore
+        from app.usage import Usage
+
+        if self._auto_running:
+            return
+        p = self._window_profile()
+        data_dir = self._data_dir()
+        if not session.auto_due(data_dir, p):
+            return
+        llm = self._llm_settings()
+        engines = session.engines(KeyStore(data_dir).get, llm["kaggle_url"])
+        if not engines:
+            return
+        engine = p.engine if p.engine in dict(engines) else engines[0][0]
+        ctx = session.gather(data_dir, p)
+        retranslate = pick_retranslate(ctx.rows, p.overrides, ctx.auto.as_dict(), False)
+        need = estimate(ctx.new, retranslate, ctx.terms, p.llm_notes, ctx.state.characters)
+        if need > llm["daily_limit"] - Usage(data_dir).used():
+            return  # over today's limit: tried again with more lines / tomorrow
+        runner = self._analysis_runner_for(p, ctx, llm)
+        self._auto_running = True
+
+        def work() -> None:
+            try:
+                proposal = runner(engine, False, False, lambda msg: None, threading.Event())
+            except Exception:  # never a crash or a stream of messages from a background run
+                proposal = None
+            self.analysis_done.emit(p.id, proposal)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_analysis_done(self, game_id: str, proposal) -> None:
+        from app.analysis import session
+        from app.analysis.analyser import load_state, save_state
+        from app.analysis.speakers import SpeakerBook
+        from app.glossary import load_common_words
+
+        self._auto_running = False
+        data_dir = self._data_dir()
+        st = load_state(data_dir, game_id)
+        if proposal is None or not (proposal.notes or proposal.terms or proposal.retranslations or proposal.speakers):
+            # failed (bad reply / engine error / quota): no retry every minute — wait for N more lines (spec)
+            st.auto_retry_after = session.new_count(data_dir, game_id, st)
+            st.auto_error = (proposal.error if proposal is not None and proposal.error else
+                             "Tự phân tích không thành công.")
+            save_state(data_dir, game_id, st)
+            return
+        st.auto_retry_after, st.auto_error = 0, ""
+        save_state(data_dir, game_id, st)
+        session.save_pending(data_dir, game_id, proposal)
+        book = SpeakerBook.load(data_dir, game_id, load_common_words())  # names: applied at once (spec)
+        book.add(proposal.speakers)
+        book.save()
+        if proposal.characters:
+            st = load_state(data_dir, game_id)
+            st.characters = proposal.characters
+            save_state(data_dir, game_id, st)
+        p = self._window_profile()
+        if p.id == game_id:  # the worker reloads the speaker list now ("applied at once")
+            self._worker_game = None
+            self._send_set_game(p)
+        self._show_analysis_notice("🔍 Có kết quả phân tích mới — bấm để xem")
+
     def _send_set_game(self, p: Profile) -> None:
         if self.worker is None or self._worker_game == p.id:
             return
@@ -1034,8 +1246,14 @@ class TrayApp(QObject):
         self._set_game_job = next(self._ids)
         self.worker.submit(Job(self._set_game_job, "set_game", None, (0, 0),
                                payload={"game": p.id, "glossaries": glossaries, "overrides": dict(p.overrides),
-                                        "ocr": p.ocr, "engine": p.engine, "llm": self._llm_payload(p)}))
+                                        "ocr": p.ocr, "engine": p.engine, "llm": self._llm_payload(p),
+                                        "auto_overrides": self._auto_overrides(p.id), "data_dir": str(self._data_dir())}))
         self._worker_game = p.id
+
+    def _auto_overrides(self, game_id: str) -> dict[str, str]:
+        from app.analysis.auto_overrides import AutoOverrides
+
+        return AutoOverrides.load(self._data_dir(), game_id).as_dict()
 
     def _user_glossary(self, game_id: str) -> Path:
         return self._data_dir() / "glossary" / "games" / f"{game_id}.json"
@@ -1116,10 +1334,37 @@ class TrayApp(QObject):
                 self.notify(f"File thuật ngữ hỏng, đã đổi tên thành {path.name}.bad.")
             else:
                 rows = parsed
-        dialog = self._terms_factory(rows, p.name or p.id)
-        self._present(dialog, "terms", f"📖  Thuật ngữ — {p.name or p.id}", lambda: self._save_term_rows(dialog, p, path))
+        from app.analysis.auto_overrides import AutoOverrides
+        from app.analysis.speakers import SpeakerBook
+        from app.glossary import load_common_words
 
-    def _save_term_rows(self, dialog, p: Profile, path: Path) -> None:
+        speakers = sorted(SpeakerBook.load(self._data_dir(), p.id, load_common_words()).known())
+        dialog = self._terms_factory(rows, p.name or p.id, speakers=speakers,
+                                     auto_count=len(AutoOverrides.load(self._data_dir(), p.id)))
+        before = list(rows)
+        self._present(dialog, "terms", f"📖  Thuật ngữ — {p.name or p.id}",
+                      lambda: self._save_term_rows(dialog, p, path, before))
+
+    def _save_term_rows(self, dialog, p: Profile, path: Path, before: list | None = None) -> None:
+        from app.analysis.apply import terms_changed
+        from app.analysis.auto_overrides import AutoOverrides
+        from app.analysis.speakers import SpeakerBook
+        from app.glossary import load_common_words
+
+        auto = AutoOverrides.load(self._data_dir(), p.id)
+        changed = terms_changed(before or [], dialog.rows())
+        dropped = auto.remove_with_terms(changed) if changed else 0  # a term changed: its context translations go
+        if getattr(dialog, "clear_auto", lambda: False)():
+            auto.clear()
+            dropped = 1
+        if dropped:
+            auto.save()
+        removed = getattr(dialog, "removed_speakers", lambda: [])()
+        if removed:
+            book = SpeakerBook.load(self._data_dir(), p.id, load_common_words())
+            for name in removed:
+                book.remove(name)
+            book.save()
         from app.text.term_edit import dump
 
         path.parent.mkdir(parents=True, exist_ok=True)

@@ -3,6 +3,7 @@
 Every client turns (system, user) into the model's reply text; errors become RemoteError with a kind and a
 message that never contains the key or the request.
 """
+import base64
 import http.client
 import json
 import socket
@@ -33,10 +34,34 @@ class RemoteError(Exception):
 
 
 class Client(Protocol):
+    """`schema` / `max_tokens` / `images`: the game-context analyser (defaults: the translation reply, unchanged)."""
     name: str
     model: str
 
-    def complete(self, system: str, user: str, timeout_s: float) -> str: ...
+    def complete(self, system: str, user: str, timeout_s: float, schema: dict | None = None,
+                 max_tokens: int | None = None, images: list[bytes] = ()) -> str: ...
+
+
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
+def _openai_content(user: str, images: list[bytes]):
+    """OpenAI-style user content: plain text, or text + PNG data-URI images."""
+    if not images:
+        return user
+    return [{"type": "text", "text": user}] + [
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + _b64(i)}} for i in images]
+
+
+def supports_analysis(client) -> bool:
+    """Every engine can run the analysis step (the old Custom server through its /complete endpoint)."""
+    return True
+
+
+def supports_images(client) -> bool:
+    """Screenshots can be sent (an old-style Custom server only takes text)."""
+    return not (isinstance(client, KaggleClient) and not client.openai)
 
 
 def _kind_for_status(status: int) -> Kind:
@@ -107,14 +132,18 @@ class GeminiClient(_HttpClient):
     def _auth_hint(self, status: int, body: bytes) -> Kind | None:
         return "auth" if status == 400 and (b"API_KEY_INVALID" in body or b"API key not valid" in body) else None
 
-    def complete(self, system: str, user: str, timeout_s: float) -> str:
+    def complete(self, system: str, user: str, timeout_s: float, schema: dict | None = None,
+                 max_tokens: int | None = None, images: list[bytes] = ()) -> str:
+        parts = [{"inline_data": {"mime_type": "image/png", "data": _b64(i)}} for i in images] + [{"text": user}]
+        config = {"responseMimeType": "application/json",
+                  "thinkingConfig": {"thinkingBudget": 0}}  # translation: no reasoning, fast
+        if max_tokens:
+            config["maxOutputTokens"] = max_tokens
         data = self._post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent",
             {"x-goog-api-key": self.key},
             {"systemInstruction": {"parts": [{"text": system}]},
-             "contents": [{"role": "user", "parts": [{"text": user}]}],
-             "generationConfig": {"responseMimeType": "application/json",
-                                  "thinkingConfig": {"thinkingBudget": 0}}},  # translation: no reasoning, fast
+             "contents": [{"role": "user", "parts": parts}], "generationConfig": config},
             timeout_s)
         return self._pick(data, "candidates", 0, "content", "parts", 0, "text")
 
@@ -122,12 +151,15 @@ class GeminiClient(_HttpClient):
 class OpenAiClient(_HttpClient):
     name = "OpenAI"
 
-    def complete(self, system: str, user: str, timeout_s: float) -> str:
-        data = self._post(
-            "https://api.openai.com/v1/chat/completions", {"Authorization": f"Bearer {self.key}"},
-            {"model": self.model, "response_format": {"type": "json_object"}, "reasoning_effort": "minimal",
-             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]},
-            timeout_s)
+    def complete(self, system: str, user: str, timeout_s: float, schema: dict | None = None,
+                 max_tokens: int | None = None, images: list[bytes] = ()) -> str:
+        body = {"model": self.model, "response_format": {"type": "json_object"}, "reasoning_effort": "minimal",
+                "messages": [{"role": "system", "content": system},
+                             {"role": "user", "content": _openai_content(user, images)}]}
+        if max_tokens:
+            body["max_completion_tokens"] = max_tokens
+        data = self._post("https://api.openai.com/v1/chat/completions", {"Authorization": f"Bearer {self.key}"},
+                          body, timeout_s)
         return self._pick(data, "choices", 0, "message", "content")
 
 
@@ -136,13 +168,43 @@ class KaggleClient(_HttpClient):
     {"translations": [...]}; the reply is handed back as JSON text so parsing stays shared."""
     name = "Custom server"
 
-    def __init__(self, key: str, model: str, url: str, opener: Callable | None):
+    def __init__(self, key: str, model: str, url: str, opener: Callable | None, chat_model: str = ""):
         super().__init__(key, model, opener)
         self.url = url.rstrip("/")
+        # an OpenAI-compatible server (LM Studio, llama-server, Ollama, vLLM): its URL contains /v1
+        self.openai = "/v1" in urllib.parse.urlparse(self.url).path
+        self.chat_model = chat_model
 
-    def complete(self, system: str, user: str, timeout_s: float) -> str:
+    def _auth(self) -> dict:
+        return {"Authorization": f"Bearer {self.key}"} if self.key else {}
+
+    def _model(self, timeout_s: float) -> str:
+        """The model to ask: the one named in the settings, else the server's first model (GET /models)."""
+        if not self.chat_model:
+            req = urllib.request.Request(f"{self.url}/models", headers=self._auth(), method="GET")
+            try:
+                data = json.loads(self._open(req, timeout=timeout_s).read())
+                self.chat_model = data["data"][0]["id"]
+            except Exception:
+                raise RemoteError("bad_reply", self.name, "không đọc được danh sách model của server") from None
+        return self.chat_model
+
+    def complete(self, system: str, user: str, timeout_s: float, schema: dict | None = None,
+                 max_tokens: int | None = None, images: list[bytes] = ()) -> str:
         if not self.url:
             raise RemoteError("network", self.name, "chưa có URL server")
+        if self.openai:
+            body = {"model": self._model(timeout_s),
+                    "messages": [{"role": "system", "content": system},
+                                 {"role": "user", "content": _openai_content(user, images)}]}
+            if max_tokens:
+                body["max_tokens"] = max_tokens
+            data = self._post(f"{self.url}/chat/completions", self._auth(), body, timeout_s)
+            return self._pick(data, "choices", 0, "message", "content")
+        if schema is not None:  # the analyser: plain text back from training/kaggle_serve.ipynb's /complete
+            data = self._post(f"{self.url}/complete", {"Authorization": f"Bearer {self.key}"},
+                              {"system": system, "prompt": user, "max_tokens": max_tokens or MAX_TOKENS}, timeout_s)
+            return self._pick(data, "text")
         data = self._post(f"{self.url}/translate", {"Authorization": f"Bearer {self.key}"},
                           {"system": system, "prompt": user, "source_lang": "en"}, timeout_s)
         if not isinstance(data, dict) or not isinstance(data.get("translations"), list):
@@ -161,13 +223,18 @@ class ClaudeClient:
         kwargs = {"http_client": http_client} if http_client is not None else {}
         self._client = anthropic.Anthropic(api_key=key, max_retries=0, **kwargs)  # our own fallback handles failures
 
-    def complete(self, system: str, user: str, timeout_s: float) -> str:
+    def complete(self, system: str, user: str, timeout_s: float, schema: dict | None = None,
+                 max_tokens: int | None = None, images: list[bytes] = ()) -> str:
         a = self._anthropic
+        content = user if not images else [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": _b64(i)}}
+            for i in images] + [{"type": "text", "text": user}]
         try:
             msg = self._client.beta.messages.create(
-                model=self.model, max_tokens=MAX_TOKENS, system=system,
-                messages=[{"role": "user", "content": user}],
-                output_config={"effort": "low", "format": {"type": "json_schema", "schema": REPLY_SCHEMA}},
+                model=self.model, max_tokens=max_tokens or MAX_TOKENS, system=system,
+                messages=[{"role": "user", "content": content}],
+                output_config={"effort": "low",
+                               "format": {"type": "json_schema", "schema": schema or REPLY_SCHEMA}},
                 betas=["server-side-fallback-2026-07-01"], fallbacks="default",
                 timeout=timeout_s)
         except (a.AuthenticationError, a.PermissionDeniedError):
@@ -200,7 +267,8 @@ def make_client(engine: str, key: str, model: str = "", url: str = "", opener: C
     if engine == "kaggle":  # the server's host names it: each server gets its own cache namespace
         url = url.strip()
         host = urllib.parse.urlparse(url).netloc or "server"
-        return KaggleClient(key, host, url, opener)
+        chat_model = model if model and model != DEFAULT_MODELS["kaggle"] else ""
+        return KaggleClient(key, host, url, opener, chat_model)
     if engine == "claude":
         return ClaudeClient(key, model, http_client)
     raise ValueError(f"not a remote engine: {engine}")

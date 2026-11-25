@@ -1,0 +1,31 @@
+{
+ "name": "Name: dialogue on one line",
+ "speakers": [
+  "Vertin"
+ ],
+ "lines": [
+  {
+   "text": "Vertin: Yes.",
+   "box": [
+    20,
+    100,
+    200,
+    30
+   ]
+  }
+ ],
+ "expected": [
+  {
+   "kind": "name",
+   "text": "Vertin",
+   "sentences": []
+  },
+  {
+   "kind": "text",
+   "text": "Yes.",
+   "sentences": [
+    "Yes."
+   ]
+  }
+ ]
+}

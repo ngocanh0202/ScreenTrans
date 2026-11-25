@@ -1,0 +1,40 @@
+{
+ "name": "The name on the same row, left of the text",
+ "speakers": [
+  "Sonetto"
+ ],
+ "lines": [
+  {
+   "text": "Sonetto",
+   "box": [
+    20,
+    100,
+    110,
+    30
+   ]
+  },
+  {
+   "text": "Let's go.",
+   "box": [
+    200,
+    100,
+    140,
+    30
+   ]
+  }
+ ],
+ "expected": [
+  {
+   "kind": "name",
+   "text": "Sonetto",
+   "sentences": []
+  },
+  {
+   "kind": "text",
+   "text": "Let's go.",
+   "sentences": [
+    "Let's go."
+   ]
+  }
+ ]
+}

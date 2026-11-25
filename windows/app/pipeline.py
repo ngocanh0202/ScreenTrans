@@ -69,6 +69,9 @@ class Pipeline:
         model_version: str = "0",
         overrides: dict[str, str] | None = None,
         corrections: CorrectionLogger | None = None,
+        auto_overrides: dict[str, str] | None = None,
+        encounters=None,   # app.analysis.encounters.EncounterLog: every shown line, for the analyser
+        speakers=None,     # app.analysis.speakers.SpeakerBook: the game's learned speaker names
     ):
         self.ocr = ocr
         self.translator = translator
@@ -80,6 +83,9 @@ class Pipeline:
         self.model_version = model_version
         self.overrides: dict[str, str] = {normalize(k): v for k, v in (overrides or {}).items()}
         self.corrections = corrections
+        self.auto_overrides: dict[str, str] = {normalize(k): v for k, v in (auto_overrides or {}).items()}
+        self.encounters = encounters
+        self.speakers = speakers
 
     @property
     def cache_ns(self) -> str:
@@ -95,9 +101,29 @@ class Pipeline:
         """The user's latest corrections (source, fix), for a remote LLM to follow."""
         return list(self.overrides.items())[-self.EXAMPLES:]
 
-    def set_game(self, game: str | None, glossary: Glossary, overrides: dict[str, str]) -> None:
+    def set_game(self, game: str | None, glossary: Glossary, overrides: dict[str, str],
+                 auto_overrides: dict[str, str] | None = None) -> None:
         self.game, self.glossary = game, glossary
         self.overrides = {normalize(k): v for k, v in overrides.items()}
+        self.auto_overrides = {normalize(k): v for k, v in (auto_overrides or {}).items()}
+
+    def known_speakers(self) -> frozenset[str]:
+        """The game's speaker names (a snapshot: safe to read from the Live OCR thread)."""
+        book = self.speakers
+        return book.known() if book is not None else frozenset()
+
+    def _seen(self, paragraphs: list[Paragraph], speaker: str | None = None) -> None:
+        """Shown lines go to the encounter log (with the speaker) and teach the speaker list."""
+        if self.speakers is not None:
+            seen = list(paragraphs)
+            if speaker and not any(p.kind == "name" for p in paragraphs):  # Live: the name came beside the text
+                seen.append(Paragraph("name", speaker, [], 0, 0, 0, 0))
+            self.speakers.observe(seen)
+            self.speakers.save()
+        if self.encounters is not None:
+            names = [p.text for p in paragraphs if p.kind == "name"]
+            who = speaker if speaker is not None else (names[0] if len(names) == 1 else None)
+            self.encounters.log(self.game, [s for p in paragraphs if p.kind == "text" for s in p.sentences], who)
 
     def correct(self, source: str, machine: str, corrected: str) -> None:
         """The user fixed a translation: use it from now on (before cache and model), and log it."""
@@ -114,7 +140,7 @@ class Pipeline:
         t0 = time.perf_counter()
         lines = self.ocr.recognize(img)
         t1 = time.perf_counter()
-        paragraphs = postprocess(lines)
+        paragraphs = postprocess(lines, self.known_speakers())
         t2 = time.perf_counter()
         segments = self.translate_paragraphs(paragraphs)
         t3 = time.perf_counter()
@@ -134,6 +160,8 @@ class Pipeline:
         todo: list[str] = []
         for s in dict.fromkeys(sentences):  # unique, in order
             fixed = self.overrides.get(normalize(s))
+            if fixed is None:  # then a context translation the user approved in the analyser
+                fixed = self.auto_overrides.get(normalize(s))
             if fixed is not None:  # the user's own translation wins over cache and model
                 done[s] = fixed
                 continue
@@ -220,6 +248,7 @@ class Pipeline:
         """One translator batch for every sentence (one-shot region mode)."""
         sentences = [s for p in paragraphs if p.kind == "text" for s in p.sentences]
         self._observe(sentences)
+        self._seen(paragraphs)
         self._speaker(paragraphs)
         translated = self._translate_sentences(sentences) if sentences else {}
         return [self._segment(p, translated) for p in paragraphs]
@@ -227,6 +256,7 @@ class Pipeline:
     def iter_sentences(self, paragraphs: list[Paragraph], speaker: str | None = None) -> Iterator[list[Segment]]:
         """Live: after each translated sentence yield all segments; untranslated sentences show "…"."""
         self._observe([s for p in paragraphs if p.kind == "text" for s in p.sentences])
+        self._seen(paragraphs, speaker)
         if speaker is not None and getattr(self.translator, "set_speaker", None) is not None:
             self.translator.set_speaker(speaker)  # Live sends text blocks only: the name line comes with the job
         else:
@@ -263,6 +293,7 @@ class Pipeline:
     def iter_segments(self, paragraphs: list[Paragraph]) -> Iterator[Segment]:
         """Yield each paragraph as soon as it is translated (full-screen mode shows blocks progressively)."""
         self._observe([s for p in paragraphs if p.kind == "text" for s in p.sentences])
+        self._seen(paragraphs)
         self._speaker(paragraphs, only_one=True)  # a whole screen: a speaker only when there is a single name
         for p in paragraphs:
             translated = self._translate_sentences(p.sentences) if p.kind == "text" and p.sentences else {}

@@ -1,0 +1,40 @@
+{
+ "name": "The name right on top of the text: OCR joins them into one paragraph",
+ "speakers": [
+  "Druvis III"
+ ],
+ "lines": [
+  {
+   "text": "Druvis Ill",
+   "box": [
+    20,
+    70,
+    150,
+    30
+   ]
+  },
+  {
+   "text": "A nightmare overly real.",
+   "box": [
+    20,
+    100,
+    400,
+    30
+   ]
+  }
+ ],
+ "expected": [
+  {
+   "kind": "name",
+   "text": "Druvis III",
+   "sentences": []
+  },
+  {
+   "kind": "text",
+   "text": "A nightmare overly real.",
+   "sentences": [
+    "A nightmare overly real."
+   ]
+  }
+ ]
+}
