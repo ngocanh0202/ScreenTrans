@@ -56,6 +56,7 @@ def open_url(url: str, token: str | None = None, timeout: float = 60, opener=Non
             if e.code not in (301, 302, 303, 307, 308) or not e.headers.get("Location"):
                 raise
             url = urllib.parse.urljoin(url, e.headers["Location"])
+            e.close()  # release the redirect's connection before the next hop
     raise ModelDownloadError(f"Too many redirects while downloading {url}.")
 
 
