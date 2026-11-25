@@ -164,7 +164,9 @@ set /a TRIES+=1
 if %TRIES% GTR 60 goto failwait
 "%SystemRoot%\System32\tasklist.exe" /FI "PID eq {pid}" | "%SystemRoot%\System32\find.exe" "{pid}" >nul && goto wait
 move "%ST_INSTALL%" "%ST_BACKUP%" || goto failold
-move "%ST_STAGED%" "%ST_INSTALL%" || goto restore
+rem move cannot cross drives (staging in %%LOCALAPPDATA%%, the app may be on D:); robocopy /E copies, deletes nothing
+"%SystemRoot%\System32\robocopy.exe" "%ST_STAGED%" "%ST_INSTALL%" /E /NFL /NDL /NJH /NJS
+if errorlevel 8 goto restore
 start "" "%ST_EXE%"
 goto cleanup
 :restore
