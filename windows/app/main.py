@@ -1435,7 +1435,8 @@ def self_test(model_dir: Path | None = None) -> int:
         from app.translate.ct2 import Ct2Translator
 
         sample = ", sample: " + Ct2Translator(model_dir).translate(["Good morning."])[0]
-    print(f"OK (ctranslate2 {ctranslate2.__version__}, english ocr: {language_available('en')}{sample})")
+    print(f"OK (ctranslate2 {ctranslate2.__version__}, english ocr: {language_available('en')}, "
+          f"build {BUILD_SHA[:7]}{sample})")
     return 0
 
 
