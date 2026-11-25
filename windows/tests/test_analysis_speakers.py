@@ -74,3 +74,33 @@ def test_known_is_a_snapshot(tmp_path):
 def test_game_file_is_safe_and_distinct(tmp_path):
     a, b = game_file(tmp_path, "a/b.exe", ".speakers.json"), game_file(tmp_path, "a?b.exe", ".speakers.json")
     assert a != b and a.parent == tmp_path / "analysis" and a.name.endswith(".speakers.json") and "/" not in a.name
+
+
+# ---- final review fixes ---------------------------------------------------------------------------------------
+def test_worker_save_keeps_names_the_gui_added_and_removed(tmp_path):
+    worker = _book(tmp_path)  # the worker's in-memory book
+    worker.add(["Kappa"])
+    worker.save()
+    gui = _book(tmp_path)
+    gui.add(["Vertin"])
+    gui.remove("Kappa")
+    gui.save()
+    worker.observe([_name("Druvis III")])  # the worker learns and saves its whole book
+    worker.save()
+    again = _book(tmp_path)
+    assert "Vertin" in again.known() and "Kappa" not in again.known()
+
+
+def test_the_analyser_never_brings_back_a_removed_name(tmp_path):
+    book = _book(tmp_path)
+    book.add(["Sonetto"])
+    book.remove("Sonetto")
+    book.add(["Sonetto"])
+    assert "Sonetto" not in book.known()
+
+
+def test_phrases_with_a_common_word_are_not_names(tmp_path):
+    book = SpeakerBook.load(tmp_path, "g.exe", {"i'm", "oh", "my", "i"})
+    for s in ("I’m Vertin. Yes.", "I’m Sonetto, Hi.", "I’m Here Now.", "Oh My God!", "Oh My Word.", "Oh My Stars."):
+        book.observe([_text(s)])
+    assert book.known() == frozenset()
