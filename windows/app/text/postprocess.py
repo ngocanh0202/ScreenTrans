@@ -132,12 +132,39 @@ def _name_text(text: str) -> str:
     return " ".join("I" * len(t) if _ROMAN_MISREAD.match(t) else t for t in tokens)
 
 
+_OPENERS = "\"'“‘([«"
+
+
+def split_speaker(text: str, speakers: frozenset[str]) -> tuple[str, str] | None:
+    """(name, rest) when `text` starts with a known speaker (the game's learned list): the whole text, "Name: …", or
+    "Name" + a space + a capitalised word / quote / digit (a lowercase word means the name is part of the sentence:
+    "Sonetto went home."). OCR's "Ill" for "III" is forgiven. Longest name first."""
+    if not speakers:
+        return None
+    tokens = text.split()
+    for name in sorted(speakers, key=len, reverse=True):
+        k = len(name.split())
+        if len(tokens) < k or _name_text(" ".join(tokens[:k])) != name:
+            continue
+        colon = tokens[k - 1].endswith(":")
+        rest = " ".join(tokens[k:])
+        if rest.startswith(":"):
+            colon, rest = True, rest[1:].strip()
+        if not rest:
+            return name, ""
+        if colon or rest[0].isupper() or rest[0].isdigit() or rest[0] in _OPENERS:
+            return name, rest
+    return None
+
+
 MAX_TILT = 60.0     # more than this is vertical text / noise: dropped
 SAME_TILT = 2.0     # lines within this many degrees share a tilted frame
 
 
-def postprocess(lines: list[Line]) -> list[Paragraph]:
-    """Paragraphs of the OCR lines. Tilted lines are grouped per angle (shared fixtures README)."""
+def postprocess(lines: list[Line], speakers: frozenset[str] = frozenset()) -> list[Paragraph]:
+    """Paragraphs of the OCR lines. Tilted lines are grouped per angle (shared fixtures README). `speakers`: the game's
+    known speaker names — a paragraph that is one, or starts with one, is split into a name and its text
+    (shared/fixtures/postprocess_speakers); empty = the layout rules only."""
     from app.ocr.deskew import rotate_point, unrotate_point
 
     kept = sorted((l for l in lines if abs(l.angle) <= MAX_TILT), key=lambda l: l.angle)
@@ -160,7 +187,7 @@ def postprocess(lines: list[Line]) -> list[Paragraph]:
             cx, cy = rotate_point(sx, sy, angle)
             return Line(l.text, cx - l.width / 2, cy - l.height / 2, l.width, l.height, angle)
 
-        paras = _postprocess_frame([reproject(l) for l in cluster])
+        paras = _postprocess_frame([reproject(l) for l in cluster], speakers)
         for p in paras:
             p.angle = angle
         if paras:
@@ -171,7 +198,25 @@ def postprocess(lines: list[Line]) -> list[Paragraph]:
     return [p for _, paras in sorted(parts, key=lambda x: x[0]) for p in paras]
 
 
-def _postprocess_frame(lines: list[Line]) -> list[Paragraph]:
+def _speaker_paragraphs(g: _Group, name: str, rest: str) -> list[Paragraph]:
+    """A group split by a known speaker: the name over the start of its first line, the rest as text."""
+    first = g.lines[0]
+    if not rest:
+        return [Paragraph("name", name, [], g.left, g.top, g.right, g.bottom, g.line_height)]
+    first_text = _clean(first.text)
+    if len(g.lines) > 1 and len(first_text) <= len(name) + 1:  # the name is the whole first line
+        nl, nr = first.left, first.right
+        body = g.lines[1:]
+        top = min(l.top for l in body)
+    else:
+        nl = first.left
+        nr = first.left + first.width * min(1.0, (len(name) + 1) / max(1, len(first_text)))
+        top = g.top
+    return [Paragraph("name", name, [], nl, first.top, nr, first.bottom, first.height),
+            Paragraph("text", rest, split_sentences(rest), g.left, top, g.right, g.bottom, g.line_height)]
+
+
+def _postprocess_frame(lines: list[Line], speakers: frozenset[str] = frozenset()) -> list[Paragraph]:
     """The straight-text rules, for lines that share one (possibly tilted) frame."""
     cleaned = []
     for line in lines:
@@ -204,6 +249,10 @@ def _postprocess_frame(lines: list[Line]) -> list[Paragraph]:
     out = []
     for g in groups:
         text = _join(g.lines)
+        known = split_speaker(text, speakers)
+        if known is not None:
+            out.extend(_speaker_paragraphs(g, *known))
+            continue
         if _is_name(g, text, groups, h):
             out.append(Paragraph("name", _name_text(text), [], g.left, g.top, g.right, g.bottom, g.line_height))
         else:
