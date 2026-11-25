@@ -55,3 +55,17 @@ def test_publishing_to_the_apps_is_guarded():
     order = [cell.index(s) for s in ("elif EXTRA_TSV:", "elif ALLOW_SHARE_ALIKE:", "elif not better:", "elif token:")]
     assert order == sorted(order)
     assert '"--only", "screentrans-en-vi"' in cell and '"--merge-from", MANIFEST' in cell
+
+
+def test_your_data_is_cleaned_mixed_and_scored_on_its_own_dev_set():
+    """EXTRA_TSV: cleaned (no eval leak), held-out dev, rehearsal mix, gentle LR, early stopping on YOUR score,
+    and a warning when general English is forgotten."""
+    from training.make_finetune_notebook import CELLS
+
+    src = "\n".join("".join(c["source"]) for c in CELLS)
+    for needle in ("extra_data.clean(extra_data.read_pairs(EXTRA_TSV), heldout=set(SAMPLES))",
+                   "extra_data.split_dev(mine, EXTRA_DEV)", "extra_data.mix(", "LR = LR or (2e-5 if EXTRA_TSV",
+                   'best = "game_chrf" if "game" in evals', "EarlyStoppingCallback", "label_smoothing_factor",
+                   "general_drop > MAX_GENERAL_DROP", 'fine_scores.get("eval_general_chrf", 0) > '):
+        assert needle in src, needle
+    assert "eval_steps=2000" not in src  # a small mix would never be evaluated

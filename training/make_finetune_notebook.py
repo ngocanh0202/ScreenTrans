@@ -37,18 +37,34 @@ A private model from LLM-generated data: run `training/distill_data.py` on your 
 `distilled.tsv` as a Kaggle Dataset and set `EXTRA_TSV` below. That model is still backed up, but **only** to
 `PRIVATE_PUSH_TO` (a **private** Hugging Face repo, with `training_metadata.json` recording the data and scores)
 — never to `PUSH_TO` or the apps' public model list (provider terms).
+
+**Your own data (`EXTRA_TSV`).** A file or a folder: `en<TAB>vi` per line (`.tsv` / `.txt`), or the app's
+`corrections.jsonl`. One sentence (or one short dialogue line) per pair, as the app translates it. The notebook cleans
+it, holds out `EXTRA_DEV` pairs to score the model on your kind of text, and trains on your pairs (repeated) mixed with
+a sample of open data, gently (low learning rate, early stopping), so the model learns your style without forgetting
+general English. The run is flagged when the open-data score drops by more than `MAX_GENERAL_DROP`.
+To continue from a model trained earlier, set `START_FROM` to its Hugging Face repo.
 '''),
     code('''
 # ---- settings ----
 REPO = "https://github.com/ngocanh0202/ScreenTrans"
 CORPORA_ON = ["ALT", "Tatoeba", "translatewiki", "ELRC_2922", "NLLB", "ParaCrawl-Bonus"]
 ALLOW_SHARE_ALIKE = False        # True adds WikiMatrix: the model must then be published as CC BY-SA 4.0
-EXTRA_TSV = ""                   # private only: /kaggle/input/<dataset>/distilled.tsv (en<TAB>vi)
+EXTRA_TSV = ""                   # private only: a file or folder in /kaggle/input/<dataset>/ (en<TAB>vi, corrections.jsonl)
 BASE = "Helsinki-NLP/opus-mt-en-vi"
-EPOCHS = 2
-LR = 5e-5
+START_FROM = ""                  # "" = BASE; or a model trained earlier, e.g. "anhbui02/screentrans-en-vi-private"
+                                 # (a private repo needs the HF_TOKEN secret). It is also what the new model is compared to.
+EPOCHS = 0                       # 0 = auto: 2 on open data only, 3 with EXTRA_TSV (early stopping ends it sooner)
+LR = 0                           # 0 = auto: 5e-5 on open data only, 2e-5 with EXTRA_TSV (gentle: no forgetting)
 BATCH = 64
-EVAL_SAMPLES = 500               # dev sentences scored during training (generation is slow)
+EVAL_SAMPLES = 500               # open-data dev sentences scored during training (generation is slow)
+# ---- with EXTRA_TSV ----
+EXTRA_DEV = 300                  # your pairs held out to score the model on YOUR text (never trained on)
+EXTRA_REPEAT = 0                 # 0 = auto: your pairs shown 3x per epoch below 5k pairs, 2x below 20k, else 1x
+GENERAL_PER_EXTRA = 2.0          # open-data pairs mixed in per pair of yours (rehearsal: keeps general English)
+MIN_GENERAL = 20_000             # ...but at least this many
+PLACEHOLDER_RATE = 0.15          # share of pairs copied with a kept name as "[0]": the app's glossary placeholders survive
+MAX_GENERAL_DROP = 1.0           # chrF the open-data dev may lose vs START_FROM before the run is flagged
 OUT = "/kaggle/working/screentrans-en-vi"
 PUSH_TO = "anhbui02/screentrans-en-vi"   # plain HF copy of the trained model: pushed right after training so it is never lost
 PRIVATE_PUSH_TO = "anhbui02/screentrans-en-vi-private"  # EXTRA_TSV models: private HF backup ("" = no backup)
@@ -88,24 +104,46 @@ stats = build(Path("/kaggle/working/data"), chosen, download=download, heldout=s
 print(stats)
 '''),
     code('''
-# ---- tokenize ----
+# ---- your data + the training mix, tokenized ----
 import datasets
 from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+from training import extra_data
 
-tok = AutoTokenizer.from_pretrained(BASE)
+START = START_FROM or BASE
+HF_READ = None
+if START_FROM:  # a private repo needs the token
+    try:
+        from kaggle_secrets import UserSecretsClient
+        HF_READ = UserSecretsClient().get_secret("HF_TOKEN")
+    except Exception as e:
+        print("no HF_TOKEN secret: only a public START_FROM can be loaded", e)
+tok = AutoTokenizer.from_pretrained(START, token=HF_READ)
+
 def load_tsv(path):
     rows = [l.rstrip("\\n").split("\\t") for l in open(path, encoding="utf-8") if "\\t" in l]
-    return {"en": [r[0] for r in rows], "vi": [r[1] for r in rows]}
+    return [(r[0], r[1]) for r in rows]
 
-train = load_tsv("/kaggle/working/data/train.tsv")
+general = load_tsv("/kaggle/working/data/train.tsv")
+general_dev = load_tsv("/kaggle/working/data/dev.tsv")[:EVAL_SAMPLES]
+extra_stats, mix_stats = {}, {}
 if EXTRA_TSV:
-    extra = load_tsv(EXTRA_TSV)
-    train = {k: train[k] + extra[k] for k in train}
-ds = datasets.DatasetDict({
-    "train": datasets.Dataset.from_dict(train),
-    "dev": (dev := datasets.Dataset.from_dict(load_tsv("/kaggle/working/data/dev.tsv"))).select(
-        range(min(EVAL_SAMPLES, len(dev)))),
-})
+    mine, extra_stats = extra_data.clean(extra_data.read_pairs(EXTRA_TSV), heldout=set(SAMPLES))
+    print("your data:", extra_stats)
+    if extra_stats["kept"] < 200:
+        raise SystemExit("fewer than 200 usable pairs in EXTRA_TSV: too few to fine-tune on (see the stats above)")
+    mine_train, mine_dev = extra_data.split_dev(mine, EXTRA_DEV)
+    repeat = EXTRA_REPEAT or extra_data.auto_repeat(len(mine_train))
+    rows, mix_stats = extra_data.mix(mine_train, general, repeat, GENERAL_PER_EXTRA, MIN_GENERAL, PLACEHOLDER_RATE)
+    print("training mix:", mix_stats)
+else:
+    rows, mine_dev = general, []
+EPOCHS = EPOCHS or (3 if EXTRA_TSV else 2)
+LR = LR or (2e-5 if EXTRA_TSV else 5e-5)
+
+ds = datasets.DatasetDict({"train": datasets.Dataset.from_dict(extra_data.to_columns(rows)),
+                           "general": datasets.Dataset.from_dict(extra_data.to_columns(general_dev))})
+if mine_dev:
+    ds["game"] = datasets.Dataset.from_dict(extra_data.to_columns(mine_dev))
 def prep(b):
     x = tok(b["en"], max_length=128, truncation=True)
     x["labels"] = tok(text_target=b["vi"], max_length=128, truncation=True)["input_ids"]
@@ -118,7 +156,7 @@ print(tds)
 import numpy as np, sacrebleu
 from transformers import DataCollatorForSeq2Seq, Seq2SeqTrainer, Seq2SeqTrainingArguments
 
-model = AutoModelForSeq2SeqLM.from_pretrained(BASE)
+model = AutoModelForSeq2SeqLM.from_pretrained(START, token=HF_READ)
 def compute_metrics(p):
     preds, labels = p
     preds = np.where(preds != -100, preds, tok.pad_token_id)
@@ -129,28 +167,42 @@ def compute_metrics(p):
 
 # warmup as a step count: transformers 5 dropped warmup_ratio
 import math, torch
+from transformers import EarlyStoppingCallback
 steps = math.ceil(len(tds["train"]) / (BATCH * max(1, torch.cuda.device_count()))) * EPOCHS
+every = max(100, min(2000, steps // 8))  # ~8 checkpoints per run, also for a small mix (a fixed 2000 never evaluated)
+evals = {k: tds[k] for k in ("general", "game") if k in tds}
+best = "game_chrf" if "game" in evals else "general_chrf"  # with your data: the best checkpoint on YOUR text
 args = Seq2SeqTrainingArguments(
     output_dir="/kaggle/working/ckpt", per_device_train_batch_size=BATCH, per_device_eval_batch_size=BATCH,
-    learning_rate=LR, num_train_epochs=EPOCHS, warmup_steps=int(steps * 0.03), weight_decay=0.01, fp16=True,
-    eval_strategy="steps", eval_steps=2000, save_steps=2000, save_total_limit=2, logging_steps=200,
-    load_best_model_at_end=True, metric_for_best_model="chrf", greater_is_better=True,
+    learning_rate=LR, num_train_epochs=EPOCHS, warmup_steps=int(steps * 0.05), weight_decay=0.01, fp16=True,
+    label_smoothing_factor=0.1,  # less over-confident on a small set: fewer odd word choices
+    eval_strategy="steps", eval_steps=every, save_steps=every, save_total_limit=2, logging_steps=max(20, every // 5),
+    load_best_model_at_end=True, metric_for_best_model=best, greater_is_better=True,
     predict_with_generate=True, generation_max_length=128, report_to="none",
     disable_tqdm=True, logging_first_step=True,  # plain log lines: a background run (Save & Run All) shows no progress bars
 )
-trainer = Seq2SeqTrainer(model=model, args=args, train_dataset=tds["train"], eval_dataset=tds["dev"],
-                         data_collator=DataCollatorForSeq2Seq(tok, model=model), compute_metrics=compute_metrics)
-base_scores = Seq2SeqTrainer(model=AutoModelForSeq2SeqLM.from_pretrained(BASE), args=args, eval_dataset=tds["dev"],
-                             data_collator=DataCollatorForSeq2Seq(tok), compute_metrics=compute_metrics).evaluate()
-print("base model:", base_scores)
+trainer = Seq2SeqTrainer(model=model, args=args, train_dataset=tds["train"], eval_dataset=evals,
+                         data_collator=DataCollatorForSeq2Seq(tok, model=model), compute_metrics=compute_metrics,
+                         callbacks=[EarlyStoppingCallback(early_stopping_patience=3)])  # stops once YOUR score stalls
+base_scores = Seq2SeqTrainer(model=AutoModelForSeq2SeqLM.from_pretrained(START, token=HF_READ), args=args,
+                             eval_dataset=evals, data_collator=DataCollatorForSeq2Seq(tok),
+                             compute_metrics=compute_metrics).evaluate()
+print("start model:", base_scores)
 trainer.train()
 fine_scores = trainer.evaluate()
 print("fine-tuned:", fine_scores)
+general_drop = base_scores.get("eval_general_chrf", 0) - fine_scores.get("eval_general_chrf", 0)
+if "game" in evals:
+    print(f"your text: chrF {base_scores.get('eval_game_chrf', 0):.2f} -> {fine_scores.get('eval_game_chrf', 0):.2f}")
+print(f"open data: chrF {base_scores.get('eval_general_chrf', 0):.2f} -> {fine_scores.get('eval_general_chrf', 0):.2f}")
+if general_drop > MAX_GENERAL_DROP:
+    print(f"WARNING: the open-data score dropped {general_drop:.2f} chrF (> {MAX_GENERAL_DROP}): the model is "
+          "forgetting general English. Raise GENERAL_PER_EXTRA or lower LR / EXTRA_REPEAT, and check your data.")
 '''),
     code('''
 # ---- game sentences, side by side (judge by eye: they were never trained on) ----
 import torch
-base = AutoModelForSeq2SeqLM.from_pretrained(BASE).to(trainer.model.device).eval()
+base = AutoModelForSeq2SeqLM.from_pretrained(START, token=HF_READ).to(trainer.model.device).eval()
 def translate(m, sents):
     x = tok(sents, return_tensors="pt", padding=True, truncation=True).to(m.device)
     with torch.no_grad():
@@ -158,6 +210,14 @@ def translate(m, sents):
     return tok.batch_decode(out, skip_special_tokens=True)
 for s, a, b in zip(SAMPLES, translate(base, SAMPLES), translate(trainer.model.eval(), SAMPLES)):
     print(f"EN  {s}\\nOLD {a}\\nNEW {b}\\n")
+if mine_dev:  # held-out pairs of yours: your translation is the reference
+    shown = mine_dev[:15]
+    src = [e for e, _ in shown]
+    for (e, ref), a, b in zip(shown, translate(base, src), translate(trainer.model.eval(), src)):
+        print(f"EN  {e}\\nREF {ref}\\nOLD {a}\\nNEW {b}\\n")
+placeholder_test = ["[0], the storm is coming again.", "Ask [0] where [1] went.", "Your [0] is low."]
+for s, b in zip(placeholder_test, translate(trainer.model.eval(), placeholder_test)):
+    print(f"PLACEHOLDER  {s}  ->  {b}")  # "[0]" / "[1]" must come out unchanged
 '''),
     code('''
 # ---- save (+ licenses, a model card and training metadata) ----
@@ -176,14 +236,15 @@ base_model: {BASE}
 
 `{BASE}` (Helsinki-NLP / OPUS-MT, Tiedemann & Thottingal 2020) fine-tuned for game dialogue in ScreenTrans
 on openly licensed data listed in DATA_LICENSES.md.
-{"**PRIVATE: trained with LLM-generated data — do not publish publicly.**" if private else ""}
+{"**PRIVATE: trained with private data (LLM-generated / game text) — do not publish publicly.**" if private else ""}
 """, encoding="utf-8")
 # what went into this model: kept next to the weights (and inside the zip / HF backup)
 metadata = {
-    "base_model": BASE, "private": private, "extra_tsv": EXTRA_TSV,
-    "extra_pairs": len(extra["en"]) if EXTRA_TSV else 0,
+    "base_model": BASE, "start_from": START, "private": private, "extra_tsv": EXTRA_TSV,
+    "extra_pairs": extra_stats.get("kept", 0), "extra_stats": extra_stats, "mix": mix_stats,
     "corpora": CORPORA_ON, "allow_share_alike": ALLOW_SHARE_ALIKE,
-    "epochs": EPOCHS, "lr": LR, "eval_samples": EVAL_SAMPLES,
+    "epochs": EPOCHS, "lr": LR, "eval_samples": EVAL_SAMPLES, "extra_dev": len(mine_dev),
+    "general_drop": general_drop,
     "base_scores": base_scores, "fine_scores": fine_scores,
     "trained_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
 }
@@ -210,7 +271,7 @@ elif EXTRA_TSV:
 import datetime, os, subprocess, sys
 REPO_DIR = "/kaggle/working/ScreenTrans"
 MANIFEST = f"https://huggingface.co/{APP_MODELS_REPO}/resolve/main/manifest.json"
-better = fine_scores.get("eval_chrf", 0) > base_scores.get("eval_chrf", 0)
+better = fine_scores.get("eval_general_chrf", 0) > base_scores.get("eval_general_chrf", 0)
 token = ""
 if APP_MODELS_REPO and not EXTRA_TSV and better:
     try:
@@ -230,8 +291,8 @@ elif EXTRA_TSV:
 elif ALLOW_SHARE_ALIKE:
     print("not published to the apps: share-alike data (CC BY-SA) — the app's model list says apache-2.0")
 elif not better:
-    print(f"not published: chrF {fine_scores.get('eval_chrf', 0):.2f} is not above the base model's "
-          f"{base_scores.get('eval_chrf', 0):.2f}")
+    print(f"not published: chrF {fine_scores.get('eval_general_chrf', 0):.2f} is not above the start model's "
+          f"{base_scores.get('eval_general_chrf', 0):.2f}")
 elif token:
     sh(sys.executable, "-m", "pip", "-q", "install", "ctranslate2", "sentencepiece", "sacremoses")
     sh(sys.executable, "-m", "models.export", "ct2", "screentrans-en-vi", "--hf-id", OUT)
