@@ -144,7 +144,7 @@ if MODE not in ("open", "general", "game"):
     raise SystemExit(f'MODE must be "open", "general" or "game", not {MODE!r}')
 if MODE != "open" and not EXTRA_TSV:
     raise SystemExit(f'MODE "{MODE}" trains on your data: set EXTRA_TSV to its folder')
-NAME = extra_data.model_name(MODE, GAME, GAME_VERSION)
+NAME = extra_data.model_name(MODE, GAME, GAME_VERSION, extra=bool(EXTRA_TSV))
 OUT = OUT or f"/kaggle/working/{NAME}"
 PRIVATE_PUSH_TO = "" if PRIVATE_PUSH_TO == "-" else (PRIVATE_PUSH_TO or f"{HF_USER}/{NAME}-private")
 PLACEHOLDER_RATE = PLACEHOLDER_RATE or (0.30 if MODE == "general" else 0.15)
