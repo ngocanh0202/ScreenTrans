@@ -1136,3 +1136,24 @@ def test_models_page_gets_the_encrypted_token_store_and_the_private_repo(qtbot, 
     got["save_repo"]("me/other")
     saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
     assert saved["private_models_repo"] == "me/other" and "hf" not in json.dumps(saved).replace("me/", "")
+
+
+def test_saving_settings_keeps_the_private_models_repo(qtbot, tmp_path):
+    import json
+
+    (tmp_path / "settings.json").write_text(json.dumps({"private_models_repo": "me/my-private"}), encoding="utf-8")
+    app, *_ = _live_app(qtbot, tmp_path, game())
+
+    class FakeSettings:
+        def __init__(self, values):
+            self.v = values
+
+        def exec(self):
+            return True
+
+        def values(self):
+            return self.v
+
+    app._settings_factory = FakeSettings
+    app.open_settings()
+    assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["private_models_repo"] == "me/my-private"
