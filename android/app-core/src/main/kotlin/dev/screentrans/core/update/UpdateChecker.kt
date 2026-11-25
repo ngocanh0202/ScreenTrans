@@ -27,7 +27,9 @@ class UpdateChecker(private val open: (String) -> InputStream, private val platf
             val assetName = if (platform == "android") "ScreenTrans-android.apk" else "ScreenTrans-windows.zip"
             val a = release["assets"].asJsonArray.map { it.asJsonObject }.first { it["name"].asString == assetName }
             UpdateInfo(sha, assetName, a["browser_download_url"].asString, a["size"].asLong,
-                a["digest"]?.asString?.substringAfter(':'))
+                // GitHub sends "digest": null for assets uploaded before digests existed: Gson gives a JsonNull
+                // (not Kotlin null) and asString would throw, so no update was ever offered
+                a["digest"]?.takeUnless { it.isJsonNull }?.asString?.substringAfter(':'))
         } catch (e: Exception) {
             null
         }

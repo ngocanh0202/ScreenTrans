@@ -2,13 +2,18 @@
 
 Sections, most used first: Dịch (one-shot + Live, with the Live region right there), Hiển thị (text size,
 background darkness), Nhận diện chữ (OCR engine and how hard it looks at small text), Công cụ.
+
+The app has one window: settings, terms, models and corrections open as pages inside it (← Quay lại), never as
+windows stacked on top of each other (push_page).
 """
+from typing import Callable
+
 from dataclasses import dataclass
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QFont, QGuiApplication, QIcon
 from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow,
-                               QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+                               QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from app.gui.overlay import FONT
 from app.gui.settings_dialog import OPACITIES, SCALES, nearest
@@ -116,14 +121,20 @@ class MainWindow(QMainWindow):
         available = QGuiApplication.primaryScreen().availableGeometry()
         self.resize(min(460, available.width()), min(700, available.height()))
 
-        scroll = QScrollArea(self)
+        self._pages: list[QWidget] = []          # open pages, the top one shown; [] = the home screen
+        self._home_size: QSize | None = None      # the size before a page widened the window
+        self._opened_for_page = False             # shown only to show a page (hotkey from the game): hide after
+        self.stack = QStackedWidget(self)
+        self.setCentralWidget(self.stack)
+        scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # everything shrinks to the window width
         content = QWidget()
         content.setObjectName("content")
         scroll.setWidget(content)
-        self.setCentralWidget(scroll)
+        self.stack.addWidget(scroll)
+        self.home = scroll
         layout = QVBoxLayout(content)
         layout.setContentsMargins(16, 14, 16, 12)
         layout.setSpacing(10)
@@ -261,6 +272,86 @@ class MainWindow(QMainWindow):
             for widget, blocked in zip(watched, previous):
                 widget.blockSignals(blocked)
 
+    # ---- pages: one window, no stacked dialogs -------------------------------------------------------------
+    def push_page(self, page: QWidget, key: str, title: str, on_finished: Callable[[int], None]) -> None:
+        """Show `page` (a QDialog) inside this window with a ← Quay lại header. Its accept/reject (Save, Cancel,
+        Đóng, Esc, ←) closes the page and calls on_finished(result). A page with the same key already open is
+        brought back instead of a second copy."""
+        for open_page in self._pages:
+            if open_page.property("page_key") == key:
+                page.deleteLater()
+                self._show_for_page()
+                return
+        page.setWindowFlags(Qt.Widget)  # a QDialog drawn inside the window, not a window of its own
+        container = QWidget()
+        container.setObjectName("page")
+        container.setProperty("page_key", key)
+        box = QVBoxLayout(container)
+        box.setContentsMargins(12, 10, 12, 10)
+        box.setSpacing(8)
+        header = QHBoxLayout()
+        back = QPushButton("←  Quay lại")
+        back.setObjectName("back")
+        back.clicked.connect(page.reject)
+        heading = QLabel(title)
+        heading.setObjectName("section")
+        header.addWidget(back)
+        header.addWidget(heading, 1)
+        box.addLayout(header)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        area.setWidget(page)
+        box.addWidget(area, 1)
+        container.page = page
+        page.finished.connect(lambda result, c=container: self._page_finished(c, result, on_finished))
+        if not self._pages:
+            self._home_size = self.size()
+        self._pages.append(container)
+        self.stack.addWidget(container)
+        self.stack.setCurrentWidget(container)
+        self._fit_page(page)
+        self._show_for_page()
+
+    def pages(self) -> list[QWidget]:
+        """The dialogs shown as pages, bottom to top (for tests and the tray)."""
+        return [c.page for c in self._pages]
+
+    def _page_finished(self, container: QWidget, result: int, on_finished: Callable[[int], None]) -> None:
+        if container in self._pages:
+            self._pages.remove(container)
+            self.stack.removeWidget(container)
+            container.deleteLater()
+        self.stack.setCurrentWidget(self._pages[-1] if self._pages else self.home)
+        if not self._pages:
+            if self._home_size is not None:
+                self.resize(self._home_size)
+            if self._opened_for_page:  # back to the game, like a dialog closing
+                self._opened_for_page = False
+                self.hide()
+                self.setWindowFlag(Qt.WindowStaysOnTopHint, False)
+        on_finished(result)
+
+    def _fit_page(self, page: QWidget) -> None:
+        """Widen / heighten the window for a page that needs it (never past the screen)."""
+        screen = (self.screen() or QGuiApplication.primaryScreen()).availableGeometry()
+        hint = page.sizeHint().expandedTo(page.minimumSize())
+        if page.testAttribute(Qt.WA_Resized):  # the dialog chose its own size (resize() in its constructor)
+            hint = hint.expandedTo(page.size())
+        width = min(max(self.width(), hint.width() + 40), screen.width())
+        height = min(max(self.height(), hint.height() + 70), screen.height())
+        if (width, height) != (self.width(), self.height()):
+            self.resize(width, height)
+
+    def _show_for_page(self) -> None:
+        if not self.isVisible() or self.isMinimized():
+            # opened from a hotkey while the game is in front: stay above it, like the dialogs did
+            self._opened_for_page = True
+            self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
     def show_update(self, text: str | None) -> None:
         """Nightly update row: hidden with None, otherwise the given action/progress label."""
         self.update_button.setVisible(bool(text))
@@ -373,4 +464,19 @@ class MainWindow(QMainWindow):
             QPushButton#link[danger="true"]:hover { color: #f87171; }
             QComboBox { background: #26262f; color: #f4f4f5; border: 0; border-radius: 8px; padding: 7px 10px; }
             QComboBox QAbstractItemView { background: #26262f; color: #f4f4f5; selection-background-color: #2563eb; }
+            QWidget#page, QWidget#page QScrollArea, QWidget#page QDialog { background: #0e0e13; color: #f4f4f5; }
+            QPushButton#back { background: transparent; color: #93b4ff; font-weight: 600; padding: 6px 4px; }
+            QPushButton#back:hover { color: #ffffff; }
+            QLineEdit, QPlainTextEdit, QSpinBox { background: #1d1d25; color: #f4f4f5; border: 1px solid #33333e;
+                                                  border-radius: 6px; padding: 5px 7px;
+                                                  selection-background-color: #2563eb; }
+            QLineEdit:disabled, QPlainTextEdit:disabled, QSpinBox:disabled, QComboBox:disabled { color: #6d6d76; }
+            QTableWidget, QListWidget { background: #17171e; color: #f4f4f5; alternate-background-color: #1d1d25;
+                                        gridline-color: #2a2a33; border: 1px solid #2a2a33; border-radius: 6px;
+                                        selection-background-color: #2563eb; }
+            QHeaderView::section { background: #23232c; color: #c9c9d1; border: 0; padding: 5px; }
+            QTableCornerButton::section { background: #23232c; border: 0; }
+            QCheckBox, QRadioButton { color: #f4f4f5; }
+            QProgressBar { background: #1d1d25; color: #f4f4f5; border: 0; border-radius: 6px; text-align: center; }
+            QProgressBar::chunk { background: #2563eb; border-radius: 6px; }
         """
