@@ -191,3 +191,92 @@ def test_fetch_manifest_lists_this_platform(server, tmp_path):
     url = _publish(root, base, FILES)
     assert [m["id"] for m in fetch_manifest(url)] == ["tiny"]
     assert fetch_manifest(url, platform="android") == []
+
+
+# ---- private model list: the token goes to huggingface.co only -------------------------------------------------
+class _Hops:
+    """A fake opener: url -> ("redirect", location) | ("ok", body); records (url, Authorization) per request."""
+
+    def __init__(self, routes):
+        self.routes, self.seen = routes, []
+
+    def __call__(self, req, timeout=None):
+        import email.message
+        import io
+        import urllib.error
+
+        self.seen.append((req.full_url, req.get_header("Authorization")))
+        kind, value = self.routes[req.full_url]
+        if kind == "redirect":
+            headers = email.message.Message()
+            headers["Location"] = value
+            raise urllib.error.HTTPError(req.full_url, 302, "Found", headers, io.BytesIO(b""))
+        return io.BytesIO(value)
+
+
+HF = "https://huggingface.co/me/screentrans-models-private/resolve/main/"
+
+
+def test_token_sent_to_huggingface_only():
+    from app.models import open_url
+
+    hops = _Hops({HF + "manifest.json": ("ok", b"{}"), "https://example.com/x": ("ok", b"x")})
+    assert open_url(HF + "manifest.json", token="hf_secret", opener=hops).read() == b"{}"
+    open_url("https://example.com/x", token="hf_secret", opener=hops)
+    assert hops.seen == [(HF + "manifest.json", "Bearer hf_secret"), ("https://example.com/x", None)]
+
+
+def test_token_not_sent_after_redirect():
+    from app.models import open_url
+
+    cdn = "https://cas-bridge.xethub.hf.co/file?sig=1"
+    hops = _Hops({HF + "m/model.bin": ("redirect", cdn), cdn: ("ok", b"weights")})
+    assert open_url(HF + "m/model.bin", token="hf_secret", opener=hops).read() == b"weights"
+    assert hops.seen == [(HF + "m/model.bin", "Bearer hf_secret"), (cdn, None)]
+
+
+def test_relative_redirect_on_huggingface_keeps_the_token():
+    from app.models import open_url
+
+    hops = _Hops({HF + "a": ("redirect", "/me/screentrans-models-private/resolve/main/b"), HF + "b": ("ok", b"b")})
+    assert open_url(HF + "a", token="t", opener=hops).read() == b"b"
+    assert hops.seen[-1] == (HF + "b", "Bearer t")
+
+
+def test_too_many_redirects():
+    from app.models import ModelDownloadError, open_url
+
+    hops = _Hops({HF + str(i): ("redirect", HF + str(i + 1)) for i in range(10)})
+    with pytest.raises(ModelDownloadError, match="redirect"):
+        open_url(HF + "0", token="t", opener=hops)
+
+
+def test_http_refused_with_token():
+    from app.models import ModelDownloadError, open_url
+
+    with pytest.raises(ModelDownloadError, match="https"):
+        open_url("http://huggingface.co/x", token="t", opener=_Hops({}))
+
+
+def test_public_download_never_sends_token(server, tmp_path, monkeypatch):
+    """ensure_model for a public model (no token argument) sends no Authorization header at all."""
+    import urllib.request
+
+    root, base = server
+    url = _publish(root, base, FILES)
+    sent = []
+    real = urllib.request.OpenerDirector.open
+
+    def spy(self, req, *a, **kw):
+        sent.append(req.get_header("Authorization") if isinstance(req, urllib.request.Request) else None)
+        return real(self, req, *a, **kw)
+
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", spy)
+    ensure_model("tiny", url, tmp_path / "data")
+    assert sent and all(h is None for h in sent)
+
+
+def test_private_manifest_url():
+    from app.models import private_manifest_url
+
+    assert private_manifest_url(" me/screentrans-models-private ") == HF + "manifest.json"
