@@ -97,7 +97,7 @@
 - Test: `windows/tests/test_analysis_auto_overrides.py`, `windows/tests/test_pipeline.py`, `windows/tests/test_worker.py`
 
 **Interfaces:**
-- Produces: `class AutoOverrides` — `load(data_dir, game)`, `put(source: str, vi: str, terms: list[str])`, `remove_with_terms(sources: set[str]) -> int`, `clear()`, `as_dict() -> dict[str, str]` (normalised source → vi), `save()`.
+- Produces: `class AutoOverrides` — `load(data_dir, game)`, `put(source: str, vi: str, terms: list[str])`, `remove_with_terms(sources: set[str]) -> int`, `clear()`, `as_dict() -> dict[str, str]` (normalised source → vi), `save()`. File format (read by `training/export_app_data.py`, keep it exact): `{"game": "<profile id>", "items": {"<normalised source>": {"vi": str, "ts": float, "terms": [str]}}}`.
 - Produces: `Pipeline(..., auto_overrides: dict[str, str] | None = None, encounters: EncounterLog | None = None, speakers: SpeakerBook | None = None)`; `Pipeline.set_game(game, glossary, overrides, auto_overrides: dict[str, str] | None = None)`.
 - Produces: worker `set_game` payload keys `"auto_overrides": {src: vi}` and `"data_dir": str`; worker loads `SpeakerBook`/`EncounterLog` for the game and passes `self._pipeline.speakers.known()` to every `postprocess` call.
 

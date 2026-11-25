@@ -62,3 +62,36 @@ Notebook tự làm sạch dữ liệu, giữ riêng `EXTRA_DEV` cặp để ch�
 model không quên tiếng Anh chung, rồi train nhẹ (LR 2e-5, early stopping). Nếu điểm trên dữ liệu mở giảm quá
 `MAX_GENERAL_DROP`, notebook in cảnh báo. Muốn train tiếp từ model lần trước thì đặt `START_FROM` là repo của model đó.
 Chi tiết và lý do: [báo cáo](../docs/superpowers/reports/2026-11-25-finetune-your-data-and-context.md).
+
+## Model chung cho thoại game, model theo game / phiên bản
+
+Thiết kế: [per-game models](../docs/superpowers/specs/2026-11-25-per-game-models-design.md).
+
+1. **Gom dữ liệu theo game và phiên bản:** `<thư mục>/<game>/<phiên bản>/*.tsv`. Dữ liệu của app (câu bạn sửa,
+   câu dịch tự động của analyser đã duyệt) xuất bằng:
+
+   ```
+   .venv\Scripts\python -m training.export_app_data --out D:\my-data --game-version v2.3 ^
+       --game-name reverse1999.exe=Reverse1999
+   ```
+
+   Thêm file `.tsv` của bạn vào đúng thư mục game / phiên bản, rồi tải cả `D:\my-data` lên Kaggle (Dataset riêng tư).
+2. **Model chung** (một lần, rồi thỉnh thoảng train lại khi có thêm game): `MODE = "general"`,
+   `EXTRA_TSV = "/kaggle/input/<dataset>"` → `screentrans-games` (sao lưu `anhbui02/screentrans-games-private`).
+3. **Model của một game:** `MODE = "game"`, `GAME = "Reverse1999"`, `GAME_VERSION = "v2.3"`:
+   - game mới, ít dữ liệu: `START_FROM = "anhbui02/screentrans-games-private"`;
+   - game ra phiên bản mới: `START_FROM` = repo của phiên bản trước (ví dụ
+     `anhbui02/screentrans-reverse1999-v2-2-private`). Mọi phiên bản cũ vẫn được dùng (không quên nội dung cũ);
+     phiên bản mới được lặp `NEW_VERSION_REPEAT` lần và dùng để chấm điểm.
+4. Cuối notebook in sẵn lệnh export trên PC, có `--name` để mỗi model có tên riêng (app lưu cache bản dịch theo tên
+   model — hai model cùng tên sẽ dùng chung cache):
+
+   ```
+   python -m models.export ct2 screentrans-en-vi --hf-id D:\models\screentrans-reverse1999-v2-3 --name screentrans-reverse1999-v2-3
+   ```
+
+   Windows: Cài đặt → Quản lý model → **Thêm từ thư mục…** → `models\out\screentrans-reverse1999-v2-3-ct2`, rồi tự chọn
+   model khi chơi game đó. **Android chưa có cách nạp model riêng tư** (chỉ tải model trong danh sách công khai).
+
+Model train bằng chữ trong game chỉ để dùng riêng: luôn sao lưu vào repo Hugging Face **riêng tư**, không bao giờ vào
+danh sách model công khai của app.

@@ -44,6 +44,14 @@ it, holds out `EXTRA_DEV` pairs to score the model on your kind of text, and tra
 a sample of open data, gently (low learning rate, early stopping), so the model learns your style without forgetting
 general English. The run is flagged when the open-data score drops by more than `MAX_GENERAL_DROP`.
 To continue from a model trained earlier, set `START_FROM` to its Hugging Face repo.
+
+**Per-game models (`MODE`).** Lay your data out as `<dataset>/<game>/<version>/*.tsv` (`training/export_app_data.py`
+writes the app's data that way). `MODE = "general"` trains one model for game dialogue from every game (each game capped
+at `MAX_PER_GAME` so one big game does not drown the others) → `screentrans-games`. `MODE = "game"` trains the model of
+`GAME`: every version of it, with `GAME_VERSION` shown `NEW_VERSION_REPEAT` times and scored on →
+`screentrans-<game>-<version>`. A new version: `START_FROM` = the previous version's repo; a new game with little data:
+`START_FROM = "anhbui02/screentrans-games-private"`. These models are private (game text) and backed up to
+`<HF_USER>/<name>-private`.
 '''),
     code('''
 # ---- settings ----
@@ -51,6 +59,12 @@ REPO = "https://github.com/ngocanh0202/ScreenTrans"
 CORPORA_ON = ["ALT", "Tatoeba", "translatewiki", "ELRC_2922", "NLLB", "ParaCrawl-Bonus"]
 ALLOW_SHARE_ALIKE = False        # True adds WikiMatrix: the model must then be published as CC BY-SA 4.0
 EXTRA_TSV = ""                   # private only: a file or folder in /kaggle/input/<dataset>/ (en<TAB>vi, corrections.jsonl)
+MODE = "open"                    # "open": open data (+ EXTRA_TSV as one set) | "general": every game | "game": GAME only
+GAME = ""                        # MODE "game": the game's folder in EXTRA_TSV, e.g. "Reverse1999"
+GAME_VERSION = ""                # MODE "game": the version folder being trained, e.g. "v2.3" (shown more, scored on)
+NEW_VERSION_REPEAT = 2           # MODE "game": GAME_VERSION's pairs shown this many times vs older versions' once
+MAX_PER_GAME = 50_000            # MODE "general": pairs taken from each game at most
+HF_USER = "anhbui02"
 BASE = "Helsinki-NLP/opus-mt-en-vi"
 START_FROM = ""                  # "" = BASE; or a model trained earlier, e.g. "anhbui02/screentrans-en-vi-private"
                                  # (a private repo needs the HF_TOKEN secret). It is also what the new model is compared to.
@@ -63,11 +77,12 @@ EXTRA_DEV = 300                  # your pairs held out to score the model on YOU
 EXTRA_REPEAT = 0                 # 0 = auto: your pairs shown 3x per epoch below 5k pairs, 2x below 20k, else 1x
 GENERAL_PER_EXTRA = 2.0          # open-data pairs mixed in per pair of yours (rehearsal: keeps general English)
 MIN_GENERAL = 20_000             # ...but at least this many
-PLACEHOLDER_RATE = 0.15          # share of pairs copied with a kept name as "[0]": the app's glossary placeholders survive
+PLACEHOLDER_RATE = 0             # 0 = auto: 0.30 for "general" (learn to KEEP names, not one game's names), else 0.15
+                                 # share of pairs copied with a kept name as "[0]": the app's glossary placeholders survive
 MAX_GENERAL_DROP = 1.0           # chrF the open-data dev may lose vs START_FROM before the run is flagged
-OUT = "/kaggle/working/screentrans-en-vi"
+OUT = ""                         # "" = /kaggle/working/<model name> (screentrans-en-vi / -games / -<game>-<version>)
 PUSH_TO = "anhbui02/screentrans-en-vi"   # plain HF copy of the trained model: pushed right after training so it is never lost
-PRIVATE_PUSH_TO = "anhbui02/screentrans-en-vi-private"  # EXTRA_TSV models: private HF backup ("" = no backup)
+PRIVATE_PUSH_TO = ""             # EXTRA_TSV models: private HF backup; "" = <HF_USER>/<model name>-private ("-" = none)
 APP_MODELS_REPO = "anhbui02/screentrans-models"  # the apps' model list: exported + published here ("" = off)
 '''),
     code('''
@@ -125,14 +140,30 @@ def load_tsv(path):
 
 general = load_tsv("/kaggle/working/data/train.tsv")
 general_dev = load_tsv("/kaggle/working/data/dev.tsv")[:EVAL_SAMPLES]
+if MODE not in ("open", "general", "game"):
+    raise SystemExit(f'MODE must be "open", "general" or "game", not {MODE!r}')
+if MODE != "open" and not EXTRA_TSV:
+    raise SystemExit(f'MODE "{MODE}" trains on your data: set EXTRA_TSV to its folder')
+NAME = extra_data.model_name(MODE, GAME, GAME_VERSION)
+OUT = OUT or f"/kaggle/working/{NAME}"
+PRIVATE_PUSH_TO = "" if PRIVATE_PUSH_TO == "-" else (PRIVATE_PUSH_TO or f"{HF_USER}/{NAME}-private")
+PLACEHOLDER_RATE = PLACEHOLDER_RATE or (0.30 if MODE == "general" else 0.15)
+print("model:", NAME, "->", OUT)
 extra_stats, mix_stats = {}, {}
 if EXTRA_TSV:
-    mine, extra_stats = extra_data.clean(extra_data.read_pairs(EXTRA_TSV), heldout=set(SAMPLES))
+    groups = extra_data.read_tree(EXTRA_TSV)
+    print("folders:", {"/".join(p for p in k if p) or "(root)": len(v) for k, v in groups.items()})
+    if MODE == "open":  # every file as one set, as before
+        mine, extra_stats = extra_data.clean([p for ps in groups.values() for p in ps], heldout=set(SAMPLES))
+        mine_train, mine_dev = extra_data.split_dev(mine, EXTRA_DEV)
+    else:
+        mine_train, mine_dev, extra_stats = extra_data.gather(groups, MODE, GAME, GAME_VERSION, set(SAMPLES),
+                                                              EXTRA_DEV, NEW_VERSION_REPEAT, MAX_PER_GAME)
+        extra_stats["kept"] = len(set(mine_train)) + len(mine_dev)
     print("your data:", extra_stats)
     if extra_stats["kept"] < 200:
         raise SystemExit("fewer than 200 usable pairs in EXTRA_TSV: too few to fine-tune on (see the stats above)")
-    mine_train, mine_dev = extra_data.split_dev(mine, EXTRA_DEV)
-    repeat = EXTRA_REPEAT or extra_data.auto_repeat(len(mine_train))
+    repeat = EXTRA_REPEAT or extra_data.auto_repeat(len(set(mine_train)))
     rows, mix_stats = extra_data.mix(mine_train, general, repeat, GENERAL_PER_EXTRA, MIN_GENERAL, PLACEHOLDER_RATE)
     print("training mix:", mix_stats)
 else:
@@ -232,14 +263,16 @@ license: {license_line}
 language: [en, vi]
 base_model: {BASE}
 ---
-# screentrans-en-vi
+# {NAME}
 
 `{BASE}` (Helsinki-NLP / OPUS-MT, Tiedemann & Thottingal 2020) fine-tuned for game dialogue in ScreenTrans
+{f"(game: {GAME} {GAME_VERSION})".strip() if MODE == "game" else "(every game)" if MODE == "general" else ""}
 on openly licensed data listed in DATA_LICENSES.md.
 {"**PRIVATE: trained with private data (LLM-generated / game text) — do not publish publicly.**" if private else ""}
 """, encoding="utf-8")
 # what went into this model: kept next to the weights (and inside the zip / HF backup)
 metadata = {
+    "name": NAME, "mode": MODE, "game": GAME, "game_version": GAME_VERSION,
     "base_model": BASE, "start_from": START, "private": private, "extra_tsv": EXTRA_TSV,
     "extra_pairs": extra_stats.get("kept", 0), "extra_stats": extra_stats, "mix": mix_stats,
     "corpora": CORPORA_ON, "allow_share_alike": ALLOW_SHARE_ALIKE,
@@ -249,8 +282,13 @@ metadata = {
     "trained_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
 }
 Path(OUT, "training_metadata.json").write_text(json.dumps(metadata, indent=2, default=str), encoding="utf-8")
-shutil.make_archive("/kaggle/working/screentrans-en-vi", "zip", OUT)
-print("saved", OUT)
+shutil.make_archive(f"/kaggle/working/{NAME}", "zip", OUT)
+print("saved", OUT, "and", f"/kaggle/working/{NAME}.zip")
+if private:  # never in the apps' public list: export on your PC under its own id, then add it in the app
+    print(f"""On your PC (unzip {NAME}.zip to D:\\\\models\\\\{NAME}):
+  python -m models.export ct2  screentrans-en-vi --hf-id D:\\\\models\\\\{NAME} --name {NAME}   (Windows)
+  python -m models.export onnx screentrans-en-vi --hf-id D:\\\\models\\\\{NAME} --name {NAME}   (Android)
+Then Windows: Cài đặt → Quản lý model → Thêm từ thư mục… → models\\\\out\\\\{NAME}-ct2""")
 '''),
     code('''
 # ---- publish the trained model to Hugging Face (backup: ONNX/CT2 can be re-exported from it any time) ----
