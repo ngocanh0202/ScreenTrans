@@ -36,3 +36,32 @@ def test_split_sentences(text, expected):
 
 def test_empty_input():
     assert postprocess([]) == []
+
+
+# ---- known speakers (shared/fixtures/postprocess_speakers, Windows only for now) ---------------------------------
+SPEAKER_FIXTURES = sorted((Path(__file__).parents[2] / "shared" / "fixtures" / "postprocess_speakers").glob("*.json"))
+
+
+def test_speaker_fixture_set_is_present():
+    assert len(SPEAKER_FIXTURES) >= 7
+
+
+@pytest.mark.parametrize("path", SPEAKER_FIXTURES, ids=lambda p: p.stem)
+def test_speaker_fixture(path):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    lines = [Line(l["text"], *l["box"], l.get("angle", 0.0)) for l in data["lines"]]
+    got = [{"kind": p.kind, "text": p.text, "sentences": p.sentences}
+           for p in postprocess(lines, frozenset(data["speakers"]))]
+    assert got == data["expected"]
+
+
+def test_split_speaker():
+    from app.text.postprocess import split_speaker
+
+    known = frozenset({"Sonetto", "Druvis III"})
+    assert split_speaker("Sonetto: Hi.", known) == ("Sonetto", "Hi.")
+    assert split_speaker("Sonetto", known) == ("Sonetto", "")
+    assert split_speaker("Druvis Ill Hello there.", known) == ("Druvis III", "Hello there.")
+    assert split_speaker("Sonettos are here.", known) is None
+    assert split_speaker("Sonetto went home.", known) is None  # a lowercase word follows: part of the sentence
+    assert split_speaker("Sonetto", frozenset()) is None

@@ -1,0 +1,31 @@
+{
+ "name": "A known speaker glued to the start of the dialogue line",
+ "speakers": [
+  "Sonetto"
+ ],
+ "lines": [
+  {
+   "text": "Sonetto I will follow you, Timekeeper.",
+   "box": [
+    20,
+    100,
+    600,
+    30
+   ]
+  }
+ ],
+ "expected": [
+  {
+   "kind": "name",
+   "text": "Sonetto",
+   "sentences": []
+  },
+  {
+   "kind": "text",
+   "text": "I will follow you, Timekeeper.",
+   "sentences": [
+    "I will follow you, Timekeeper."
+   ]
+  }
+ ]
+}

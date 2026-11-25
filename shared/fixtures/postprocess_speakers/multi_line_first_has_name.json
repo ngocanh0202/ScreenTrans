@@ -1,0 +1,40 @@
+{
+ "name": "The name glued to the first line of a two-line paragraph",
+ "speakers": [
+  "Sonetto"
+ ],
+ "lines": [
+  {
+   "text": "Sonetto We should",
+   "box": [
+    20,
+    100,
+    300,
+    30
+   ]
+  },
+  {
+   "text": "leave now.",
+   "box": [
+    20,
+    135,
+    160,
+    30
+   ]
+  }
+ ],
+ "expected": [
+  {
+   "kind": "name",
+   "text": "Sonetto",
+   "sentences": []
+  },
+  {
+   "kind": "text",
+   "text": "We should leave now.",
+   "sentences": [
+    "We should leave now."
+   ]
+  }
+ ]
+}
