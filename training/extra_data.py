@@ -118,5 +118,83 @@ def mix(extra_train: list[tuple[str, str]], general: list[tuple[str, str]], repe
                   "general": len(sample), "total": len(rows)}
 
 
+_DATA_SUFFIXES = (".tsv", ".txt", ".jsonl")
+
+
+def read_tree(root: Path) -> dict[tuple[str, str], list[tuple[str, str]]]:
+    """Pairs grouped by (game, version) from <root>/<game>/<version>/files; a missing level is "" (files right in
+    <root> -> game "", <root>/<game>/files -> version ""). A single file is ("", "")."""
+    root = Path(root)
+    if root.is_file():
+        return {("", ""): read_pairs(root)}
+    out: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for f in sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in _DATA_SUFFIXES):
+        parts = f.relative_to(root).parts[:-1]
+        key = (parts[0] if parts else "", parts[1] if len(parts) > 1 else "")
+        out.setdefault(key, []).extend(read_pairs(f))
+    return out
+
+
+def _desc(version: str) -> list:
+    """Sort key putting higher versions first, numbers compared as numbers ("v2.10" after "v2.9" is newer)."""
+    return [(0, -int(p)) if p.isdigit() else (1, p) for p in re.split(r"(\d+)", version) if p]
+
+
+def gather(groups: dict[tuple[str, str], list[tuple[str, str]]], mode: str, game: str, version: str,
+           heldout: set[str], dev_size: int, new_repeat: int = 2, max_per_game: int = 50_000, seed: int = 13):
+    """(train, dev, stats) for MODE "game" (one game; GAME_VERSION repeated new_repeat times and scored on) or
+    "general" (every game, at most max_per_game pairs each). A sentence in several versions keeps the newest
+    version's translation (the version being trained, then the others by folder name, newest first)."""
+    if mode == "game":
+        groups = {k: v for k, v in groups.items() if k[0] == game}
+        if not groups:
+            raise ValueError(f"no data for GAME = {game!r} (folders: <root>/{game}/<version>/*.tsv)")
+    # newest first inside each game: the trained version, then the other versions, highest number first
+    order = sorted(groups, key=lambda k: (k[0], k != (game, version), _desc(k[1])))
+    seen: set[str] = set()
+    kept: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    stats: dict = {"groups": {}, "per_game": {}}
+    for key in order:
+        pairs, st = clean(groups[key], heldout)
+        pairs = [(e, v) for e, v in pairs if e.casefold() not in seen]
+        seen.update(e.casefold() for e, _ in pairs)
+        kept[key] = pairs
+        stats["groups"]["/".join(p for p in key if p) or "(root)"] = {**st, "kept": len(pairs)}
+    rng = random.Random(seed)
+    if mode == "general":
+        rows: list[tuple[str, str]] = []
+        for g in dict.fromkeys(k[0] for k in kept):
+            mine = [p for k, ps in kept.items() if k[0] == g for p in ps]
+            if len(mine) > max_per_game:
+                mine = rng.sample(mine, max_per_game)
+            stats["per_game"][g] = len(mine)
+            rows += mine
+        train, dev = split_dev(rows, dev_size, seed)
+        return train, dev, stats
+    newest = kept.get((game, version), []) if version else []
+    older = [p for k, ps in kept.items() if not (version and k == (game, version)) for p in ps]
+    if len(newest) >= 50:  # score on the version being trained when it has enough lines
+        new_train, dev = split_dev(newest, dev_size, seed)
+        train = older + new_train * max(1, new_repeat)
+    else:
+        train, dev = split_dev(older + newest, dev_size, seed)
+    stats["per_game"][game] = len(older) + len(newest)
+    rng.shuffle(train)
+    return train, dev, stats
+
+
+def slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "x"
+
+
+def model_name(mode: str, game: str = "", version: str = "") -> str:
+    """screentrans-en-vi (open data), screentrans-games (general) or screentrans-<game>[-<version>]."""
+    if mode == "general":
+        return "screentrans-games"
+    if mode == "game":
+        return "screentrans-" + slug(game) + (f"-{slug(version)}" if version else "")
+    return "screentrans-en-vi"
+
+
 def to_columns(pairs: list[tuple[str, str]]) -> dict[str, list[str]]:
     return {"en": [normalize(e) for e, _ in pairs], "vi": [normalize(v) for _, v in pairs]}
