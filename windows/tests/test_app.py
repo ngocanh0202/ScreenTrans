@@ -1304,3 +1304,18 @@ def test_live_jobs_feed_the_image_buffer(qtbot, tmp_path):
         app.live.tick(t)
     assert any(j.mode == "live_ocr" for j in factory.workers[-1].all_jobs)
     assert app._recent_images("game.exe")
+
+
+def test_a_failed_auto_analysis_is_not_retried_every_minute(qtbot, tmp_path):
+    from app.analysis.analyser import AnalysisState, Proposal, load_state, save_state
+
+    app, *_ = _live_app(qtbot, tmp_path, game())
+    _analysis_ready(tmp_path, app)
+    app._remember_game()
+    calls = []
+    app._analysis_runner = lambda *a, **kw: calls.append(1) or Proposal(error="Phản hồi phân tích không đúng định dạng")
+    save_state(tmp_path, "game.exe", AnalysisState(auto_every=50))
+    app.maybe_auto_analyse()
+    qtbot.waitUntil(lambda: not app._auto_running and bool(calls), timeout=3000)
+    app.maybe_auto_analyse()  # a minute later: still the same lines
+    assert calls == [1] and "định dạng" in load_state(tmp_path, "game.exe").auto_error

@@ -66,5 +66,9 @@ def auto_due(data_dir: Path, profile) -> bool:
     state = load_state(data_dir, profile.id)
     if state.auto_every <= 0 or load_pending(data_dir, profile.id) is not None:
         return False
-    rows = stats(EncounterLog(data_dir).read(profile.id))
-    return len(new_since(rows, state.analysed_until)) >= state.auto_every
+    return new_count(data_dir, profile.id, state) >= state.auto_retry_after + state.auto_every
+
+
+def new_count(data_dir: Path, game: str, state: AnalysisState | None = None) -> int:
+    state = state or load_state(data_dir, game)
+    return len(new_since(stats(EncounterLog(data_dir).read(game)), state.analysed_until))
