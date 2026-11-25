@@ -5,8 +5,10 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.text.InputType
 import android.view.Gravity
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -15,7 +17,8 @@ import dev.screentrans.core.model.ModelRow
 /**
  * "🧠 Model" (Phase 5): the published models (Hugging Face) and the ones on the phone, one row each with
  * [Tải / Cập nhật] [Dùng] [Xóa]. The controller downloads and calls [render] with the new rows / progress.
- * Same as the Windows "Quản lý model" window.
+ * Same as the Windows "Quản lý model" window. The 🔒 row: a read-only Hugging Face token for the private model list
+ * (docs/superpowers/specs/2026-11-25-private-model-list-design.md), never shown again once saved.
  */
 @SuppressLint("ViewConstructor")
 class ModelsPanel(
@@ -24,6 +27,9 @@ class ModelsPanel(
     private val onUse: (ModelRow) -> Unit,
     private val onDelete: (ModelRow) -> Unit,
     private val onClose: () -> Unit,
+    repo: String = "",
+    private val onSaveToken: (repo: String, token: String) -> Unit = { _, _ -> },
+    private val onDeleteToken: () -> Unit = {},
 ) : LinearLayout(context) {
     private val idle = Color.argb(45, 255, 255, 255)
     private val blue = Color.rgb(37, 99, 235)
@@ -31,6 +37,11 @@ class ModelsPanel(
     private val note = TextView(context).apply {
         textSize = 12f; setTextColor(Color.rgb(160, 160, 170)); setPadding(0, context.dp(4), 0, context.dp(6))
     }
+    val repoField = field("anhbui02/screentrans-models-private", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+        .apply { setText(repo.ifBlank { "anhbui02/screentrans-models-private" }) }
+    val tokenField = field("Dán token Hugging Face (chỉ đọc)",
+        InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+    private val deleteToken = TextView(context)
 
     init {
         orientation = VERTICAL
@@ -39,11 +50,42 @@ class ModelsPanel(
         setPadding(pad, pad, pad, pad)
         addView(TextView(context).apply { text = "🧠  Model dịch trên máy"; textSize = 16f; setTextColor(Color.WHITE) })
         addView(note)
+        addView(TextView(context).apply { text = "🔒 Model riêng tư"; textSize = 13f; setTextColor(Color.WHITE) })
+        addView(repoField)
+        addView(LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(tokenField, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            addView(action("Lưu token", true) {
+                val token = tokenField.text.toString().filterNot { it.isWhitespace() }
+                tokenField.setText("")
+                onSaveToken(repoField.text.toString().trim(), token)
+            })
+            addView(deleteToken)
+        })
+        addView(TextView(context).apply {
+            text = "Tạo token fine-grained, chỉ đọc, chỉ cho kho riêng tư tại huggingface.co/settings/tokens. " +
+                "Token được mã hóa trên máy."
+            textSize = 11f; setTextColor(Color.rgb(140, 140, 150))
+        })
         addView(ScrollView(context).apply { addView(list) }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(Button(context).apply {
             text = "Đóng"; isAllCaps = false; setTextColor(Color.WHITE); setBackgroundColor(Color.TRANSPARENT)
             setOnClickListener { onClose() }
         })
+    }
+
+    /** [tokenSaved]: a private-list token is stored (shown as such, never its value). */
+    fun setTokenSaved(tokenSaved: Boolean) {
+        tokenField.hint = if (tokenSaved) "•••• (đã lưu — nhập để thay)" else "Dán token Hugging Face (chỉ đọc)"
+        deleteToken.text = "Xóa"
+        deleteToken.textSize = 13f
+        deleteToken.setTextColor(Color.WHITE)
+        deleteToken.setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
+        deleteToken.background = GradientDrawable().apply { setColor(blue); cornerRadius = context.dp(7).toFloat() }
+        deleteToken.isEnabled = tokenSaved
+        deleteToken.alpha = if (tokenSaved) 1f else 0.4f
+        deleteToken.setOnClickListener { if (deleteToken.isEnabled) onDeleteToken() }
     }
 
     /** [busy]: the model being downloaded (its buttons and the others are disabled), [message] under the title. */
@@ -84,6 +126,14 @@ class ModelsPanel(
     }
 
     private fun mb(bytes: Long) = "${bytes / 1_000_000} MB"
+
+    private fun field(hint: String, type: Int) = EditText(context).apply {
+        this.hint = hint
+        setHintTextColor(Color.GRAY)
+        setTextColor(Color.WHITE)
+        inputType = type
+        textSize = 13f
+    }
 
     private fun action(label: String, enabled: Boolean, run: () -> Unit) = TextView(context).apply {
         text = label

@@ -21,6 +21,13 @@ data class ModelRow(
 )
 
 object ModelCatalog {
+    /** The public list + the private one (labels marked 🔒); a public model keeps its id. Returns the private ids. */
+    fun mergeLists(public: List<ManifestModel>, private: List<ManifestModel>): Pair<List<ManifestModel>, Set<String>> {
+        val publicIds = public.map { it.id }.toSet()
+        val mine = private.filter { it.id !in publicIds }.map { it.copy(label = "🔒 " + (it.label ?: it.id)) }
+        return (public + mine) to mine.map { it.id }.toSet()
+    }
+
     fun rows(manifest: List<ManifestModel>, installed: Map<String, List<String>>, bundled: Map<String, String>,
              active: String): List<ModelRow> {
         val byId = manifest.associateBy { it.id }

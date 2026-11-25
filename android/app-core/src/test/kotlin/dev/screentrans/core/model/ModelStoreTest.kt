@@ -130,4 +130,18 @@ class ModelStoreTest {
         assertEquals(listOf(null, null, "t", "t"), tokens)
         assertEquals(hf + "manifest.json", ModelStore.privateManifestUrl(" me/screentrans-models-private "))
     }
+
+    @Test
+    fun `merge lists marks private models and keeps the public one on a clash`() {
+        val pub = listOf(ManifestModel("opus-mt-en-vi", "1", "opus", emptyList()), ManifestModel("screentrans-en-vi", "2", "ST", emptyList()))
+        val priv = listOf(ManifestModel("screentrans-en-vi", "9", "Fake", emptyList()),
+            ManifestModel("screentrans-games", "3", "Model chung các game (riêng tư)", emptyList()),
+            ManifestModel("screentrans-g-v1", "4", null, emptyList()))
+        val (merged, privateIds) = ModelCatalog.mergeLists(pub, priv)
+        assertEquals(listOf("opus-mt-en-vi" to "opus", "screentrans-en-vi" to "ST",
+            "screentrans-games" to "🔒 Model chung các game (riêng tư)", "screentrans-g-v1" to "🔒 screentrans-g-v1"),
+            merged.map { it.id to it.label })
+        assertEquals(setOf("screentrans-games", "screentrans-g-v1"), privateIds)
+    }
 }
+
