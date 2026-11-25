@@ -13,7 +13,7 @@ from typing import Callable
 
 from PySide6.QtCore import QObject, QProcess, QRect, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 from app import factory
 from app.capture import capture_region
@@ -50,6 +50,27 @@ CAPTURE_DELAY_MS = 80  # let the selector shade disappear from the screen before
 QUIT_WAIT_MS = 3000
 LOADING = "Đang tải model…"
 TRANSLATING = "Đang dịch…"
+
+
+def start_apply(plan) -> bool:
+    """Run apply.cmd detached: paths in its environment; its own folder as the working directory (the install
+    folder as cwd would stop it from being renamed); /s /c with the whole quoted path, so a path with spaces or
+    non-ASCII characters reaches cmd unchanged."""
+    from PySide6.QtCore import QProcessEnvironment
+
+    proc = QProcess()
+    proc.setProgram("cmd.exe")
+    env = QProcessEnvironment.systemEnvironment()
+    for key, value in plan.env.items():
+        env.insert(key, value)
+    proc.setProcessEnvironment(env)
+    proc.setWorkingDirectory(str(plan.cmd.parent))
+    if hasattr(proc, "setNativeArguments"):  # Windows
+        proc.setNativeArguments(f'/d /s /c ""{plan.cmd}""')
+    else:
+        proc.setArguments(["/d", "/c", str(plan.cmd)])
+    ok = proc.startDetached()
+    return bool(ok[0] if isinstance(ok, tuple) else ok)
 
 
 def display_combo(combo: str) -> str:
@@ -395,11 +416,11 @@ class TrayApp(QObject):
             self.notify("Chỉ bản đóng gói (exe) mới cập nhật được.")
             return
         try:
-            cmd = prepare_apply(self._update_zip, Path(sys.executable).resolve().parent, self._data_dir())
+            plan = prepare_apply(self._update_zip, Path(sys.executable).resolve().parent, self._data_dir())
         except UpdateError as e:
             self.notify(f"Cập nhật: {e}")
             return
-        QProcess.startDetached("cmd", ["/c", str(cmd)])
+        start_apply(plan)
         self.quit()
 
     def restart_worker(self) -> None:
@@ -463,13 +484,31 @@ class TrayApp(QObject):
         menu.addSeparator()
         menu.addAction("Quản lý model…", self.open_models)
 
+    def _present(self, dialog, key: str, title: str, on_accept: Callable[[], None] | None = None,
+                 on_close: Callable[[], None] | None = None) -> None:
+        """Show a dialog as a page of the main window (one window, nothing stacked on top); on_accept after Save,
+        on_close after any close. Test doubles (not widgets) behave like the old modal exec()."""
+        def finished(result: int) -> None:
+            if result and on_accept is not None:
+                on_accept()
+            if on_close is not None:
+                on_close()
+
+        if isinstance(dialog, QWidget):
+            self.window.push_page(dialog, key, title, finished)
+        else:
+            finished(dialog.exec())
+
     def open_models(self) -> None:
         """Cài đặt → Quản lý model: download / update / delete / use, or add an exported model from a folder."""
         dialog = self._models_factory(self._data_dir(), self.config.models.manifest_url,
                                       self.config.translator.model, self.switch_model)
-        dialog.exec()
-        self._fill_model_menu()
-        self.refresh_window()
+
+        def closed() -> None:
+            self._fill_model_menu()
+            self.refresh_window()
+
+        self._present(dialog, "models", "🧠  Quản lý model", on_close=closed)
 
     def _current(self) -> bool:
         """Only the active worker may change app state; a retired one (model switch) is ignored."""
@@ -940,10 +979,10 @@ class TrayApp(QObject):
                                used_today=Usage(self._data_dir()).used(), llm_notes=p0.llm_notes,
                                opacity=self.config.overlay.opacity, ocr_scale=self.config.ocr.upscale)
         dialog = self._settings_factory(shown)
-        if not dialog.exec():
-            return
-        v = dialog.values()
-        p = p0  # save back to the same profile that populated the dialog, even if foreground changed meanwhile
+        self._present(dialog, "settings", "⚙  Cài đặt", lambda: self._apply_settings(dialog.values(), p0, llm, keys))
+
+    def _apply_settings(self, v: SettingsValues, p: Profile, llm: dict, keys) -> None:
+        """Save what the settings page returned, to the profile that filled it (even if the game in front changed)."""
         for engine in v.delete_keys:
             keys.set(engine, "")
         for engine, key in v.keys.items():  # encrypted, never in settings.json
@@ -1018,8 +1057,9 @@ class TrayApp(QObject):
             return
         p_now = self._live_profile() if live_on else self._profile()
         dialog = self._dialog_factory(segments, known=self._known_terms(p_now.id))
-        if not dialog.exec():
-            return
+        self._present(dialog, "correct", "✏  Sửa bản dịch", lambda: self._apply_corrections(dialog, live_on))
+
+    def _apply_corrections(self, dialog, live_on: bool) -> None:
         fixes, terms = dialog.corrections(), dialog.parsed_terms()
         if not fixes and not terms:
             return
@@ -1044,7 +1084,7 @@ class TrayApp(QObject):
 
     def edit_terms(self) -> None:
         """Cài đặt → Thuật ngữ: the game's own terms, saved to its glossary file and applied at once."""
-        from app.text.term_edit import dump, parse
+        from app.text.term_edit import parse
 
         live_on = self.live is not None and self.live.running
         p = self._live_profile() if live_on else self._profile()
@@ -1064,8 +1104,11 @@ class TrayApp(QObject):
             else:
                 rows = parsed
         dialog = self._terms_factory(rows, p.name or p.id)
-        if not dialog.exec():
-            return
+        self._present(dialog, "terms", f"📖  Thuật ngữ — {p.name or p.id}", lambda: self._save_term_rows(dialog, p, path))
+
+    def _save_term_rows(self, dialog, p: Profile, path: Path) -> None:
+        from app.text.term_edit import dump
+
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".tmp")
         tmp.write_text(json.dumps(dump(dialog.rows()), ensure_ascii=False, indent=1), encoding="utf-8")
@@ -1171,6 +1214,12 @@ def main(argv: list[str] | None = None) -> int:
     config = load_config(args.config)
     if args.self_test:
         return _run_self_test(args.self_test, args.model_dir)
+    from app import single_instance
+
+    name = single_instance.instance_name()
+    if single_instance.signal_running(name):  # already running: its window comes up, no second app
+        return 0
     tray = TrayApp(config)
+    server = single_instance.listen(name, tray.show_window)  # noqa: F841 (kept alive until exit)
     tray.start()
     return app.exec()

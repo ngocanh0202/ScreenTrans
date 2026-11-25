@@ -3,7 +3,7 @@ from dataclasses import replace
 import pytest
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QCloseEvent, QIcon, QWindowStateChangeEvent
-from PySide6.QtWidgets import QScrollArea
+from PySide6.QtWidgets import QPushButton, QScrollArea
 
 from app.gui.main_window import MainWindow, MainWindowState
 
@@ -183,3 +183,67 @@ def test_window_can_shrink_and_scroll_on_low_screen(qtbot):
     assert window.width() == 420
     assert scroll.height() <= window.height()
     assert scroll.verticalScrollBar().maximum() > 0
+
+
+# ---- one window: dialogs open as pages inside it ----------------------------------------------------------
+def _dialog():
+    from PySide6.QtWidgets import QDialog, QLabel, QVBoxLayout
+
+    d = QDialog()
+    QVBoxLayout(d).addWidget(QLabel("page body"))
+    return d
+
+
+def test_a_page_opens_inside_the_window_and_back_closes_it(qtbot):
+    window = _window(qtbot)
+    window.show()
+    results = []
+    page = _dialog()
+    window.push_page(page, "settings", "⚙  Cài đặt", results.append)
+    assert window.pages() == [page] and not page.isWindow()  # drawn inside, not a window of its own
+    assert window.stack.currentWidget() is not window.home
+    back = next(b for b in window.stack.currentWidget().findChildren(QPushButton) if b.objectName() == "back")
+    back.click()
+    assert results == [0] and window.pages() == []
+    assert window.stack.currentWidget() is window.home and window.isVisible()
+
+
+def test_pages_stack_and_the_same_page_is_never_opened_twice(qtbot):
+    window = _window(qtbot)
+    window.show()
+    done = []
+    settings, again, models = _dialog(), _dialog(), _dialog()
+    window.push_page(settings, "settings", "Cài đặt", lambda r: done.append(("settings", r)))
+    window.push_page(again, "settings", "Cài đặt", lambda r: done.append(("again", r)))
+    assert window.pages() == [settings]
+    window.push_page(models, "models", "Model", lambda r: done.append(("models", r)))
+    assert window.pages() == [settings, models]
+    models.accept()
+    assert done == [("models", 1)] and window.pages() == [settings]
+    assert window.stack.currentWidget().page is settings  # back to the page below
+    settings.accept()
+    assert done == [("models", 1), ("settings", 1)] and window.stack.currentWidget() is window.home
+
+
+def test_a_page_opened_while_hidden_shows_the_window_and_hides_it_after(qtbot):
+    window = _window(qtbot)
+    assert not window.isVisible()  # e.g. Ctrl+Alt+E while the game is in front
+    page = _dialog()
+    window.push_page(page, "correct", "Sửa bản dịch", lambda r: None)
+    assert window.isVisible() and window.windowFlags() & Qt.WindowStaysOnTopHint
+    page.reject()
+    assert not window.isVisible() and not window.windowFlags() & Qt.WindowStaysOnTopHint
+
+
+def test_a_wide_page_widens_the_window_and_home_gets_its_size_back(qtbot):
+    from PySide6.QtWidgets import QDialog
+
+    window = _window(qtbot)
+    window.show()
+    before = window.size()
+    page = QDialog()
+    page.setMinimumWidth(before.width() + 200)
+    window.push_page(page, "terms", "Thuật ngữ", lambda r: None)
+    assert window.width() > before.width()
+    page.reject()
+    assert window.size() == before

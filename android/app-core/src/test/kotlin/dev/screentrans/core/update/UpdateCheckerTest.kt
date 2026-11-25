@@ -51,6 +51,17 @@ class UpdateCheckerTest {
     }
 
     @Test
+    fun `a null or missing digest still offers the update`() {
+        for (digest in listOf(""","digest":null""", "")) {
+            val json = responses() + ("https://api.github.com/repos/ngocanh0202/ScreenTrans/releases/tags/nightly-android" to
+                """{"assets":[{"name":"ScreenTrans-android.apk","browser_download_url":"https://dl/apk","size":123$digest}]}""")
+            val info = checker(json).check(BuildInfo("b".repeat(40), 1, true))
+            assertEquals("https://dl/apk", info?.assetUrl)
+            assertNull(info?.digest)
+        }
+    }
+
+    @Test
     fun `http or json errors are silent`() {
         assertNull(UpdateChecker({ throw IOException("404") }).check(BuildInfo("b".repeat(40), 1, true)))
         assertNull(UpdateChecker({ "{broken".byteInputStream() }).check(BuildInfo("b".repeat(40), 1, true)))

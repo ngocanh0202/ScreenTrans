@@ -2,6 +2,10 @@
 
 ## Chưa phát hành
 
+- **Windows chỉ một cửa sổ, một app**: Cài đặt, Thuật ngữ, Quản lý model và Sửa bản dịch mở thành **trang trong cửa sổ chính** (← Quay lại), không còn cửa sổ chồng lên nhau; mở lại cùng trang thì quay về trang đang mở. Sửa bản dịch bằng `Ctrl+Alt+E` lúc đang chơi: cửa sổ hiện trên game, đóng trang là ẩn lại. Mở exe lần nữa khi app đang chạy → chỉ hiện cửa sổ của app đang chạy (không có app thứ hai, tray/phím tắt không bị đăng ký hai lần).
+
+- **Sửa cập nhật nightly**: `apply.cmd` không còn chứa đường dẫn (cmd đọc file .cmd theo code page OEM nên đường dẫn có dấu tiếng Việt / `%` bị hỏng) — đường dẫn truyền qua biến môi trường; gọi `tasklist`/`find`/`ping` theo đường dẫn System32 (Git/MSYS trong PATH làm bỏ qua bước chờ app cũ thoát), chờ bằng `ping` thay `timeout` (thoát ngay khi không có console); chạy với thư mục làm việc là thư mục của script. Chỉ giữ **một** backup `.old-*` (bản cũ hơn bị xóa), tên có giây. Android: asset có `"digest": null` không còn làm app không bao giờ báo bản mới.
+
 - **Windows: cửa sổ chính gọn hơn, bỏ kiểu "Giống game" và tùy chọn bản dịch dài**: cửa sổ chia thẻ Dịch / Hiển thị / Nhận diện chữ / Công cụ, rộng 460 px, co được tới 340 px; chọn phạm vi Live (Vùng / Cả màn hình) và **✎ Chọn vùng Live…** ngay trong cửa sổ (trước chỉ có ở tray), thêm nút **✏ Sửa bản dịch**. Bản dịch luôn là chữ trắng trên nền tối (hồ sơ cũ để "Giống game" cũng vẽ kiểu này); bản dịch dài luôn kéo dài khung. Nền **tối hơn**: màu gần đen, mặc định 94% (trước 85%), chỉnh được ở "Độ tối nền" (80 / 88 / 94 / 100%).
 
 - **Windows: "Độ nhận diện chữ" cho OCR**: Windows OCR không có độ nhạy riêng; cài đặt mới phóng ảnh ×1 / ×1,5 / ×2 trước khi đọc (chữ nhỏ đọc tốt hơn, chậm hơn 2–3 lần), có hiệu lực ngay cho cả dịch 1 lần và Live. Số đo: `docs/superpowers/reports/2026-11-25-ocr-upscale.md`.

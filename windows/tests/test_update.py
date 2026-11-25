@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -106,16 +107,52 @@ def test_prepare_apply_stages_and_writes_cmd(tmp_path):
     zip_path = data / "update.zip"
     data.mkdir()
     _update_zip(zip_path)
-    cmd = prepare_apply(zip_path, install, data)
+    plan = prepare_apply(zip_path, install, data)
     staged = data / "update" / "app" / "ScreenTrans"
     assert (staged / "ScreenTrans.exe").read_bytes() == b"new"
     assert (staged / "_internal" / "x.dll").read_bytes() == b"dll"
-    text = cmd.read_text(encoding="utf-8")
+    text = plan.cmd.read_text(encoding="ascii")
     assert "tasklist" in text and f"PID eq {__import__('os').getpid()}" in text
-    assert f'move "{install}"' in text and ".old-" in text
-    assert f'move "{staged}" "{install}"' in text
-    assert f'start "" "{install / "ScreenTrans.exe"}"' in text
+    assert 'move "%ST_INSTALL%" "%ST_BACKUP%"' in text
+    assert 'move "%ST_STAGED%" "%ST_INSTALL%"' in text
+    assert 'start "" "%ST_EXE%"' in text
     assert "update-error.txt" in text
+    assert r'"%SystemRoot%\System32\PING.EXE" -n 2 127.0.0.1' in text and "timeout" not in text and r"%SystemRoot%\System32\find.exe" in text
+    assert plan.env["ST_INSTALL"] == str(install) and plan.env["ST_STAGED"] == str(staged)
+    assert plan.env["ST_EXE"] == str(install / "ScreenTrans.exe")
+    assert plan.env["ST_BACKUP"].startswith(str(install) + ".old-")
+    assert plan.cmd.read_bytes().count(b"\r\n") == text.count("\n")  # CRLF, as cmd expects
+
+
+def test_apply_cmd_holds_no_path_so_vietnamese_and_percent_survive(tmp_path):
+    """cmd.exe reads a batch file in the OEM code page: a UTF-8 path in it came out garbled."""
+    base = tmp_path / "Trò chơi 100%"
+    base.mkdir()
+    install = _install(base)
+    data = base / "Dữ liệu"
+    data.mkdir()
+    _update_zip(data / "update.zip")
+    plan = prepare_apply(data / "update.zip", install, data)
+    plan.cmd.read_bytes().decode("ascii")  # pure ASCII
+    assert "Trò" not in plan.cmd.read_text(encoding="ascii", errors="replace")
+    assert plan.env["ST_INSTALL"] == str(install) and "Trò chơi 100%" in plan.env["ST_EXE"]
+
+
+def test_prepare_apply_keeps_only_one_backup(tmp_path):
+    install = _install(tmp_path)
+    for stamp in ("20261101-0101", "20261102-020202"):
+        old = tmp_path / f"ScreenTrans.old-{stamp}"
+        old.mkdir()
+        (old / "ScreenTrans.exe").write_bytes(b"older")
+    unrelated = tmp_path / "ScreenTrans.older-notes"
+    unrelated.mkdir()
+    data = tmp_path / "data"
+    data.mkdir()
+    _update_zip(data / "update.zip")
+    plan = prepare_apply(data / "update.zip", install, data)
+    assert not list(tmp_path.glob("ScreenTrans.old-*"))  # the install itself becomes the only backup
+    assert unrelated.is_dir() and install.is_dir()
+    assert len(Path(plan.env["ST_BACKUP"]).name.split("-")[-1]) == 6  # HHMMSS: two updates a minute apart
 
 
 def test_prepare_apply_requires_the_exe(tmp_path):
