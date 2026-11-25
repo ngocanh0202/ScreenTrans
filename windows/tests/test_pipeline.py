@@ -192,3 +192,66 @@ def test_junk_marks_the_model_added_are_removed():
     assert clean_output("Hi.", "**Chào.**") == "Chào."
     tr = FakeTranslator(lambda s: "# Chuyển lên #")
     assert _p(tr)._translate_sentences(["She jumps up."]) == {"She jumps up.": "Chuyển lên"}
+
+
+# ---- analyser: auto translations, encounter log, speakers (game-context analyser design) ---------------------
+def test_auto_translation_used_before_cache_and_model():
+    tr = FakeTranslator(lambda s: "VI:" + s)
+    p = _pipeline([Line("Hello there.", 20, 10, 300, 30)], tr)
+    p.set_game("g", Glossary([]), {}, auto_overrides={"Hello there.": "Chào cậu."})
+    assert p.run(IMG).segments[0].translation == "Chào cậu." and tr.calls == []
+
+
+def test_user_override_beats_auto():
+    tr = FakeTranslator(lambda s: "VI:" + s)
+    p = _pipeline([Line("Hello there.", 20, 10, 300, 30)], tr)
+    p.set_game("g", Glossary([]), {"Hello there.": "Chào bạn."}, auto_overrides={"Hello there.": "Chào cậu."})
+    assert p.run(IMG).segments[0].translation == "Chào bạn."
+    p.correct("Hello there.", "Chào cậu.", "Xin chào.")  # a later fix by the user also wins
+    assert p.run(IMG).segments[0].translation == "Xin chào."
+
+
+def test_examples_only_user_overrides():
+    p = _pipeline([], FakeTranslator(str.upper))
+    p.set_game("g", Glossary([]), {"A.": "a."}, auto_overrides={"B.": "b."})
+    assert p.examples() == [("A.", "a.")]
+
+
+def test_encounters_logged_for_cache_and_override_hits(tmp_path):
+    from app.analysis.encounters import EncounterLog
+
+    tr = FakeTranslator(lambda s: "VI:" + s)
+    p = _pipeline(DIALOGUE, tr)
+    p.encounters = EncounterLog(tmp_path)
+    p.game = "g.exe"
+    p.run(IMG)
+    p.run(IMG)  # cache hits this time
+    seen = p.encounters.read("g.exe")
+    assert len(seen) == 4 and {e.speaker for e in seen} == {"Druvis III"}
+    assert [e.source for e in seen[:2]] == ["His worry was washed away.", "He ran out quickly and left the hat."]
+
+
+def test_speakers_learned_and_used_to_split(tmp_path):
+    from app.analysis.speakers import SpeakerBook
+
+    p = _pipeline([Line("Sonetto I will follow you.", 20, 100, 500, 30)], FakeTranslator(lambda s: "VI:" + s))
+    p.speakers = SpeakerBook.load(tmp_path, "g.exe", set())
+    p.speakers.add(["Sonetto"])
+    segs = p.run(IMG).segments
+    assert [(s.kind, s.source) for s in segs] == [("name", "Sonetto"), ("text", "I will follow you.")]
+    for name in (["Druvis III"],) * 3:
+        p.translate_paragraphs([__import__("app.text.postprocess", fromlist=["Paragraph"]).Paragraph(
+            "name", name[0], [], 0, 0, 1, 1)])
+    assert "Druvis III" in p.known_speakers()
+
+
+def test_live_speaker_names_are_learned(tmp_path):
+    """Live sends text blocks only, with the speaker beside them: that name is learned as a layout name."""
+    from app.analysis.speakers import SpeakerBook
+    from app.text.postprocess import Paragraph
+
+    p = _pipeline([], FakeTranslator(lambda s: "VI:" + s))
+    p.speakers = SpeakerBook.load(tmp_path, "g.exe", set())
+    for i in range(3):
+        list(p.iter_sentences([Paragraph("text", f"Line {i}.", [f"Line {i}."], 0, 0, 1, 1)], speaker="Druvis III"))
+    assert "Druvis III" in p.known_speakers()

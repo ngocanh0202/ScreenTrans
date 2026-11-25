@@ -1,0 +1,26 @@
+{
+ "name": "A capitalised word that is not a known speaker stays in the text",
+ "speakers": [
+  "Sonetto"
+ ],
+ "lines": [
+  {
+   "text": "Sotheby I am here.",
+   "box": [
+    20,
+    100,
+    300,
+    30
+   ]
+  }
+ ],
+ "expected": [
+  {
+   "kind": "text",
+   "text": "Sotheby I am here.",
+   "sentences": [
+    "Sotheby I am here."
+   ]
+  }
+ ]
+}

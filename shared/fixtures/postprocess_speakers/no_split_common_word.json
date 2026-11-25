@@ -1,0 +1,26 @@
+{
+ "name": "A known speaker mid-sentence is not a name",
+ "speakers": [
+  "Vertin"
+ ],
+ "lines": [
+  {
+   "text": "Then Vertin left.",
+   "box": [
+    20,
+    100,
+    300,
+    30
+   ]
+  }
+ ],
+ "expected": [
+  {
+   "kind": "text",
+   "text": "Then Vertin left.",
+   "sentences": [
+    "Then Vertin left."
+   ]
+  }
+ ]
+}
