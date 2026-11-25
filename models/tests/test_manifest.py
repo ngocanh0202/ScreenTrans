@@ -263,6 +263,10 @@ def test_unknown_license_refused(tmp_path):
         build_manifest([d], "https://hf.example", "1", {})
 
 
+class RepositoryNotFoundError(Exception):  # same name as huggingface_hub's
+    pass
+
+
 class _Api:
     def __init__(self, existing_private=None):
         self.calls = []
@@ -270,11 +274,13 @@ class _Api:
 
     def repo_info(self, repo, **kw):
         if self.existing_private is None:
-            raise FileNotFoundError(repo)
+            raise RepositoryNotFoundError(repo)
         return type("Info", (), {"private": self.existing_private})()
 
     def create_repo(self, repo, **kw):
         self.calls.append(("create", repo, kw.get("private", False), kw.get("exist_ok")))
+        if self.existing_private is None:
+            self.existing_private = kw.get("private", False)
 
     def upload_folder(self, **kw):
         self.calls.append(("upload", kw["repo_id"]))
@@ -298,4 +304,42 @@ def test_private_upload_refuses_public_repo(tmp_path):
     api = _Api(existing_private=False)
     with pytest.raises(SystemExit, match="public"):
         upload(tmp_path, "me/screentrans-models", api, private=True)
+    assert not any(c[0] == "upload" for c in api.calls)
+
+
+def test_a_transient_error_never_skips_the_public_repo_check(tmp_path):
+    """Only "repository not found" means the repo is new; a timeout / 5xx must stop the upload."""
+    from models.manifest import upload
+
+    class Flaky(_Api):
+        def repo_info(self, repo, **kw):
+            raise TimeoutError("read timed out")
+
+    api = Flaky()
+    with pytest.raises(TimeoutError):
+        upload(tmp_path, "me/screentrans-models", api, private=True)
+    assert api.calls == []
+
+
+def test_the_repo_must_be_private_after_creation(tmp_path):
+    """create_repo(private=True, exist_ok=True) does not make an existing public repo private: check again."""
+    from models.manifest import upload
+
+    class RepositoryNotFoundError(Exception):
+        pass
+
+    class Racy(_Api):
+        def __init__(self):
+            super().__init__()
+            self.infos = [RepositoryNotFoundError("me/x"), type("Info", (), {"private": False})()]
+
+        def repo_info(self, repo, **kw):
+            info = self.infos.pop(0)
+            if isinstance(info, Exception):
+                raise info
+            return info
+
+    api = Racy()
+    with pytest.raises(SystemExit, match="public"):
+        upload(tmp_path, "me/x", api, private=True)
     assert not any(c[0] == "upload" for c in api.calls)

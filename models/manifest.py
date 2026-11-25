@@ -93,12 +93,14 @@ def upload(stage: Path, repo: str, api, private: bool = False) -> None:
     is created private, and an existing public repo is refused (private models never reach a public list)."""
     if private:
         try:
-            info = api.repo_info(repo, repo_type="model")
-        except Exception:  # not there yet: created private below
-            info = None
-        if info is not None and getattr(info, "private", None) is False:
-            raise SystemExit(f"{repo} is a public repo: private models are never uploaded there.")
+            api.repo_info(repo, repo_type="model")
+        except Exception as e:  # only "not found" means a new repo; a timeout / 5xx stops here (re-raised)
+            if type(e).__name__ != "RepositoryNotFoundError":
+                raise
         api.create_repo(repo, repo_type="model", private=True, exist_ok=True)
+        # create_repo(exist_ok=True) never turns an existing public repo private: check what is there now
+        if getattr(api.repo_info(repo, repo_type="model"), "private", None) is not True:
+            raise SystemExit(f"{repo} is a public repo: private models are never uploaded there.")
     else:
         api.create_repo(repo, repo_type="model", exist_ok=True)
     api.upload_folder(folder_path=str(stage), repo_id=repo, repo_type="model", commit_message="ScreenTrans models")
