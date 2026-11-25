@@ -85,7 +85,8 @@ Bối cảnh đo đạc: model đa phương thức chạy trên máy không hợ
   "characters": [...], "notes": "..."}` để lần sau chỉ gửi câu mới (vẫn kèm tóm tắt nhân vật lần trước).
 - **Ảnh chụp màn hình (tùy chọn, mặc định tắt):** ô tick "Gửi kèm ảnh màn hình gần nhất" — app giữ tối đa 3 ảnh khung
   thoại Live gần nhất của game (trong RAM, không ghi đĩa) để gửi cùng lần phân tích; cần mở rộng client gửi ảnh cho
-  Gemini / OpenAI / Claude (Custom server: không hỗ trợ ảnh). Đây là giai đoạn cuối của kế hoạch, có thể bỏ nếu tốn
+  Gemini / OpenAI / Claude và Custom server chuẩn OpenAI (`image_url`; chỉ có tác dụng khi model phía sau là model đa
+  phương thức, ví dụ Qwen3-VL trong LM Studio). Custom server kiểu cũ (`/translate`): không gửi ảnh. Đây là giai đoạn cuối của kế hoạch, có thể bỏ nếu tốn
   công.
 
 ### Gọi LLM (2 bước)
