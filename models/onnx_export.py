@@ -9,7 +9,7 @@ from models.sp_export import export_sp
 OUT = Path(__file__).parent / "out"
 
 
-def export_onnx(key: str, hf_id: str | None = None) -> Path:
+def export_onnx(key: str, hf_id: str | None = None, name: str | None = None) -> Path:
     from onnxruntime.quantization import QuantType, quantize_dynamic
     from optimum.exporters.onnx import main_export
     from transformers import AutoTokenizer
@@ -19,7 +19,7 @@ def export_onnx(key: str, hf_id: str | None = None) -> Path:
     spec = spec_for(key, hf_id)
     if spec.kind != "marian":
         raise ValueError("Android ONNX export is only defined for Marian models in Phase 0")
-    out_dir = OUT / f"{key}-onnx"
+    out_dir = OUT / f"{name or key}-onnx"  # name already checked by models.export.main
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)

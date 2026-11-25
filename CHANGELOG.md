@@ -2,6 +2,8 @@
 
 ## Chưa phát hành
 
+- **Train model chung cho thoại game và model theo game / phiên bản**: notebook có `MODE` (`open` / `general` / `game`), đọc dữ liệu theo `<game>/<phiên bản>/`, phiên bản mới lặp nhiều hơn và dùng để chấm, model chung giới hạn mỗi game 50k cặp; tên model và repo riêng tư tự đặt (`screentrans-games`, `screentrans-<game>-<phiên bản>`). Mới: `training/export_app_data.py` xuất câu bạn sửa (và câu dịch tự động đã duyệt) theo game; `models.export --name` để mỗi model có tên riêng (không dùng chung cache). Android chưa nạp được model riêng tư.
+
 - **Windows chỉ một cửa sổ, một app**: Cài đặt, Thuật ngữ, Quản lý model và Sửa bản dịch mở thành **trang trong cửa sổ chính** (← Quay lại), không còn cửa sổ chồng lên nhau; mở lại cùng trang thì quay về trang đang mở. Sửa bản dịch bằng `Ctrl+Alt+E` lúc đang chơi: cửa sổ hiện trên game, đóng trang là ẩn lại. Mở exe lần nữa khi app đang chạy → chỉ hiện cửa sổ của app đang chạy (không có app thứ hai, tray/phím tắt không bị đăng ký hai lần).
 
 - **Sửa cập nhật nightly**: `apply.cmd` không còn chứa đường dẫn (cmd đọc file .cmd theo code page OEM nên đường dẫn có dấu tiếng Việt / `%` bị hỏng) — đường dẫn truyền qua biến môi trường; gọi `tasklist`/`find`/`ping` theo đường dẫn System32 (Git/MSYS trong PATH làm bỏ qua bước chờ app cũ thoát), chờ bằng `ping` thay `timeout` (thoát ngay khi không có console); chạy với thư mục làm việc là thư mục của script. Chỉ giữ **một** backup `.old-*` (bản cũ hơn bị xóa), tên có giây. Android: asset có `"digest": null` không còn làm app không bao giờ báo bản mới.
