@@ -113,3 +113,14 @@ def test_model_suggestions_and_a_separate_live_model(qtbot):  # 5c
     assert "claude-haiku-5-5" in [d.model_combo.itemText(i) for i in range(d.model_combo.count())]
     d.live_model.setText("claude-haiku-5-5")
     assert d.values().llm_live_models == {"claude": "claude-haiku-5-5"}
+
+
+def test_auto_analysis_spin_and_analysis_button(qtbot):
+    opened = []
+    d = SettingsDialog(SettingsValues(**{**V.__dict__, "auto_every": 300}), on_analysis=lambda: opened.append(1))
+    qtbot.addWidget(d)
+    assert d.auto_every.value() == 300 and d.values().auto_every == 300
+    d.auto_every.setValue(0)
+    assert d.values().auto_every == 0 and "tắt" in d.auto_every.specialValueText()
+    d.analysis_button.click()
+    assert opened == [1]

@@ -662,7 +662,7 @@ def test_terms_window_edits_the_game_glossary_and_reloads_it(qtbot, tmp_path):
     seen = []
 
     class FakeTerms:
-        def __init__(self, rows, game_name):
+        def __init__(self, rows, game_name, **kw):
             seen.append((rows, game_name))
 
         def exec(self):
@@ -690,7 +690,7 @@ def test_a_broken_terms_file_is_kept_aside(qtbot, tmp_path):
     app._check_foreground()
 
     class Cancel:
-        def __init__(self, rows, game_name):
+        def __init__(self, rows, game_name, **kw):
             assert rows == []
 
         def exec(self):
@@ -1157,3 +1157,127 @@ def test_saving_settings_keeps_the_private_models_repo(qtbot, tmp_path):
     app._settings_factory = FakeSettings
     app.open_settings()
     assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["private_models_repo"] == "me/my-private"
+
+
+# ---- game-context analyser wiring -------------------------------------------------------------------------------
+def _analysis_ready(tmp_path, app):
+    from app.analysis.encounters import EncounterLog
+    from app.secrets import KeyStore
+
+    log = EncounterLog(tmp_path)
+    for i in range(60):
+        log.log("game.exe", [f"Line {i} here."], "Sonetto")
+    KeyStore(tmp_path).set("gemini", "k")
+
+
+def test_analysis_opens_as_a_page_and_apply_reloads_the_worker(qtbot, tmp_path):
+    from app.analysis.analyser import Proposal
+    from app.analysis.auto_overrides import AutoOverrides
+    from app.gui.analysis_page import AnalysisPage
+
+    app, factory, *_ = _live_app(qtbot, tmp_path, game())
+    _analysis_ready(tmp_path, app)
+    app._remember_game()
+    proposal = Proposal(notes="Ghi chú.", speakers=["Sonetto"], analysed_until=59,
+                        retranslations=[("Line 1 here.", "", "Câu 1 đây.")])
+    app._analysis_runner = lambda *a, **kw: proposal  # no network
+    app.open_analysis()
+    page = app.window.pages()[-1]
+    assert isinstance(page, AnalysisPage) and page.run_button.isEnabled()
+    page.run_button.click()
+    qtbot.waitUntil(lambda: page.proposal() is not None, timeout=3000)
+    jobs_before = len(factory.workers[-1].all_jobs)
+    page.apply_button.click()
+    assert AutoOverrides.load(tmp_path, "game.exe").as_dict() == {"Line 1 here.": "Câu 1 đây."}
+    sets = [j for j in factory.workers[-1].all_jobs[jobs_before:] if j.mode == "set_game"]
+    assert sets and sets[-1].payload["auto_overrides"] == {"Line 1 here.": "Câu 1 đây."}
+    assert app.window.pages() == []
+
+
+def test_analysis_entries_in_window_and_tray(qtbot, tmp_path):
+    app, *_ = _live_app(qtbot, tmp_path, game())
+    opened = []
+    app.open_analysis = lambda: opened.append(1)
+    app.window.analysis_button.click()
+    next(a for a in app._menu.actions() if a.text() == "Phân tích game…").trigger()
+    assert len(opened) == 2
+
+
+def test_term_edit_drops_auto_translations_with_that_term(qtbot, tmp_path):
+    import json
+
+    from app.analysis.auto_overrides import AutoOverrides
+
+    app, *_ = _live_app(qtbot, tmp_path, game())
+    app._remember_game()
+    path = app._user_glossary("game.exe")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"entries": [{"source": "Arcanist", "type": "map", "target": "Pháp sư"}]}), encoding="utf-8")
+    auto = AutoOverrides.load(tmp_path, "game.exe")
+    auto.put("The Arcanist came.", "Pháp sư đến.", ["Arcanist"])
+    auto.put("Hello.", "Chào.", [])
+    auto.save()
+
+    class FakeTerms:
+        def __init__(self, rows, game_name, **kw):
+            pass
+
+        def exec(self):
+            return True
+
+        def rows(self):
+            return [("Arcanist", "Thuật sĩ", True)]
+
+        def removed_speakers(self):
+            return []
+
+        def clear_auto(self):
+            return False
+
+    app._terms_factory = FakeTerms
+    app.edit_terms()
+    assert AutoOverrides.load(tmp_path, "game.exe").as_dict() == {"Hello.": "Chào."}
+
+
+def test_auto_analysis_runs_at_threshold_and_leaves_pending(qtbot, tmp_path):
+    from app.analysis import session
+    from app.analysis.analyser import AnalysisState, Proposal, save_state
+
+    app, *_ = _live_app(qtbot, tmp_path, game())
+    _analysis_ready(tmp_path, app)
+    app._remember_game()
+    app._analysis_runner = lambda *a, **kw: Proposal(notes="n", speakers=["Sonetto"], analysed_until=59)
+    app.maybe_auto_analyse()
+    assert session.load_pending(tmp_path, "game.exe") is None  # off by default
+    save_state(tmp_path, "game.exe", AnalysisState(auto_every=50))
+    app.maybe_auto_analyse()
+    qtbot.waitUntil(lambda: session.load_pending(tmp_path, "game.exe") is not None, timeout=3000)
+    qtbot.waitUntil(lambda: app.window.analysis_notice.isVisible() or not app.window.isVisible(), timeout=3000)
+    assert "Có kết quả phân tích mới" in app.window.analysis_notice.text()
+
+
+def test_settings_auto_analysis_every_n_lines(qtbot, tmp_path):
+    from app.analysis.analyser import load_state
+
+    app, *_ = _live_app(qtbot, tmp_path, game())
+    app._remember_game()
+    shown = []
+
+    class FakeSettings:
+        def __init__(self, values):
+            shown.append(values)
+            self.v = values
+
+        def exec(self):
+            return True
+
+        def values(self):
+            from dataclasses import replace
+
+            return replace(self.v, auto_every=300)
+
+    app._settings_factory = FakeSettings
+    app.open_settings()
+    assert shown[0].auto_every == 0 and load_state(tmp_path, "game.exe").auto_every == 300
+    app.open_settings()
+    assert shown[1].auto_every == 300

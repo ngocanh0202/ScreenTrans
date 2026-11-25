@@ -11,7 +11,8 @@ CS_ROLE = Qt.UserRole + 1  # the row's case_sensitive flag, kept as loaded
 
 
 class TermsDialog(QDialog):
-    def __init__(self, rows: list[Row], game: str = "", parent=None):
+    def __init__(self, rows: list[Row], game: str = "", parent=None, speakers: list[str] | None = None,
+                 auto_count: int = 0):
         super().__init__(parent, Qt.WindowStaysOnTopHint)
         self.setWindowTitle(f"Thuật ngữ{f' — {game}' if game else ''}")
         self.setFont(QFont(FONT, 10))
@@ -40,6 +41,27 @@ class TermsDialog(QDialog):
         layout.addWidget(note)
         layout.addWidget(self.table, 1)
         layout.addLayout(tools)
+        # the game analyser's learned speakers and approved context translations (game-context analyser design)
+        self._removed: list[str] = []
+        self._clear_auto = False
+        if speakers is not None:
+            from PySide6.QtWidgets import QListWidget
+
+            layout.addWidget(QLabel("Người nói đã học (tách tên khỏi lời thoại) — chọn rồi bấm Xóa nếu học nhầm:"))
+            self.speaker_list = QListWidget()
+            self.speaker_list.addItems(speakers)
+            self.speaker_list.setMaximumHeight(90)
+            layout.addWidget(self.speaker_list)
+            drop = QPushButton("Xóa người nói đã chọn")
+            drop.clicked.connect(self.remove_speaker)
+            self.clear_auto_button = QPushButton(f"Xóa câu dịch tự động ({auto_count})")
+            self.clear_auto_button.setEnabled(auto_count > 0)
+            self.clear_auto_button.clicked.connect(self._mark_clear_auto)
+            extra = QHBoxLayout()
+            extra.addWidget(drop)
+            extra.addWidget(self.clear_auto_button)
+            extra.addStretch(1)
+            layout.addLayout(extra)
         layout.addWidget(buttons)
 
     def _append(self, source: str, target: str, cs: bool = True) -> int:
@@ -59,6 +81,22 @@ class TermsDialog(QDialog):
     def remove_selected(self) -> None:
         for r in sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True):
             self.table.removeRow(r)
+
+    def remove_speaker(self) -> None:
+        for item in self.speaker_list.selectedItems():
+            self._removed.append(item.text())
+            self.speaker_list.takeItem(self.speaker_list.row(item))
+
+    def _mark_clear_auto(self) -> None:
+        self._clear_auto = True
+        self.clear_auto_button.setText("Câu dịch tự động sẽ bị xóa khi lưu")
+        self.clear_auto_button.setEnabled(False)
+
+    def removed_speakers(self) -> list[str]:
+        return list(self._removed)
+
+    def clear_auto(self) -> bool:
+        return self._clear_auto
 
     def rows(self) -> list[Row]:
         """What to save: cleaned (trimmed, no empty sources, duplicates merged)."""
