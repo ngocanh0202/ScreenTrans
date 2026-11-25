@@ -95,3 +95,12 @@ Thiết kế: [per-game models](../docs/superpowers/specs/2026-11-25-per-game-mo
 
 Model train bằng chữ trong game chỉ để dùng riêng: luôn sao lưu vào repo Hugging Face **riêng tư**, không bao giờ vào
 danh sách model công khai của app.
+
+### Đưa model riêng tư vào app (Windows + điện thoại)
+
+1. Kaggle → Add-ons → Secrets: `HF_TOKEN` = token **ghi** của bạn (chỉ để ở Kaggle).
+2. Notebook train xong tự export và đưa model lên `PRIVATE_MODELS_REPO` (mặc định
+   `anhbui02/screentrans-models-private`, repo **riêng tư**) — chỉ khi điểm cao hơn model bắt đầu.
+3. Tạo một token khác tại huggingface.co/settings/tokens: loại **fine-grained**, quyền **chỉ đọc**, chỉ cho kho riêng
+   tư đó. Dán vào app: Windows Quản lý model → "🔒 Model riêng tư" → Lưu token; điện thoại ⚙ → 🧠 Model → Lưu token.
+4. Model hiện với dấu 🔒 — tải và dùng như model thường. Không cần export trên PC nữa.
