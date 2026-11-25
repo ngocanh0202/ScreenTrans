@@ -77,3 +77,102 @@ def test_state_round_trip(tmp_path):
     an.save_state(tmp_path, "g.exe", st)
     assert an.load_state(tmp_path, "g.exe") == st
     assert an.load_state(tmp_path, "other.exe") == an.AnalysisState()
+
+
+# ---- running an analysis (no UI) --------------------------------------------------------------------------------
+import threading  # noqa: E402
+
+from app.translate.remote import RemoteError  # noqa: E402
+from app.usage import Usage  # noqa: E402
+
+ANALYSIS_REPLY = json.dumps({
+    "characters": [{"name": "Sonetto", "gender": "nữ", "role": "trợ lý",
+                    "address": [{"to": "Vertin", "self": "em", "other": "chị"}]}],
+    "terms": [{"source": "Arcanist", "type": "map", "target": "Thuật sĩ"}],
+    "speakers": ["Sonetto", "Vertin"], "notes": "Bối cảnh: Quỹ Thánh Thủy."}, ensure_ascii=False)
+
+
+class FakeClient:
+    name, model = "Fake", "m"
+
+    def __init__(self, replies):
+        self.replies, self.calls = list(replies), []
+
+    def complete(self, system, user, timeout_s, schema=None, max_tokens=None, images=()):
+        self.calls.append({"system": system, "user": user, "schema": schema, "images": list(images)})
+        r = self.replies.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+
+def _batch_reply(n, prefix="Mới"):
+    return json.dumps({"translations": [f"{prefix} {i}" for i in range(n)]}, ensure_ascii=False)
+
+
+LINES = [an.LineStat(f"Line {i} here.", "Sonetto" if i % 2 else None, 2, i) for i in range(30)]
+
+
+def _run(client, tmp_path, retranslate=LINES, limit=10_000_000, stop=None, images=()):
+    return an.run(client, LINES, retranslate, [("Vertin", None, True)], "Ghi chú của tôi.", [],
+                  old_text=lambda s: "Cũ " + s, usage=Usage(tmp_path), daily_limit=limit,
+                  progress=lambda msg: None, stop=stop or threading.Event(), images=images)
+
+
+def test_full_run_builds_proposal(tmp_path):
+    client = FakeClient([ANALYSIS_REPLY, _batch_reply(20), _batch_reply(10)])
+    p = _run(client, tmp_path, images=[b"png"])
+    assert client.calls[0]["schema"] == an.ANALYSIS_SCHEMA and client.calls[0]["images"] == [b"png"]
+    assert p.speakers == ["Sonetto", "Vertin"] and p.terms[0]["source"] == "Arcanist"
+    assert "Sonetto gọi Vertin là \"chị\"" in p.notes and "Ghi chú của tôi." in p.notes
+    assert len(p.retranslations) == 30 and p.retranslations[0] == ("Line 0 here.", "Cũ Line 0 here.", "Mới 0")
+    assert p.failed_batches == 0 and p.error is None and p.analysed_until == 29
+    assert Usage(tmp_path).used() > 0
+
+
+def test_bad_batch_is_skipped_others_kept(tmp_path):
+    p = _run(FakeClient([ANALYSIS_REPLY, "not json", _batch_reply(10)]), tmp_path)
+    assert p.failed_batches == 1 and len(p.retranslations) == 10 and p.error is None
+
+
+def test_stops_before_exceeding_daily_limit(tmp_path):
+    probe = FakeClient([ANALYSIS_REPLY, _batch_reply(20), _batch_reply(10)])
+    _run(probe, tmp_path / "probe")
+    first_two = sum(len(c["system"]) + len(c["user"]) for c in probe.calls[:2])
+    client = FakeClient([ANALYSIS_REPLY, _batch_reply(20), _batch_reply(10)])
+    p = _run(client, tmp_path, limit=first_two + 10)
+    assert len(client.calls) == 2 and len(p.retranslations) == 20 and "hạn mức" in p.error
+
+
+def test_network_error_keeps_partial(tmp_path):
+    p = _run(FakeClient([ANALYSIS_REPLY, _batch_reply(20), RemoteError("network", "Fake")]), tmp_path)
+    assert len(p.retranslations) == 20 and p.error and p.speakers == ["Sonetto", "Vertin"]
+
+
+def test_analysis_failure_gives_an_error_and_nothing_else(tmp_path):
+    p = _run(FakeClient(["no json here"]), tmp_path)
+    assert p.error and p.terms == [] and p.retranslations == []
+
+
+def test_stop_event_ends_between_calls(tmp_path):
+    stop = threading.Event()
+    client = FakeClient([ANALYSIS_REPLY, _batch_reply(20), _batch_reply(10)])
+    orig = client.complete
+
+    def complete(*a, **kw):
+        out = orig(*a, **kw)
+        if len(client.calls) == 2:
+            stop.set()
+        return out
+
+    client.complete = complete
+    p = _run(client, tmp_path, stop=stop)
+    assert len(client.calls) == 2 and len(p.retranslations) == 20 and p.error is None
+
+
+def test_retranslation_uses_new_notes_terms_and_neighbours(tmp_path):
+    client = FakeClient([ANALYSIS_REPLY, _batch_reply(20), _batch_reply(10)])
+    _run(client, tmp_path)
+    second = client.calls[2]["user"]  # batch 2: lines 20-29
+    assert "Arcanist → Thuật sĩ" in second and "Vertin (giữ nguyên)" in second
+    assert "Sonetto gọi Vertin" in second and "Line 19 here." in second  # the line before the batch as context
