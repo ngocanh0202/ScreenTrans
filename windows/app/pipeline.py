@@ -115,7 +115,10 @@ class Pipeline:
     def _seen(self, paragraphs: list[Paragraph], speaker: str | None = None) -> None:
         """Shown lines go to the encounter log (with the speaker) and teach the speaker list."""
         if self.speakers is not None:
-            self.speakers.observe(paragraphs)
+            seen = list(paragraphs)
+            if speaker and not any(p.kind == "name" for p in paragraphs):  # Live: the name came beside the text
+                seen.append(Paragraph("name", speaker, [], 0, 0, 0, 0))
+            self.speakers.observe(seen)
             self.speakers.save()
         if self.encounters is not None:
             names = [p.text for p in paragraphs if p.kind == "name"]
