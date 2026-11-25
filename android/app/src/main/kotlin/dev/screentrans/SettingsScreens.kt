@@ -10,6 +10,7 @@ import dev.screentrans.core.Layout
 import dev.screentrans.core.model.ManifestModel
 import dev.screentrans.core.model.ModelCatalog
 import dev.screentrans.core.model.ModelRow
+import dev.screentrans.core.model.ModelStore
 import dev.screentrans.engine.AppEngine
 import dev.screentrans.engine.KeyVault
 import dev.screentrans.profile.ProfileRepo
@@ -33,6 +34,9 @@ import java.util.Locale
 
 /** What a settings change needs from the running app (engine / Live). */
 enum class SettingsChange { STYLE, GAME, MODEL }
+
+private const val HF_TOKEN = "hf"  // KeyVault name of the private model list's read-only Hugging Face token
+private const val PRIVATE_FAILED = "Không đọc được danh sách riêng tư (token sai / hết hạn / mất mạng)."
 
 /** Where the settings screens are shown: the floating overlays (Controller) or the app's own screen (MainActivity). */
 interface SettingsHost {
@@ -65,6 +69,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private var modelsPanel: ModelsPanel? = null
     private var manifest: List<ManifestModel>? = null
     private var modelBusy: String? = null
+    private var privateIds: Set<String> = emptySet()
     private var dataPanel: dev.screentrans.ui.DataPanel? = null
 
     fun profile(id: String = host.gameId()) = repo.getOrDefault(id, repo.label(id))
@@ -311,7 +316,8 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         modelsPanel?.render(modelRows(), modelBusy, message)
     }
 
-    /** 🧠 Model: the published models (Hugging Face) and the downloaded ones; download / use / delete. */
+    /** 🧠 Model: the published models (Hugging Face), the private list (🔒, with the user's read-only token) and the
+     * downloaded ones; download / use / delete. */
     fun showModels() {
         val panel = ModelsPanel(context,
             onDownload = { r -> downloadModel(r, use = false) },
@@ -320,15 +326,39 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
                 modelStore.delete(r.id)
                 renderModels("Đã xóa ${r.label}.")
             },
-            onClose = host::dismiss)
+            onClose = host::dismiss,
+            repo = prefs.privateModelsRepo,
+            onSaveToken = { repo, token ->
+                if (repo.isNotBlank()) prefs.privateModelsRepo = repo
+                if (token.isNotEmpty()) keyVault.set(HF_TOKEN, token)
+                loadModelLists()
+            },
+            onDeleteToken = {
+                keyVault.set(HF_TOKEN, "")
+                loadModelLists()
+            })
         modelsPanel = panel
-        host.present(panel, focusable = false)
+        host.present(panel, focusable = true)  // the token field needs the keyboard
+        loadModelLists()
+    }
+
+    private fun loadModelLists() {
+        modelsPanel?.setTokenSaved(keyVault.has(HF_TOKEN))
         renderModels("Đang đọc danh sách model…")
         scope.launch {
-            val m = withContext(Dispatchers.IO) { runCatching { modelStore.manifest() }.getOrNull() }
-            if (m != null) manifest = m
-            renderModels(if (m == null) "Không đọc được danh sách model trên mạng: chỉ hiện model trên máy."
+            val token = keyVault.key(HF_TOKEN).takeIf { it.isNotEmpty() }
+            val repo = prefs.privateModelsRepo.trim()
+            val publicList = withContext(Dispatchers.IO) { runCatching { modelStore.manifest() }.getOrNull() }
+            val privateList = if (token == null || repo.isEmpty()) emptyList<ManifestModel>() else withContext(Dispatchers.IO) {
+                runCatching { modelStore.manifest(ModelStore.privateManifestUrl(repo), token = token) }.getOrNull()
+            }
+            val (merged, ids) = ModelCatalog.refreshLists(manifest, privateIds, publicList, privateList)
+            if (merged != null) manifest = merged  // offline: the remembered public rows stay
+            privateIds = ids
+            val notes = mutableListOf(if (publicList == null) "Không đọc được danh sách model trên mạng: chỉ hiện model trên máy."
                 else "Model tải về nằm trong bộ nhớ của app. Đang tải thì vẫn đóng bảng này được.")
+            if (privateList == null) notes.add(PRIVATE_FAILED)  // never the token, never the server's text
+            renderModels(notes.joinToString("\n"))
         }
     }
 
@@ -341,7 +371,8 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             var shownAt = 0L
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    modelStore.download(m) { done, total ->
+                    val token = if (r.id in privateIds) keyVault.key(HF_TOKEN) else null  // public: never the token
+                    modelStore.download(m, token) { done, total ->
                         val now = SystemClock.uptimeMillis()
                         if (now - shownAt > 300) {
                             shownAt = now

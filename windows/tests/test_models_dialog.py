@@ -102,3 +102,91 @@ def test_the_window_does_not_close_while_downloading(qtbot, tmp_path):
     qtbot.waitUntil(lambda: d._busy is None, timeout=3000)
     d.accept()
     assert not d.isVisible()
+
+
+# ---- private model list ---------------------------------------------------------------------------------------
+PRIVATE_URL = "https://huggingface.co/me/screentrans-models-private/resolve/main/manifest.json"
+PRIVATE = [{"id": "screentrans-reverse1999-v2-3", "version": "20261125-0454", "label": "Reverse1999 v2.3 (riêng tư)",
+            "files": [{"size": 75_000_000}]}]
+
+
+class _Tokens:
+    def __init__(self, token=""):
+        self.values = {"hf": token}
+
+    def get(self, name):
+        return self.values.get(name, "")
+
+    def set(self, name, value):
+        self.values[name] = value
+
+
+def _private_dialog(qtbot, tmp_path, tokens, private=PRIVATE, private_error=None, downloads=None, fetches=None):
+    def fetch(url, token=None):
+        (fetches if fetches is not None else []).append((url, token))
+        if url == PRIVATE_URL:
+            assert token == tokens.get("hf")
+            if private_error:
+                raise private_error
+            return private
+        return MANIFEST
+
+    def download(model_id, url, data_dir, progress=None, token=None):
+        (downloads if downloads is not None else []).append((model_id, url, token))
+        progress(1, 1)
+        _installed(tmp_path, model_id, "1")
+
+    _installed(tmp_path, "opus-mt-en-vi", "1")
+    d = ModelsDialog(tmp_path, "https://hf/manifest.json", "opus-mt-en-vi", [].append, fetch=fetch, download=download,
+                     token_store=tokens, private_repo="me/screentrans-models-private")
+    qtbot.addWidget(d)
+    return d
+
+
+def test_private_rows_marked_and_downloaded_with_token(qtbot, tmp_path):
+    downloads = []
+    d = _private_dialog(qtbot, tmp_path, _Tokens("hf_read"), downloads=downloads)
+    labels = [d.table.item(i, 0).text() for i in range(d.table.rowCount())]
+    assert "🔒 Reverse1999 v2.3 (riêng tư)" in labels
+    d.table.selectRow(labels.index("🔒 Reverse1999 v2.3 (riêng tư)"))
+    d.download_selected()
+    qtbot.waitUntil(lambda: bool(downloads), timeout=3000)
+    assert downloads == [("screentrans-reverse1999-v2-3", PRIVATE_URL, "hf_read")]
+    qtbot.waitUntil(lambda: d._busy is None, timeout=3000)
+    d.table.selectRow([r.id for r in d.rows].index("screentrans-en-vi"))
+    d.download_selected()  # a public model: never the token
+    qtbot.waitUntil(lambda: len(downloads) == 2, timeout=3000)
+    assert downloads[1] == ("screentrans-en-vi", "https://hf/manifest.json", None)
+
+
+def test_private_list_error_keeps_public(qtbot, tmp_path):
+    d = _private_dialog(qtbot, tmp_path, _Tokens("hf_read"),
+                        private_error=ModelDownloadError("HTTP Error 401 for hf_read"))
+    assert [r.id for r in d.rows][:2] == ["opus-mt-en-vi", "screentrans-en-vi"]
+    assert "Không đọc được danh sách riêng tư" in d.note.text() and "hf_read" not in d.note.text()
+
+
+def test_public_wins_on_same_id(qtbot, tmp_path):
+    clash = [{"id": "screentrans-en-vi", "version": "9", "label": "Fake", "files": [{"size": 1}]}]
+    d = _private_dialog(qtbot, tmp_path, _Tokens("hf_read"), private=clash)
+    row = next(r for r in d.rows if r.id == "screentrans-en-vi")
+    assert row.label == "ScreenTrans" and row.latest == "2"
+
+
+def test_token_saved_encrypted_and_never_shown(qtbot, tmp_path):
+    tokens = _Tokens("")
+    d = _private_dialog(qtbot, tmp_path, tokens)
+    assert d.token_edit.echoMode() == d.token_edit.EchoMode.Password and d.token_edit.text() == ""
+    d.token_edit.setText("  hf_new\n")
+    d.token_save.click()
+    assert tokens.values["hf"] == "hf_new" and d.token_edit.text() == ""
+    assert "đã lưu" in d.token_edit.placeholderText()
+    assert any("🔒" in r.label for r in d.rows)  # the private list appears at once
+    d.token_delete.click()
+    assert tokens.values["hf"] == "" and not any("🔒" in r.label for r in d.rows)
+
+
+def test_no_token_no_private_request(qtbot, tmp_path):
+    fetches = []
+    _private_dialog(qtbot, tmp_path, _Tokens(""), fetches=fetches)
+    assert [u for u, _ in fetches] == ["https://hf/manifest.json"]

@@ -84,6 +84,8 @@ OUT = ""                         # "" = /kaggle/working/<model name> (screentran
 PUSH_TO = "anhbui02/screentrans-en-vi"   # plain HF copy of the trained model: pushed right after training so it is never lost
 PRIVATE_PUSH_TO = ""             # EXTRA_TSV models: private HF backup; "" = <HF_USER>/<model name>-private ("-" = none)
 APP_MODELS_REPO = "anhbui02/screentrans-models"  # the apps' model list: exported + published here ("" = off)
+PRIVATE_MODELS_REPO = "anhbui02/screentrans-models-private"  # EXTRA_TSV models: your PRIVATE model list ("" = off);
+                                 # the apps show it with your read-only Hugging Face token (Quản lý model → 🔒)
 '''),
     code('''
 !pip -q install sacrebleu sentencepiece sacremoses
@@ -144,7 +146,7 @@ if MODE not in ("open", "general", "game"):
     raise SystemExit(f'MODE must be "open", "general" or "game", not {MODE!r}')
 if MODE != "open" and not EXTRA_TSV:
     raise SystemExit(f'MODE "{MODE}" trains on your data: set EXTRA_TSV to its folder')
-NAME = extra_data.model_name(MODE, GAME, GAME_VERSION)
+NAME = extra_data.model_name(MODE, GAME, GAME_VERSION, extra=bool(EXTRA_TSV))
 OUT = OUT or f"/kaggle/working/{NAME}"
 PRIVATE_PUSH_TO = "" if PRIVATE_PUSH_TO == "-" else (PRIVATE_PUSH_TO or f"{HF_USER}/{NAME}-private")
 PLACEHOLDER_RATE = PLACEHOLDER_RATE or (0.30 if MODE == "general" else 0.15)
@@ -303,6 +305,58 @@ if target:
     print("published https://huggingface.co/" + target + (" (private)" if EXTRA_TSV else ""))
 elif EXTRA_TSV:
     print("no backup: set PRIVATE_PUSH_TO to keep a private HF copy of this model")
+'''),
+    code('''
+# ---- publish to your private model list: export (Windows + Android) under the model's own name ----
+# docs/superpowers/specs/2026-11-25-private-model-list-design.md: only models trained with EXTRA_TSV (game text / LLM
+# data), only when better than the start model, never to a public repo (--private refuses one)
+import datetime, os, subprocess, sys
+REPO_DIR = "/kaggle/working/ScreenTrans"
+key = "eval_game_chrf" if "eval_game_chrf" in fine_scores else "eval_general_chrf"
+better_private = fine_scores.get(key, 0) > base_scores.get(key, 0)
+label = (f"{GAME} {GAME_VERSION} (riêng tư)".replace("  ", " ") if MODE == "game" else
+         "Model chung các game (riêng tư)" if MODE == "general" else "Model của bạn (riêng tư)")
+token = ""
+if PRIVATE_MODELS_REPO and EXTRA_TSV and better_private:
+    try:
+        from kaggle_secrets import UserSecretsClient
+        token = UserSecretsClient().get_secret("HF_TOKEN")
+    except Exception as e:
+        print("no HF_TOKEN secret (Add-ons → Secrets, a write token):", e)
+
+def sh(*args, check=True):
+    print("$", " ".join(args))
+    return subprocess.run(list(args), cwd=REPO_DIR, check=check).returncode
+
+if not PRIVATE_MODELS_REPO:
+    print("PRIVATE_MODELS_REPO is empty: not added to your private model list")
+elif not EXTRA_TSV:
+    print("open data only: this model goes to the public list (next cell), not the private one")
+elif not better_private:
+    print(f"not added to your private list: {key} {fine_scores.get(key, 0):.2f} is not above the start model's "
+          f"{base_scores.get(key, 0):.2f}")
+elif token:
+    from huggingface_hub import HfApi, hf_hub_download
+    sh(sys.executable, "-m", "pip", "-q", "install", "ctranslate2", "sentencepiece", "sacremoses")
+    sh(sys.executable, "-m", "models.export", "ct2", "screentrans-en-vi", "--hf-id", OUT, "--name", NAME)
+    sh(sys.executable, "-m", "pip", "-q", "uninstall", "-y", "diffusers", check=False)  # see the next cell
+    onnx_ok = (sh(sys.executable, "-m", "pip", "-q", "install", "optimum[onnxruntime]", "onnx", check=False) == 0
+               and sh(sys.executable, "-m", "pip", "-q", "uninstall", "-y", "diffusers", check=False) == 0
+               and sh(sys.executable, "-m", "models.export", "onnx", "screentrans-en-vi", "--hf-id", OUT, "--name", NAME,
+                      check=False) == 0)
+    if not onnx_ok:
+        print("ONNX export failed: only the Windows model is added this time")
+    # the first upload starts the list; an existing list that cannot be read stops here (never replace it)
+    merge = []
+    if HfApi(token=token).file_exists(PRIVATE_MODELS_REPO, "manifest.json"):
+        merge = ["--merge-from", hf_hub_download(PRIVATE_MODELS_REPO, "manifest.json", token=token,
+                                                 force_download=True)]
+    version = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M")
+    subprocess.run([sys.executable, "-m", "models.manifest", "--version", version, "--stage", "/kaggle/working/hf-private",
+                    "--only", NAME, *merge, "--upload", PRIVATE_MODELS_REPO, "--private",
+                    "--license", f"{NAME}=private", "--label", f"{NAME}={label}", "--yes"],
+                   cwd=REPO_DIR, check=True, env={**os.environ, "HF_TOKEN": token})
+    print(f"added {NAME} ({version}) to {PRIVATE_MODELS_REPO}: open the app → Quản lý model (🔒) to download it")
 '''),
     code('''
 # ---- publish to the apps: export CTranslate2 (Windows) + ONNX (Android), upload with a new version ----
