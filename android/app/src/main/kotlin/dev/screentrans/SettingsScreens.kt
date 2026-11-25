@@ -330,8 +330,11 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             repo = prefs.privateModelsRepo,
             onSaveToken = { repo, token ->
                 if (repo.isNotBlank()) prefs.privateModelsRepo = repo
-                if (token.isNotEmpty()) keyVault.set(HF_TOKEN, token)
-                loadModelLists()
+                if (token.isNotEmpty() && !keyVault.set(HF_TOKEN, token)) {
+                    renderModels("Không lưu được token (Android Keystore lỗi). Thử lại, hoặc khởi động lại máy.")
+                } else {
+                    loadModelLists()
+                }
             },
             onDeleteToken = {
                 keyVault.set(HF_TOKEN, "")

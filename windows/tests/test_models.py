@@ -280,3 +280,25 @@ def test_private_manifest_url():
     from app.models import private_manifest_url
 
     assert private_manifest_url(" me/screentrans-models-private ") == HF + "manifest.json"
+
+
+def test_redirect_response_is_closed_before_following():
+    import email.message
+    import io
+    import urllib.error
+
+    from app.models import open_url
+
+    bodies = []
+
+    def opener(req, timeout=None):
+        if req.full_url.endswith("/a"):
+            headers = email.message.Message()
+            headers["Location"] = HF + "b"
+            fp = io.BytesIO(b"")
+            bodies.append(fp)
+            raise urllib.error.HTTPError(req.full_url, 302, "Found", headers, fp)
+        return io.BytesIO(b"ok")
+
+    assert open_url(HF + "a", token="t", opener=opener).read() == b"ok"
+    assert bodies and bodies[0].closed  # the socket of the redirect is released at once

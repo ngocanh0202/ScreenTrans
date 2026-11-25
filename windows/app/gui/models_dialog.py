@@ -22,6 +22,7 @@ STATUS = {"installed": "Đã tải", "missing": "Chưa tải", "update": "Có b�
 class _Bridge(QObject):
     progress = Signal(int, int)
     finished = Signal(str, str)  # model id, error ("" = ok)
+    lists = Signal(int, object, object, str, str)  # generation, public list, private list, note, private repo
 
 
 def _mb(n: int) -> str:
@@ -31,7 +32,7 @@ def _mb(n: int) -> str:
 class ModelsDialog(QDialog):
     def __init__(self, data_dir: Path, manifest_url: str, active: str, on_use: Callable[[str], None], parent=None,
                  fetch=store.fetch_manifest, download=store.ensure_model, pick_folder=None, token_store=None,
-                 private_repo: str = "", save_repo: Callable[[str], None] | None = None):
+                 private_repo: str = "", save_repo: Callable[[str], None] | None = None, background: bool = True):
         super().__init__(parent, Qt.WindowStaysOnTopHint)
         self.setWindowTitle("Quản lý model — ScreenTrans")
         self.setFont(QFont(FONT, 10))
@@ -42,10 +43,14 @@ class ModelsDialog(QDialog):
         self.rows: list[ModelRow] = []
         self._busy: str | None = None
         self._tokens, self._save_repo = token_store, save_repo
+        self._background = background  # the lists are read off the UI thread (up to 2 x 30 s when offline)
+        self._generation = 0
+        self._loaded_repo = ""  # the private repo the shown rows came from (downloads use it, not the edited field)
         self._private_ids: set[str] = set()
         self._bridge = _Bridge()
         self._bridge.progress.connect(self._on_progress)
         self._bridge.finished.connect(self._on_finished)
+        self._bridge.lists.connect(self._apply_lists)
         self.note = QLabel("")
         self.note.setWordWrap(True)
         self.table = QTableWidget(0, 4)
@@ -148,9 +153,8 @@ class ModelsDialog(QDialog):
         self._show_token_state()
         self.refresh()
 
-    def _private_manifest(self) -> list[dict]:
+    def _private_manifest(self, token: str, repo: str) -> list[dict]:
         """The private list with labels marked 🔒 (raises ModelDownloadError); [] without a token."""
-        token, repo = self._token(), self._repo()
         if not token or not repo:
             return []
         rows = self._fetch(store.private_manifest_url(repo), token=token)
@@ -158,6 +162,19 @@ class ModelsDialog(QDialog):
 
     # ---- data ------------------------------------------------------------------------------------
     def refresh(self) -> None:
+        """Read the public and private lists (in the background by default) and show them."""
+        self._generation += 1
+        gen, token, repo = self._generation, self._token(), self._repo()
+        if not self._background:
+            self._apply_lists(gen, *self._read_lists(token, repo), repo)
+            return
+        self.note.setText("Đang đọc danh sách model…")
+        self._show_rows([], [])  # the models on this PC meanwhile
+        bridge = self._bridge
+        threading.Thread(target=lambda: bridge.lists.emit(gen, *self._read_lists(token, repo), repo),
+                         daemon=True).start()
+
+    def _read_lists(self, token: str, repo: str) -> tuple[list[dict], list[dict], str]:
         try:
             manifest = self._fetch(self.manifest_url)
             note = ("Model đã tải nằm trong thư mục dữ liệu của app. Model mới hơn được tải khi bấm "
@@ -166,14 +183,23 @@ class ModelsDialog(QDialog):
             manifest = []
             note = "Không đọc được danh sách model trên mạng: chỉ hiện model đã có trên máy."
         try:
-            private = self._private_manifest()
+            private = self._private_manifest(token, repo)
         except store.ModelDownloadError:  # its message may name the URL; the note never shows it (nor the token)
             private = []
             note += "\n" + PRIVATE_FAILED
+        return manifest, private, note
+
+    def _apply_lists(self, gen: int, manifest: list, private: list, note: str, repo: str) -> None:
+        if gen != self._generation:  # a newer refresh is on its way
+            return
+        self._loaded_repo = repo
+        self.note.setText(note)
+        self._show_rows(manifest, private)
+
+    def _show_rows(self, manifest: list, private: list) -> None:
         public_ids = {m["id"] for m in manifest}
         private = [m for m in private if m["id"] not in public_ids]  # a public model keeps its id
         self._private_ids = {m["id"] for m in private}
-        self.note.setText(note)
         self.rows = catalog(manifest + private, store.installed(self.data_dir), {}, self.active)
         selected = self.selected().id if self.selected() else self.active
         self.table.setRowCount(0)
@@ -213,7 +239,7 @@ class ModelsDialog(QDialog):
         self._update_buttons()
 
         private = r.id in self._private_ids
-        url = store.private_manifest_url(self._repo()) if private else self.manifest_url
+        url = store.private_manifest_url(self._loaded_repo) if private else self.manifest_url
         extra = {"token": self._token()} if private else {}  # public models: never the token
 
         def run(model_id: str) -> None:
