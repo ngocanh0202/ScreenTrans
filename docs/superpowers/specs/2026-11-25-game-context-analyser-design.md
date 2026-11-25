@@ -105,8 +105,15 @@ Bối cảnh đo đạc: model đa phương thức chạy trên máy không hợ
    người dùng, tối đa `MAX_RETRANSLATE = 150` câu mỗi lần.
 
 - Engine: dropdown trong trang, mặc định engine của game nếu là engine từ xa, nếu không thì engine đầu tiên có key đã
-  lưu. Không engine nào có key → trang hướng dẫn mở Cài đặt → Dịch bằng. **Custom server không có trong danh sách**
-  *(quyết định của người viết)*: server đó chỉ trả lời dạng `{"translations": [...]}`, không làm được bước phân tích.
+  lưu (Custom server: có URL). Không engine nào dùng được → trang hướng dẫn mở Cài đặt → Dịch bằng.
+- **Custom server làm được analyser** (người dùng yêu cầu 2026-11-25). Giao thức hiện tại (`POST <URL>/translate` →
+  `{"translations": [...]}`) lọc mất mọi câu trả lời khác, nên:
+  - URL có đoạn `/v1` → client nói **chuẩn OpenAI** `POST <URL>/chat/completions` (LM Studio, llama-server, Ollama,
+    vLLM đều có) — dùng cho cả dịch lẫn analyser; key (nếu có) gửi dạng `Authorization: Bearer`; tên model lấy từ ô
+    "Tên model" (trống → hỏi `GET <URL>/models`, lấy model đầu tiên).
+  - URL cũ (notebook Kaggle) → dịch vẫn qua `/translate`; notebook `training/kaggle_serve.ipynb` thêm `POST /complete`
+    (`{"system", "prompt", "max_tokens"}` → `{"text"}`) cho analyser, và nâng `max_model_len` lên 8192.
+  - Timeout cho analyser dài hơn dịch (120 s mỗi lần gọi) vì model tự chạy thường chậm; trang hiện tiến độ.
 - Client hiện ép kiểu trả lời dịch (Claude dùng `REPLY_SCHEMA`; `MAX_TOKENS = 4096`): thêm tham số tùy chọn
   `schema` + `max_tokens` cho `Client.complete` (mặc định giữ hành vi cũ); bước phân tích dùng schema của mục trên và
   giới hạn token lớn hơn (16k). Gemini / OpenAI dùng chế độ JSON tương ứng.
@@ -151,7 +158,7 @@ Câu dịch lại (87)                         [Chọn tất cả]
     (lấy từ cache; không có thì để trống).
   - Khi một thuật ngữ đổi hoặc bị xóa (áp dụng từ analyser hoặc sửa ở trang Thuật ngữ), mọi câu tự động có chứa
     thuật ngữ đó bị **xóa** (lần chạy sau sẽ đề xuất lại) — để không giữ mãi cách dịch cũ.
-  - Tối đa 5.000 câu mỗi game; vượt thì bỏ câu cũ nhất (theo `ts`).
+  - Không giới hạn số câu tự động: đó là bản dịch người dùng đã trả phí và đã duyệt (50.000 câu ≈ 5 MB).
 - Gửi cho worker: `set_game` payload thêm `"auto_overrides": {source: vi}`; Live đang chạy không cần khởi động lại.
 - Trang Thuật ngữ có thêm nút **"Xóa câu dịch tự động"** (xóa file của game) để lùi lại.
 
@@ -173,7 +180,8 @@ khi chưa bấm. Không lưu ảnh xuống đĩa.
 - Trang UI: test bằng `qtbot` với client giả (không gọi mạng): ước tính, khóa nút khi vượt hạn mức, tick/bỏ tick, áp dụng
   ghi đúng ba nơi, không đè mục của người dùng.
 - Nhật ký thoại ghi mỗi lần gặp (cả từ cache / override), có người nói, cắt ở 20.000 dòng; `translations.jsonl` không đổi.
-- Vòng đời câu tự động: bỏ qua câu đã có, thay khi duyệt bản mới, xóa khi thuật ngữ liên quan đổi, giới hạn 5.000.
+- Vòng đời câu tự động: bỏ qua câu đã có, thay khi duyệt bản mới, xóa khi thuật ngữ liên quan đổi.
+- Custom server: URL `/v1` dùng chuẩn OpenAI (server giả trong test), URL cũ dùng `/translate` + `/complete`.
 
 ## Để người làm tự quyết
 
