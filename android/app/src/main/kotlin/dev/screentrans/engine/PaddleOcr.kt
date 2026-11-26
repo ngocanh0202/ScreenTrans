@@ -7,7 +7,7 @@ import screentrans.text.Deskew
 import screentrans.text.Line
 
 /** PaddleOCR wrapper: uses bundled PP-OCRv4 models for Vietnamese + English recognition. */
-class PaddleOcr(context: Context) : AutoCloseable {
+class PaddleOcr(context: Context) : IOcrEngine, AutoCloseable {
     // create() is suspend in the SDK; bundle() runs on engine thread so runBlocking is safe here.
     private val ocr = runBlocking { com.paddle.ocr.PaddleOCR.create(context) }
 
