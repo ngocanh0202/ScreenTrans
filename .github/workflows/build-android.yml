@@ -22,6 +22,8 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
       - name: Unit tests + compile app
         working-directory: android
         run: |
@@ -67,6 +69,8 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
       - name: Golden tests with the real model
         working-directory: android
         run: ./gradlew :mt-core:test -Dmt.modelDir=$GITHUB_WORKSPACE/models/out/opus-mt-en-vi-onnx -Dmt.golden=$GITHUB_WORKSPACE/models/out/golden_opus.json
