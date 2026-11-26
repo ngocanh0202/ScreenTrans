@@ -96,10 +96,11 @@ class SettingsDialog(QDialog):
 
         self.ocr = QComboBox()
         notes = []
-        for e in engines.WINDOWS:
+        for i, e in enumerate(engines.WINDOWS):
             ok = engines.available(e.name)
             label_text = e.label + (" ⚠️" if not ok else "")
             self.ocr.addItem(label_text, e.name)
+            self.ocr.model().item(i).setEnabled(ok)  # grey out unavailable in the dropdown list
             notes.append(f"• {e.label}: {e.note}" + ("" if ok else " Chưa có trong bản này (cần cài thêm ~190 MB, xem windows/requirements-rapidocr.txt)."))
         wanted = values.ocr if values.ocr in self._ocr_ok else "windows"
         self.ocr.setCurrentIndex(max(0, self.ocr.findData(wanted)))
