@@ -64,7 +64,7 @@ object AppEngine {
         val dataLogger = dev.screentrans.core.DataLogger(context.filesDir) { prefs.savePairs }
         val pipeline = Pipeline(translator, modelId, glossary, TranslationCache(5000), ProperNounTracker(common),
             pairLogger = { game, model, source, translation -> dataLogger.logPair(game, model, source, translation) })
-        // multi-OCR engine: mlkit (default) or paddle (PP-OCRv4 for small/tilted text)
+        // multi-OCR engine: paddle (default, PP-OCRv4) or mlkit (fast fallback)
         val ocr: IOcrEngine = when (prefs.ocrEngine) {
             "paddle" -> PaddleOcr(context)
             else -> MlKitOcr()
