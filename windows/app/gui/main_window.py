@@ -112,6 +112,23 @@ class MainWindow(QMainWindow):
     ocr_changed = Signal(str)
     ocr_scale_changed = Signal(float)
     live_scope_changed = Signal(str)
+    visibilityChanged = Signal(bool)
+
+    def __init__(self, icon: QIcon, ocr_options: list[tuple[str, str, bool]], parent=None):
+        super().__init__(parent)
+        self._visible = False
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self._visible:
+            self._visible = True
+            self.visibilityChanged.emit(True)
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        if self._visible:
+            self._visible = False
+            self.visibilityChanged.emit(False)
 
     def __init__(self, icon: QIcon, ocr_options: list[tuple[str, str, bool]], parent=None):
         super().__init__(parent)
