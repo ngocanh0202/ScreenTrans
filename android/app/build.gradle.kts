@@ -69,7 +69,7 @@ dependencies {
     implementation(project(":app-core"))
     // PaddleOCR SDK (exclude transitive ORT — we use our own ortVersion)
     implementation(project(":ppocr-sdk")) {
-        exclude group = "com.microsoft.onnxruntime"
+        exclude(group = "com.microsoft.onnxruntime")
     }
     implementation("com.microsoft.onnxruntime:onnxruntime-android:$ortVersion")
     implementation("com.google.code.gson:gson:2.11.0")
