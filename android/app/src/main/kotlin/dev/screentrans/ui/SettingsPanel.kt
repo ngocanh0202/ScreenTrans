@@ -12,7 +12,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /** What the settings panel shows and changes. */
-data class SettingsValues(val readable: Boolean, val textScale: Float, val growLong: Boolean, val game: String)
+data class SettingsValues(val readable: Boolean, val textScale: Float, val growLong: Boolean, val game: String, val ocrEngine: String = "mlkit")
 
 /**
  * "⚙ Cài đặt": translation style [Dễ đọc | Giống game], text size [− 100% +], long translations
@@ -26,6 +26,7 @@ class SettingsPanel(
     private val onReadable: (Boolean) -> Unit,
     private val onScale: (up: Boolean) -> Unit,
     private val onGrowLong: (Boolean) -> Unit,
+    private val onOcrEngine: (engine: String) -> Unit,  // "mlkit" or "paddle"
     tools: List<PanelTile>,
     private val onClose: (() -> Unit)?,  // null: part of a screen (the app's start screen), no "Đóng"
 ) : LinearLayout(context) {
@@ -35,6 +36,8 @@ class SettingsPanel(
     private val likeGame = segment("🎮 Giống game") { onReadable(false) }
     private val grow = segment("↕ Kéo dài khung") { onGrowLong(true) }
     private val shrink = segment("🔍 Thu nhỏ chữ") { onGrowLong(false) }
+    private val mlkitSegment = segment("🔤 ML Kit (nhanh)") { onOcrEngine("mlkit") }
+    private val paddleSegment = segment("🅿 Paddle (PP-OCRv4)") { onOcrEngine("paddle") }
     private val scaleLabel = TextView(context).apply {
         gravity = Gravity.CENTER; textSize = 15f; setTextColor(Color.WHITE)
     }
@@ -63,13 +66,8 @@ class SettingsPanel(
         body.addView(caption("Khi bản dịch dài"))
         body.addView(pair(grow, shrink))
         body.addView(caption("Bộ OCR"))
-        // Only the engines this platform can run: Android has ML Kit (on the phone). Phase 5/7 add more here.
-        body.addView(LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            val mlkit = segment("🔤 ML Kit (trên máy)") {}
-            select(mlkit, true)
-            addView(mlkit, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        })
+        // mlkit (default, fast) or paddle (PP-OCRv4, slower but better for small/tilted text)
+        body.addView(pair(mlkitSegment, paddleSegment))
         body.addView(caption("Công cụ"))
         val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         val columns = if (landscape) 4 else 2  // a lower panel in landscape
@@ -102,6 +100,8 @@ class SettingsPanel(
         select(grow, v.growLong)
         select(shrink, !v.growLong)
         scaleLabel.text = "${(v.textScale * 100).toInt()}%"
+        select(mlkitSegment, v.ocrEngine == "mlkit")
+        select(paddleSegment, v.ocrEngine == "paddle")
     }
 
     private fun title(t: String) = TextView(context).apply {

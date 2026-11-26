@@ -45,7 +45,7 @@ android {
     }
 
     androidResources {
-        noCompress += listOf("onnx", "json", "txt")
+        noCompress += listOf("onnx", "json", "txt", "yml")
     }
 
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/sharedAssets"))
@@ -67,6 +67,10 @@ tasks.named("preBuild") { dependsOn(copySharedGlossary) }
 dependencies {
     implementation(project(":mt-core"))
     implementation(project(":app-core"))
+    // PaddleOCR SDK (exclude transitive ORT — we use our own ortVersion)
+    implementation(project(":ppocr-sdk")) {
+        exclude group = "com.microsoft.onnxruntime"
+    }
     implementation("com.microsoft.onnxruntime:onnxruntime-android:$ortVersion")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")

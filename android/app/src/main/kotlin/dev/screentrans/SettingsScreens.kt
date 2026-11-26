@@ -33,7 +33,7 @@ import java.util.Date
 import java.util.Locale
 
 /** What a settings change needs from the running app (engine / Live). */
-enum class SettingsChange { STYLE, GAME, MODEL }
+enum class SettingsChange { STYLE, GAME, MODEL, OCR }
 
 private const val HF_TOKEN = "hf"  // KeyVault name of the private model list's read-only Hugging Face token
 private const val PRIVATE_FAILED = "Không đọc được danh sách riêng tư (token sai / hết hạn / mất mạng)."
@@ -77,6 +77,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     fun values() = SettingsValues(
         readable = profile().style == "classic", textScale = prefs.textScale,
         growLong = prefs.longText != "shrink", game = repo.label(host.gameId()),
+        ocrEngine = prefs.ocrEngine,
     )
 
     /** The ⚙ panel: style, text size, long translations, OCR, then [tools] (the host's) and this class's screens. */
@@ -97,6 +98,11 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             onGrowLong = { growLong ->
                 prefs.longText = if (growLong) "grow" else "shrink"
                 host.changed(SettingsChange.STYLE)
+                panel.render(values())
+            },
+            onOcrEngine = { engine ->
+                prefs.ocrEngine = engine
+                host.changed(SettingsChange.OCR)
                 panel.render(values())
             },
             tools = tools + tiles(),

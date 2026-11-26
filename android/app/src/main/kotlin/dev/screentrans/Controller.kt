@@ -231,6 +231,11 @@ class Controller(private val context: Context, projection: MediaProjection) {
                 engineGame = null  // send the game (glossary, engine) to the engine again
                 useGame(profile())
             }
+            SettingsChange.OCR -> {
+                engine.reload()  // switch OCR engine requires a new bundle
+                engineGame = null
+                useGame(profile())
+            }
         }
     }
 
