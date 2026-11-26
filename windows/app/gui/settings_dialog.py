@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from app.gui.overlay import FONT
@@ -74,14 +74,19 @@ class SettingsDialog(QDialog):
         from app.ocr import engines
         from app.ocr.windows_ocr import OCR_SCALES
 
+        self._ocr_ok = {e.name for e in engines.WINDOWS if engines.available(e.name)}
+
+        # ---- create all widgets first --------------------------------------------------
         self.scale = QComboBox()
         for v, label in SCALES:
             self.scale.addItem(label, v)
         self.scale.setCurrentIndex(nearest(SCALES, values.text_scale))
+
         self.opacity = QComboBox()
         for v, label in OPACITIES:
             self.opacity.addItem(label, v)
         self.opacity.setCurrentIndex(nearest(OPACITIES, values.opacity))
+
         self.ocr_scale = QComboBox()
         for v, label in OCR_SCALES:
             self.ocr_scale.addItem(label, v)
@@ -91,96 +96,141 @@ class SettingsDialog(QDialog):
 
         self.ocr = QComboBox()
         notes = []
-        for e in engines.WINDOWS:  # only the engines this platform can run
-            self.ocr.addItem(e.label, e.name)
+        for e in engines.WINDOWS:
             ok = engines.available(e.name)
-            self.ocr.model().item(self.ocr.count() - 1).setEnabled(ok)
+            label_text = e.label + (" ⚠️" if not ok else "")
+            self.ocr.addItem(label_text, e.name)
             notes.append(f"• {e.label}: {e.note}" + ("" if ok else " Chưa có trong bản này (cần cài thêm ~190 MB, xem windows/requirements-rapidocr.txt)."))
-        self._ocr_ok = {e.name for e in engines.WINDOWS if engines.available(e.name)}
-        wanted = values.ocr if values.ocr in self._ocr_ok else "windows"  # a saved engine missing here: the default
+        wanted = values.ocr if values.ocr in self._ocr_ok else "windows"
         self.ocr.setCurrentIndex(max(0, self.ocr.findData(wanted)))
+
         self.ocr_note = QLabel("\n".join(notes))
         self.ocr_note.setWordWrap(True)
         self.ocr_note.setStyleSheet("color: #666;")
+
         self._llm(values)
+
         self.model = QComboBox()
-        labels = dict(MODELS)
-        for v in models or [m for m, _ in MODELS]:  # the usual models and every model on this PC
-            self.model.addItem(labels.get(v, v), v)
+        labels_map = dict(MODELS)
+        for v in models or [m for m, _ in MODELS]:
+            self.model.addItem(labels_map.get(v, v), v)
         self.model.setCurrentIndex(max(0, self.model.findData(values.model)))
 
-        form = QFormLayout()
-        form.addRow("Cỡ chữ bản dịch:", self.scale)
-        form.addRow("Độ tối nền:", self.opacity)
+        # ---- build tight row layout inside scroll area -----------------------------------
+        rows = QVBoxLayout()
+        rows.setSpacing(8)
+        rows.setContentsMargins(0, 0, 0, 0)
+
+        def _add_row(label, widget):
+            row = QWidget()
+            r = QHBoxLayout(row)
+            r.setContentsMargins(0, 0, 0, 0)
+            r.setSpacing(8)
+            lbl = QLabel(label)
+            lbl.setStyleSheet("color: #333; font-weight: bold;")
+            r.addWidget(lbl, 0)
+            r.addWidget(widget, 1)
+            rows.addWidget(row)
+
+        def _add_sep(label):
+            sep = QLabel(label)
+            sep.setStyleSheet("color: #888; font-size: 11px; font-weight: bold; padding-top: 6px;")
+            rows.addWidget(sep)
+
+        _add_row("Cỡ chữ bản dịch:", self.scale)
+        _add_row("Độ tối nền:", self.opacity)
         if on_models is not None:
             model_row = QWidget()
-            model_box = QHBoxLayout(model_row)
-            model_box.setContentsMargins(0, 0, 0, 0)
-            model_box.addWidget(self.model, 1)
+            mb = QHBoxLayout(model_row)
+            mb.setContentsMargins(0, 0, 0, 0)
+            mb.setSpacing(8)
+            mb.addWidget(self.model, 1)
             self.models_button = QPushButton("Quản lý model…")
             self.models_button.clicked.connect(on_models)
-            model_box.addWidget(self.models_button)
-            form.addRow("Model dịch:", model_row)
+            mb.addWidget(self.models_button)
+            _add_row("Model dịch:", model_row)
         else:
-            form.addRow("Model dịch:", self.model)
-        form.addRow(f"Bộ OCR{f' ({game})' if game else ''}:", self.ocr)
-        form.addRow("", self.ocr_note)
-        form.addRow("Độ nhận diện chữ:", self.ocr_scale)
-        form.addRow(f"Dịch bằng{f' ({game})' if game else ''}:", self.engine)
+            _add_row("Model dịch:", self.model)
+
+        _add_row(f"Bộ OCR{f' ({game})' if game else ''}:", self.ocr)
+        _add_sep("Ghi chú OCR:")
+        rows.addWidget(self.ocr_note)
+        _add_row("Độ nhận diện chữ:", self.ocr_scale)
+        _add_row(f"Dịch bằng{f' ({game})' if game else ''}:", self.engine)
+
         key_row = QWidget()
-        key_box = QHBoxLayout(key_row)
-        key_box.setContentsMargins(0, 0, 0, 0)
-        key_box.addWidget(self.key, 1)
-        key_box.addWidget(self.delete_key)
-        form.addRow("Key / token:", key_row)
-        form.addRow("Tên model:", self.model_combo)
-        form.addRow("Model cho Live:", self.live_combo)
-        form.addRow("URL Custom server:", self.kaggle_url)
-        form.addRow("Giới hạn mỗi ngày:", self.limit)
-        form.addRow("", self.usage_label)
-        form.addRow("", self.privacy)
-        form.addRow(f"Ghi chú game cho LLM{f' ({game})' if game else ''}:", self.notes)
-        if on_terms is not None:  # the game's own glossary, in its own window (saved there, applied at once)
+        kb = QHBoxLayout(key_row)
+        kb.setContentsMargins(0, 0, 0, 0)
+        kb.setSpacing(8)
+        kb.addWidget(self.key, 1)
+        kb.addWidget(self.delete_key)
+        _add_row("Key / token:", key_row)
+
+        _add_row("Tên model:", self.model_combo)
+        _add_row("Model cho Live:", self.live_combo)
+        _add_row("URL Custom server:", self.kaggle_url)
+        _add_row("Giới hạn mỗi ngày:", self.limit)
+
+        _add_sep("Thông tin:")
+        rows.addWidget(self.usage_label)
+        rows.addWidget(self.privacy)
+        _add_row(f"Ghi chú game cho LLM{f' ({game})' if game else ''}:", self.notes)
+
+        if on_terms is not None:
             self.terms_button = QPushButton("Xem / sửa thuật ngữ…")
             self.terms_button.clicked.connect(on_terms)
-            form.addRow(f"Thuật ngữ{f' ({game})' if game else ''}:", self.terms_button)
+            _add_row(f"Thuật ngữ{f' ({game})' if game else ''}:", self.terms_button)
+
         self.auto_every = QSpinBox()
         self.auto_every.setRange(0, 5000)
         self.auto_every.setSingleStep(100)
         self.auto_every.setSpecialValueText("tắt (bấm nút Phân tích game)")
         self.auto_every.setSuffix(" câu mới")
         self.auto_every.setValue(values.auto_every)
-        form.addRow(f"Tự phân tích khi có{f' ({game})' if game else ''}:", self.auto_every)
+        _add_row(f"Tự phân tích khi có{f' ({game})' if game else ''}:", self.auto_every)
+
+        fb_row = QWidget()
+        fl = QHBoxLayout(fb_row)
+        fl.setContentsMargins(0, 0, 0, 0)
         self.floating_button_cb = QCheckBox("Hiển thị nút nổi khi ẩn cửa sổ")
         self.floating_button_cb.setChecked(values.floating_button)
-        form.addRow("", self.floating_button_cb)
+        fl.addWidget(self.floating_button_cb)
+        rows.addWidget(fb_row)
+
         if on_analysis is not None:
             self.analysis_button = QPushButton("Phân tích game…")
             self.analysis_button.clicked.connect(on_analysis)
-            form.addRow("", self.analysis_button)
+            rows.addWidget(self.analysis_button)
+
         for name, combo in values.hotkeys.items():
-            form.addRow(f"{name}:", QLabel(combo))
+            _add_row(f"{name}:", QLabel(combo))
+
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
+
         layout = QVBoxLayout(self)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         inner = QWidget()
-        inner.setLayout(form)
+        inner.setLayout(rows)
+        inner.setMinimumSize(inner.sizeHint())
         scroll.setWidget(inner)
         layout.addWidget(scroll, 1)
         layout.addWidget(buttons)
         self.setFixedSize(520, 640)
 
     def values(self) -> SettingsValues:
+        ocr = str(self.ocr.currentData())
+        if ocr and ocr not in self._ocr_ok:
+            ocr = "windows"
         return SettingsValues(
             text_scale=float(self.scale.currentData()),
             model=str(self.model.currentData()),
             hotkeys=self._hotkeys,
-            ocr=str(self.ocr.currentData()) if self.ocr.currentData() in self._ocr_ok else "windows",
+            ocr=ocr,
             engine=str(self.engine.currentData()),
             llm_models=self._models_now(),
             llm_live_models=self._live_models_now(),
