@@ -96,11 +96,10 @@ class SettingsDialog(QDialog):
 
         self.ocr = QComboBox()
         notes = []
-        for i, e in enumerate(engines.WINDOWS):
+        for e in engines.WINDOWS:
             ok = engines.available(e.name)
             label_text = e.label + (" ⚠️" if not ok else "")
             self.ocr.addItem(label_text, e.name)
-            self.ocr.model().item(i).setEnabled(ok)  # grey out unavailable engines in the dropdown list
             notes.append(f"• {e.label}: {e.note}" + ("" if ok else " Chưa có trong bản này (cần cài thêm ~190 MB, xem windows/requirements-rapidocr.txt)."))
         wanted = values.ocr if values.ocr in self._ocr_ok else "windows"
         self.ocr.setCurrentIndex(max(0, self.ocr.findData(wanted)))
@@ -124,13 +123,13 @@ class SettingsDialog(QDialog):
 
         def _add_row(label, widget):
             row = QWidget()
-            r = QHBoxLayout(row)
+            r = QVBoxLayout(row)
             r.setContentsMargins(0, 0, 0, 0)
-            r.setSpacing(8)
+            r.setSpacing(4)
             lbl = QLabel(label)
             lbl.setStyleSheet("color: #333; font-weight: bold;")
-            r.addWidget(lbl, 0)
-            r.addWidget(widget, 1)
+            r.addWidget(lbl)
+            r.addWidget(widget)
             rows.addWidget(row)
 
         def _add_sep(label):
