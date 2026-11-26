@@ -11,7 +11,7 @@ class PaddleOcr(context: Context) : IOcrEngine, AutoCloseable {
     // create() is suspend in the SDK; bundle() runs on engine thread so runBlocking is safe here.
     private val ocr = runBlocking { com.paddle.ocr.PaddleOCR.create(context) }
 
-    fun recognize(bitmap: Bitmap): List<Line> {
+    override fun recognize(bitmap: Bitmap): List<Line> {
         val result = runBlocking { ocr.recognize(bitmap) }
         return result.results.mapNotNull { r ->
             val text = r.text ?: return@mapNotNull null

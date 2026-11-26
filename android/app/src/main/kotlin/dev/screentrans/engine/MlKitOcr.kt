@@ -14,7 +14,7 @@ class MlKitOcr : IOcrEngine, AutoCloseable {
 
     override fun close() = recognizer.close()
 
-    fun recognize(bitmap: Bitmap): List<Line> {
+    override fun recognize(bitmap: Bitmap): List<Line> {
         val text = Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)))
         return text.textBlocks.flatMap { block ->
             block.lines.mapNotNull { line ->
