@@ -85,6 +85,11 @@ class Prefs(context: Context) {
         get() = sp.getString("model_id", "opus-mt-en-vi") ?: "opus-mt-en-vi"
         set(v) = sp.edit().putString("model_id", v).apply()
 
+    /** OCR engine: "mlkit" (default, fast) or "paddle" (PP-OCRv4, slower but more accurate for small text). */
+    var ocrEngine: String
+        get() = sp.getString("ocr_engine", "mlkit") ?: "mlkit"
+        set(v) = sp.edit().putString("ocr_engine", v).apply()
+
     /** Last nightly update check (epoch ms, 0 = never): throttled to once per 24h. */
     var lastUpdateCheck: Long
         get() = sp.getLong("last_update_check", 0L)
