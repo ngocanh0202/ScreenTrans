@@ -566,8 +566,6 @@ class TrayApp(QObject):
             return
         self.ready = True
         self.status_action.setText(f"Sẵn sàng: {self.config.translator.model}")
-        if self._region_job is not None and self.region_overlay is not None and self.region_overlay.isVisible():
-            self.region_overlay.show_loading(TRANSLATING)
         self.refresh_window()
 
     @Slot(str)
