@@ -294,13 +294,12 @@ class TrayApp(QObject):
         if self._floating_button is not None:
             self._floating_button.hide()
 
-    def _on_window_visibility_changed(self, vis: int) -> None:
+    def _on_window_visibility_changed(self, visible: bool) -> None:
         """Show the floating button when the main window disappears (close, Esc, minimize→hide)."""
-        from PySide6.QtCore import Qt
-        if vis == Qt.WindowHidden and self._floating_button is not None:
+        if not visible and self._floating_button is not None:
             self._floating_button.show()
             self._floating_button.move_to_current_position()
-        elif vis != Qt.WindowHidden and self._floating_button is not None:
+        elif visible and self._floating_button is not None:
             self._floating_button.hide()
 
     def _window_state(self) -> MainWindowState:
