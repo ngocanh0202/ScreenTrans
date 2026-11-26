@@ -85,15 +85,20 @@ class Prefs(context: Context) {
         get() = sp.getString("model_id", "opus-mt-en-vi") ?: "opus-mt-en-vi"
         set(v) = sp.edit().putString("model_id", v).apply()
 
-    /** OCR engine: "mlkit" (default, fast) or "paddle" (PP-OCRv4, slower but more accurate for small text). */
+    /** OCR engine: "paddle" (default, PP-OCRv4, more accurate) or "mlkit" (fast). */
     var ocrEngine: String
-        get() = sp.getString("ocr_engine", "mlkit") ?: "mlkit"
+        get() = sp.getString("ocr_engine", "paddle") ?: "paddle"
         set(v) = sp.edit().putString("ocr_engine", v).apply()
 
     /** Last nightly update check (epoch ms, 0 = never): throttled to once per 24h. */
     var lastUpdateCheck: Long
         get() = sp.getLong("last_update_check", 0L)
         set(v) = sp.edit().putLong("last_update_check", v).apply()
+
+    /** SHA of the update version the user deferred (null = no pending defer; different SHA means show again). */
+    var updateDeferredSha: String?
+        get() = sp.getString("update_deferred_sha", null)
+        set(v) = sp.edit().putString("update_deferred_sha", v).apply()
 
     /** "📊 Dữ liệu": record translations.jsonl + corrections.jsonl for fine-tuning (default off, on-device only). */
     var savePairs: Boolean
@@ -104,4 +109,7 @@ class Prefs(context: Context) {
     var dailyLimit: Int
         get() = sp.getInt("llm_daily_limit", 50_000)
         set(v) = sp.edit().putInt("llm_daily_limit", v).apply()
+
+    /** Generic boolean read (for keys not yet promoted to typed properties). */
+    fun getBoolean(key: String, default: Boolean) = sp.getBoolean(key, default)
 }

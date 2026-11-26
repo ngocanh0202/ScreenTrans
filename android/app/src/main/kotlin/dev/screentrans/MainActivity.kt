@@ -19,6 +19,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.Window
 import dev.screentrans.core.Step
@@ -97,12 +99,20 @@ class MainActivity : Activity() {
             insets
         }
         setContentView(root)
-        // Nightly auto-update: finding a new build adds the "⬆ Cập nhật" tile (rebuild the settings panel).
+        // Nightly auto-update: finding a new build adds the "⬆ Cập nhật" tile.
         UpdateCenter.maybeCheck(this, scope) {
             val index = root.indexOfChild(settings)
             root.removeView(settings)
             settings = screens.settingsPanel(emptyList(), onClose = null)
             root.addView(settings, index, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(16) })
+            // Show the update dialog after the settings panel is drawn.
+            Handler(Looper.getMainLooper()).postDelayed({
+                val flow = UpdateCenter.flow
+                if (flow.phase == "available" && flow.info != null &&
+                    prefs.updateDeferredSha?.takeIf { it == flow.info!!.sha } == null) {
+                    showUpdateDialog(flow.info!!.sha)
+                }
+            }, 300)
         }
     }
 
@@ -110,6 +120,12 @@ class MainActivity : Activity() {
         super.onResume()
         refresh()
         settings.render(screens.values())  // changed in the floating panel meanwhile
+        // If maybeCheck() completed after onCreate, show the dialog now.
+        val flow = UpdateCenter.flow
+        if (flow.phase == "available" && flow.info != null &&
+            prefs.updateDeferredSha?.takeIf { it == flow.info!!.sha } == null) {
+            showUpdateDialog(flow.info!!.sha)
+        }
     }
 
     override fun onDestroy() {
@@ -140,10 +156,36 @@ class MainActivity : Activity() {
         (v.background as GradientDrawable).setColor(color)
     }
 
+    /** Shows the update confirmation dialog on top of whatever is currently displayed. */
+    private fun showUpdateDialog(sha: String) {
+        val info = UpdateCenter.flow.info ?: return
+        val dlg = Dialog(this).apply {
+            requestWindowFeature(Window.FEATURE_NO_TITLE)
+            setContentView(dev.screentrans.ui.UpdateDialog(this@MainActivity, sha,
+                onConfirm = {
+                    dismiss()
+                    // Start download and show the install panel
+                    UpdateCenter.download(this@MainActivity, scope) {
+                        screens.renderUpdate()
+                    }
+                    screens.showInstallPanel()
+                },
+                onDefer = {
+                    prefs.updateDeferredSha = info.sha
+                    dismiss()
+                }))
+            window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            val m = resources.displayMetrics
+            window?.setLayout((m.widthPixels * 0.9f).toInt(), WRAP_CONTENT)
+            setCanceledOnTouchOutside(false)
+        }
+        dlg.show()
+    }
+
     private fun notificationsOk(): Boolean =
         Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    private val prefs by lazy { getSharedPreferences("screentrans", MODE_PRIVATE) }
+    private val prefs by lazy { dev.screentrans.ui.Prefs(this@MainActivity) }
 
     private fun step() = nextStep(
         Settings.canDrawOverlays(this), notificationsOk(), CaptureService.running.value,

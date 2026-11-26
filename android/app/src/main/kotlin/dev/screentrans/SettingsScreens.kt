@@ -142,7 +142,29 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         return listOf(PanelTile("⬆", "Cập nhật: ${info.sha.take(7)}", ::showUpdate))
     }
 
+    /** Shows the confirmation dialog first; after confirming, presents the download/install panel. */
     fun showUpdate() {
+        val flow = UpdateCenter.flow
+        val info = flow.info ?: return
+        if (flow.phase !in listOf("available", "ready", "downloading")) return
+
+        // If already downloading or ready to install, skip confirmation and go straight to the panel
+        if (flow.phase in listOf("downloading", "ready")) {
+            showInstallPanel()
+            return
+        }
+
+        val dialog = dev.screentrans.ui.UpdateDialog(context, info.sha,
+            onConfirm = { host.dismiss(); showInstallPanel() },
+            onDefer = {
+                prefs.updateDeferredSha = info.sha
+                host.dismiss()
+                renderUpdate()  // hide the tile since user deferred this version
+            })
+        host.present(dialog, focusable = false)
+    }
+
+    private fun showInstallPanel() {
         val panel = dev.screentrans.ui.UpdatePanel(context,
             onDownload = { UpdateCenter.download(context, scope, ::renderUpdate) },
             onInstall = { UpdateCenter.install(context) },
@@ -152,8 +174,20 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         renderUpdate()
     }
 
-    private fun renderUpdate() {
+    /** Called from MainActivity after download/install panel actions. */
+    fun renderUpdate() {
         updatePanel?.render(UpdateCenter.flow)
+    }
+
+    /** Shows the install panel directly (called after user confirms in UpdateDialog). */
+    fun showInstallPanel() {
+        val panel = dev.screentrans.ui.UpdatePanel(context,
+            onDownload = { UpdateCenter.download(context, scope, ::renderUpdate) },
+            onInstall = { UpdateCenter.install(context) },
+            onClose = host::dismiss)
+        updatePanel = panel
+        host.present(panel, focusable = false)
+        renderUpdate()
     }
 
     // ---- training data (📊 Dữ liệu) -----------------------------------------------------------
