@@ -12,7 +12,7 @@ class Engine:
 
 WINDOWS = [
     Engine("windows", "Windows OCR", "Nhanh (~30 ms), có sẵn trong Windows. Mặc định."),
-    Engine("rapid", "RapidOCR (PaddleOCR) — thử nghiệm",
+    Engine("rapid", "RapidOCR (PaddleOCR)",
            "Chậm (~5 giây mỗi ảnh): chỉ dùng cho dịch 1 lần; tự động dịch vẫn dùng Windows OCR."),
 ]
 _IMPORTS = {"rapid": "rapidocr_onnxruntime"}
