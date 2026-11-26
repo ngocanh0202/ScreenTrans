@@ -31,7 +31,7 @@ android {
 
 dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
-    implementation("org.opencv:opencv-android:4.9.0")
+    implementation("com.quickbirdstudios:opencv:4.5.3")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }
