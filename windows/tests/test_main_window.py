@@ -155,13 +155,15 @@ def test_select_region_button_disabled_when_live_scope_is_screen(qtbot):
     assert window.select_region_button.isEnabled()
 
 
-def test_window_has_scrollable_content_and_reasonable_minimum(qtbot):
+def test_window_has_scrollable_content(qtbot):
     window = _window(qtbot)
     scroll = window.findChild(QScrollArea)
 
     assert scroll is not None and scroll.widgetResizable()
     assert window.size() == QSize(460, 700)
-    assert window.minimumWidth() <= 460 and window.minimumHeight() <= 700
+    # fixed-size: minimum and maximum are the same
+    assert window.minimumWidth() == 460 and window.minimumHeight() == 700
+    assert window.maximumWidth() == 460 and window.maximumHeight() == 700
 
 
 def test_close_and_minimize_hide_without_destroying(qtbot):
@@ -186,18 +188,6 @@ def test_close_and_minimize_hide_without_destroying(qtbot):
     window.showNormal()
     qtbot.waitUntil(window.isVisible)
 
-
-def test_window_can_shrink_and_scroll_on_low_screen(qtbot):
-    window = _window(qtbot)
-    window.show()
-
-    window.resize(420, 320)
-    qtbot.waitUntil(lambda: window.height() == 320)
-    scroll = window.findChild(QScrollArea)
-
-    assert window.width() == 420
-    assert scroll.height() <= window.height()
-    assert scroll.verticalScrollBar().maximum() > 0
 
 
 # ---- one window: dialogs open as pages inside it ----------------------------------------------------------
@@ -250,15 +240,17 @@ def test_a_page_opened_while_hidden_shows_the_window_and_hides_it_after(qtbot):
     assert not window.isVisible() and not window.windowFlags() & Qt.WindowStaysOnTopHint
 
 
-def test_a_wide_page_widens_the_window_and_home_gets_its_size_back(qtbot):
-    from PySide6.QtWidgets import QDialog
+def test_a_wide_page_stays_inside_the_fixed_window(qtbot):
+    from PySide6.QtWidgets import QDialog, QLabel, QVBoxLayout
 
     window = _window(qtbot)
     window.show()
     before = window.size()
     page = QDialog()
     page.setMinimumWidth(before.width() + 200)
+    QVBoxLayout(page).addWidget(QLabel("wide content"))
     window.push_page(page, "terms", "Thuật ngữ", lambda r: None)
-    assert window.width() > before.width()
+    # fixed-size: the window does NOT widen; pages scroll inside it
+    assert window.size() == before
     page.reject()
     assert window.size() == before

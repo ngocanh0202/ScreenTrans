@@ -8,8 +8,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from app.gui.overlay import FONT
 
@@ -41,6 +41,7 @@ class SettingsValues:
     opacity: float = 0.94  # background darkness behind translations
     ocr_scale: float = 1.0  # enlarge before Windows OCR ("Độ nhận diện chữ")
     auto_every: int = 0     # the current game: auto-analysis after N new lines (0 = off, run it with the button)
+    floating_button: bool = True  # show a small floating button when the window is hidden
 
 
 def nearest(options: list[tuple[float, str]], value: float) -> int:
@@ -150,6 +151,9 @@ class SettingsDialog(QDialog):
         self.auto_every.setSuffix(" câu mới")
         self.auto_every.setValue(values.auto_every)
         form.addRow(f"Tự phân tích khi có{f' ({game})' if game else ''}:", self.auto_every)
+        self.floating_button_cb = QCheckBox("Hiển thị nút nổi khi ẩn cửa sổ")
+        self.floating_button_cb.setChecked(values.floating_button)
+        form.addRow("", self.floating_button_cb)
         if on_analysis is not None:
             self.analysis_button = QPushButton("Phân tích game…")
             self.analysis_button.clicked.connect(on_analysis)
@@ -160,8 +164,16 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
-        layout.addLayout(form)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        inner = QWidget()
+        inner.setLayout(form)
+        scroll.setWidget(inner)
+        layout.addWidget(scroll, 1)
         layout.addWidget(buttons)
+        self.setFixedSize(520, 640)
 
     def values(self) -> SettingsValues:
         return SettingsValues(
@@ -182,6 +194,7 @@ class SettingsDialog(QDialog):
             opacity=float(self.opacity.currentData()),
             ocr_scale=float(self.ocr_scale.currentData()),
             auto_every=int(self.auto_every.value()),
+            floating_button=self.floating_button_cb.isChecked(),
         )
 
     # ---- remote translation engines -------------------------------------------------------------------

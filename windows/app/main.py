@@ -19,6 +19,7 @@ from app import factory
 from app.capture import capture_region
 from app.config import Config, load_config
 from app.glossary import COMMON_GLOSSARY, Glossary, games_dir
+from app.gui.floating_button import FloatingButton
 from app.gui.fullscreen import FullscreenOverlay
 from app.gui.hotkeys import HotkeyManager
 from app.gui.live_overlay import AreaOverlay
@@ -278,6 +279,11 @@ class TrayApp(QObject):
         self.window.opacity_changed.connect(self.set_opacity)
         self.window.ocr_changed.connect(self.set_ocr)
         self.window.ocr_scale_changed.connect(self.set_ocr_scale)
+        self.window.visibilityChanged.connect(self._on_window_visibility_changed)
+        self._floating_button: FloatingButton | None = None
+        if getattr(self.config, "floating_button", True):
+            self._floating_button = FloatingButton()
+            self._floating_button.clicked.connect(self.show_window)
         self.refresh_window()
 
     def show_window(self) -> None:
@@ -285,6 +291,17 @@ class TrayApp(QObject):
         self.window.showNormal()
         self.window.raise_()
         self.window.activateWindow()
+        if self._floating_button is not None:
+            self._floating_button.hide()
+
+    def _on_window_visibility_changed(self, vis: int) -> None:
+        """Show the floating button when the main window disappears (close, Esc, minimize→hide)."""
+        from PySide6.QtCore import Qt
+        if vis == Qt.WindowHidden and self._floating_button is not None:
+            self._floating_button.show()
+            self._floating_button.move_to_current_position()
+        elif vis != Qt.WindowHidden and self._floating_button is not None:
+            self._floating_button.hide()
 
     def _window_state(self) -> MainWindowState:
         from app.translate.remote import NAMES
@@ -1007,7 +1024,8 @@ class TrayApp(QObject):
                                saved_keys=tuple(e for e in NAMES if keys.get(e)),
                                used_today=Usage(self._data_dir()).used(), llm_notes=p0.llm_notes,
                                opacity=self.config.overlay.opacity, ocr_scale=self.config.ocr.upscale,
-                               auto_every=self._auto_every(p0.id))
+                               auto_every=self._auto_every(p0.id),
+                               floating_button=getattr(self.config, "floating_button", True))
         dialog = self._settings_factory(shown)
         self._present(dialog, "settings", "⚙  Cài đặt", lambda: self._apply_settings(dialog.values(), p0, llm, keys))
 
@@ -1040,10 +1058,18 @@ class TrayApp(QObject):
         self.config.overlay.text_scale, self.config.overlay.opacity = v.text_scale, v.opacity
         scale_changed = v.ocr_scale != self.config.ocr.upscale
         self.config.ocr.upscale = v.ocr_scale
+        self.config.floating_button = v.floating_button
+        if v.floating_button and self._floating_button is None:
+            self._floating_button = FloatingButton()
+            self._floating_button.clicked.connect(self.show_window)
+            self.window.visibilityChanged.connect(self._on_window_visibility_changed)
+        elif not v.floating_button and self._floating_button is not None:
+            self._floating_button.close()
+            self._floating_button = None
         values = load_settings(self._data_dir())  # keep keys this page does not edit (e.g. private_models_repo)
         values.pop("long_text", None)
         values.update({"text_scale": v.text_scale, "opacity": v.opacity, "ocr_scale": v.ocr_scale, "model": v.model,
-                       "llm": new_llm})
+                       "llm": new_llm, "floating_button": v.floating_button})
         save_settings(self._data_dir(), values)
         if scale_changed:
             self._send_ocr_scale()

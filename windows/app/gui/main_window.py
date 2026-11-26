@@ -118,12 +118,9 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("ScreenTrans")
         self.setWindowIcon(icon)
         self.setFont(QFont(FONT, 10))
-        self.setMinimumSize(340, 300)
-        available = QGuiApplication.primaryScreen().availableGeometry()
-        self.resize(min(460, available.width()), min(700, available.height()))
+        self.setFixedSize(460, 700)
 
         self._pages: list[QWidget] = []          # open pages, the top one shown; [] = the home screen
-        self._home_size: QSize | None = None      # the size before a page widened the window
         self._opened_for_page = False             # shown only to show a page (hotkey from the game): hide after
         self.stack = QStackedWidget(self)
         self.setCentralWidget(self.stack)
@@ -319,7 +316,7 @@ class MainWindow(QMainWindow):
         container.page = page
         page.finished.connect(lambda result, c=container: self._page_finished(c, result, on_finished))
         if not self._pages:
-            self._home_size = self.size()
+            pass  # fixed-size window: no need to remember home size
         self._pages.append(container)
         self.stack.addWidget(container)
         self.stack.setCurrentWidget(container)
@@ -337,8 +334,6 @@ class MainWindow(QMainWindow):
             container.deleteLater()
         self.stack.setCurrentWidget(self._pages[-1] if self._pages else self.home)
         if not self._pages:
-            if self._home_size is not None:
-                self.resize(self._home_size)
             if self._opened_for_page:  # back to the game, like a dialog closing
                 self._opened_for_page = False
                 self.hide()
@@ -346,15 +341,7 @@ class MainWindow(QMainWindow):
         on_finished(result)
 
     def _fit_page(self, page: QWidget) -> None:
-        """Widen / heighten the window for a page that needs it (never past the screen)."""
-        screen = (self.screen() or QGuiApplication.primaryScreen()).availableGeometry()
-        hint = page.sizeHint().expandedTo(page.minimumSize())
-        if page.testAttribute(Qt.WA_Resized):  # the dialog chose its own size (resize() in its constructor)
-            hint = hint.expandedTo(page.size())
-        width = min(max(self.width(), hint.width() + 40), screen.width())
-        height = min(max(self.height(), hint.height() + 70), screen.height())
-        if (width, height) != (self.width(), self.height()):
-            self.resize(width, height)
+        """Pages scroll inside the fixed-size window; nothing to fit."""
 
     def _show_for_page(self) -> None:
         if not self.isVisible() or self.isMinimized():

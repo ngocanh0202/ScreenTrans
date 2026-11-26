@@ -91,6 +91,7 @@ class Config:
     logging: Logging = field(default_factory=Logging)
     models: Models = field(default_factory=Models)
     paths: Paths = field(default_factory=Paths)
+    floating_button: bool = True  # show a small floating button when the main window is hidden
 
 
 def _apply(obj, data: dict, where: str) -> None:
