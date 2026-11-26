@@ -124,3 +124,12 @@ def test_auto_analysis_spin_and_analysis_button(qtbot):
     assert d.values().auto_every == 0 and "tắt" in d.auto_every.specialValueText()
     d.analysis_button.click()
     assert opened == [1]
+
+
+def test_floating_button_toggle(qtbot):
+    d = SettingsDialog(SettingsValues(**{**V.__dict__, "floating_button": True}))
+    qtbot.addWidget(d)
+    assert d.floating_button_cb.isChecked()
+    assert d.values().floating_button is True
+    d.floating_button_cb.setChecked(False)
+    assert d.values().floating_button is False
