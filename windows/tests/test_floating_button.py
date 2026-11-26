@@ -24,7 +24,7 @@ def test_floating_button_emits_click(qtbot):
     qtbot.addWidget(btn)
     btn.show()
 
-    event = QMouseEvent(QMouseEvent.Type.MousePress, QPoint(22, 22), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+    event = QMouseEvent(QMouseEvent.Type.MouseButtonPress, QPoint(22, 22), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
     btn.mousePressEvent(event)
     assert len(clicks) == 1
 
