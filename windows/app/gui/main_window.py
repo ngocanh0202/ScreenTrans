@@ -117,21 +117,6 @@ class MainWindow(QMainWindow):
     def __init__(self, icon: QIcon, ocr_options: list[tuple[str, str, bool]], parent=None):
         super().__init__(parent)
         self._visible = False
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        if not self._visible:
-            self._visible = True
-            self.visibilityChanged.emit(True)
-
-    def hideEvent(self, event) -> None:
-        super().hideEvent(event)
-        if self._visible:
-            self._visible = False
-            self.visibilityChanged.emit(False)
-
-    def __init__(self, icon: QIcon, ocr_options: list[tuple[str, str, bool]], parent=None):
-        super().__init__(parent)
         self.setWindowTitle("ScreenTrans")
         self.setWindowIcon(icon)
         self.setFont(QFont(FONT, 10))
@@ -256,6 +241,16 @@ class MainWindow(QMainWindow):
         self.quit_button.setProperty("danger", True)
         layout.addLayout(footer)
         self.setStyleSheet(self._stylesheet())
+
+    def showEvent(self, event) -> None:
+        if not self._visible:
+            self._visible = True
+            self.visibilityChanged.emit(True)
+
+    def hideEvent(self, event) -> None:
+        if self._visible:
+            self._visible = False
+            self.visibilityChanged.emit(False)
 
     def closeEvent(self, event) -> None:
         """Closing the control surface leaves the tray app, Live and hotkeys running."""
