@@ -9,7 +9,7 @@ import screentrans.text.Deskew
 import screentrans.text.Line
 
 /** ML Kit Latin text recognition (bundled model, no Play Services download). Call off the main thread. */
-class MlKitOcr : AutoCloseable {
+class MlKitOcr : IOcrEngine, AutoCloseable {
     private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
 
     override fun close() = recognizer.close()
