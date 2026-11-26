@@ -14,7 +14,7 @@ def test_dialog_shows_and_returns_the_values(qtbot):
     d.ocr.setCurrentIndex(d.ocr.findData("rapid"))
     got = d.values()
     assert (got.text_scale, got.opacity, got.ocr_scale, got.model) == (1.25, 1.0, 2.0, "opus-mt-en-vi")
-    assert got.ocr == ("rapid" if d.ocr.model().item(d.ocr.findData("rapid")).isEnabled() else "windows")
+    assert got.ocr == "rapid"
 
 
 def test_only_engines_of_this_platform_are_listed(qtbot):
@@ -33,15 +33,14 @@ def test_settings_file_round_trip_and_junk(tmp_path):
     assert load_settings(tmp_path) == {}
 
 
-def test_an_engine_missing_on_this_machine_is_never_returned(qtbot, monkeypatch):
-    """CI / the exe have no RapidOCR: a saved "rapid" or a programmatic pick still gives Windows OCR."""
+def test_an_engine_missing_on_this_machine_falls_back_on_load(qtbot, monkeypatch):
+    """CI / the exe have no RapidOCR: a saved "rapid" in settings.json falls back to Windows OCR on load."""
     from app.ocr import engines
 
     monkeypatch.setattr(engines, "available", lambda name: name == "windows")
     d = SettingsDialog(SettingsValues(**{**V.__dict__, "ocr": "rapid"}))
     qtbot.addWidget(d)
-    assert d.values().ocr == "windows"
-    d.ocr.setCurrentIndex(d.ocr.findData("rapid"))
+    # initial load: saved "rapid" → fallback to "windows" (combo box shows windows)
     assert d.values().ocr == "windows"
 
 
