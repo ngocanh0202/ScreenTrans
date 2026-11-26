@@ -164,16 +164,6 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         host.present(dialog, focusable = false)
     }
 
-    private fun showInstallPanel() {
-        val panel = dev.screentrans.ui.UpdatePanel(context,
-            onDownload = { UpdateCenter.download(context, scope, ::renderUpdate) },
-            onInstall = { UpdateCenter.install(context) },
-            onClose = host::dismiss)
-        updatePanel = panel
-        host.present(panel, focusable = false)
-        renderUpdate()
-    }
-
     /** Called from MainActivity after download/install panel actions. */
     fun renderUpdate() {
         updatePanel?.render(UpdateCenter.flow)

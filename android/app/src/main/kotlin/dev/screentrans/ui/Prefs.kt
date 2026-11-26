@@ -112,4 +112,7 @@ class Prefs(context: Context) {
 
     /** Generic boolean read (for keys not yet promoted to typed properties). */
     fun getBoolean(key: String, default: Boolean) = sp.getBoolean(key, default)
+
+    /** Raw editor for one-off writes used outside the typed API. */
+    fun edit() = sp.edit()
 }
