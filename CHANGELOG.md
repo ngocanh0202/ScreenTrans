@@ -2,6 +2,8 @@
 
 ## Chưa phát hành
 
+## v0.2.0
+
 - **Sửa Live vùng (Windows) dịch sai chỗ / ngoài vùng**: vùng Live giờ thuộc về cửa sổ nằm dưới vùng vừa chọn, không phải cửa sổ đang ở trước đó (mở app từ taskbar/tray từng làm taskbar `explorer.exe` thành "game", vùng bị tính theo dải taskbar rồi bị cắt). Taskbar / desktop / Start không bao giờ được nhận là game. Hoàn tác thay đổi tọa độ màn hình phụ (gốc màn hình trong Qt là điểm ảnh thật).
 - **OCR PaddleOCR**: Windows — bản exe đóng gói kèm RapidOCR (PaddleOCR) nên chọn được trong "Bộ OCR"; engine chưa cài hiện "— chưa cài" và không chọn được thay vì âm thầm quay về Windows OCR. Android — nạp thư viện OpenCV (trước đây chưa bao giờ nạp nên PaddleOCR luôn lỗi), dùng gói OpenCV chính thức `org.opencv:opencv`, đọc ảnh tối đa 1280 px (nhanh hơn nhiều), bỏ dòng nhiễu độ tin cậy thấp; Paddle không khởi động được hoặc lỗi 3 lần liên tiếp → tự chuyển sang ML Kit và báo.
 - **Thông báo cập nhật**: Windows — hộp thoại "Có bản cập nhật mới" trước đây lỗi ngay khi mở (sai tham số) và nút ⬆ "Tải cập nhật" không làm gì; giờ hộp thoại hiện không chặn app, "Cập nhật ngay" tải ở nền, "Để sau" chỉ bỏ hỏi lại bản đó (nút ⬆ vẫn cập nhật được), chữ đọc được trên nền sáng. Android — không hiện hai hộp thoại chồng nhau / mỗi lần quay lại app, "Cập nhật ngay" tải luôn (trước phải bấm thêm "Tải cập nhật"). Cả hai: tải lỗi thì nút / ô ⬆ vẫn còn để thử lại (trước biến mất tới lần kiểm tra sau 24 giờ).
