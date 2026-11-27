@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, QProcess, QRect, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, QProcess, QRect, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
@@ -36,7 +36,7 @@ from app.gui.models_dialog import ModelsDialog
 from app.gui.terms_dialog import TermsDialog
 from app.gui.update_dialog import UpdateDialog
 from app.gui.settings_dialog import OPACITIES, SCALES, SettingsDialog, SettingsValues, load_settings, save_settings
-from app.gui.foreground import current_game, game_window
+from app.gui.foreground import current_game, game_window, window_at as window_at_point
 from app.profiles import DEFAULT_ID, Profile, ProfileStore, _rel, to_rel
 from app.paths import default_config_path
 from app.build_info import BUILD_SHA
@@ -95,15 +95,12 @@ def app_icon() -> QIcon:
 
 
 def screen_for_physical(x: int, y: int):
-    """QScreen whose physical area contains (x, y); Qt keeps each screen's native origin.
-    x, y are in physical pixels (virtual screen coords). Screen geometry is logical; convert to physical for comparison."""
+    """QScreen whose physical area contains (x, y), physical pixels. On Windows Qt keeps each screen's NATIVE
+    (physical) origin and only its size is logical (see overlay.physical_to_logical): the area is
+    [left, left + width * dpr). Scaling the origin too put secondary monitors in the wrong place."""
     for screen in QGuiApplication.screens():
         g, dpr = screen.geometry(), screen.devicePixelRatio()
-        phys_left = round(g.left() * dpr)
-        phys_top = round(g.top() * dpr)
-        phys_right = round((g.left() + g.width()) * dpr)
-        phys_bottom = round((g.top() + g.height()) * dpr)
-        if phys_left <= x < phys_right and phys_top <= y < phys_bottom:
+        if g.left() <= x < g.left() + g.width() * dpr and g.top() <= y < g.top() + g.height() * dpr:
             return screen
     return QGuiApplication.primaryScreen()
 
@@ -133,6 +130,7 @@ class TrayApp(QObject):
         foreground: Callable = current_game,
         window_of: Callable = game_window,
         timers: bool = True,
+        window_at: Callable | None = None,
     ):
         super().__init__()
         self.config = config
@@ -163,6 +161,8 @@ class TrayApp(QObject):
         self._foreground = foreground
         self._hwnd_cache: dict = {}
         self._window_of = window_of if window_of is not game_window else (lambda exe: game_window(exe, cache=self._hwnd_cache))
+        # the window under a selected Live region (real Win32 only with the real foreground detection; fakes: none)
+        self._window_at = window_at or (window_at_point if foreground is current_game else (lambda x, y: None))
         self._set_game_job: int | None = None
         self.profiles = ProfileStore(self._data_dir() / "profiles")
         try:
@@ -261,7 +261,8 @@ class TrayApp(QObject):
     def _build_window(self) -> None:
         from app.ocr import engines
 
-        options = [(e.name, e.label, engines.available(e.name)) for e in engines.WINDOWS]
+        options = [(e.name, e.label + ("" if engines.available(e.name) else " — chưa cài"), engines.available(e.name))
+                   for e in engines.WINDOWS]
         self.window = MainWindow(app_icon(), options)
         self.window.translate_region.connect(lambda: self._run_from_window(self.translate_region))
         self.window.translate_fullscreen.connect(lambda: self._run_from_window(self.translate_fullscreen))
@@ -427,15 +428,25 @@ class TrayApp(QObject):
 
     @Slot(object)
     def _on_update_found(self, info) -> None:
-        # Skip if user already deferred this version
-        if self._get_deferred_sha() == info.sha:
-            return
+        """A newer nightly: the ⬆ button always appears (update any time); the dialog asks once per build unless the
+        user chose "Để sau" for this build."""
         self._update.on_found(info)
-        # Show confirmation dialog instead of just updating the button
-        dlg = UpdateDialog(self, info.sha,
-                           on_confirm=lambda: self._start_download(info),
-                           on_defer=lambda: (self._set_deferred_sha(info.sha), self._update.on_error("Đã hủy"), self._render_update()))
-        dlg.exec()
+        self._render_update()
+        if self._get_deferred_sha() == info.sha or getattr(self, "_update_dialog", None) is not None:
+            return
+
+        def closed() -> None:
+            self._update_dialog = None
+
+        dlg = UpdateDialog(info.sha, parent=None,
+                           on_confirm=lambda: (closed(), self._start_download(info)),
+                           on_defer=lambda: (closed(), self._set_deferred_sha(info.sha)))
+        dlg.rejected.connect(closed)
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        self._update_dialog = dlg
+        dlg.open()  # never exec(): a nested event loop at startup blocked hotkeys / Live behind the dialog
+        dlg.raise_()
+        dlg.activateWindow()
 
     @Slot(int, int)
     def _on_update_progress(self, done: int, total: int) -> None:
@@ -454,7 +465,12 @@ class TrayApp(QObject):
         self.notify(f"Cập nhật: {message}")
 
     def _start_download(self, info) -> None:
-        """Called when user confirms update in dialog."""
+        """"Cập nhật ngay" in the dialog, or the ⬆ button while an update is available."""
+        if self._update.phase != "available" or self._update.info is None:
+            return  # already downloading / downloaded: never two downloads into the same file
+        self._update.on_progress(0, 0)
+        self._render_update()
+
         def run() -> None:
             try:
                 self._update_zip = download_update(
@@ -467,8 +483,10 @@ class TrayApp(QObject):
         threading.Thread(target=run, name="update-download", daemon=True).start()
 
     def _on_update_clicked(self) -> None:
-        # When update is ready (downloaded), clicking the button applies it
-        if self._update.can_apply:
+        """The ⬆ button: download an available update (also after "Để sau" or a failed try), apply a ready one."""
+        if self._update.phase == "available" and self._update.info is not None:
+            self._start_download(self._update.info)
+        elif self._update.can_apply:
             self._apply_update()
 
     def _apply_update(self) -> None:
@@ -854,8 +872,10 @@ class TrayApp(QObject):
     def _on_live_region_selected(self, rect: tuple[int, int, int, int]) -> None:
         gw, purpose, was_live = self._select_ctx or (self._game, "replace", False)
         self._select_ctx = None
+        gw = self._region_owner(rect, gw)
         p = self._profile(gw)
-        rel = _rel(list(to_rel(rect, self._frame_of(gw))))
+        frame = gw.client if gw is not None else self._monitor_at(rect[0] + rect[2] // 2, rect[1] + rect[3] // 2)
+        rel = _rel(list(to_rel(rect, frame)))
         if rel is None:
             return
         if purpose == "replace":
@@ -867,6 +887,24 @@ class TrayApp(QObject):
         self.profiles.save(p)
         if purpose == "replace" or was_live:
             self.start_live()
+
+    def _region_owner(self, rect: tuple[int, int, int, int], gw):
+        """The game a selected Live region belongs to: the window under its centre. The window that happened to be
+        in front before (the taskbar, a browser, another game) gave regions relative to the wrong window, so Live
+        read and drew outside the chosen area. Off every window: relative to the monitor (default profile)."""
+        cx, cy = rect[0] + rect[2] // 2, rect[1] + rect[3] // 2
+        hit = self._window_at(cx, cy)
+        if hit is not None:
+            gw = hit
+        elif gw is not None:
+            x, y, w, h = gw.client
+            if not (w > 0 and h > 0 and x <= cx < x + w and y <= cy < y + h):
+                gw = None
+        if gw is not self._game:
+            self._game = gw  # start_live() below uses the same window / profile
+            if gw is not None:
+                self.game_action.setText(f"Game: {gw.title or gw.exe}")
+        return gw
 
     def clear_live_regions(self) -> None:
         p = self._profile()
@@ -1320,15 +1358,11 @@ class TrayApp(QObject):
 
     @staticmethod
     def _on_screen(region: tuple[int, int, int, int]) -> bool:
-        """Region is in physical pixels (virtual screen coords). Check against each screen's physical bounds."""
+        """Region in physical pixels; screens keep their native origin (see screen_for_physical)."""
         x, y, w, h = region
         for screen in QGuiApplication.screens():
             g, dpr = screen.geometry(), screen.devicePixelRatio()
-            phys_left = round(g.left() * dpr)
-            phys_top = round(g.top() * dpr)
-            phys_right = round((g.left() + g.width()) * dpr)
-            phys_bottom = round((g.top() + g.height()) * dpr)
-            if x < phys_right and x + w > phys_left and y < phys_bottom and y + h > phys_top:
+            if x < g.left() + g.width() * dpr and x + w > g.left() and y < g.top() + g.height() * dpr and y + h > g.top():
                 return True
         return False
 
@@ -1494,8 +1528,10 @@ def self_test(model_dir: Path | None = None) -> int:
         from app.translate.ct2 import Ct2Translator
 
         sample = ", sample: " + Ct2Translator(model_dir).translate(["Good morning."])[0]
+    from app.ocr import engines
+
     print(f"OK (ctranslate2 {ctranslate2.__version__}, english ocr: {language_available('en')}, "
-          f"build {BUILD_SHA[:7]}{sample})")
+          f"rapidocr: {engines.available('rapid')}, build {BUILD_SHA[:7]}{sample})")
     return 0
 
 

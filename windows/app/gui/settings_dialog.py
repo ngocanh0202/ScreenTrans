@@ -8,8 +8,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
-                               QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
+                               QLineEdit, QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
 
 from app.gui.overlay import FONT
 
@@ -98,15 +98,17 @@ class SettingsDialog(QDialog):
         notes = []
         for e in engines.WINDOWS:
             ok = engines.available(e.name)
-            label_text = e.label + (" ⚠️" if not ok else "")
-            self.ocr.addItem(label_text, e.name)
-            notes.append(f"• {e.label}: {e.note}" + ("" if ok else " Chưa có trong bản này (cần cài thêm ~190 MB, xem windows/requirements-rapidocr.txt)."))
+            self.ocr.addItem(e.label + ("" if ok else " — chưa cài"), e.name)
+            # an engine missing from this build cannot be picked (it would silently fall back to Windows OCR)
+            self.ocr.model().item(self.ocr.count() - 1).setEnabled(ok)
+            notes.append(f"• {e.label}: {e.note}" + ("" if ok else " Chưa có trong bản này "
+                                                         "(pip install -r windows\\requirements-rapidocr.txt)."))
         wanted = values.ocr if values.ocr in self._ocr_ok else "windows"
         self.ocr.setCurrentIndex(max(0, self.ocr.findData(wanted)))
 
         self.ocr_note = QLabel("\n".join(notes))
         self.ocr_note.setWordWrap(True)
-        self.ocr_note.setStyleSheet("color: #666;")
+        self.ocr_note.setStyleSheet("color: #666; font-size: 9pt;")
 
         self._llm(values)
 
@@ -116,111 +118,128 @@ class SettingsDialog(QDialog):
             self.model.addItem(labels_map.get(v, v), v)
         self.model.setCurrentIndex(max(0, self.model.findData(values.model)))
 
-        # ---- build tight row layout inside scroll area -----------------------------------
-        rows = QVBoxLayout()
-        rows.setSpacing(8)
-        rows.setContentsMargins(0, 0, 0, 0)
-
-        def _add_row(label, widget):
-            row = QWidget()
-            r = QVBoxLayout(row)
-            r.setContentsMargins(0, 0, 0, 0)
-            r.setSpacing(4)
-            lbl = QLabel(label)
-            lbl.setStyleSheet("color: #333; font-weight: bold;")
-            r.addWidget(lbl)
-            r.addWidget(widget)
-            rows.addWidget(row)
-
-        def _add_sep(label):
-            sep = QLabel(label)
-            sep.setStyleSheet("color: #888; font-size: 11px; font-weight: bold; padding-top: 6px;")
-            rows.addWidget(sep)
-
-        _add_row("Cỡ chữ bản dịch:", self.scale)
-        _add_row("Độ tối nền:", self.opacity)
-        if on_models is not None:
-            model_row = QWidget()
-            mb = QHBoxLayout(model_row)
-            mb.setContentsMargins(0, 0, 0, 0)
-            mb.setSpacing(8)
-            mb.addWidget(self.model, 1)
-            self.models_button = QPushButton("Quản lý model…")
-            self.models_button.clicked.connect(on_models)
-            mb.addWidget(self.models_button)
-            _add_row("Model dịch:", model_row)
-        else:
-            _add_row("Model dịch:", self.model)
-
-        _add_row(f"Bộ OCR{f' ({game})' if game else ''}:", self.ocr)
-        _add_sep("Ghi chú OCR:")
-        rows.addWidget(self.ocr_note)
-        _add_row("Độ nhận diện chữ:", self.ocr_scale)
-        _add_row(f"Dịch bằng{f' ({game})' if game else ''}:", self.engine)
-
-        key_row = QWidget()
-        kb = QHBoxLayout(key_row)
-        kb.setContentsMargins(0, 0, 0, 0)
-        kb.setSpacing(8)
-        kb.addWidget(self.key, 1)
-        kb.addWidget(self.delete_key)
-        _add_row("Key / token:", key_row)
-
-        _add_row("Tên model:", self.model_combo)
-        _add_row("Model cho Live:", self.live_combo)
-        _add_row("URL Custom server:", self.kaggle_url)
-        _add_row("Giới hạn mỗi ngày:", self.limit)
-
-        _add_sep("Thông tin:")
-        rows.addWidget(self.usage_label)
-        rows.addWidget(self.privacy)
-        _add_row(f"Ghi chú game cho LLM{f' ({game})' if game else ''}:", self.notes)
-
-        if on_terms is not None:
-            self.terms_button = QPushButton("Xem / sửa thuật ngữ…")
-            self.terms_button.clicked.connect(on_terms)
-            _add_row(f"Thuật ngữ{f' ({game})' if game else ''}:", self.terms_button)
-
         self.auto_every = QSpinBox()
         self.auto_every.setRange(0, 5000)
         self.auto_every.setSingleStep(100)
         self.auto_every.setSpecialValueText("tắt (bấm nút Phân tích game)")
         self.auto_every.setSuffix(" câu mới")
         self.auto_every.setValue(values.auto_every)
-        _add_row(f"Tự phân tích khi có{f' ({game})' if game else ''}:", self.auto_every)
-
-        fb_row = QWidget()
-        fl = QHBoxLayout(fb_row)
-        fl.setContentsMargins(0, 0, 0, 0)
         self.floating_button_cb = QCheckBox("Hiển thị nút nổi khi ẩn cửa sổ")
         self.floating_button_cb.setChecked(values.floating_button)
-        fl.addWidget(self.floating_button_cb)
-        rows.addWidget(fb_row)
 
+        # every combo / field shrinks to the page width: a long item must never widen the page past the window
+        for w in (self.scale, self.opacity, self.ocr, self.ocr_scale, self.model, self.engine, self.model_combo,
+                  self.live_combo):
+            w.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            w.setMinimumContentsLength(10)
+            w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        for w in (self.key, self.kaggle_url, self.limit, self.auto_every):
+            w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            w.setMinimumWidth(0)
+
+        # ---- layout: one card per topic, label above its field (the page is narrow: ~430 px) ------------
+        suffix = f" — {game}" if game else ""
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+
+        def card(title: str, hint: str = "") -> QVBoxLayout:
+            box = QFrame()
+            box.setObjectName("settingsCard")
+            box.setStyleSheet("QFrame#settingsCard { background: #f6f7f9; border: 1px solid #e1e4e8; "
+                              "border-radius: 8px; }")
+            v = QVBoxLayout(box)
+            v.setContentsMargins(12, 10, 12, 12)
+            v.setSpacing(6)
+            head = QLabel(title)
+            head.setStyleSheet("font-weight: bold; font-size: 11pt; color: #1f2328; border: none;")
+            v.addWidget(head)
+            if hint:
+                h = QLabel(hint)
+                h.setWordWrap(True)
+                h.setStyleSheet("color: #666; font-size: 9pt; border: none;")
+                v.addWidget(h)
+            layout.addWidget(box)
+            return v
+
+        def row(v: QVBoxLayout, label: str, widget: QWidget) -> None:
+            lbl = QLabel(label)
+            lbl.setStyleSheet("color: #444; border: none;")
+            v.addWidget(lbl)
+            v.addWidget(widget)
+
+        def pair(*widgets: QWidget) -> QWidget:
+            w = QWidget()
+            h = QHBoxLayout(w)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(6)
+            for i, x in enumerate(widgets):
+                h.addWidget(x, 1 if i == 0 else 0)
+            return w
+
+        display = card("Hiển thị")
+        row(display, "Cỡ chữ bản dịch", self.scale)
+        row(display, "Độ tối nền", self.opacity)
+        display.addWidget(self.floating_button_cb)
+
+        ocr = card(f"Nhận diện chữ (OCR){suffix}")
+        row(ocr, "Bộ OCR", self.ocr)
+        ocr.addWidget(self.ocr_note)
+        row(ocr, "Độ nhận diện chữ (Windows OCR)", self.ocr_scale)
+
+        tr = card(f"Dịch{suffix}")
+        if on_models is not None:
+            self.models_button = QPushButton("Quản lý model…")
+            self.models_button.clicked.connect(on_models)
+            row(tr, "Model trên máy", pair(self.model, self.models_button))
+        else:
+            row(tr, "Model trên máy", self.model)
+        row(tr, "Dịch bằng", self.engine)
+
+        llm = card("Mô hình lớn qua mạng (LLM)", "Chỉ dùng khi \"Dịch bằng\" là Gemini / OpenAI / Claude / Custom server.")
+        row(llm, "Key / token", pair(self.key, self.delete_key))
+        row(llm, "Tên model", self.model_combo)
+        row(llm, "Model cho Live", self.live_combo)
+        row(llm, "URL Custom server", self.kaggle_url)
+        row(llm, "Giới hạn mỗi ngày", self.limit)
+        llm.addWidget(self.usage_label)
+        llm.addWidget(self.privacy)
+
+        g = card(f"Game{suffix}")
+        row(g, "Ghi chú game cho LLM", self.notes)
+        if on_terms is not None:
+            self.terms_button = QPushButton("Xem / sửa thuật ngữ…")
+            self.terms_button.clicked.connect(on_terms)
+            g.addWidget(self.terms_button)
+        row(g, "Tự phân tích khi có", self.auto_every)
         if on_analysis is not None:
             self.analysis_button = QPushButton("Phân tích game…")
             self.analysis_button.clicked.connect(on_analysis)
-            rows.addWidget(self.analysis_button)
+            g.addWidget(self.analysis_button)
 
-        for name, combo in values.hotkeys.items():
-            _add_row(f"{name}:", QLabel(combo))
+        if values.hotkeys:
+            hk = card("Phím tắt")
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(12)
+            grid.setVerticalSpacing(4)
+            for i, (name, combo) in enumerate(values.hotkeys.items()):
+                n = QLabel(name)
+                n.setStyleSheet("color: #444; border: none;")
+                c = QLabel(combo)
+                c.setStyleSheet("font-family: Consolas, monospace; border: none;")
+                grid.addWidget(n, i, 0)
+                grid.addWidget(c, i, 1)
+            grid.setColumnStretch(1, 1)
+            hk.addLayout(grid)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Save).setText("Lưu")
+        buttons.button(QDialogButtonBox.Cancel).setText("Hủy")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-
-        layout = QVBoxLayout(self)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        inner = QWidget()
-        inner.setLayout(rows)
-        inner.setMinimumSize(inner.sizeHint())
-        scroll.setWidget(inner)
-        layout.addWidget(scroll, 1)
         layout.addWidget(buttons)
-        self.setFixedSize(520, 640)
+        # no fixed size: shown as a page of the 460 px main window, which scrolls it (a 520 px dialog was cut off)
+        self.setMinimumWidth(0)
 
     def values(self) -> SettingsValues:
         ocr = str(self.ocr.currentData()) or "windows"

@@ -102,7 +102,7 @@ def game(exe="game.exe", client=(0, 0, 1920, 1080), title="Game", minimized=Fals
     return GameWindow(1, exe, title, client, minimized)
 
 
-def _app(qtbot, ok=True, tmp_path=None, fg=None):
+def _app(qtbot, ok=True, tmp_path=None, fg=None, window_at=None):
     from app.main import TrayApp
 
     cfg = Config()
@@ -118,7 +118,7 @@ def _app(qtbot, ok=True, tmp_path=None, fg=None):
     fg = fg or Foreground()
     app = TrayApp(cfg, worker_factory=factory, hotkeys=hotkeys, selector=selector, capture=capture,
                   monitor_at=lambda x, y: (0, 0, 1920, 1080), cursor=lambda: (500, 500), capture_delay_ms=0,
-                  foreground=fg.current, window_of=fg.window, timers=False)
+                  foreground=fg.current, window_of=fg.window, timers=False, window_at=window_at)
     app.start()
     return app, factory, hotkeys, selector, captures
 
@@ -1321,3 +1321,64 @@ def test_a_failed_auto_analysis_is_not_retried_every_minute(qtbot, tmp_path):
     qtbot.waitUntil(lambda: not app._auto_running and bool(calls), timeout=3000)
     app.maybe_auto_analyse()  # a minute later: still the same lines
     assert calls == [1] and "định dạng" in load_state(tmp_path, "game.exe").auto_error
+
+
+def test_a_live_region_belongs_to_the_window_under_it_not_the_last_one_in_front(qtbot, tmp_path):
+    """The window in front before (taskbar, browser) gave regions relative to the wrong window: Live read and drew
+    outside the chosen area. The window under the selection's centre owns the region."""
+    from app.profiles import ProfileStore
+
+    fg = Foreground()
+    fg.game = game("browser.exe", client=(0, 0, 400, 300), title="Browser")
+    real = game("real.exe", client=(100, 100, 1280, 720), title="Real game")
+    fg.windows = {"real.exe": real, "browser.exe": fg.game}
+    app, _, _, selector, _ = _app(qtbot, tmp_path=tmp_path, fg=fg,
+                                  window_at=lambda x, y: real if 100 <= x < 1380 and 100 <= y < 820 else None)
+    app.select_live_region()
+    selector.selected.emit((740, 600, 640, 120))
+    p = ProfileStore(tmp_path / "profiles").get("real.exe")
+    assert p is not None and p.regions == [(0.5, 0.694444, 0.5, 0.166667)]
+    assert ProfileStore(tmp_path / "profiles").get("browser.exe") is None or not \
+        ProfileStore(tmp_path / "profiles").get("browser.exe").regions
+    assert app.live is not None and app.live.running
+    assert app.live.regions == [(740, 600, 640, 120)]
+    app.stop_live()
+
+
+def test_update_found_asks_once_and_the_button_downloads_after_defer(qtbot, tmp_path, monkeypatch):
+    """The dialog crashed (wrong arguments) and the ⬆ button did nothing while an update was available."""
+    import app.main as main_mod
+    from app.update import UpdateInfo
+
+    downloads = []
+    monkeypatch.setattr(main_mod, "download_update", lambda info, d, progress: downloads.append(info.sha) or d / "x.zip")
+    app, *_ = _app(qtbot, tmp_path=tmp_path)
+    info = UpdateInfo("a" * 40, "ScreenTrans-windows.zip", "https://dl/zip", 100, None)
+    app._on_update_found(info)
+    dlg = app._update_dialog
+    assert dlg is not None and dlg.isVisible()
+    assert app._update.phase == "available"  # the button is there too
+    dlg.defer_button.click()
+    assert app._update_dialog is None
+    assert app._get_deferred_sha() == info.sha
+    app._on_update_found(info)  # the same build again: no dialog
+    assert app._update_dialog is None
+    app._on_update_clicked()  # but the ⬆ button still updates
+    qtbot.waitUntil(lambda: downloads == [info.sha])
+    qtbot.waitUntil(lambda: app._update.phase == "ready")
+
+
+def test_update_dialog_confirm_starts_the_download(qtbot, tmp_path, monkeypatch):
+    import app.main as main_mod
+    from app.update import UpdateInfo
+
+    downloads = []
+    monkeypatch.setattr(main_mod, "download_update", lambda info, d, progress: downloads.append(info.sha) or d / "x.zip")
+    app, *_ = _app(qtbot, tmp_path=tmp_path)
+    info = UpdateInfo("b" * 40, "ScreenTrans-windows.zip", "https://dl/zip", 100, None)
+    app._on_update_found(info)
+    app._update_dialog.update_button.click()
+    qtbot.waitUntil(lambda: app._update.phase == "ready")
+    assert downloads == [info.sha]
+    app._on_update_clicked()  # while ready the button applies; a second download never starts
+    assert downloads == [info.sha]

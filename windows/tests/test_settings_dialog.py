@@ -55,7 +55,7 @@ def test_kaggle_engine_is_displayed_as_custom_server(qtbot):
     qtbot.addWidget(d)
     assert d.engine.itemData(d.engine.findData("kaggle")) == "kaggle"  # internal id kept
     assert d.engine.itemText(d.engine.findData("kaggle")) == "Custom server"
-    assert any(label.text() == "URL Custom server:" for label in d.findChildren(QLabel))
+    assert any(label.text() == "URL Custom server" for label in d.findChildren(QLabel))
 
 
 def test_translation_engines_key_model_and_privacy_warning(qtbot):

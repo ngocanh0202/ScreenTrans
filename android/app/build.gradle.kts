@@ -44,6 +44,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    packaging {
+        // OpenCV (PaddleOCR) and other native AARs may each ship the C++ runtime
+        jniLibs.pickFirsts += listOf("**/libc++_shared.so")
+    }
+
     androidResources {
         noCompress += listOf("onnx", "json", "txt", "yml")
     }

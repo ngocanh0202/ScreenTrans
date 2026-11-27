@@ -36,8 +36,8 @@ class SettingsPanel(
     private val likeGame = segment("🎮 Giống game") { onReadable(false) }
     private val grow = segment("↕ Kéo dài khung") { onGrowLong(true) }
     private val shrink = segment("🔍 Thu nhỏ chữ") { onGrowLong(false) }
-    private val mlkitSegment = segment("🔤 ML Kit (nhanh)") { onOcrEngine("mlkit") }
-    private val paddleSegment = segment("🅿 Paddle (PP-OCRv5)") { onOcrEngine("paddle") }
+    private val paddleSegment = option("🅿  PaddleOCR (PP-OCRv5)", "Đọc chữ nhỏ / chữ nghiêng tốt hơn, chậm hơn") { onOcrEngine("paddle") }
+    private val mlkitSegment = option("🔤  ML Kit", "Nhanh, nhẹ — hợp với Live trên máy yếu") { onOcrEngine("mlkit") }
     private val scaleLabel = TextView(context).apply {
         gravity = Gravity.CENTER; textSize = 15f; setTextColor(Color.WHITE)
     }
@@ -54,7 +54,7 @@ class SettingsPanel(
         // the sections scroll between the title and "Đóng": in landscape (games) the panel is taller than the screen
         val body = LinearLayout(context).apply { orientation = VERTICAL }
         body.addView(caption("Kiểu bản dịch"))
-        body.addView(verticalPair(readable, likeGame))
+        body.addView(pair(readable, likeGame))
         body.addView(caption("Cỡ chữ bản dịch"))
         body.addView(LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -64,10 +64,10 @@ class SettingsPanel(
             addView(square("+") { onScale(true) })
         })
         body.addView(caption("Khi bản dịch dài"))
-        body.addView(verticalPair(grow, shrink))
+        body.addView(pair(grow, shrink))
         body.addView(caption("Bộ OCR"))
-        // mlkit (default, fast) or paddle (PP-OCRv5, slower but better for small/tilted text)
-        body.addView(verticalPair(mlkitSegment, paddleSegment))
+        // paddle (PP-OCRv5, better on small / tilted text) or mlkit (fast); one option per row with its hint
+        body.addView(verticalPair(paddleSegment, mlkitSegment))
         body.addView(caption("Công cụ"))
         val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         val columns = if (landscape) 4 else 2  // a lower panel in landscape
@@ -100,7 +100,7 @@ class SettingsPanel(
         select(grow, v.growLong)
         select(shrink, !v.growLong)
         scaleLabel.text = "${(v.textScale * 100).toInt()}%"
-        select(mlkitSegment, v.ocrEngine == "mlkit")
+        select(mlkitSegment, v.ocrEngine != "paddle")
         select(paddleSegment, v.ocrEngine == "paddle")
     }
 
@@ -126,14 +126,27 @@ class SettingsPanel(
         orientation = VERTICAL
         background = GradientDrawable().apply { setColor(idle); cornerRadius = context.dp(9).toFloat() }
         setPadding(context.dp(3), context.dp(3), context.dp(3), context.dp(3))
-        addView(a)
-        addView(b)
+        addView(a, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(b, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = context.dp(3) })
+    }
+
+    /** A full-width choice: a bold title and a smaller grey hint under it. */
+    private fun option(title: String, hint: String, action: () -> Unit) = segment("") { action() }.apply {
+        gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        setPadding(context.dp(12), context.dp(8), context.dp(12), context.dp(8))
+        text = android.text.SpannableStringBuilder(title).apply {
+            append("\n")
+            val start = length
+            append(hint)
+            setSpan(android.text.style.RelativeSizeSpan(0.8f), start, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
     }
 
     private fun segment(label: String, action: () -> Unit) = TextView(context).apply {
         text = label
         gravity = Gravity.CENTER
         textSize = 14f
+        maxLines = 3
         setPadding(context.dp(8), context.dp(9), context.dp(8), context.dp(9))
         background = GradientDrawable().apply { cornerRadius = context.dp(7).toFloat() }
         setOnClickListener { action() }

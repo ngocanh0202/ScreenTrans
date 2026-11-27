@@ -1,69 +1,62 @@
-"""Nightly update confirmation dialog: "Cập nhật ngay" / "Để sau"."""
+"""Nightly update confirmation: "Cập nhật ngay" / "Để sau" (same choices as Android's UpdateDialog)."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QHBoxLayout, QPushButton
 from PySide6.QtGui import QFont
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+
+from app.gui.overlay import FONT
 
 
 class UpdateDialog(QDialog):
-    """Confirmation dialog shown when a new nightly build is available."""
+    """Non-blocking: shown with open(); `on_confirm` / `on_defer` run after it closes. Closing with X / Esc is
+    "not now" for this run only (asked again next start), "Để sau" skips this build for good."""
 
-    def __init__(self, sha: str, on_confirm, on_defer):
-        super().__init__()
+    def __init__(self, sha: str, on_confirm, on_defer, parent=None):
+        super().__init__(parent, Qt.WindowStaysOnTopHint)
         self.setWindowTitle("Cập nhật ScreenTrans")
-        self.setModal(True)
-        self.setFixedWidth(420)
+        self.setFont(QFont(FONT, 10))
+        self.setFixedWidth(400)
+        self.choice = ""  # "confirm" / "defer" / "" (closed)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(14)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(12)
 
-        # Title
         title = QLabel("⬆  Có bản cập nhật mới")
-        title.setFont(QFont("", 14, QFont.Bold))
+        title.setFont(QFont(FONT, 13, QFont.Bold))
         layout.addWidget(title)
 
-        # Version info
-        info = QLabel(
-            f"SHA: {sha[:12]}\n\n"
-            "Bản nightly mới nhất trên GitHub. Dữ liệu và cài đặt của bạn được giữ nguyên.\n"
-            "ScreenTrans sẽ tự tải về và cài đặt."
-        )
+        info = QLabel(f"Phiên bản nightly <b>{sha[:7]}</b> trên GitHub.<br>"
+                      "Dữ liệu và cài đặt của bạn được giữ nguyên. ScreenTrans tải bản mới ở nền; "
+                      "tải xong bấm <b>Cập nhật &amp; khởi động lại</b> trong cửa sổ chính hoặc khay hệ thống.")
         info.setWordWrap(True)
-        info.setStyleSheet("color: #ccc;")
+        info.setStyleSheet("color: #555;")  # readable on the light default theme (#ccc was nearly invisible)
         layout.addWidget(info)
 
-        # Buttons row
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(12)
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        self.update_button = QPushButton("Cập nhật ngay")
+        self.update_button.setMinimumHeight(36)
+        self.update_button.setDefault(True)
+        self.update_button.setStyleSheet(
+            "QPushButton { background: #2563eb; color: white; border: none; border-radius: 6px; font-weight: bold; }"
+            "QPushButton:hover { background: #1d4ed8; }")
+        self.update_button.clicked.connect(lambda: self._close_with("confirm"))
+        self.defer_button = QPushButton("Để sau")
+        self.defer_button.setMinimumHeight(36)
+        self.defer_button.setToolTip("Không hỏi lại bản này; vẫn cập nhật được bằng nút ⬆ trong cửa sổ chính / khay.")
+        self.defer_button.clicked.connect(lambda: self._close_with("defer"))
+        row.addWidget(self.update_button, 1)
+        row.addWidget(self.defer_button, 1)
+        layout.addLayout(row)
 
-        update_btn = QPushButton("Cập nhật ngay")
-        update_btn.setMinimumHeight(40)
-        update_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #2563eb;
-                color: white;
-                border-radius: 6px;
-                font-weight: bold;
-                font-size: 13px;
-            }
-            QPushButton:hover { background-color: #1d4ed8; }
-        """)
-        update_btn.clicked.connect(lambda: (self.accept(), on_confirm()))
+        self.finished.connect(lambda _: self._run(on_confirm, on_defer))
 
-        defer_btn = QPushButton("Để sau")
-        defer_btn.setMinimumHeight(40)
-        defer_btn.setStyleSheet("""
-            QPushButton {
-                background-color: transparent;
-                color: #a0a0b0;
-                border: 1px solid #3a3a4a;
-                border-radius: 6px;
-                font-size: 13px;
-            }
-            QPushButton:hover { border-color: #555; color: #ddd; }
-        """)
-        defer_btn.clicked.connect(lambda: (self.reject(), on_defer()))
+    def _close_with(self, choice: str) -> None:
+        self.choice = choice
+        self.accept() if choice == "confirm" else self.reject()
 
-        btn_row.addWidget(update_btn, 1)
-        btn_row.addWidget(defer_btn, 1)
-        layout.addLayout(btn_row)
+    def _run(self, on_confirm, on_defer) -> None:
+        if self.choice == "confirm":
+            on_confirm()
+        elif self.choice == "defer":
+            on_defer()

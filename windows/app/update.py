@@ -49,7 +49,8 @@ def _json(url: str, opener) -> dict:
 
 
 class UpdateState:
-    """Pure UI state machine: idle → available → downloading → ready, errors back to idle.
+    """Pure UI state machine: idle → available → downloading → ready; a failed download goes back to available
+    (the button stays, the user can try again — it used to vanish until the next check a day later).
 
     Qt code drives this from worker-thread callbacks; rendering stays in the GUI layer.
     """
@@ -79,7 +80,7 @@ class UpdateState:
         self.percent = 100
 
     def on_error(self, message: str) -> None:
-        self.phase = "idle"
+        self.phase = "available" if self.info is not None else "idle"
         self.percent = 0
         self.error = message
 

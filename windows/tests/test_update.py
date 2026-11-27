@@ -183,12 +183,12 @@ def test_update_state_flow():
     assert s.phase == "ready" and s.can_apply
 
 
-def test_update_state_download_error_returns_to_idle():
+def test_update_state_download_error_can_be_retried():
     s = UpdateState()
     s.on_found(UpdateInfo(SHA, "ScreenTrans-windows.zip", "https://dl/zip", 100, None))
     s.on_progress(50, 100)
     s.on_error("mất mạng")
-    assert s.phase == "idle" and not s.can_apply
+    assert s.phase == "available" and not s.can_apply  # the button stays: try again
     assert s.error == "mất mạng"
 
 

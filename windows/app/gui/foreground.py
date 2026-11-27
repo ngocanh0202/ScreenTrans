@@ -65,6 +65,21 @@ class Win32Api:
     def is_window(self, hwnd: int) -> bool:
         return bool(self.u.IsWindow(wintypes.HWND(hwnd)))
 
+    def cloaked(self, hwnd: int) -> bool:
+        """Hidden by DWM (suspended UWP apps, windows on another virtual desktop) although "visible"."""
+        try:
+            value = ctypes.c_int(0)
+            ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(hwnd), 14, ctypes.byref(value),  # DWMWA_CLOAKED
+                                                       ctypes.sizeof(value))
+            return value.value != 0
+        except Exception:
+            return False
+
+    def class_name(self, hwnd: int) -> str:
+        buf = ctypes.create_unicode_buffer(256)
+        self.u.GetClassNameW(wintypes.HWND(hwnd), buf, len(buf))
+        return buf.value
+
     def top_windows(self) -> list[int]:
         found: list[int] = []
         proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -78,15 +93,27 @@ class Win32Api:
         return found
 
 
+# Windows' own shell surfaces (taskbar, desktop, Start, search): never a game. Clicking the taskbar / tray to open
+# ScreenTrans used to make the taskbar "the game", so Live regions were stored relative to the taskbar strip and
+# translations landed in the wrong place.
+SHELL_EXES = frozenset({"explorer.exe", "searchhost.exe", "searchapp.exe", "startmenuexperiencehost.exe",
+                        "shellexperiencehost.exe", "textinputhost.exe", "lockapp.exe"})
+SHELL_CLASSES = frozenset({"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"})
+
+
 def _info(api, hwnd: int) -> GameWindow | None:
     pid = api.pid(hwnd)
     if not pid or pid == os.getpid():
         return None
+    if getattr(api, "class_name", lambda h: "")(hwnd) in SHELL_CLASSES:
+        return None
     path = api.exe(pid)
     if not path:
         return None
-    return GameWindow(hwnd, PureWindowsPath(path).name.lower(), api.title(hwnd), tuple(api.client(hwnd)),
-                      api.minimized(hwnd))
+    exe = PureWindowsPath(path).name.lower()
+    if exe in SHELL_EXES:
+        return None
+    return GameWindow(hwnd, exe, api.title(hwnd), tuple(api.client(hwnd)), api.minimized(hwnd))
 
 
 def current_game(api=None) -> GameWindow | None:
@@ -117,3 +144,22 @@ def game_window(exe: str, api=None, cache: dict | None = None) -> GameWindow | N
     if cache is not None and best is not None:
         cache[exe] = best.hwnd
     return best
+
+
+def window_at(x: int, y: int, api=None) -> GameWindow | None:
+    """The top-most visible window (not ScreenTrans, not the shell) whose client area contains (x, y), physical
+    pixels. Live regions are drawn over the game: this is the window they belong to, whatever was in front before."""
+    try:
+        api = api or Win32Api()
+        for hwnd in api.top_windows():  # EnumWindows: top of the Z-order first
+            if getattr(api, "cloaked", lambda h: False)(hwnd):
+                continue
+            info = _info(api, hwnd)
+            if info is None or info.minimized:
+                continue
+            cx, cy, cw, ch = info.client
+            if cw > 0 and ch > 0 and cx <= x < cx + cw and cy <= y < cy + ch:
+                return info
+    except Exception:  # no Win32 (tests on another OS) or a window that vanished meanwhile
+        return None
+    return None

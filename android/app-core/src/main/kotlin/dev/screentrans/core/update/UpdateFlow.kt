@@ -30,8 +30,9 @@ class UpdateFlow {
         percent = 100
     }
 
+    /** A failed download: back to "available" so the user can try again (the tile used to vanish for a day). */
     fun onError(message: String) {
-        phase = "idle"
+        phase = if (info != null) "available" else "idle"
         percent = 0
         error = message
     }

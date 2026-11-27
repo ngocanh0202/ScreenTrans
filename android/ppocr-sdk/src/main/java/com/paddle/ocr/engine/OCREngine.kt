@@ -39,6 +39,11 @@ class OCREngine(
     val coldLoadTimeMs: Long get() = ortManager.coldLoadTimeMs
 
     init {
+        // Every Mat call needs libopencv_java4.so: without loading it the first recognize() failed with
+        // UnsatisfiedLinkError, so PaddleOCR never read anything on the phone.
+        if (!com.paddle.ocr.util.OpenCVUtils.init(context)) {
+            throw OCRError.ModelLoadFailed("OpenCV", Exception("cannot load libopencv_java4.so"))
+        }
         val configured = try {
             ortManager.loadModels(detModelAsset, recModelAsset)
             val recModelConfig = ModelConfig.parse(context, recConfigAsset)
