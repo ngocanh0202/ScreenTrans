@@ -155,13 +155,18 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         }
 
         val dialog = dev.screentrans.ui.UpdateDialog(context, info.sha,
-            onConfirm = { host.dismiss(); showInstallPanel() },
+            onConfirm = ::confirmUpdate,
             onDefer = {
-                prefs.updateDeferredSha = info.sha
+                prefs.updateDeferredSha = info.sha  // not asked again for this build; the ⬆ tile stays
                 host.dismiss()
-                renderUpdate()  // hide the tile since user deferred this version
             })
         host.present(dialog, focusable = false)
+    }
+
+    /** "Cập nhật ngay": the progress panel, and the download starts at once (it used to need a second tap). */
+    fun confirmUpdate() {
+        showInstallPanel()
+        UpdateCenter.download(context, scope, ::renderUpdate)
     }
 
     /** Called from MainActivity after download/install panel actions. */

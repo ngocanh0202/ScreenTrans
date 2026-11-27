@@ -26,12 +26,12 @@ class UpdateFlowTest {
     }
 
     @Test
-    fun `download error returns to idle and keeps the message`() {
+    fun `download error can be retried and keeps the message`() {
         val f = UpdateFlow()
         f.onFound(info)
         f.onProgress(50, 100)
         f.onError("mất mạng")
-        assertEquals("idle", f.phase)
+        assertEquals("available", f.phase)  // can be tried again
         assertFalse(f.canInstall)
         assertEquals("mất mạng", f.error)
     }

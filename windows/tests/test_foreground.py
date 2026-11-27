@@ -79,3 +79,23 @@ def test_m5_the_game_window_is_cached_between_ticks():
     del api.windows[1]
     assert fg.game_window("reverseone.exe", api, cache).client == (0, 0, 20, 20)  # gone: look again
     assert api.enumerations == 2
+
+
+def test_the_taskbar_and_desktop_are_never_the_game():
+    """Opening ScreenTrans from the taskbar made explorer.exe "the game": Live regions landed on the taskbar strip."""
+    shell = {5: {"pid": 50, "exe": r"C:\Windows\explorer.exe", "title": "", "client": (0, 1040, 1920, 40),
+                 "minimized": False}}
+    assert fg.current_game(FakeApi(shell, 5)) is None
+
+
+def test_window_at_is_the_topmost_window_under_the_point():
+    windows = {
+        2: {"pid": os.getpid(), "exe": r"C:\x\ScreenTrans.exe", "title": "ScreenTrans",  # ours: skipped
+            "client": (0, 0, 2000, 2000), "minimized": False},
+        7: {"pid": 70, "exe": r"C:\x\Browser.exe", "title": "Browser", "client": (0, 0, 300, 300), "minimized": False},
+        1: {"pid": 10, "exe": r"C:\Games\ReverseOne.EXE", "title": "Reverse: 1999", "client": (100, 50, 1280, 720),
+            "minimized": False},
+    }
+    assert fg.window_at(500, 400, FakeApi(windows, 7)).exe == "reverseone.exe"
+    assert fg.window_at(100, 100, FakeApi(windows, 1)).exe == "browser.exe"
+    assert fg.window_at(5000, 5000, FakeApi(windows, 1)) is None

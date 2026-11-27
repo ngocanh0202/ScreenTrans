@@ -85,7 +85,7 @@ class Prefs(context: Context) {
         get() = sp.getString("model_id", "opus-mt-en-vi") ?: "opus-mt-en-vi"
         set(v) = sp.edit().putString("model_id", v).apply()
 
-    /** OCR engine: "paddle" (default, PP-OCRv4, more accurate) or "mlkit" (fast). */
+    /** OCR engine: "paddle" (default, PP-OCRv5, more accurate; falls back to ML Kit if it cannot run) or "mlkit" (fast). */
     var ocrEngine: String
         get() = sp.getString("ocr_engine", "paddle") ?: "paddle"
         set(v) = sp.edit().putString("ocr_engine", v).apply()

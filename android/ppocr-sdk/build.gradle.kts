@@ -31,7 +31,8 @@ android {
 
 dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
-    implementation("com.quickbirdstudios:opencv:4.5.3")
+    // official OpenCV AAR on Maven Central (since 4.9.0); ships libopencv_java4.so, loaded by OpenCVUtils.init
+    implementation("org.opencv:opencv:4.10.0")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }

@@ -44,6 +44,8 @@ class MainActivity : Activity() {
     private lateinit var settings: SettingsPanel
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var dialog: Dialog? = null
+    private var updateDialog: Dialog? = null
+    private var updateAskedSha: String? = null  // asked in this run (closed with Back: ask again next start only)
 
     private val host: SettingsHost = object : SettingsHost {
         override fun present(panel: View, focusable: Boolean) {
@@ -106,13 +108,7 @@ class MainActivity : Activity() {
             settings = screens.settingsPanel(emptyList(), onClose = null)
             root.addView(settings, index, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(16) })
             // Show the update dialog after the settings panel is drawn.
-            Handler(Looper.getMainLooper()).postDelayed({
-                val flow = UpdateCenter.flow
-                if (flow.phase == "available" && flow.info != null &&
-                    prefs.updateDeferredSha?.takeIf { it == flow.info!!.sha } == null) {
-                    showUpdateDialog(flow.info!!.sha)
-                }
-            }, 300)
+            Handler(Looper.getMainLooper()).postDelayed({ maybeAskUpdate() }, 300)
         }
     }
 
@@ -120,16 +116,12 @@ class MainActivity : Activity() {
         super.onResume()
         refresh()
         settings.render(screens.values())  // changed in the floating panel meanwhile
-        // If maybeCheck() completed after onCreate, show the dialog now.
-        val flow = UpdateCenter.flow
-        if (flow.phase == "available" && flow.info != null &&
-            prefs.updateDeferredSha?.takeIf { it == flow.info!!.sha } == null) {
-            showUpdateDialog(flow.info!!.sha)
-        }
+        maybeAskUpdate()  // found while the app was in the background
     }
 
     override fun onDestroy() {
         dialog?.dismiss()
+        updateDialog?.dismiss()
         scope.cancel()
         super.onDestroy()
     }
@@ -156,30 +148,34 @@ class MainActivity : Activity() {
         (v.background as GradientDrawable).setColor(color)
     }
 
-    /** Shows the update confirmation dialog on top of whatever is currently displayed. */
-    private fun showUpdateDialog(sha: String) {
-        val info = UpdateCenter.flow.info ?: return
-        val dlg = Dialog(this).apply {
+    /**
+     * Asks once per build and run: not after "Để sau" for this build, never twice on screen (onResume and the
+     * check's callback both call this), never on a finishing activity (the delayed call could crash it).
+     */
+    private fun maybeAskUpdate() {
+        val flow = UpdateCenter.flow
+        val info = flow.info ?: return
+        if (flow.phase != "available" || isFinishing || isDestroyed) return
+        if (prefs.updateDeferredSha == info.sha || updateAskedSha == info.sha || updateDialog?.isShowing == true) return
+        updateAskedSha = info.sha
+        updateDialog = Dialog(this).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)
-            setContentView(dev.screentrans.ui.UpdateDialog(this@MainActivity, sha,
+            setContentView(dev.screentrans.ui.UpdateDialog(this@MainActivity, info.sha,
                 onConfirm = {
                     dismiss()
-                    // Start download and show the install panel
-                    UpdateCenter.download(this@MainActivity, scope) {
-                        screens.renderUpdate()
-                    }
-                    screens.showInstallPanel()
+                    screens.confirmUpdate()  // progress panel + download
                 },
                 onDefer = {
-                    prefs.updateDeferredSha = info.sha
+                    prefs.updateDeferredSha = info.sha  // the ⬆ tile in ⚙ still updates this build
                     dismiss()
                 }))
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             val m = resources.displayMetrics
             window?.setLayout((m.widthPixels * 0.9f).toInt(), WRAP_CONTENT)
             setCanceledOnTouchOutside(false)
+            setOnDismissListener { updateDialog = null }
+            show()
         }
-        dlg.show()
     }
 
     private fun notificationsOk(): Boolean =

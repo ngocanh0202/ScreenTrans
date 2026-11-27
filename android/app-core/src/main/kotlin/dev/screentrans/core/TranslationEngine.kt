@@ -28,6 +28,7 @@ class EngineBundle<I>(
     val warmUp: () -> Unit = {},
     val close: () -> Unit = {},  // releases native resources (ONNX sessions, ML Kit)
     val llm: dev.screentrans.core.llm.LlmEngines? = null,  // remote LLM engines per game (Phase 5)
+    val notice: String? = null,  // shown once the bundle is in use (e.g. the chosen OCR fell back to another one)
 )
 
 /**
@@ -114,6 +115,7 @@ class TranslationEngine<I>(
                 activeModelId = b.pipeline.activeModelId
                 bundle = b
                 _state.value = EngineState.Ready
+                b.notice?.let { _events.tryEmit(EngineEvent.Notice(it)) }
             } catch (e: Throwable) {
                 _state.value = EngineState.Failed(e.message ?: e.javaClass.simpleName)
             }
@@ -137,6 +139,7 @@ class TranslationEngine<I>(
                 return@launch
             }
             bundle = b
+            b.notice?.let { _events.tryEmit(EngineEvent.Notice(it)) }
             remote = null  // the old bundle's remote engines: SetGame makes new ones
             activeModelId = b.pipeline.activeModelId
             _state.value = EngineState.Ready

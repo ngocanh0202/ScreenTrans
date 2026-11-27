@@ -64,10 +64,18 @@ object AppEngine {
         val dataLogger = dev.screentrans.core.DataLogger(context.filesDir) { prefs.savePairs }
         val pipeline = Pipeline(translator, modelId, glossary, TranslationCache(5000), ProperNounTracker(common),
             pairLogger = { game, model, source, translation -> dataLogger.logPair(game, model, source, translation) })
-        // multi-OCR engine: paddle (default, PP-OCRv5) or mlkit (fast fallback)
-        val ocr: IOcrEngine = when (prefs.ocrEngine) {
-            "paddle" -> PaddleOcr(context)
-            else -> MlKitOcr()
+        // OCR: PaddleOCR (PP-OCRv5) or ML Kit; Paddle that cannot load / keeps failing falls back to ML Kit
+        var ocrNotice: String? = null
+        val ocr: IOcrEngine = if (prefs.ocrEngine == "paddle") {
+            try {
+                FallbackOcr(PaddleOcr(context)) { MlKitOcr() }
+            } catch (e: Throwable) {  // models / OpenCV missing: never leave the app without OCR
+                android.util.Log.e("ScreenTrans", "PaddleOCR cannot start", e)
+                ocrNotice = "PaddleOCR không chạy được trên máy này (${e.message ?: e.javaClass.simpleName}) — dùng ML Kit."
+                MlKitOcr()
+            }
+        } else {
+            MlKitOcr()
         }
         // remote LLM engines per game (Phase 5): keys from the Android Keystore, context / usage under filesDir/llm
         val llm = dev.screentrans.core.llm.LlmEngines(File(context.filesDir, "llm"), KeyVault(context), translator, modelId)
@@ -75,6 +83,7 @@ object AppEngine {
             ocr = ocr::recognize, pipeline = pipeline, warmUp = { mt.translate("Hello.") },
             close = { ocr.close(); mt.close() },  // ONNX sessions + ML Kit are native memory
             llm = llm,
+            notice = ocrNotice,
         )
     }
 }
