@@ -34,6 +34,7 @@ from app.cache import normalize
 from app.gui.correct_dialog import CorrectDialog
 from app.gui.models_dialog import ModelsDialog
 from app.gui.terms_dialog import TermsDialog
+from app.gui.update_dialog import UpdateDialog
 from app.gui.settings_dialog import OPACITIES, SCALES, SettingsDialog, SettingsValues, load_settings, save_settings
 from app.gui.foreground import current_game, game_window
 from app.profiles import DEFAULT_ID, Profile, ProfileStore, _rel, to_rel
@@ -368,6 +369,22 @@ class TrayApp(QObject):
         self._maybe_check_update()
 
     # ---- nightly update -------------------------------------------------------------------------
+    def _deferred_sha_path(self) -> Path:
+        return self._data_dir() / "update" / "deferred_sha"
+
+    def _get_deferred_sha(self) -> str:
+        try:
+            return self._deferred_sha_path().read_text(encoding="utf-8").strip()
+        except (OSError, ValueError):
+            return ""
+
+    def _set_deferred_sha(self, sha: str) -> None:
+        try:
+            self._deferred_sha_path().parent.mkdir(parents=True, exist_ok=True)
+            self._deferred_sha_path().write_text(sha, encoding="utf-8")
+        except OSError:
+            pass
+
     def _maybe_check_update(self) -> None:
         """At startup: surface a previous apply error, then check the nightly tag at most once/24h."""
         marker = self._data_dir() / "update" / "update-error.txt"
@@ -410,8 +427,15 @@ class TrayApp(QObject):
 
     @Slot(object)
     def _on_update_found(self, info) -> None:
+        # Skip if user already deferred this version
+        if self._get_deferred_sha() == info.sha:
+            return
         self._update.on_found(info)
-        self._render_update()
+        # Show confirmation dialog instead of just updating the button
+        dlg = UpdateDialog(self, info.sha,
+                           on_confirm=lambda: self._start_download(info),
+                           on_defer=lambda: (self._set_deferred_sha(info.sha), self._update.on_error("Đã hủy"), self._render_update()))
+        dlg.exec()
 
     @Slot(int, int)
     def _on_update_progress(self, done: int, total: int) -> None:
@@ -429,20 +453,22 @@ class TrayApp(QObject):
         self._render_update()
         self.notify(f"Cập nhật: {message}")
 
+    def _start_download(self, info) -> None:
+        """Called when user confirms update in dialog."""
+        def run() -> None:
+            try:
+                self._update_zip = download_update(
+                    info, self._data_dir() / "update",
+                    progress=lambda done, total: self.update_progress.emit(done, total))
+            except UpdateError as e:
+                self.update_failed.emit(str(e))
+                return
+            self.update_done.emit()
+        threading.Thread(target=run, name="update-download", daemon=True).start()
+
     def _on_update_clicked(self) -> None:
-        if self._update.phase == "available":
-            info = self._update.info
-            def run() -> None:
-                try:
-                    self._update_zip = download_update(
-                        info, self._data_dir() / "update",
-                        progress=lambda done, total: self.update_progress.emit(done, total))
-                except UpdateError as e:
-                    self.update_failed.emit(str(e))
-                    return
-                self.update_done.emit()
-            threading.Thread(target=run, name="update-download", daemon=True).start()
-        elif self._update.can_apply:
+        # When update is ready (downloaded), clicking the button applies it
+        if self._update.can_apply:
             self._apply_update()
 
     def _apply_update(self) -> None:
