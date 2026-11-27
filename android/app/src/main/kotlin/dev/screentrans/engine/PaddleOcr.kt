@@ -6,10 +6,20 @@ import kotlinx.coroutines.runBlocking
 import screentrans.text.Deskew
 import screentrans.text.Line
 
-/** PaddleOCR wrapper: uses bundled PP-OCRv4 models for Vietnamese + English recognition. */
+/** PaddleOCR wrapper: uses bundled PP-OCRv5 models for Vietnamese + English recognition. */
 class PaddleOcr(context: Context) : IOcrEngine, AutoCloseable {
     // create() is suspend in the SDK; bundle() runs on engine thread so runBlocking is safe here.
-    private val ocr = runBlocking { com.paddle.ocr.PaddleOCR.create(context) }
+    // Models are in assets/ocr_models/ (det/ and rec/)
+    private val ocr = runBlocking {
+        com.paddle.ocr.PaddleOCR.create(
+            context = context,
+            config = com.paddle.ocr.PaddleOCRConfig(),
+            engineConfig = com.paddle.ocr.EngineConfig(),
+            detModelAssetPath = "ocr_models/det/inference.onnx",
+            recModelAssetPath = "ocr_models/rec/inference.onnx",
+            recConfigAssetPath = "ocr_models/rec/inference.yml",
+        )
+    }
 
     override fun recognize(bitmap: Bitmap): List<Line> {
         val result = runBlocking { ocr.recognize(bitmap) }

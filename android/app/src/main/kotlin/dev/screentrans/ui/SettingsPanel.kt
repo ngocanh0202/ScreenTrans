@@ -12,7 +12,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /** What the settings panel shows and changes. */
-data class SettingsValues(val readable: Boolean, val textScale: Float, val growLong: Boolean, val game: String, val ocrEngine: String = "mlkit")
+data class SettingsValues(val readable: Boolean, val textScale: Float, val growLong: Boolean, val game: String, val ocrEngine: String = "paddle")
 
 /**
  * "⚙ Cài đặt": translation style [Dễ đọc | Giống game], text size [− 100% +], long translations
@@ -37,7 +37,7 @@ class SettingsPanel(
     private val grow = segment("↕ Kéo dài khung") { onGrowLong(true) }
     private val shrink = segment("🔍 Thu nhỏ chữ") { onGrowLong(false) }
     private val mlkitSegment = segment("🔤 ML Kit (nhanh)") { onOcrEngine("mlkit") }
-    private val paddleSegment = segment("🅿 Paddle (PP-OCRv4)") { onOcrEngine("paddle") }
+    private val paddleSegment = segment("🅿 Paddle (PP-OCRv5)") { onOcrEngine("paddle") }
     private val scaleLabel = TextView(context).apply {
         gravity = Gravity.CENTER; textSize = 15f; setTextColor(Color.WHITE)
     }
