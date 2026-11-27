@@ -12,8 +12,9 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QFont, QGuiApplication, QIcon
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow,
-                               QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout,
+                               QLabel, QMainWindow, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout,
+                               QWidget)
 
 from app.gui.overlay import FONT
 from app.gui.settings_dialog import OPACITIES, SCALES, nearest
@@ -241,6 +242,22 @@ class MainWindow(QMainWindow):
         self.quit_button.setProperty("danger", True)
         layout.addLayout(footer)
         self.setStyleSheet(self._stylesheet())
+        QApplication.instance().installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        """Wheel over a value control scrolls its page instead of silently changing the setting."""
+        if event.type() == QEvent.Wheel:
+            control = watched
+            if not isinstance(control, (QComboBox, QAbstractSpinBox)) and isinstance(watched, QWidget):
+                control = watched.parentWidget()  # editable combo / spin box: their line edit receives the wheel
+            if isinstance(control, (QComboBox, QAbstractSpinBox)) and self.isAncestorOf(control):
+                area = control.parentWidget()
+                while area is not None and not isinstance(area, QScrollArea):
+                    area = area.parentWidget()
+                if area is not None:
+                    QApplication.sendEvent(area.viewport(), event)
+                    return True
+        return super().eventFilter(watched, event)
 
     def showEvent(self, event) -> None:
         if not self._visible:

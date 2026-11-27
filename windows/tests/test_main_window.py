@@ -1,11 +1,12 @@
 from dataclasses import replace
 
 import pytest
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QCloseEvent, QIcon, QWindowStateChangeEvent
-from PySide6.QtWidgets import QPushButton, QScrollArea
+from PySide6.QtCore import QPoint, QPointF, QSize, Qt
+from PySide6.QtGui import QCloseEvent, QIcon, QWheelEvent, QWindowStateChangeEvent
+from PySide6.QtWidgets import QApplication, QPushButton, QScrollArea
 
 from app.gui.main_window import MainWindow, MainWindowState
+from app.gui.settings_dialog import SettingsDialog, SettingsValues
 
 
 BASE = MainWindowState(
@@ -155,6 +156,13 @@ def test_select_region_button_disabled_when_live_scope_is_screen(qtbot):
     assert window.select_region_button.isEnabled()
 
 
+def _wheel_down(widget):
+    pos = QPointF(widget.rect().center())
+    event = QWheelEvent(pos, QPointF(widget.mapToGlobal(pos.toPoint())), QPoint(0, 0), QPoint(0, -120),
+                        Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+    QApplication.sendEvent(widget, event)
+
+
 def test_window_has_scrollable_content(qtbot):
     window = _window(qtbot)
     scroll = window.findChild(QScrollArea)
@@ -164,6 +172,56 @@ def test_window_has_scrollable_content(qtbot):
     # fixed-size: minimum and maximum are the same
     assert window.minimumWidth() == 520 and window.minimumHeight() == 740
     assert window.maximumWidth() == 520 and window.maximumHeight() == 740
+
+
+def test_wheel_over_home_combo_scrolls_without_changing_the_ocr(qtbot):
+    window = _window(qtbot)
+    window.show()
+    window.home.widget().setMinimumHeight(2000)
+    qtbot.waitUntil(lambda: window.home.verticalScrollBar().maximum() > 0)
+    window.ocr_combo.setFocus()
+    qtbot.waitUntil(window.ocr_combo.hasFocus)
+    before = window.ocr_combo.currentIndex()
+
+    _wheel_down(window.ocr_combo)
+
+    assert window.ocr_combo.currentIndex() == before
+    assert window.home.verticalScrollBar().value() > 0
+
+
+def test_wheel_over_settings_spinbox_scrolls_without_changing_its_value(qtbot):
+    window = _window(qtbot)
+    page = SettingsDialog(SettingsValues(text_scale=1.0, model="opus-mt-en-vi", hotkeys={}, ocr="windows",
+                                         auto_every=300))
+    qtbot.addWidget(page)
+    window.push_page(page, "settings", "Cài đặt", lambda _: None)
+    scroll = next(w for w in window.stack.currentWidget().findChildren(QScrollArea))
+    qtbot.waitUntil(lambda: scroll.verticalScrollBar().maximum() > 0)
+    page.auto_every.setFocus()
+    qtbot.waitUntil(page.auto_every.hasFocus)
+
+    _wheel_down(page.auto_every)
+
+    assert page.auto_every.value() == 300
+    assert scroll.verticalScrollBar().value() > 0
+
+
+def test_wheel_over_editable_combo_scrolls_without_changing_the_model(qtbot):
+    window = _window(qtbot)
+    page = SettingsDialog(SettingsValues(text_scale=1.0, model="opus-mt-en-vi", hotkeys={}, ocr="windows",
+                                         engine="gemini"))
+    qtbot.addWidget(page)
+    window.push_page(page, "settings", "Cài đặt", lambda _: None)
+    scroll = next(w for w in window.stack.currentWidget().findChildren(QScrollArea))
+    qtbot.waitUntil(lambda: scroll.verticalScrollBar().maximum() > 0)
+    page.model_combo.setFocus()
+    qtbot.waitUntil(page.model_combo.lineEdit().hasFocus)
+    before = page.llm_model.text()
+
+    _wheel_down(page.model_combo.lineEdit())
+
+    assert page.llm_model.text() == before
+    assert scroll.verticalScrollBar().value() > 0
 
 
 def test_close_and_minimize_hide_without_destroying(qtbot):
