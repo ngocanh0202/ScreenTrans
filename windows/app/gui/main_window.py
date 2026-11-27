@@ -120,7 +120,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("ScreenTrans")
         self.setWindowIcon(icon)
         self.setFont(QFont(FONT, 10))
-        self.setFixedSize(460, 700)
+        self.setFixedSize(520, 740)
 
         self._pages: list[QWidget] = []          # open pages, the top one shown; [] = the home screen
         self._opened_for_page = False             # shown only to show a page (hotkey from the game): hide after
@@ -497,4 +497,13 @@ class MainWindow(QMainWindow):
             QCheckBox, QRadioButton { color: #f4f4f5; }
             QProgressBar { background: #1d1d25; color: #f4f4f5; border: 0; border-radius: 6px; text-align: center; }
             QProgressBar::chunk { background: #2563eb; border-radius: 6px; }
+            QScrollBar:vertical { background: transparent; width: 10px; margin: 2px 2px 2px 0; border: 0; }
+            QScrollBar::handle:vertical { background: #3a3a46; border-radius: 3px; min-height: 32px; margin: 0 2px; }
+            QScrollBar::handle:vertical:hover { background: #55556a; margin: 0; border-radius: 4px; }
+            QScrollBar::handle:vertical:pressed { background: #2563eb; margin: 0; border-radius: 4px; }
+            QScrollBar:horizontal { background: transparent; height: 10px; margin: 0 2px 2px 2px; border: 0; }
+            QScrollBar::handle:horizontal { background: #3a3a46; border-radius: 3px; min-width: 32px; margin: 2px 0; }
+            QScrollBar::handle:horizontal:hover { background: #55556a; margin: 0; border-radius: 4px; }
+            QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: 0; background: none; }
+            QScrollBar::add-page, QScrollBar::sub-page { background: none; }
         """

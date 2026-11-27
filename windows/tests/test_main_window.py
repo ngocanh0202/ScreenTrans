@@ -160,10 +160,10 @@ def test_window_has_scrollable_content(qtbot):
     scroll = window.findChild(QScrollArea)
 
     assert scroll is not None and scroll.widgetResizable()
-    assert window.size() == QSize(460, 700)
+    assert window.size() == QSize(520, 740)
     # fixed-size: minimum and maximum are the same
-    assert window.minimumWidth() == 460 and window.minimumHeight() == 700
-    assert window.maximumWidth() == 460 and window.maximumHeight() == 700
+    assert window.minimumWidth() == 520 and window.minimumHeight() == 740
+    assert window.maximumWidth() == 520 and window.maximumHeight() == 740
 
 
 def test_close_and_minimize_hide_without_destroying(qtbot):

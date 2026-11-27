@@ -74,7 +74,7 @@ class CorrectDialog(QDialog):
 
         # selected words -> keep / fixed translation
         self.selected_label = QLabel("Chọn chữ ở câu gốc (bấm, Shift+bấm hoặc kéo) để thêm thuật ngữ.")
-        self.selected_label.setStyleSheet("color: #666;")
+        self.selected_label.setObjectName("muted")
         self.keep_button = QPushButton("Giữ nguyên")
         self.target = QLineEdit()
         self.target.setPlaceholderText("Bản dịch cố định")

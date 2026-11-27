@@ -16,6 +16,10 @@ class UpdateDialog(QDialog):
         self.setFont(QFont(FONT, 10))
         self.setFixedWidth(400)
         self.choice = ""  # "confirm" / "defer" / "" (closed)
+        from app.gui.main_window import MainWindow
+
+        # its own window: the same dark theme as the main window, whatever the system theme is
+        self.setStyleSheet(MainWindow._stylesheet() + " QDialog { background: #0e0e13; }")
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
@@ -29,7 +33,7 @@ class UpdateDialog(QDialog):
                       "Dữ liệu và cài đặt của bạn được giữ nguyên. ScreenTrans tải bản mới ở nền; "
                       "tải xong bấm <b>Cập nhật &amp; khởi động lại</b> trong cửa sổ chính hoặc khay hệ thống.")
         info.setWordWrap(True)
-        info.setStyleSheet("color: #555;")  # readable on the light default theme (#ccc was nearly invisible)
+        info.setObjectName("field")
         layout.addWidget(info)
 
         row = QHBoxLayout()
@@ -37,9 +41,7 @@ class UpdateDialog(QDialog):
         self.update_button = QPushButton("Cập nhật ngay")
         self.update_button.setMinimumHeight(36)
         self.update_button.setDefault(True)
-        self.update_button.setStyleSheet(
-            "QPushButton { background: #2563eb; color: white; border: none; border-radius: 6px; font-weight: bold; }"
-            "QPushButton:hover { background: #1d4ed8; }")
+        self.update_button.setProperty("role", "primary")
         self.update_button.clicked.connect(lambda: self._close_with("confirm"))
         self.defer_button = QPushButton("Để sau")
         self.defer_button.setMinimumHeight(36)
