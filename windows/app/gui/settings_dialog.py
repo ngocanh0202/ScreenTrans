@@ -108,7 +108,7 @@ class SettingsDialog(QDialog):
 
         self.ocr_note = QLabel("\n".join(notes))
         self.ocr_note.setWordWrap(True)
-        self.ocr_note.setStyleSheet("color: #666; font-size: 9pt;")
+        self.ocr_note.setObjectName("muted")
 
         self._llm(values)
 
@@ -137,34 +137,33 @@ class SettingsDialog(QDialog):
             w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             w.setMinimumWidth(0)
 
-        # ---- layout: one card per topic, label above its field (the page is narrow: ~430 px) ------------
+        # ---- layout: one card per topic, label above its field (the page is ~490 px wide) ------------
         suffix = f" — {game}" if game else ""
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
 
         def card(title: str, hint: str = "") -> QVBoxLayout:
+            # the main window's dark theme (main_window._stylesheet): QFrame#card, QLabel#section / #muted / #field
             box = QFrame()
-            box.setObjectName("settingsCard")
-            box.setStyleSheet("QFrame#settingsCard { background: #f6f7f9; border: 1px solid #e1e4e8; "
-                              "border-radius: 8px; }")
+            box.setObjectName("card")
             v = QVBoxLayout(box)
-            v.setContentsMargins(12, 10, 12, 12)
+            v.setContentsMargins(14, 12, 14, 14)
             v.setSpacing(6)
             head = QLabel(title)
-            head.setStyleSheet("font-weight: bold; font-size: 11pt; color: #1f2328; border: none;")
+            head.setObjectName("section")
             v.addWidget(head)
             if hint:
                 h = QLabel(hint)
                 h.setWordWrap(True)
-                h.setStyleSheet("color: #666; font-size: 9pt; border: none;")
+                h.setObjectName("muted")
                 v.addWidget(h)
             layout.addWidget(box)
             return v
 
         def row(v: QVBoxLayout, label: str, widget: QWidget) -> None:
             lbl = QLabel(label)
-            lbl.setStyleSheet("color: #444; border: none;")
+            lbl.setObjectName("field")
             v.addWidget(lbl)
             v.addWidget(widget)
 
@@ -224,9 +223,9 @@ class SettingsDialog(QDialog):
             grid.setVerticalSpacing(4)
             for i, (name, combo) in enumerate(values.hotkeys.items()):
                 n = QLabel(name)
-                n.setStyleSheet("color: #444; border: none;")
+                n.setObjectName("field")
                 c = QLabel(combo)
-                c.setStyleSheet("font-family: Consolas, monospace; border: none;")
+                c.setStyleSheet("font-family: Consolas, monospace;")
                 grid.addWidget(n, i, 0)
                 grid.addWidget(c, i, 1)
             grid.setColumnStretch(1, 1)
@@ -234,11 +233,12 @@ class SettingsDialog(QDialog):
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Save).setText("Lưu")
+        buttons.button(QDialogButtonBox.Save).setProperty("role", "primary")
         buttons.button(QDialogButtonBox.Cancel).setText("Hủy")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        # no fixed size: shown as a page of the 460 px main window, which scrolls it (a 520 px dialog was cut off)
+        # no fixed size: shown as a page of the 520 px main window, which scrolls it (a 520 px dialog was cut off)
         self.setMinimumWidth(0)
 
     def values(self) -> SettingsValues:
@@ -301,10 +301,10 @@ class SettingsDialog(QDialog):
         self.limit.setSuffix(" ký tự")
         self.limit.setValue(values.daily_limit)
         self.usage_label = QLabel(f"Đã dùng hôm nay: {values.used_today} ký tự")
-        self.usage_label.setStyleSheet("color: #666;")
+        self.usage_label.setObjectName("muted")
         self.privacy = QLabel()
         self.privacy.setWordWrap(True)
-        self.privacy.setStyleSheet("color: #a15c00;")
+        self.privacy.setStyleSheet("color: #fbbf24;")  # amber on the dark theme
         self._shown_engine = ""
         self.engine.setCurrentIndex(max(0, self.engine.findData(values.engine)))
         self.engine.currentIndexChanged.connect(lambda _: self._show_engine())
