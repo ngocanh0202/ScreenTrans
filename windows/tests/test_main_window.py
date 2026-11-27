@@ -1,7 +1,7 @@
 from dataclasses import replace
 
 import pytest
-from PySide6.QtCore import QPoint, QPointF, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QSize, Qt
 from PySide6.QtGui import QCloseEvent, QIcon, QWheelEvent, QWindowStateChangeEvent
 from PySide6.QtWidgets import QApplication, QPushButton, QScrollArea
 
@@ -163,6 +163,17 @@ def _wheel_down(widget):
     QApplication.sendEvent(widget, event)
 
 
+class _WheelRecorder(QObject):
+    def __init__(self):
+        super().__init__()
+        self.count = 0
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Wheel:
+            self.count += 1
+        return False
+
+
 def test_window_has_scrollable_content(qtbot):
     window = _window(qtbot)
     scroll = window.findChild(QScrollArea)
@@ -187,6 +198,21 @@ def test_wheel_over_home_combo_scrolls_without_changing_the_ocr(qtbot):
 
     assert window.ocr_combo.currentIndex() == before
     assert window.home.verticalScrollBar().value() > 0
+
+
+def test_wheel_over_combo_popup_reaches_the_popup(qtbot):
+    window = _window(qtbot)
+    window.show()
+    window.ocr_combo.showPopup()
+    popup = window.ocr_combo.view().parentWidget()
+    qtbot.waitUntil(popup.isVisible)
+    recorder = _WheelRecorder()
+    popup.installEventFilter(recorder)
+
+    _wheel_down(popup)
+
+    assert recorder.count == 1
+    window.ocr_combo.hidePopup()
 
 
 def test_wheel_over_settings_spinbox_scrolls_without_changing_its_value(qtbot):

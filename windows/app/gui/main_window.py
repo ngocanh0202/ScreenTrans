@@ -13,8 +13,8 @@ from dataclasses import dataclass
 from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QFont, QGuiApplication, QIcon
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout,
-                               QLabel, QMainWindow, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout,
-                               QWidget)
+                               QLabel, QLineEdit, QMainWindow, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
+                               QVBoxLayout, QWidget)
 
 from app.gui.overlay import FONT
 from app.gui.settings_dialog import OPACITIES, SCALES, nearest
@@ -248,7 +248,7 @@ class MainWindow(QMainWindow):
         """Wheel over a value control scrolls its page instead of silently changing the setting."""
         if event.type() == QEvent.Wheel:
             control = watched
-            if not isinstance(control, (QComboBox, QAbstractSpinBox)) and isinstance(watched, QWidget):
+            if isinstance(watched, QLineEdit):
                 control = watched.parentWidget()  # editable combo / spin box: their line edit receives the wheel
             if isinstance(control, (QComboBox, QAbstractSpinBox)) and self.isAncestorOf(control):
                 area = control.parentWidget()
