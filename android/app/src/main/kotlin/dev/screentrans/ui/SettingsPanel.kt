@@ -54,7 +54,7 @@ class SettingsPanel(
         // the sections scroll between the title and "Đóng": in landscape (games) the panel is taller than the screen
         val body = LinearLayout(context).apply { orientation = VERTICAL }
         body.addView(caption("Kiểu bản dịch"))
-        body.addView(pair(readable, likeGame))
+        body.addView(verticalPair(readable, likeGame))
         body.addView(caption("Cỡ chữ bản dịch"))
         body.addView(LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -64,10 +64,10 @@ class SettingsPanel(
             addView(square("+") { onScale(true) })
         })
         body.addView(caption("Khi bản dịch dài"))
-        body.addView(pair(grow, shrink))
+        body.addView(verticalPair(grow, shrink))
         body.addView(caption("Bộ OCR"))
-        // mlkit (default, fast) or paddle (PP-OCRv4, slower but better for small/tilted text)
-        body.addView(pair(mlkitSegment, paddleSegment))
+        // mlkit (default, fast) or paddle (PP-OCRv5, slower but better for small/tilted text)
+        body.addView(verticalPair(mlkitSegment, paddleSegment))
         body.addView(caption("Công cụ"))
         val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         val columns = if (landscape) 4 else 2  // a lower panel in landscape
@@ -120,6 +120,14 @@ class SettingsPanel(
         setPadding(context.dp(3), context.dp(3), context.dp(3), context.dp(3))
         addView(a, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         addView(b, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+    }
+
+    private fun verticalPair(a: View, b: View) = LinearLayout(context).apply {
+        orientation = VERTICAL
+        background = GradientDrawable().apply { setColor(idle); cornerRadius = context.dp(9).toFloat() }
+        setPadding(context.dp(3), context.dp(3), context.dp(3), context.dp(3))
+        addView(a)
+        addView(b)
     }
 
     private fun segment(label: String, action: () -> Unit) = TextView(context).apply {
