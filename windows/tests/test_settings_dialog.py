@@ -4,33 +4,38 @@ from app.gui.settings_dialog import SettingsDialog, SettingsValues
 def test_windows_provider_controls_store_independent_choices_and_mask_google_key(qtbot):
     from PySide6.QtWidgets import QLineEdit
 
-    values = SettingsValues(1.0, "opus-mt-en-vi", one_shot_provider="hy-mt", live_provider="firefox")
+    values = SettingsValues(1.0, "opus-mt-en-vi", one_shot_provider="hy-mt", live_provider="firefox",
+                            hy_mt_installed=True)
     prepared = []
     dlg = SettingsDialog(values, on_prepare=prepared.append)
     qtbot.addWidget(dlg)
     assert dlg.once_provider.currentData() == "hy-mt"
-    assert dlg.live_provider.findData("hy-mt") == -1
+    assert dlg.live_provider.findData("hy-mt") >= 0
     assert dlg.google_key.echoMode() == QLineEdit.Password
-    dlg.prepare_buttons[1].click()
-    assert prepared == ["hy-mt"]
+    dlg.prepare_firefox.click()
+    assert prepared == ["firefox"]
     dlg.live_provider.setCurrentIndex(dlg.live_provider.findData("google"))
     dlg.google_key.setText("test-key")
     saved = dlg.values()
     assert (saved.one_shot_provider, saved.live_provider, saved.google_key) == ("hy-mt", "google", "test-key")
 
 
-def test_online_offline_switch_preserves_independent_modes_and_shows_sample_results(qtbot, monkeypatch):
+def test_connection_headings_are_not_selectable_and_online_models_show_sample_results(qtbot, monkeypatch):
     values = SettingsValues(1.0, "opus-mt-en-vi", one_shot_provider="hy-mt", live_provider="google")
     dlg = SettingsDialog(values, on_read_key=lambda provider: "test-key" if provider == "google" else "")
     qtbot.addWidget(dlg)
-    assert dlg.offline_button.isChecked() and not dlg._offline_panel.isHidden()
-    assert "Tencent Hy-MT2-1.8B" == dlg.once_provider.currentText()
-    dlg.online_button.click()
-    assert dlg.once_provider.currentData() == "google" and dlg.once_provider.view().isRowHidden(0)
-    dlg.offline_button.click()
-    assert dlg.once_provider.currentData() == "hy-mt"
+    assert dlg.once_provider.currentData() == "local" and not dlg._offline_panel.isHidden()
+    assert dlg.once_provider.findData("hy-mt") == -1
+    for title in ("Ngoại tuyến", "Trực tuyến"):
+        heading = dlg.once_provider.model().item(dlg.once_provider.findText(title))
+        assert not heading.isEnabled() and not heading.isSelectable()
+        assert heading.font().bold()
+    dlg.set_provider_state("hy-mt", "Sẵn sàng", hy_mt_installed=True)
+    assert dlg.once_provider.findData("hy-mt") >= 0
+    assert dlg.live_provider.findData("hy-mt") >= 0
+    assert dlg.once_provider.currentData() == "local"
     dlg.provider_mode.setCurrentIndex(dlg.provider_mode.findData("live"))
-    assert dlg.online_button.isChecked() and not dlg._google_panel.isHidden()
+    assert dlg.live_provider.currentData() == "google" and not dlg._google_panel.isHidden()
     assert "google-nmt" in dlg.online_review.text()
 
     calls = []

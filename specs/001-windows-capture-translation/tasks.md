@@ -78,13 +78,13 @@ Mốc Windows x64 build 26200, Qt offscreen và RapidOCR 3.10.0. `not local` có
 
 ## Phase 6 · US4 · Chọn bộ dịch Anh → Việt (P2)
 
-**Mục tiêu** · Firefox Translations và Google Dịch dùng được cho một lần và Live. Hy-MT dùng cho một lần. Lưu bộ dịch riêng theo chế độ, hiển thị đúng nơi xử lý và bộ thực sự trả kết quả. FR-009–011.
+**Mục tiêu** · Firefox Translations, Google Dịch và Hy-MT dùng được cho một lần và Live. Hy-MT xuất hiện trong bộ chọn sau khi tải. Lưu bộ dịch riêng theo chế độ và hiển thị bộ thực sự trả kết quả. FR-009–011.
 
 **Kiểm tra độc lập** · Dùng cùng văn bản OCR đối chứng cho 10/10 câu một lần theo từng bộ và 5/5 lần đổi chữ với Firefox/Google Live. Ngắt mạng để kiểm Firefox/Hy-MT sau chuẩn bị. Kiểm 10 payload Google, trạng thái thiếu cấu hình/quota/timeout, giữ lựa chọn qua lần mở app và bỏ kết quả bộ cũ khi đổi. SC-004/SC-005. [Hợp đồng bộ dịch](contracts/translation-providers.md)
 
 ### Kiểm thử
 
-- [X] T027 [P] [US4] Bổ sung ca tương thích hồ sơ cũ, hai lựa chọn độc lập, Hy-MT chỉ một lần, trạng thái bộ dịch và cache theo engine/version thực dùng trong `windows/tests/test_profiles.py`, `windows/tests/test_pipeline.py` và `windows/tests/test_cache.py`. Kiểm lần đổi bộ khi có yêu cầu đang chờ và trường hợp bộ khác chưa cài.
+- [X] T027 [P] [US4] Bổ sung ca tương thích hồ sơ cũ, hai lựa chọn độc lập, trạng thái bộ dịch và cache theo engine/version thực dùng. Kiểm Hy-MT trước và sau khi cài, cả hai chế độ và việc dừng yêu cầu Live trong `windows/tests/test_offline_translate.py`, `windows/tests/test_app.py` và `windows/tests/test_worker.py`.
 - [X] T028 [P] [US4] Viết ca hợp đồng Google bằng HTTP giả trong `windows/tests/test_google_translate.py`. Kiểm opt-in, batch và thứ tự, thông báo lỗi, từ chối redirect, 10 payload chỉ chứa chữ OCR/cặp ngôn ngữ và khóa trong header, không ghi khóa hay chữ OCR vào log.
 - [X] T029 [P] [US4] Viết ca hợp đồng Firefox và Hy-MT với helper/loopback giả trong `windows/tests/test_offline_translate.py`. Kiểm batch UTF-8, vị trí chuỗi rỗng, từ điển, model thiếu/hỏng, timeout, crash, thử lại và đóng tiến trình con.
 

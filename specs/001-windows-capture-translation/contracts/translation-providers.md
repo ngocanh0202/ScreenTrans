@@ -6,7 +6,7 @@
 |---|---|---|---|---|
 | `firefox` | Firefox Translations | Có | Có | 0 |
 | `google` | Google Dịch | Có | Có | Chỉ câu OCR cần dịch và thông số cặp ngôn ngữ |
-| `hy-mt` | Hy-MT2-1.8B | Có | Không | 0 |
+| `hy-mt` | Hy-MT2-1.8B · tải theo yêu cầu | Có | Có | 0 |
 
 Giữ các bộ dịch cũ và ID cũ. Bộ chọn dùng danh sách hỗ trợ theo chế độ và giữ độc lập hai giá trị trong hồ sơ. Giao diện nhận trạng thái sẵn sàng, nơi xử lý, tên thực sự tạo kết quả và lỗi có hướng xử lý. Chuẩn bị mô hình là thao tác riêng, có thể yêu cầu mạng.
 

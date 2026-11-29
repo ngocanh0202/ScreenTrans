@@ -25,6 +25,7 @@ class Job:
     payload: dict | None = None      # correct: {"corrections": [[src, machine, fixed]], "terms": [[src, target|None]]}
                                      # set_game: {"game": id, "glossaries": [paths], "overrides": {src: fixed}}
     desktop: bool = False
+    live_active: Callable[[], bool] | None = None
 
 
 CONTROL = ("correct", "set_game")  # never superseded, run before anything else
@@ -313,6 +314,7 @@ class TranslationWorker(QObject):
         self.job_started.emit(job.id)
         from app.translate.base import ProviderError
 
+        provider = None
         try:
             if job.mode == "correct":
                 for src, machine, fixed in job.payload.get("corrections", []):
@@ -347,6 +349,7 @@ class TranslationWorker(QObject):
             provider = self._select_mode_translator("live" if job.mode == "live_translate" else "one_shot")
             if hasattr(self._pipeline.translator, "timeout_s"):
                 self._pipeline.translator.timeout_s = 2.5 if job.mode == "live_translate" else 6.0
+            if hasattr(self._pipeline.translator, "live"):
                 self._pipeline.translator.live = job.mode == "live_translate"
             if job.mode == "live_translate":
                 groups = job.paragraphs or []
@@ -361,7 +364,14 @@ class TranslationWorker(QObject):
                     return out
 
                 last = [[] for _ in groups]
-                for segs in self._pipeline.iter_sentences(flat, speaker=(job.payload or {}).get("speaker")):
+                translations = iter(self._pipeline.iter_sentences(flat, speaker=(job.payload or {}).get("speaker")))
+                while True:
+                    if provider == "hy-mt" and (self._closed.is_set() or (job.live_active and not job.live_active())):
+                        self.job_failed.emit(job.id, SUPERSEDED)
+                        return
+                    segs = next(translations, None)
+                    if segs is None:
+                        break
                     last = regroup(segs)
                     self.partial.emit(job.id, last)
                 if provider and any(last):
@@ -385,6 +395,8 @@ class TranslationWorker(QObject):
             else:
                 segments = self._pipeline.translate_paragraphs(paragraphs)
         except ProviderError as error:
+            if provider == "hy-mt" and job.mode == "live_translate" and (not job.live_active or job.live_active()):
+                self.notice.emit(str(error))
             self.job_failed.emit(job.id, str(error))
             return
         except Exception as e:

@@ -32,7 +32,7 @@ Phiên giữ `session_id`, `revision`, nguồn đã xác nhận, phạm vi, `one
 | Dữ liệu | Đặc điểm |
 |---|---|
 | `one_shot_provider`, `live_provider` | Hai lựa chọn theo hồ sơ. Migrate giá trị `engine` cũ sang cả hai nếu bộ đó hỗ trợ cả hai. Nếu một giá trị không hợp lệ, dùng đường dịch tại máy mặc định cho chế độ đó và giữ các thiết lập hợp lệ còn lại. |
-| Mục bộ dịch | ID, tên, chế độ hỗ trợ, cặp `en → vi`, loại tại máy hoặc trực tuyến, phiên bản mô hình và trạng thái sẵn sàng. `hy-mt` chỉ được lưu và sử dụng cho một lần. |
+| Mục bộ dịch | ID, tên, chế độ hỗ trợ, cặp `en → vi`, loại tại máy hoặc trực tuyến, phiên bản mô hình và trạng thái sẵn sàng. `hy-mt` dùng được cho dịch một lần và Live sau khi tải. |
 | Trạng thái sẵn sàng | `setup_required`, `loading`, `ready` hoặc `unavailable`. Mỗi chuyển trạng thái lỗi có lý do và thao tác thử lại hoặc đổi sang bộ dịch khác. |
 | Gói mô hình | Phiên bản, định danh phát hành, định dạng, danh sách tệp có digest, giấy phép và trạng thái cài đặt. Gói chưa kiểm xong vẫn ở trạng thái chưa sẵn sàng. |
 | Thông tin Google Dịch | Khóa do người dùng nhập, dùng kho DPAPI hiện có. Hồ sơ và log không chứa khóa. Chỉ gửi yêu cầu khi bộ dịch trực tuyến đã được người dùng chọn cho chế độ hiện hành. |

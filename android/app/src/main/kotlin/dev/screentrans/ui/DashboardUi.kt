@@ -5,7 +5,12 @@ import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.Gravity
+import android.view.Menu
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -14,6 +19,14 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 internal val OCR_OPTIONS = mapOf("paddle" to "PaddleOCR · PP-OCRv5", "mlkit" to "ML Kit")
+
+internal fun Menu.addConnectionHeading(title: String) {
+    val highlighted = SpannableString(title).apply {
+        setSpan(ForegroundColorSpan(ScreenTheme.primary), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+    add(highlighted).isEnabled = false
+}
 
 internal fun Context.dashboardLabel(label: String, size: Float, color: Int = ScreenTheme.text, bold: Boolean = false) =
     TextView(this).apply {

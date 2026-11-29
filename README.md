@@ -17,7 +17,7 @@ Trên Android, chọn nguồn trong hộp thoại ghi màn hình của hệ th�
 
 Trên Windows, bấm **Chọn nguồn chụp** để chọn một cửa sổ hoặc một màn hình. Có thể lọc theo loại nguồn và xem ảnh thu nhỏ trước khi xác nhận. **Dịch vùng** mở ảnh nguồn toàn màn hình để kéo chọn vùng. Nhấn **Enter** để xác nhận hoặc **Esc** để hủy. **Dịch toàn bộ** nhận diện chữ trên toàn bộ nguồn đã chọn. Cả hai phạm vi đều dùng được với **Dịch một lần** và **Live**.
 
-Ngay trên màn hình chính của Windows, mục **Bộ dịch** cho chọn model **Ngoại tuyến** hoặc **Trực tuyến** riêng cho **Dịch một lần** và **Dịch Live**. Trong **Cài đặt → Bộ dịch**, có thể nhập khóa API, thử ba câu mẫu để đo độ trễ và đối chiếu bản dịch, hoặc tải **Tencent Hy-MT2-1.8B** (1,8 tỷ tham số, GGUF Q4_K_M, khoảng 1,13 GB) để dịch một lần trên máy.
+Ngay trên màn hình chính của Windows, mục **Bộ dịch** nhóm model thành **Ngoại tuyến** và **Trực tuyến**. Có thể chọn bộ dịch riêng cho **Dịch một lần** và **Dịch Live**. Để tải **Tencent Hy-MT2-1.8B**, mở **Cài đặt → Quản lý model ngoại tuyến**. Sau khi tải xong gói GGUF Q4_K_M khoảng 1,13 GB, model xuất hiện trong hai chế độ. Tốc độ Live phụ thuộc CPU. **Cài đặt → Bộ dịch** có phần nhập khóa API và đo độ trễ trên ba câu mẫu.
 
 **X** và **Alt+F4** ẩn cửa sổ về khay, giữ Live và phím tắt. Chọn **Mở ScreenTrans** từ khay để mở lại. **Thoát** dừng ứng dụng và các tiến trình hỗ trợ.
 
@@ -41,7 +41,7 @@ Windows và Android kiểm tra phiên bản ổn định `vX.Y.Z` khi mở app, 
 | Model trên máy | `vinai-en2vi` (chất lượng), `opus-mt-en-vi` (nhanh, mặc định), `screentrans-en-vi` (opus-mt tinh chỉnh cho thoại game, Phase 6) | Cả ba | opus-mt (có sẵn) + model tải về |
 | Dịch bằng mô hình lớn qua mạng | Dịch tự nhiên hơn: nhớ 10 câu trước của từng game, người nói, ghi chú game (nhân vật, xưng hô) và các câu bạn đã sửa; model riêng cho Live; lỗi / hết hạn mức → tự dùng model trên máy | Cài đặt → "Dịch bằng" (theo game) | ⚙ → "🌐 Dịch bằng" (theo game) |
 | Bộ OCR | **Windows OCR** mặc định và dùng cho Live. **RapidOCR 3.10.0** chạy PP-OCRv6 Small cho cả phát hiện và nhận dạng chữ khi dịch một lần. [Kết quả đo OCR](docs/superpowers/reports/windows-capture-ocr-results.md) | Cửa sổ chính → **OCR và bộ dịch**, hoặc Cài đặt → **Bộ OCR** | ML Kit |
-| Bộ dịch Windows | **Firefox Translations** xử lý trên máy. **Google Dịch** cần API key của Google Cloud và chỉ gửi văn bản OCR. **Hy-MT2-1.8B** xử lý trên máy sau lần chuẩn bị, dùng cho dịch một lần. | Cài đặt → **Dịch một lần** và **Dịch Live** | — |
+| Bộ dịch Windows | **Firefox Translations** xử lý trên máy. **Google Dịch** cần API key của Google Cloud và chỉ gửi văn bản OCR. **Hy-MT2-1.8B** hỗ trợ dịch một lần và Live sau khi tải model. | Cài đặt → **Dịch một lần** và **Dịch Live** | — |
 | Tắt nhanh | Dừng ScreenTrans (X trên cửa sổ Windows chỉ ẩn xuống tray) | Cửa sổ chính hoặc tray → "Thoát" | Nút nổi → "✖ Tắt", hoặc "■ Dừng" ở màn hình mở app |
 
 Dịch qua mạng: nhập key trong Cài đặt (Windows: mã hóa DPAPI; Android: Android Keystore; không ghi ra file cấu hình

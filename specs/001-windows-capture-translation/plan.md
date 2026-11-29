@@ -85,7 +85,7 @@ windows/
 1. **Ghi nhận mốc và thử đường chụp P1**. Xác nhận helper WGC trên Windows 10/11 với hai cửa sổ cùng executable, nguồn bị che, mixed DPI, thu nhỏ và màn hình ngắt kết nối.
 2. **Hoàn thiện phiên chụp P1**. Gắn bộ chọn và luồng phím tắt vào controller một nguồn. Lấy frame từ đúng nguồn, dùng hình học mới cho Live, vô hiệu kết quả cũ, giữ X/khay và hạn thoát toàn cục. Dùng lại lớp phủ và palette đã có.
 3. **Hoàn thiện cấu hình bộ dịch P2**. Bổ sung cấu hình độc lập theo chế độ, trạng thái và namespace cache. Kiểm tra tương thích hồ sơ và luồng pipeline dù bộ khác chưa cài.
-4. **Nối ba adapter P2**. Kiểm tra Google qua HTTP mock và dự án thử. Chứng minh Firefox và Hy-MT dịch được trên Windows x64 khi ngắt mạng rồi nối vào UI. Giữ Hy-MT cho một lần.
+4. **Nối ba adapter P2**. Kiểm tra Google qua HTTP mock và dự án thử. Chứng minh Firefox và Hy-MT dịch được trên Windows x64 khi ngắt mạng. Cho chọn Hy-MT riêng ở cả hai chế độ sau khi tải từ Quản lý model ngoại tuyến.
 5. **Đóng gói và nghiệm thu**. Chốt bản Windows có helper/runtime phát hành, chạy kiểm thử tự động, đối chiếu SC-001–006 và bổ sung phép đo OCR trên ảnh cửa sổ/toàn màn hình.
 
 Hợp đồng và ca nghiệm thu nằm trong [contracts/](contracts/) và [quickstart.md](quickstart.md). Danh sách công việc chi tiết được tạo ở bước `$speckit-tasks`.

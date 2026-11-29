@@ -15,14 +15,14 @@ from app.translate.firefox import FirefoxTranslate
 from app.translate.hy_mt import HyMtTranslate
 
 
-def test_old_engine_fills_each_mode_and_live_rejects_hy_mt():
+def test_old_engine_fills_each_mode_and_hy_mt_can_be_saved_for_live():
     old = Profile.from_json({"id": "game.exe", "engine": "gemini"})
     assert old.provider("one_shot") == old.provider("live") == "gemini"
     old.one_shot_provider, old.live_provider = "hy-mt", "firefox"
     restored = Profile.from_json(old.to_json())
     assert restored.provider("one_shot") == "hy-mt" and restored.provider("live") == "firefox"
     restored.live_provider = "hy-mt"
-    assert restored.provider("live") == "local"
+    assert Profile.from_json(restored.to_json()).provider("live") == "hy-mt"
 
 
 def test_missing_offline_models_report_preparation(monkeypatch, tmp_path):
@@ -100,15 +100,14 @@ def test_prepared_runtime_translates_english_to_vietnamese(engine):
         assert len(result) == len(texts) and all(vi and vi != en for en, vi in zip(texts, result))
         assert all(any(ord(character) > 127 for character in vi) for vi in result)
         print(json.dumps({"engine": engine, "seconds": monotonic() - start, "sentences": len(result)}))
-        if engine == "firefox":
-            translator.live = True
-            durations = []
-            for text in texts[:5]:
-                start = monotonic()
-                translated, empty = translator.translate([text, ""])
-                durations.append(round((monotonic() - start) * 1000))
-                assert empty == "" and translated != text
-            print(json.dumps({"engine": engine, "warm_ms": durations}))
+        translator.live = True
+        durations = []
+        for text in texts[:5]:
+            start = monotonic()
+            translated, empty = translator.translate([text, ""])
+            durations.append(round((monotonic() - start) * 1000))
+            assert empty == "" and translated != text
+        print(json.dumps({"engine": engine, "warm_ms": durations}))
         translator.close()
     finally:
         helpers.close(monotonic() + 0.5)

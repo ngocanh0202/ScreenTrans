@@ -392,6 +392,7 @@ class MainWindow(QMainWindow):
                 widget.blockSignals(blocked)
 
     def _render_translation_models(self) -> None:
+        from app.gui.model_choices import add_connection_heading
         from app.translate.providers import ON_DEVICE, supports
 
         mode = self.translation_mode.currentData()
@@ -401,8 +402,7 @@ class MainWindow(QMainWindow):
         if self._shown_translation != (mode, options):
             combo.clear()
             for label, offline in (("Ngoại tuyến", True), ("Trực tuyến", False)):
-                combo.addItem(label)
-                combo.model().item(combo.count() - 1).setEnabled(False)
+                add_connection_heading(combo, label)
                 for provider, model, live_model, caption in options:
                     if (provider in ON_DEVICE) == offline and supports(provider, mode):
                         active_model = live_model if mode == "live" else model

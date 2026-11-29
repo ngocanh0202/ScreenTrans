@@ -305,7 +305,8 @@ class LiveController(QObject):
             st = self._blocks[(i, key)]
             groups[i].append(Paragraph("text", src, [src], *st.box))
         self._submit(Job(tr_id, "live_translate", None, (0, 0), paragraphs=groups,
-                         payload={"speaker": self._speaker_for(request[0])}))
+                         payload={"speaker": self._speaker_for(request[0])},
+                         live_active=lambda: self.running and self._requests.get(tr_id) is request))
 
     def _speaker_for(self, item: tuple) -> str | None:
         """The name line of the dialogue box: the nearest name block above the first text block of the request

@@ -58,10 +58,7 @@ class LlmPanel(
     private val accent = ScreenTheme.primary
     private val idle = ScreenTheme.elevated
     private var engine = ""
-    private var lastRemote = v.engine.takeIf { it in NAMES } ?: NAMES.keys.first()
     private var deleteKey = false
-    private val offline = context.dashboardButton("Ngoại tuyến") { pick("local") }
-    private val online = context.dashboardButton("Trực tuyến") { pick(lastRemote) }
     private val provider = context.dashboardButton("") { chooseProvider() }
     private val key = field("Dán key / token vào đây",  // no keyboard suggestions / learning of the key
         InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
@@ -92,12 +89,11 @@ class LlmPanel(
         val body = LinearLayout(context).apply { orientation = VERTICAL }
         body.addView(context.dashboardLabel("Bộ dịch", 22f, bold = true))
         body.addDashboardItem(context.dashboardLabel(v.game, 13f, ScreenTheme.muted), 4)
-        body.addDashboardCard("Kết nối").addDashboardItem(context.dashboardRow(offline, online))
+        body.addDashboardCard("Bộ dịch đang dùng").addDashboardItem(provider)
         localCard = body.addDashboardCard("Mô hình ngoại tuyến")
         localCard.addDashboardItem(localChips)
         localCard.addDashboardItem(context.dashboardButton("Quản lý model", action = onMoreModels))
         remoteCard = body.addDashboardCard("Cấu hình trực tuyến")
-        remoteCard.addDashboardItem(provider)
         fun row(label: String, view: android.view.View): android.view.View {
             val r = LinearLayout(context).apply {
                 orientation = VERTICAL
@@ -147,6 +143,9 @@ class LlmPanel(
 
     private fun chooseProvider() {
         PopupMenu(context, provider).apply {
+            menu.addConnectionHeading("Ngoại tuyến")
+            menu.add("Model trên máy").setOnMenuItemClickListener { pick("local"); true }
+            menu.addConnectionHeading("Trực tuyến")
             NAMES.forEach { (id, label) ->
                 menu.add(label).setOnMenuItemClickListener { pick(id); true }
             }
@@ -160,7 +159,6 @@ class LlmPanel(
             drafts[engine] = Draft(key.text.toString(), deleteKey, model.text.toString(), liveModel.text.toString(), url.text.toString())
         }
         engine = id
-        if (engine in NAMES) lastRemote = id
         val draft = drafts[id]
         key.setText(draft?.key.orEmpty())
         deleteKey = draft?.deleteKey ?: false
@@ -177,9 +175,7 @@ class LlmPanel(
 
     private fun show() {
         val remote = engine in NAMES
-        offline.markDashboardChoice(!remote)
-        online.markDashboardChoice(remote)
-        provider.text = NAMES[engine].orEmpty()
+        provider.text = NAMES[engine] ?: "Model trên máy"
         localCard.visibility = if (remote) GONE else VISIBLE
         remoteCard.visibility = if (remote) VISIBLE else GONE
         urlRow?.visibility = if (engine == "kaggle") VISIBLE else GONE

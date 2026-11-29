@@ -7,7 +7,7 @@ from typing import Callable
 
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
 from app import models as store
@@ -85,6 +85,40 @@ class ModelsDialog(QDialog):
         layout.addWidget(self.progress)
         layout.addLayout(tools)
         self.refresh()
+
+    def add_hy_mt_download(self, on_download: Callable[[], None]) -> None:
+        from app.translate.providers import NAMES
+
+        card = QFrame()
+        card.setObjectName("card")
+        layout = QVBoxLayout(card)
+        title = QLabel(NAMES["hy-mt"])
+        title.setObjectName("section")
+        details = QLabel("GGUF Q4_K_M · khoảng 1,13 GB · Dịch một lần và Live")
+        details.setObjectName("muted")
+        details.setWordWrap(True)
+        self.hy_mt_status = QLabel()
+        self.hy_mt_status.setTextFormat(Qt.PlainText)
+        self.hy_mt_status.setWordWrap(True)
+        self.hy_mt_download = QPushButton("Tải Hy-MT2-1.8B")
+        self.hy_mt_download.clicked.connect(on_download)
+        for widget in (title, details, self.hy_mt_status, self.hy_mt_download):
+            layout.addWidget(widget)
+        self.layout().insertWidget(0, card)
+
+    def set_hy_mt_state(self, installed: bool, downloading: bool = False, error: str = "") -> None:
+        if not hasattr(self, "hy_mt_download"):
+            return
+        if downloading:
+            status = "Đang tải và xác minh mô hình…"
+        elif error:
+            status = f"Tải mô hình thất bại. {error}"
+        elif installed:
+            status = "Đã tải. Có thể chọn trong Bộ dịch. Độ trễ Live phụ thuộc CPU."
+        else:
+            status = "Chưa tải."
+        self.hy_mt_status.setText(status)
+        self.hy_mt_download.setEnabled(not installed and not downloading)
 
     def done(self, result: int) -> None:
         if self._busy is not None:  # the download thread still reports here: close once it is over

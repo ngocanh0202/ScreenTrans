@@ -7,33 +7,57 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(bash .github/scripts/build-version.sh)
+          awk -v tag="$version" '$0 == "## " tag {f=1; next} /^## /{f=0} f' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "Windows: unzip and run ScreenTrans.exe. Android: install ScreenTrans-android.apk." > notes.md
+          if draft=$(gh release view "$version" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null); then
+            if [[ "$draft" != true ]]; then
+              echo "::error::This tag already has a published release."
+              exit 1
+            fi
+          else
+            gh release create "$version" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "ScreenTrans $version" --notes-file notes.md
+          fi
+
   build-windows:
+    needs: prepare
     uses: ./.github/workflows/build-windows.yml
+    with:
+      upload_release: true
 
   build-android:
+    needs: prepare
     uses: ./.github/workflows/build-android.yml
+    with:
+      upload_release: true
     secrets: inherit
 
   publish:
     needs: [build-windows, build-android]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Release notes from CHANGELOG.md
-        run: |
-          awk -v tag="$GITHUB_REF_NAME" '$0 == "## " tag {f=1; next} /^## /{f=0} f' CHANGELOG.md > notes.md
-          [ -s notes.md ] || echo "Windows: unzip and run ScreenTrans.exe (the model downloads on first start). Android: install ScreenTrans-android.apk (model included)." > notes.md
-      - uses: actions/download-artifact@v4
-        with:
-          name: ScreenTrans-windows
-      - uses: actions/download-artifact@v4
-        with:
-          name: ScreenTrans-android
-      - name: Create GitHub release
+      - name: Publish the stable release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" ScreenTrans-windows.zip ScreenTrans-android.apk --verify-tag --latest \
-            --repo "${{ github.repository }}" --title "ScreenTrans ${{ github.ref_name }}" \
-            --notes-file notes.md
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,assets |
+            jq -e '.isDraft and ([.assets[] | select(.state == "uploaded" and .size > 0) | .name] |
+              contains(["ScreenTrans-windows.zip", "ScreenTrans-android.apk"]))' >/dev/null
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
