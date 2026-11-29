@@ -5,12 +5,17 @@ import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 import android.view.View
+import android.widget.PopupMenu
 import android.widget.Toast
 import dev.screentrans.core.Layout
+import dev.screentrans.core.llm.DEFAULT_MODELS
+import dev.screentrans.core.llm.NAMES
+import dev.screentrans.core.llm.SUGGESTED_MODELS
 import dev.screentrans.core.model.ManifestModel
 import dev.screentrans.core.model.ModelCatalog
 import dev.screentrans.core.model.ModelRow
 import dev.screentrans.core.model.ModelStore
+import dev.screentrans.core.ui.LlmPrefsLogic
 import dev.screentrans.engine.AppEngine
 import dev.screentrans.engine.KeyVault
 import dev.screentrans.profile.ProfileRepo
@@ -33,7 +38,7 @@ import java.util.Date
 import java.util.Locale
 
 /** What a settings change needs from the running app (engine / Live). */
-enum class SettingsChange { STYLE, GAME, MODEL, OCR }
+enum class SettingsChange { STYLE, GAME, MODEL, OCR, SCOPE }
 
 private const val HF_TOKEN = "hf"  // KeyVault name of the private model list's read-only Hugging Face token
 private const val PRIVATE_FAILED = "Không đọc được danh sách riêng tư (token sai / hết hạn / mất mạng)."
@@ -74,11 +79,27 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
 
     fun profile(id: String = host.gameId()) = repo.getOrDefault(id, repo.label(id))
 
-    fun values() = SettingsValues(
-        readable = profile().style == "classic", textScale = prefs.textScale,
-        growLong = prefs.longText != "shrink", game = repo.label(host.gameId()),
-        ocrEngine = prefs.ocrEngine,
-    )
+    fun values() = profile().let { p ->
+        SettingsValues(
+            readable = p.style == "classic", textScale = prefs.textScale,
+            growLong = prefs.longText != "shrink", game = repo.label(p.id),
+            ocrEngine = prefs.ocrEngine, translation = translationName(p.engine), screenScope = p.scope == "screen",
+        )
+    }
+
+    fun setScreenScope(screen: Boolean) {
+        val p = profile()
+        val newScope = if (screen) "screen" else "region"
+        if (p.scope == newScope) return
+        repo.save(p.copy(scope = newScope))
+        host.changed(SettingsChange.SCOPE)
+    }
+
+    fun setOcr(engine: String) {
+        if (engine == prefs.ocrEngine) return
+        prefs.ocrEngine = engine
+        host.changed(SettingsChange.OCR)
+    }
 
     /** The ⚙ panel: style, text size, long translations, OCR, then [tools] (the host's) and this class's screens. */
     fun settingsPanel(tools: List<PanelTile>, onClose: (() -> Unit)?): SettingsPanel {
@@ -101,11 +122,15 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
                 panel.render(values())
             },
             onOcrEngine = { engine ->
-                prefs.ocrEngine = engine
-                host.changed(SettingsChange.OCR)
+                setOcr(engine)
                 panel.render(values())
             },
-            tools = tools + tiles(),
+            onTranslation = ::showLlm,
+            onModels = ::showModels,
+            tools = tools + listOf(
+                PanelTile("📖", "Thuật ngữ", ::showTerms),
+                PanelTile("📊", "Dữ liệu", ::showData),
+            ) + updateTiles(),
             onClose = onClose,
         )
         return panel
@@ -118,20 +143,50 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         else -> id
     }
 
-    fun localModelName(): String = modelName(prefs.modelId)
-
     /** The models on the phone: the bundled one, then the downloaded ones. */
     private fun localModels(): List<Pair<String, String>> =
         (listOf(AppEngine.MODEL_ID) + modelStore.installed().keys.filter { it != AppEngine.MODEL_ID }).map { it to modelName(it) }
 
-    fun tiles() = listOf(
-        PanelTile("🌐", "Dịch bằng: ${dev.screentrans.core.llm.NAMES[profile().engine] ?: "máy (${localModelName()})"}", ::showLlm),
-        PanelTile("📖", "Thuật ngữ", ::showTerms),
-        PanelTile("🧠", "Model: ${localModelName()}", ::showModels),
-        PanelTile("📊", "Dữ liệu${if (prefs.savePairs) ": đang ghi" else ""}", ::showData),
-    ) + updateTiles()
+    private fun translationName(engine: String): String {
+        val provider = NAMES[engine] ?: return "Ngoại tuyến · ${modelName(prefs.modelId)}"
+        val model = prefs.llmModels[engine] ?: DEFAULT_MODELS[engine].orEmpty()
+        return if (model.isEmpty()) provider else "$provider · $model"
+    }
 
-    // ---- nightly update (⬆ Cập nhật) ------------------------------------------------------------
+    fun showTranslationChoices(anchor: View) {
+        val p = profile()
+        val popup = PopupMenu(context, anchor)
+        val offline = popup.menu.addSubMenu("Ngoại tuyến")
+        localModels().forEach { (id, label) ->
+            offline.add(label).setOnMenuItemClickListener {
+                val changedModel = prefs.modelId != id
+                prefs.modelId = id
+                repo.save(profile(p.id).copy(engine = "local"))
+                host.changed(if (changedModel) SettingsChange.MODEL else SettingsChange.GAME)
+                true
+            }
+        }
+        val online = popup.menu.addSubMenu("Trực tuyến")
+        for ((engine, provider) in NAMES) {
+            val selected = prefs.llmModels[engine] ?: DEFAULT_MODELS[engine].orEmpty()
+            val choices = (listOf(selected) + SUGGESTED_MODELS[engine].orEmpty()).distinct()
+            choices.forEach { model ->
+                online.add(if (model.isBlank()) provider else "$provider · $model").setOnMenuItemClickListener {
+                    if (!keyVault.has(engine)) {
+                        showLlm(engine, model)
+                    } else {
+                        prefs.llmModels = LlmPrefsLogic.models(prefs.llmModels, engine, model)
+                        repo.save(profile(p.id).copy(engine = engine))
+                        host.changed(SettingsChange.GAME)
+                    }
+                    true
+                }
+            }
+        }
+        popup.show()
+    }
+
+    // ---- stable release update -----------------------------------------------------------------
     private var updatePanel: dev.screentrans.ui.UpdatePanel? = null
 
     /** Only shown while an update is available/downloading/ready (signed CI builds only, see UpdateCenter). */
@@ -139,7 +194,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         val flow = UpdateCenter.flow
         val info = flow.info ?: return emptyList()
         if (flow.phase == "idle") return emptyList()
-        return listOf(PanelTile("⬆", "Cập nhật: ${info.sha.take(7)}", ::showUpdate))
+        return listOf(PanelTile("⬆", "Cập nhật ${info.version}", ::showUpdate))
     }
 
     /** Shows the confirmation dialog first; after confirming, presents the download/install panel. */
@@ -154,10 +209,10 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             return
         }
 
-        val dialog = dev.screentrans.ui.UpdateDialog(context, info.sha,
+        val dialog = dev.screentrans.ui.UpdateDialog(context, info.version,
             onConfirm = ::confirmUpdate,
             onDefer = {
-                prefs.updateDeferredSha = info.sha  // not asked again for this build; the ⬆ tile stays
+                prefs.deferredReleaseVersion = info.version
                 host.dismiss()
             })
         host.present(dialog, focusable = false)
@@ -290,14 +345,16 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     }
 
     /** 🌐 Dịch bằng: the game's engine (on-device or a remote LLM), key, model, limit, notes. */
-    fun showLlm() {
+    fun showLlm(initialEngine: String? = null, initialModel: String? = null) {
         val p = profile()
         val values = LlmValues(
-            game = repo.label(p.id), engine = p.engine,
+            game = repo.label(p.id), engine = initialEngine ?: p.engine,
             savedKeys = dev.screentrans.core.llm.NAMES.keys.filter { keyVault.has(it) }.toSet(),
-            models = prefs.llmModels, liveModels = prefs.llmLiveModels, kaggleUrl = prefs.kaggleUrl, dailyLimit = prefs.dailyLimit,
+            models = if (initialEngine != null && initialModel != null) prefs.llmModels + (initialEngine to initialModel)
+                else prefs.llmModels,
+            liveModels = prefs.llmLiveModels, kaggleUrl = prefs.kaggleUrl, dailyLimit = prefs.dailyLimit,
             usedToday = dev.screentrans.core.llm.UsageStore(File(context.filesDir, "llm")).used(),
-            notes = p.llmNotes, localModel = localModelName(), localModels = localModels(), localModelId = prefs.modelId,
+            notes = p.llmNotes, localModelId = prefs.modelId,
         )
         host.present(LlmPanel(context, values, onSave = { e ->
             if (e.deleteKey) keyVault.set(e.engine, "")
@@ -318,7 +375,8 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
                 host.changed(SettingsChange.GAME)  // send the game (with its engine) to the engine again
             }
             host.dismiss()
-        }, onClose = host::dismiss, onMoreModels = ::showModels), focusable = true)
+        }, onClose = host::dismiss, onMoreModels = ::showModels,
+            localModels = ::localModels, installedModel = { prefs.modelId }), focusable = true)
     }
 
     /** 📖 Thuật ngữ: the game's own glossary terms; saved to its file and sent to the engine at once. */

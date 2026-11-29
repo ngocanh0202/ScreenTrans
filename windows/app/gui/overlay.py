@@ -38,7 +38,35 @@ def physical_to_logical(rect_phys: tuple[int, int, int, int], screen_geometry: Q
     """Qt keeps each screen's native origin; distances inside the screen are divided by its DPR."""
     ox, oy = screen_geometry.left(), screen_geometry.top()
     x, y, w, h = rect_phys
-    return QRect(round(ox + (x - ox) / dpr), round(oy + (y - oy) / dpr), round(w / dpr), round(h / dpr))
+    left, top = round(ox + (x - ox) / dpr), round(oy + (y - oy) / dpr)
+    right, bottom = round(ox + (x + w - ox) / dpr), round(oy + (y + h - oy) / dpr)
+    return QRect(left, top, right - left, bottom - top)
+
+
+def screen_for_physical(x: float, y: float, *, fallback: bool = True):
+    for screen in QGuiApplication.screens():
+        geometry, dpr = screen.geometry(), screen.devicePixelRatio()
+        if (geometry.left() <= x < geometry.left() + geometry.width() * dpr
+                and geometry.top() <= y < geometry.top() + geometry.height() * dpr):
+            return screen
+    return QGuiApplication.primaryScreen() if fallback else None
+
+
+def capture_viewport(screen: QRect, dpr: float, bounds, covered) -> tuple[QRect, tuple[QRect, ...]]:
+    def local(rect):
+        return physical_to_logical(rect, screen, dpr).translated(-screen.topLeft())
+
+    viewport = QRect(QPoint(), screen.size())
+    if bounds is not None:
+        viewport = viewport.intersected(local(bounds))
+    return viewport, tuple(local(rect).intersected(viewport) for rect in covered)
+
+
+def source_is_covered(projected, origin, covered) -> bool:
+    left, top, right, bottom = projected
+    x, y = origin
+    return any(x + left < ox + ow and x + right > ox and y + top < oy + oh and y + bottom > oy
+               for ox, oy, ow, oh in covered)
 
 
 class ResultOverlay(QWidget):

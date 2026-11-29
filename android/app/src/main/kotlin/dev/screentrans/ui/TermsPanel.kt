@@ -26,7 +26,7 @@ class TermsPanel(
     private val onSave: (List<TermEdit.Row>) -> Unit,
     private val onClose: () -> Unit,
 ) : LinearLayout(context) {
-    private val idle = Color.argb(45, 255, 255, 255)
+    private val idle = ScreenTheme.elevated
     private val list = LinearLayout(context).apply { orientation = VERTICAL }
 
     private class RowViews(val view: LinearLayout, val source: EditText, val target: EditText, val caseSensitive: Boolean)
@@ -35,13 +35,13 @@ class TermsPanel(
 
     init {
         orientation = VERTICAL
-        background = GradientDrawable().apply { setColor(Color.argb(245, 22, 22, 28)); cornerRadius = context.dp(16).toFloat() }
+        background = ScreenTheme.panel(context)
         val pad = context.dp(12)
         setPadding(pad, pad, pad, pad)
-        addView(TextView(context).apply { text = "📖  Thuật ngữ — $game"; textSize = 16f; setTextColor(Color.WHITE) })
+        addView(TextView(context).apply { text = "📖  Thuật ngữ — $game"; textSize = 16f; setTextColor(ScreenTheme.text) })
         addView(TextView(context).apply {
             text = "Từ gốc tiếng Anh và cách dịch. Để trống \"dịch thành\" = giữ nguyên (tên riêng). Áp dụng ngay khi lưu."
-            textSize = 12f; setTextColor(Color.rgb(160, 160, 170)); setPadding(0, context.dp(4), 0, context.dp(6))
+            textSize = 12f; setTextColor(ScreenTheme.muted); setPadding(0, context.dp(4), 0, context.dp(6))
         })
         rows.forEach(::addRow)
         if (rows.isEmpty()) addRow(TermEdit.Row("", null))
@@ -68,7 +68,7 @@ class TermsPanel(
         view.addView(TextView(context).apply {
             text = "✕"
             textSize = 16f
-            setTextColor(Color.WHITE)
+            setTextColor(ScreenTheme.text)
             gravity = Gravity.CENTER
             background = GradientDrawable().apply { setColor(idle); cornerRadius = context.dp(6).toFloat() }
             setOnClickListener { list.removeView(view); rowViews.remove(rv) }
@@ -83,8 +83,8 @@ class TermsPanel(
 
     private fun field(hint: String, value: String) = EditText(context).apply {
         this.hint = hint
-        setHintTextColor(Color.GRAY)
-        setTextColor(Color.WHITE)
+        setHintTextColor(ScreenTheme.muted)
+        setTextColor(ScreenTheme.text)
         textSize = 14f
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         setText(value)
@@ -93,7 +93,7 @@ class TermsPanel(
     private fun button(label: String, action: () -> Unit) = Button(context).apply {
         text = label
         isAllCaps = false
-        setTextColor(Color.WHITE)
+        setTextColor(ScreenTheme.text)
         setBackgroundColor(Color.TRANSPARENT)
         setOnClickListener { action() }
     }

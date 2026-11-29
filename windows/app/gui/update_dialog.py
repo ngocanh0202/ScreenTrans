@@ -1,4 +1,4 @@
-"""Nightly update confirmation: "Cập nhật ngay" / "Để sau" (same choices as Android's UpdateDialog)."""
+"""Stable release update confirmation."""
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
@@ -11,7 +11,7 @@ class UpdateDialog(QDialog):
     """Non-blocking: shown with open(); `on_confirm` / `on_defer` run after it closes. Closing with X / Esc is
     "not now" for this run only (asked again next start), "Để sau" skips this build for good."""
 
-    def __init__(self, sha: str, on_confirm, on_defer, parent=None):
+    def __init__(self, version: str, on_confirm, on_defer, parent=None):
         super().__init__(parent, Qt.WindowStaysOnTopHint)
         self.setWindowTitle("Cập nhật ScreenTrans")
         self.setFont(QFont(FONT, 10))
@@ -30,7 +30,7 @@ class UpdateDialog(QDialog):
         title.setFont(QFont(FONT, 13, QFont.Bold))
         layout.addWidget(title)
 
-        info = QLabel(f"Phiên bản nightly <b>{sha[:7]}</b> trên GitHub.<br>"
+        info = QLabel(f"Phiên bản <b>{version}</b> trên GitHub.<br>"
                       "Dữ liệu và cài đặt của bạn được giữ nguyên. ScreenTrans tải bản mới ở nền; "
                       "tải xong bấm <b>Cập nhật &amp; khởi động lại</b> trong cửa sổ chính hoặc khay hệ thống.")
         info.setWordWrap(True)

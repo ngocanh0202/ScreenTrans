@@ -45,6 +45,26 @@ def client(engine, opener, key=KEY):
     return make_client(engine, key, url="https://abc.ngrok.app", opener=opener)
 
 
+def test_model_comparison_measures_each_model_with_the_same_fixed_text(monkeypatch):
+    from app.translate import benchmark
+
+    translated = [target for _, target in benchmark.SAMPLES]
+    fast = Opener(body=openai_ok(json.dumps({"translations": translated})))
+    unavailable = Opener(status=429)
+    endpoints = {"gpt-5-nano": fast, "gpt-5": unavailable}
+    monkeypatch.setattr(benchmark, "make_client",
+                        lambda name, key, model, url: make_client(name, key, model=model, opener=endpoints[model]))
+
+    result = benchmark.benchmark_models("openai", tuple(endpoints), KEY)
+
+    assert result[0][0] == "gpt-5-nano" and result[0][1] >= 0 and result[0][2:] == (translated, "")
+    assert result[1] == ("gpt-5", None, [], "API báo hết hạn mức.")
+    for endpoint in endpoints.values():
+        assert len(endpoint.requests) == 1
+        user = json.loads(endpoint.requests[0][0].data)["messages"][1]["content"]
+        assert json.loads(user.split("\n")[-1]) == [source for source, _ in benchmark.SAMPLES]
+
+
 @pytest.mark.parametrize("engine", ["gemini", "openai", "kaggle"])
 def test_http_clients_return_the_reply_text(engine):
     op = Opener(body=OK[engine])
@@ -205,9 +225,12 @@ def test_gemini_invalid_key_400_is_an_auth_error():  # review I4
     assert e.value.kind == "server"
 
 
-def test_requests_ask_for_no_reasoning():  # review I2: Live needs fast answers
+def test_requests_limit_reasoning_for_live_latency():
     op = Opener(body=OK["gemini"])
     make_client("gemini", KEY, opener=op).complete("S", "U", 1)
+    assert json.loads(op.requests[0][0].data)["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "low"}
+    op = Opener(body=OK["gemini"])
+    make_client("gemini", KEY, model="gemini-2.5-flash-lite", opener=op).complete("S", "U", 1)
     assert json.loads(op.requests[0][0].data)["generationConfig"]["thinkingConfig"] == {"thinkingBudget": 0}
     op = Opener(body=OK["openai"])
     make_client("openai", KEY, opener=op).complete("S", "U", 1)

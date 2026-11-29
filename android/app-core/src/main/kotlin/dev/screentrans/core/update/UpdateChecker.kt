@@ -6,27 +6,43 @@ import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
 
-/** Nightly auto-update (spec §2–§3): tag/ref + release asset on GitHub, verified download. */
+/** Check the latest stable release on GitHub and verify the APK download. */
 const val RELEASE_REPO = "ngocanh0202/ScreenTrans"
 private const val DAY_MS = 24L * 3600 * 1000
 
-data class UpdateInfo(val sha: String, val assetName: String, val assetUrl: String, val size: Long, val digest: String?)
+data class UpdateInfo(val version: String, val assetName: String, val assetUrl: String, val size: Long, val digest: String?)
 
 /** At most one update check per 24h (lastMs is an epoch ms timestamp; 0 = never checked). */
 fun shouldCheck(nowMs: Long, lastMs: Long): Boolean = nowMs - lastMs >= DAY_MS
 
-class UpdateChecker(private val open: (String) -> InputStream, private val platform: String = "android") {
-    /** The nightly asset when the platform tag moved past [current], else null (silent on any error). */
+private val versionTag = Regex("""v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)""")
+
+private data class StableVersion(val major: Int, val minor: Int, val patch: Int) : Comparable<StableVersion> {
+    override fun compareTo(other: StableVersion): Int =
+        compareValuesBy(this, other, StableVersion::major, StableVersion::minor, StableVersion::patch)
+}
+
+private fun versionOf(tag: String): StableVersion? {
+    val match = versionTag.matchEntire(tag) ?: return null
+    val (major, minor, patch) = match.destructured
+    return StableVersion(major.toIntOrNull() ?: return null, minor.toIntOrNull() ?: return null, patch.toIntOrNull() ?: return null)
+}
+
+class UpdateChecker(private val open: (String) -> InputStream) {
     fun check(current: BuildInfo): UpdateInfo? {
         if (!current.signed || current.sha == "dev") return null
+        val installed = versionOf(current.version) ?: return null
         return try {
-            val ref = json("https://api.github.com/repos/$RELEASE_REPO/git/refs/tags/nightly-$platform")
-            val sha = ref["object"].asJsonObject["sha"].asString
-            if (sha == current.sha) return null
-            val release = json("https://api.github.com/repos/$RELEASE_REPO/releases/tags/nightly-$platform")
-            val assetName = if (platform == "android") "ScreenTrans-android.apk" else "ScreenTrans-windows.zip"
+            val release = json("https://api.github.com/repos/$RELEASE_REPO/releases/latest")
+            val tag = release["tag_name"].asString
+            val available = versionOf(tag) ?: return null
+            if (release["draft"].asBoolean || release["prerelease"].asBoolean || available <= installed) return null
+            val assetName = "ScreenTrans-android.apk"
             val a = release["assets"].asJsonArray.map { it.asJsonObject }.first { it["name"].asString == assetName }
-            UpdateInfo(sha, assetName, a["browser_download_url"].asString, a["size"].asLong,
+            val url = "https://github.com/$RELEASE_REPO/releases/download/$tag/$assetName"
+            val size = a["size"].asLong
+            if (a["browser_download_url"].asString != url || size <= 0) return null
+            UpdateInfo(tag, assetName, url, size,
                 // GitHub sends "digest": null for assets uploaded before digests existed: Gson gives a JsonNull
                 // (not Kotlin null) and asString would throw, so no update was ever offered
                 a["digest"]?.takeUnless { it.isJsonNull }?.asString?.substringAfter(':'))
@@ -56,6 +72,7 @@ class UpdateChecker(private val open: (String) -> InputStream, private val platf
                     }
                 }
             }
+            if (info.size > 0 && done != info.size) throw IOException("Kích thước tệp cập nhật không khớp.")
             if (info.digest != null && digest.digest().joinToString("") { "%02x".format(it) } != info.digest) {
                 throw IOException("SHA-256 không khớp (file tải hỏng).")
             }

@@ -161,6 +161,23 @@ MAX_TILT = 60.0     # more than this is vertical text / noise: dropped
 SAME_TILT = 2.0     # lines within this many degrees share a tilted frame
 
 
+def postprocess_screen(lines: list[Line]) -> list[Paragraph]:
+    """Keep controls and separate rows at their own OCR coordinates."""
+    from app.ocr.deskew import bounds
+
+    rows = []
+    for line in lines:
+        text = _clean(line.text)
+        if (sum(letter.isalpha() for letter in text) < 2 or abs(line.angle) > MAX_TILT
+                or line.width <= 0 or line.height <= 0):
+            continue
+        box = (line.left, line.top, line.right, line.bottom)
+        left, top, _, _ = bounds(box, line.angle)
+        rows.append((top, left, Paragraph("text", text, split_sentences(text) or [text], *box,
+                                          line_height=line.height, angle=line.angle)))
+    return [paragraph for _, _, paragraph in sorted(rows, key=lambda item: item[:2])]
+
+
 def postprocess(lines: list[Line], speakers: frozenset[str] = frozenset()) -> list[Paragraph]:
     """Paragraphs of the OCR lines. Tilted lines are grouped per angle (shared fixtures README). `speakers`: the game's
     known speaker names — a paragraph that is one, or starts with one, is split into a name and its text

@@ -17,6 +17,8 @@ import android.os.Looper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
+internal enum class DashboardAction { REGION, ONCE, START_LIVE, STOP_LIVE }
+
 /**
  * Foreground service that owns the MediaProjection for the whole session and the Controller
  * (bubble, capture, translation engine, result overlays).
@@ -52,14 +54,14 @@ class CaptureService : Service() {
             }
             p.registerCallback(projectionCallback, main)  // must precede createVirtualDisplay on Android 14+
             projection = p
-            _running.value = true
             onProjectionReady(p)
+            _running.value = true
         }
         return START_NOT_STICKY
     }
 
     private fun onProjectionReady(projection: MediaProjection) {
-        controller = Controller(this, projection).also { it.start() }
+        controller = Controller(this, projection) { _liveRunning.value = it }.also { it.start() }
         current = this
     }
 
@@ -97,6 +99,7 @@ class CaptureService : Service() {
         projection?.stop()
         projection = null
         _running.value = false
+        _liveRunning.value = false
         super.onDestroy()
     }
 
@@ -109,6 +112,8 @@ class CaptureService : Service() {
 
         private val _running = MutableStateFlow(false)
         val running: StateFlow<Boolean> = _running
+        private val _liveRunning = MutableStateFlow(false)
+        val liveRunning: StateFlow<Boolean> = _liveRunning
 
         fun start(context: Context, resultCode: Int, data: Intent) {
             val i = Intent(context, CaptureService::class.java).putExtra(EXTRA_CODE, resultCode).putExtra(EXTRA_DATA, data)
@@ -122,6 +127,13 @@ class CaptureService : Service() {
         fun settingsChanged(change: SettingsChange) {
             val s = current ?: return
             s.main.post { s.controller?.onSettingsChanged(change) }
+        }
+
+        internal fun dashboardGameId(): String? = current?.controller?.settingsGameId()
+
+        internal fun runDashboard(action: DashboardAction) {
+            val service = current ?: return
+            service.main.post { service.controller?.runDashboard(action) }
         }
 
         fun stop(context: Context) {

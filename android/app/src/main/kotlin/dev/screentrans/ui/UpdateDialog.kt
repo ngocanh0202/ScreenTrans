@@ -4,25 +4,23 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** Confirmation dialog shown when a new nightly build is available: version info + "Cập nhật ngay" / "Để sau". */
+/** Prompt to download a newer stable version. */
 @SuppressLint("ViewConstructor")
 class UpdateDialog(
     context: Context,
-    private val sha: String,
+    private val version: String,
     private val onConfirm: () -> Unit,
     private val onDefer: () -> Unit,
 ) : LinearLayout(context) {
-    private val blue = Color.rgb(37, 99, 235)
-    private val gray = Color.argb(245, 50, 50, 58)
+    private val accent = ScreenTheme.primary
 
     init {
         orientation = VERTICAL
-        background = GradientDrawable().apply { setColor(Color.argb(245, 22, 22, 28)); cornerRadius = context.dp(16).toFloat() }
+        background = ScreenTheme.panel(context)
         val pad = context.dp(16)
         setPadding(pad, pad, pad, pad)
 
@@ -31,17 +29,15 @@ class UpdateDialog(
             text = "⬆  Có bản cập nhật mới"
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
+            setTextColor(ScreenTheme.text)
             setPadding(0, 0, 0, context.dp(4))
         })
 
         // Version info
         addView(TextView(context).apply {
-            text = "SHA: ${sha.take(12)}\n\n" +
-                "Bản nightly mới nhất trên GitHub. Dữ liệu và cài đặt của bạn được giữ nguyên.\n" +
-                "Android sẽ hỏi xác nhận trước khi cài đặt."
+            text = "Phiên bản $version trên GitHub. Android sẽ hỏi xác nhận trước khi cài đặt."
             textSize = 13f
-            setTextColor(Color.rgb(200, 200, 210))
+            setTextColor(ScreenTheme.muted)
             setPadding(0, 0, 0, context.dp(16))
         })
 
@@ -55,8 +51,8 @@ class UpdateDialog(
             isAllCaps = false
             textSize = 14f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            setBackgroundColor(blue)
+            setTextColor(ScreenTheme.onPrimary)
+            setBackgroundColor(accent)
             layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
                 rightMargin = context.dp(8)
             }
@@ -66,7 +62,7 @@ class UpdateDialog(
             text = "Để sau"
             isAllCaps = false
             textSize = 14f
-            setTextColor(Color.rgb(160, 160, 170))
+            setTextColor(ScreenTheme.muted)
             setBackgroundColor(Color.TRANSPARENT)
             layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
                 leftMargin = context.dp(8)

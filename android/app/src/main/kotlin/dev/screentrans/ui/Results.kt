@@ -5,7 +5,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -34,21 +33,21 @@ class ResultCard(
 ) : LinearLayout(context) {
     private val scroll = android.widget.ScrollView(context)
     private val text = TextView(context).apply {
-        setTextColor(Color.WHITE)
+        setTextColor(ScreenTheme.text)
         textSize = 16f
         setLineSpacing(0f, 1.15f)
     }
     private val copy = Button(context).apply {
         text = "Copy"
         isAllCaps = false
-        setTextColor(Color.WHITE)
-        setBackgroundColor(Color.argb(40, 255, 255, 255))
+        setTextColor(ScreenTheme.text)
+        setBackgroundColor(ScreenTheme.elevated)
     }
     private val edit = Button(context).apply {
         text = "Sửa"
         isAllCaps = false
-        setTextColor(Color.WHITE)
-        setBackgroundColor(Color.argb(40, 255, 255, 255))
+        setTextColor(ScreenTheme.text)
+        setBackgroundColor(ScreenTheme.elevated)
         visibility = GONE
     }
     private var translations: List<String> = emptyList()
@@ -57,7 +56,7 @@ class ResultCard(
     init {
         orientation = VERTICAL
         background = GradientDrawable().apply {
-            setColor(Color.argb(217, 20, 20, 24))  // 85%
+            setColor(ScreenTheme.translucent(ScreenTheme.page, 217))  // 85%
             cornerRadius = context.dp(10).toFloat()
         }
         setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(8))
@@ -78,7 +77,7 @@ class ResultCard(
     fun showMessage(message: String, error: Boolean = false) {
         translations = emptyList()
         text.text = message
-        text.setTextColor(if (error) Color.rgb(255, 154, 154) else Color.WHITE)
+        text.setTextColor(if (error) ScreenTheme.warning else ScreenTheme.text)
         copy.visibility = GONE
         edit.visibility = GONE
     }
@@ -97,11 +96,11 @@ class ResultCard(
             if (showSource) {
                 val start = sb.length
                 sb.append(s.source).append("\n")
-                sb.setSpan(ForegroundColorSpan(Color.rgb(184, 184, 184)), start, sb.length, 0)
+                sb.setSpan(ForegroundColorSpan(ScreenTheme.muted), start, sb.length, 0)
             }
             sb.append(s.translation ?: "")
         }
-        text.setTextColor(Color.WHITE)
+        text.setTextColor(ScreenTheme.text)
         text.text = if (sb.isEmpty()) "(không tìm thấy chữ)" else sb
         copy.text = "Copy"
         copy.visibility = if (translations.isEmpty()) GONE else VISIBLE
@@ -129,11 +128,11 @@ class FullScreenLayer(
     private class Block(val segment: Segment, val rect: RectF, val layout: StaticLayout?)
 
     private val blocks = mutableListOf<Block>()
-    private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(217, 20, 20, 24) }
+    private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ScreenTheme.translucent(ScreenTheme.page, 217) }
     private val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(255, 220, 140); textSize = Layout.MIN_TEXT_PX; isFakeBoldText = true
+        color = ScreenTheme.warning; textSize = Layout.MIN_TEXT_PX; isFakeBoldText = true
     }
-    private val chipPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = context.dp(13).toFloat() }
+    private val chipPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = ScreenTheme.text; textSize = context.dp(13).toFloat() }
     private val basePx = context.dp(16).toFloat()
     private val onScreen = IntArray(2)  // window origin, in case the system still offsets the layer
     private val pad = context.dp(4).toFloat()
@@ -148,7 +147,7 @@ class FullScreenLayer(
             val text = seg.translation ?: ""
             val w = maxOf(1, (rect.width() - 2 * pad).toInt())
             val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
+                color = ScreenTheme.text
                 textSize = Layout.fitTextPx(text.length, rect.width().toInt(), rect.height().toInt(), basePx)
             }
             val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, w)

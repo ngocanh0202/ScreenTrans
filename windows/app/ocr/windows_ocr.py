@@ -1,4 +1,6 @@
 """Windows.Media.Ocr through winocr, returning lines with boxes in source-image pixels."""
+from statistics import median
+
 from PIL import Image
 
 from app.ocr.base import INSTALL_HINT, Line, OcrUnavailable
@@ -30,6 +32,28 @@ def line_from_words(text: str, rects: list[dict], scale: float) -> Line:
     return Line(text, left, top, width, height, angle)
 
 
+def screen_lines_from_words(text: str, words: list[dict], scale: float) -> list[Line]:
+    """WinRT sometimes returns separate controls at the same y as a single line."""
+    rects = [word["bounding_rect"] for word in words]
+    whole_line = line_from_words(text, rects, scale)
+    if abs(whole_line.angle) > 6 or not all(word.get("text") for word in words):
+        return [whole_line]
+    gap = max(6 * scale, 1.1 * median(rect["height"] for rect in rects))
+    groups = []
+    right = None
+    for word, rect in sorted(zip(words, rects), key=lambda pair: pair[1]["x"]):
+        if right is None or rect["x"] - right > gap:
+            groups.append([])
+            right = None
+        groups[-1].append((word["text"], rect))
+        edge = rect["x"] + rect["width"]
+        right = edge if right is None else max(right, edge)
+    if len(groups) == 1:
+        return [whole_line]
+    return [line_from_words(" ".join(word for word, _ in group), [rect for _, rect in group], scale)
+            for group in groups]
+
+
 MAX_DIMENSION = 10000  # Windows.Media.Ocr.OcrEngine.MaxImageDimension
 # "Độ nhận diện chữ": Windows OCR has no sensitivity / confidence setting of its own; what helps small text is
 # enlarging the image first (docs/superpowers/reports/2026-11-25-ocr-upscale.md). Normal-size text reads as well
@@ -54,12 +78,20 @@ class WindowsOcr:
         self.upscale = upscale  # set from the settings (Độ nhận diện chữ); read once per image
 
     def recognize(self, img: Image.Image) -> list[Line]:
+        return self._recognize(img, desktop=False)
+
+    def recognize_screen(self, img: Image.Image) -> list[Line]:
+        return self._recognize(img, desktop=True)
+
+    def _recognize(self, img: Image.Image, desktop: bool) -> list[Line]:
         import winocr
 
         img = _to_rgb(img)
         scale = ocr_scale(img.width, img.height, self.upscale, self.min_height)
+        if desktop:
+            scale = min(scale, MAX_DIMENSION / max(img.size))
         if scale != 1.0:
-            img = img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS)
+            img = img.resize((max(1, round(img.width * scale)), max(1, round(img.height * scale))), Image.LANCZOS)
         try:
             result = winocr.recognize_pil_sync(img, self.lang)
         except Exception as e:
@@ -68,7 +100,11 @@ class WindowsOcr:
             raise
         lines = []
         for line in result.get("lines") or []:
-            rects = [w["bounding_rect"] for w in line.get("words") or []]
-            if rects:
-                lines.append(line_from_words(line["text"], rects, scale))
+            words = line.get("words") or []
+            if not words:
+                continue
+            if desktop:
+                lines.extend(screen_lines_from_words(line["text"], words, scale))
+            else:
+                lines.append(line_from_words(line["text"], [word["bounding_rect"] for word in words], scale))
         return lines

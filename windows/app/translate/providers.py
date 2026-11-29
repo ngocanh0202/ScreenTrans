@@ -7,7 +7,7 @@ from app.translate.base import ProviderError
 
 NAMES = {"local": "Model trên máy", "gemini": "Gemini", "openai": "OpenAI", "claude": "Claude",
          "kaggle": "Custom server", "firefox": "Firefox Translations", "google": "Google Dịch",
-         "hy-mt": "Hy-MT2-1.8B"}
+         "hy-mt": "Tencent Hy-MT2-1.8B"}
 NEW = {"firefox", "google", "hy-mt"}
 ON_DEVICE = {"local", "firefox", "hy-mt"}
 

@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QSize, Qt
-from PySide6.QtGui import QCloseEvent, QIcon, QWheelEvent, QWindowStateChangeEvent
+from PySide6.QtGui import QCloseEvent, QIcon, QWheelEvent
 from PySide6.QtWidgets import QApplication, QPushButton, QScrollArea
 
 from app.gui.main_window import MainWindow, MainWindowState
@@ -266,7 +266,7 @@ def test_wheel_over_editable_combo_scrolls_without_changing_the_model(qtbot):
     assert scroll.verticalScrollBar().value() > 0
 
 
-def test_close_and_minimize_hide_without_destroying(qtbot):
+def test_only_close_hides_without_destroying(qtbot):
     window = _window(qtbot)
     window.show()
     qtbot.waitUntil(window.isVisible)
@@ -281,12 +281,7 @@ def test_close_and_minimize_hide_without_destroying(qtbot):
     window.showNormal()
     qtbot.waitUntil(window.isVisible)
     window.showMinimized()
-    assert window.isMinimized()
-    # Qt's offscreen platform changes the state but does not deliver WindowStateChange itself.
-    window.changeEvent(QWindowStateChangeEvent(Qt.WindowNoState))
-    qtbot.waitUntil(lambda: not window.isVisible())
-    window.showNormal()
-    qtbot.waitUntil(window.isVisible)
+    assert not window.isMinimized() and window.isVisible()
 
 
 
@@ -330,14 +325,14 @@ def test_pages_stack_and_the_same_page_is_never_opened_twice(qtbot):
     assert done == [("models", 1), ("settings", 1)] and window.stack.currentWidget() is window.home
 
 
-def test_a_page_opened_while_hidden_shows_the_window_and_hides_it_after(qtbot):
+def test_a_page_opened_while_hidden_leaves_the_window_visible(qtbot):
     window = _window(qtbot)
     assert not window.isVisible()  # e.g. Ctrl+Alt+E while the game is in front
     page = _dialog()
     window.push_page(page, "correct", "Sửa bản dịch", lambda r: None)
-    assert window.isVisible() and window.windowFlags() & Qt.WindowStaysOnTopHint
+    assert window.isVisible()
     page.reject()
-    assert not window.isVisible() and not window.windowFlags() & Qt.WindowStaysOnTopHint
+    assert window.isVisible() and window.stack.currentWidget() is window.home
 
 
 def test_a_wide_page_stays_inside_the_fixed_window(qtbot):

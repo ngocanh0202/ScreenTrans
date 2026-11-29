@@ -1,6 +1,6 @@
 package dev.screentrans.core.update
 
-/** Pure UI state machine for the one-tap nightly update: idle → available → downloading → ready. */
+/** Pure UI state machine for a release update: idle → available → downloading → ready. */
 class UpdateFlow {
     var phase = "idle"
         private set

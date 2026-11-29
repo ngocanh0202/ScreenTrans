@@ -4,7 +4,7 @@ from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import QWidget
 
 from app.config import Overlay as OverlayCfg
-from app.gui.overlay import FONT, ResultOverlay, background, physical_to_logical
+from app.gui.overlay import FONT, ResultOverlay, background, capture_viewport, physical_to_logical
 from app.gui.theme import COLORS
 from app.gui.translation_layout import LayoutBlock, block_rect, place_blocks, preferred_size, text_rotation
 from app.gui.win32 import exclude_from_capture
@@ -14,13 +14,15 @@ from app.pipeline import Segment
 class FullscreenOverlay(QWidget):
     edit_requested = Signal()
 
-    def __init__(self, cfg: OverlayCfg, screen_geometry: QRect, dpr: float):
+    def __init__(self, cfg: OverlayCfg, screen_geometry: QRect, dpr: float,
+                 capture_bounds: tuple[int, int, int, int] | None = None, covered=()):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.cfg = cfg
         self.screen_geometry = screen_geometry
         self.dpr = dpr
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setGeometry(screen_geometry)
+        self._viewport, self._covered = capture_viewport(screen_geometry, dpr, capture_bounds, covered)
         self.blocks: list[LayoutBlock] = []
         self.segments: list[Segment] = []
         self.translating = True
@@ -64,7 +66,7 @@ class FullscreenOverlay(QWidget):
                          for segment in self.segments)
 
     def _layout(self) -> None:
-        scroll = place_blocks(self.blocks, self.rect(), self.cfg.long_text)
+        scroll = place_blocks(self.blocks, self._viewport, self.cfg.long_text, self._covered)
         if scroll and self.isVisible():
             if not self._scroll_timer.isActive():
                 self._scroll_timer.start()
@@ -80,6 +82,7 @@ class FullscreenOverlay(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
+        painter.setClipRect(self._viewport)
         for block in self.blocks:
             block.paint(painter)
         if self.translating:

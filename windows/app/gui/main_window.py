@@ -46,6 +46,9 @@ class MainWindowState:
     actual_ocr: str = ""
     live_engine: str = ""
     actual_provider: str = ""
+    translation_options: tuple[tuple[str, str, str, str], ...] = ()
+    one_shot_choice: tuple[str, str] = ("local", "")
+    live_choice: tuple[str, str] = ("local", "")
 
 
 class _Stepper(QWidget):
@@ -124,6 +127,7 @@ class MainWindow(QMainWindow):
     live_scope_changed = Signal(str)
     select_source = Signal()
     translate_selected = Signal()
+    translation_changed = Signal(str, str, str)
     visibilityChanged = Signal(bool)
 
     def __init__(self, icon: QIcon, ocr_options: list[tuple[str, str, bool]], parent=None):
@@ -131,12 +135,12 @@ class MainWindow(QMainWindow):
         self._visible = False
         self._capture_enabled = False
         self.setWindowTitle("ScreenTrans")
+        self.setWindowFlag(Qt.WindowMinimizeButtonHint, False)
         self.setWindowIcon(icon)
         self.setFont(QFont(FONT, 10))
         self.setFixedSize(520, 740)
 
         self._pages: list[QWidget] = []          # open pages, the top one shown; [] = the home screen
-        self._opened_for_page = False             # shown only to show a page (hotkey from the game): hide after
         self.stack = QStackedWidget(self)
         self.setCentralWidget(self.stack)
         scroll = QScrollArea()
@@ -165,7 +169,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.status_label)
         self.update_button = self._action("", self.update_clicked.emit, "primary")
         self.update_button.setMinimumHeight(40)
-        self.update_button.hide()  # only shown while a nightly update is available/downloading/ready
+        self.update_button.hide()
         layout.addWidget(self.update_button)
         self.analysis_notice = self._action("", self.open_analysis.emit, "primary")
         self.analysis_notice.setMinimumHeight(40)
@@ -209,8 +213,24 @@ class MainWindow(QMainWindow):
         self.live_button = self._action("", self.toggle_live.emit, "live")
         translation.addWidget(self.live_button)
 
-        # ---- Nhận diện chữ ----------------------------------------------------------------------------
-        ocr = self._card(layout, "OCR và bộ dịch",
+        quick = self._card(layout, "Bộ dịch")
+        self.quick_translation_group = quick.parentWidget()
+        self.translation_mode = QComboBox()
+        self.translation_mode.setAccessibleName("Chế độ dịch cần đổi model")
+        self.translation_mode.addItem("Dịch một lần", "one_shot")
+        self.translation_mode.addItem("Dịch Live", "live")
+        self.translation_model = QComboBox()
+        self.translation_model.setAccessibleName("Bộ dịch và model")
+        self.translation_model.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.translation_model.setMinimumContentsLength(16)
+        self._translation_options = ()
+        self._translation_choices = {}
+        self._shown_translation = None
+        self.translation_mode.currentIndexChanged.connect(self._render_translation_models)
+        self.translation_model.activated.connect(self._translation_model_selected)
+        quick.addLayout(self._rows([("Chế độ", self.translation_mode), ("Model", self.translation_model)]))
+
+        ocr = self._card(layout, "Nhận diện chữ",
                          "Bỏ sót chữ nhỏ? Tăng độ nhận diện (phóng ảnh trước khi đọc) — chậm hơn 2–3 lần.")
         self.engine_group = ocr.parentWidget()
         self.ocr_combo = QComboBox()
@@ -315,7 +335,7 @@ class MainWindow(QMainWindow):
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
         if event.type() == QEvent.WindowStateChange and self.isMinimized():
-            self.hide()
+            self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
 
     def render(self, state: MainWindowState) -> None:
         """Replace every visible value from the controller's snapshot, without echoing change signals."""
@@ -323,6 +343,13 @@ class MainWindow(QMainWindow):
         previous = [widget.blockSignals(True) for widget in watched]
         try:
             self._capture_enabled = state.capture_enabled
+            self.quick_translation_group.setVisible(state.capture_enabled)
+            self.engine_button.setVisible(not state.capture_enabled)
+            self.model_button.setVisible(not state.capture_enabled)
+            self._translation_options = state.translation_options
+            self._translation_choices = {"one_shot": state.one_shot_choice, "live": state.live_choice}
+            if state.capture_enabled:
+                self._render_translation_models()
             self.status_label.setText(state.status)
             self.game_label.setText(state.capture_label if state.capture_enabled else f"Game: {state.game or '—'}")
             self.source_button.setVisible(state.capture_enabled)
@@ -363,6 +390,30 @@ class MainWindow(QMainWindow):
         finally:
             for widget, blocked in zip(watched, previous):
                 widget.blockSignals(blocked)
+
+    def _render_translation_models(self) -> None:
+        from app.translate.providers import ON_DEVICE, supports
+
+        mode = self.translation_mode.currentData()
+        choice = self._translation_choices.get(mode)
+        combo = self.translation_model
+        options = self._translation_options
+        if self._shown_translation != (mode, options):
+            combo.clear()
+            for label, offline in (("Ngoại tuyến", True), ("Trực tuyến", False)):
+                combo.addItem(label)
+                combo.model().item(combo.count() - 1).setEnabled(False)
+                for provider, model, live_model, caption in options:
+                    if (provider in ON_DEVICE) == offline and supports(provider, mode):
+                        active_model = live_model if mode == "live" else model
+                        combo.addItem(caption or active_model, (provider, active_model))
+            self._shown_translation = mode, options
+        combo.setCurrentIndex(next((row for row in range(combo.count()) if combo.itemData(row) == choice), -1))
+
+    def _translation_model_selected(self, _index: int) -> None:
+        choice = self.translation_model.currentData()
+        if choice:
+            self.translation_changed.emit(self.translation_mode.currentData(), *choice)
 
     def _open_model_or_live(self) -> None:
         if self._capture_enabled:
@@ -421,21 +472,12 @@ class MainWindow(QMainWindow):
             self.stack.removeWidget(container)
             container.deleteLater()
         self.stack.setCurrentWidget(self._pages[-1] if self._pages else self.home)
-        if not self._pages:
-            if self._opened_for_page:  # back to the game, like a dialog closing
-                self._opened_for_page = False
-                self.hide()
-                self.setWindowFlag(Qt.WindowStaysOnTopHint, False)
         on_finished(result)
 
     def _fit_page(self, page: QWidget) -> None:
         """Pages scroll inside the fixed-size window; nothing to fit."""
 
     def _show_for_page(self) -> None:
-        if not self.isVisible() or self.isMinimized():
-            # opened from a hotkey while the game is in front: stay above it, like the dialogs did
-            self._opened_for_page = True
-            self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
         self.showNormal()
         self.raise_()
         self.activateWindow()
@@ -447,7 +489,7 @@ class MainWindow(QMainWindow):
             self.analysis_notice.setText(text)
 
     def show_update(self, text: str | None) -> None:
-        """Nightly update row: hidden with None, otherwise the given action/progress label."""
+        """Display update availability or download progress."""
         self.update_button.setVisible(bool(text))
         if text:
             self.update_button.setText(text)

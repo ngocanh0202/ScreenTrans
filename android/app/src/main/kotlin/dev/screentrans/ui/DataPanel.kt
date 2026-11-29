@@ -23,23 +23,23 @@ class DataPanel(
     private val onRestore: () -> Unit,
     private val onClose: () -> Unit,
 ) : LinearLayout(context) {
-    private val blue = Color.rgb(37, 99, 235)
+    private val accent = ScreenTheme.primary
     private val list = LinearLayout(context).apply { orientation = VERTICAL }
 
     init {
         orientation = VERTICAL
-        background = GradientDrawable().apply { setColor(Color.argb(245, 22, 22, 28)); cornerRadius = context.dp(16).toFloat() }
+        background = ScreenTheme.panel(context)
         val pad = context.dp(12)
         setPadding(pad, pad, pad, pad)
-        addView(TextView(context).apply { text = "📊  Dữ liệu cải tiến model"; textSize = 16f; setTextColor(Color.WHITE) })
+        addView(TextView(context).apply { text = "📊  Dữ liệu cải tiến model"; textSize = 16f; setTextColor(ScreenTheme.text) })
         addView(TextView(context).apply {
             text = "Ghi cặp câu gốc – bản dịch và các lỗi bạn sửa để fine-tune model sau. " +
                 "File nằm trong bộ nhớ riêng của app, không gửi đi đâu; bạn tự chia sẻ khi muốn."
-            textSize = 12f; setTextColor(Color.rgb(160, 160, 170)); setPadding(0, context.dp(6), 0, context.dp(6))
+            textSize = 12f; setTextColor(ScreenTheme.muted); setPadding(0, context.dp(6), 0, context.dp(6))
         })
         addView(ScrollView(context).apply { addView(list) }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(Button(context).apply {
-            text = "Đóng"; isAllCaps = false; setTextColor(Color.WHITE); setBackgroundColor(Color.TRANSPARENT)
+            text = "Đóng"; isAllCaps = false; setTextColor(ScreenTheme.text); setBackgroundColor(Color.TRANSPARENT)
             setOnClickListener { onClose() }
         })
     }
@@ -50,19 +50,19 @@ class DataPanel(
         list.addView(action("Sao lưu dữ liệu…", true) { onBackup() })
         list.addView(action("Khôi phục từ bản sao lưu…", true) { onRestore() })
         if (message != null) list.addView(TextView(context).apply {
-            text = message; textSize = 12f; setTextColor(Color.rgb(180, 180, 190)); setPadding(0, context.dp(4), 0, context.dp(4))
+            text = message; textSize = 12f; setTextColor(ScreenTheme.muted); setPadding(0, context.dp(4), 0, context.dp(4))
         })
         for ((name, size) in files) {
             list.addView(LinearLayout(context).apply {
                 orientation = VERTICAL
-                background = GradientDrawable().apply { setColor(Color.argb(45, 255, 255, 255)); cornerRadius = context.dp(9).toFloat() }
+                background = GradientDrawable().apply { setColor(ScreenTheme.elevated); cornerRadius = context.dp(9).toFloat() }
                 setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
                 addView(TextView(context).apply {
-                    text = name; textSize = 14f; setTextColor(Color.WHITE)
+                    text = name; textSize = 14f; setTextColor(ScreenTheme.text)
                 })
                 addView(TextView(context).apply {
                     text = if (size < 0) "Chưa có dữ liệu" else "${"%,d".format(size)} bytes"
-                    textSize = 12f; setTextColor(Color.rgb(180, 180, 190))
+                    textSize = 12f; setTextColor(ScreenTheme.muted)
                 })
                 if (size >= 0) addView(action("Chia sẻ $name", true) { onShare(name) })
             }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { setMargins(0, context.dp(4), 0, context.dp(4)) })
@@ -72,9 +72,9 @@ class DataPanel(
     private fun action(label: String, enabled: Boolean, run: () -> Unit) = TextView(context).apply {
         text = label
         textSize = 13f
-        setTextColor(Color.WHITE)
+        setTextColor(ScreenTheme.onPrimary)
         setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
-        background = GradientDrawable().apply { setColor(blue); cornerRadius = context.dp(7).toFloat() }
+        background = GradientDrawable().apply { setColor(accent); cornerRadius = context.dp(7).toFloat() }
         isEnabled = enabled
         alpha = if (enabled) 1f else 0.4f
         layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { setMargins(0, context.dp(6), 0, context.dp(4)) }

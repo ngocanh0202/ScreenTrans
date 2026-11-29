@@ -1,12 +1,11 @@
-"""Nightly auto-update: check the platform tag on GitHub and download the asset, verified.
-
-Design: docs/superpowers/specs/2026-11-24-nightly-auto-update-design.md §2–§3.
+"""Discover a newer stable release and verify the platform's download.
 "dev" builds never check; network/JSON errors are silent (None); a bad download is
 deleted and raises UpdateError, never touching the running app.
 """
 import hashlib
 import json
 import os
+import re
 import shutil
 import time
 import urllib.request
@@ -16,7 +15,6 @@ from pathlib import Path
 
 REPO = "ngocanh0202/ScreenTrans"
 DAY = 24 * 3600
-PLATFORM = "windows"
 ASSET_NAME = "ScreenTrans-windows.zip"
 
 
@@ -26,7 +24,7 @@ class UpdateError(Exception):
 
 @dataclass(frozen=True)
 class UpdateInfo:
-    sha: str
+    version: str
     asset_name: str
     asset_url: str
     size: int
@@ -90,20 +88,29 @@ def should_check(now: float, last: float) -> bool:
     return now - last >= DAY
 
 
-def check_for_update(current_sha: str, opener=_open) -> UpdateInfo | None:
-    """The nightly asset when the tag moved past this build, else None."""
-    if current_sha == "dev":
+def _version(tag: str) -> tuple[int, int, int] | None:
+    match = re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", tag)
+    return tuple(map(int, match.groups())) if match else None
+
+
+def check_for_update(current_version: str, opener=_open) -> UpdateInfo | None:
+    """Use the stable release asset only when its version exceeds the installed one."""
+    current = _version(current_version)
+    if current is None:
         return None
     try:
-        ref = _json(f"https://api.github.com/repos/{REPO}/git/refs/tags/nightly-{PLATFORM}", opener)
-        sha = ref["object"]["sha"]
-        if sha == current_sha:
+        release = _json(f"https://api.github.com/repos/{REPO}/releases/latest", opener)
+        tag = release["tag_name"]
+        version = _version(tag)
+        if release["draft"] or release["prerelease"] or version is None or version <= current:
             return None
-        release = _json(f"https://api.github.com/repos/{REPO}/releases/tags/nightly-{PLATFORM}", opener)
         asset = next(a for a in release["assets"] if a["name"] == ASSET_NAME)
-        return UpdateInfo(sha, asset["name"], asset["browser_download_url"],
-                          int(asset.get("size", 0)), asset.get("digest"))
-    except (OSError, ValueError, KeyError, StopIteration):
+        url = f"https://github.com/{REPO}/releases/download/{tag}/{ASSET_NAME}"
+        size = int(asset["size"])
+        if asset["browser_download_url"] != url or size <= 0:
+            return None
+        return UpdateInfo(tag, ASSET_NAME, url, size, asset.get("digest"))
+    except (OSError, TypeError, ValueError, KeyError, StopIteration):
         return None
 
 
@@ -125,6 +132,8 @@ def download_update(info: UpdateInfo, dest_dir: Path, progress=lambda done, tota
                 digest.update(chunk)
                 done += len(chunk)
                 progress(done, info.size)
+        if info.size and done != info.size:
+            raise UpdateError("Kích thước tệp cập nhật không khớp.")
         if info.digest and digest.hexdigest() != info.digest.split(":", 1)[-1]:
             raise UpdateError("SHA-256 không khớp (file tải hỏng).")
         if info.asset_name.endswith((".zip", ".apk")):

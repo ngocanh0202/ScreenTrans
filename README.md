@@ -6,16 +6,22 @@ Thiết kế: [docs/superpowers/specs/2026-11-16-screentrans-design.md](docs/sup
 
 ## Tải về
 
-Bản build mới nhất từ `main`: [Releases → nightly](https://github.com/ngocanh0202/ScreenTrans/releases/tag/nightly).
+[Tải bản ổn định mới nhất](https://github.com/ngocanh0202/ScreenTrans/releases/latest). Bản thử nghiệm từ `main` có trang riêng cho [Windows](https://github.com/ngocanh0202/ScreenTrans/releases/tag/nightly-windows) và [Android](https://github.com/ngocanh0202/ScreenTrans/releases/tag/nightly-android).
 
 | Nền tảng | File | Ghi chú |
 |---|---|---|
 | Windows 10/11 | `ScreenTrans-windows.zip` | Giải nén, chạy `ScreenTrans.exe`: cửa sổ chính hiện trên taskbar, đồng thời có biểu tượng chữ **T** ở khay hệ thống. Model tải từ Hugging Face ([`anhbui02/screentrans-models`](https://huggingface.co/anhbui02/screentrans-models)) lần đầu dùng. Cần gói **English OCR** của Windows. |
-| Android 10+ | `ScreenTrans-android.apk` | Cài APK, mở app, cấp lần lượt: hiển thị trên ứng dụng khác → thông báo → ghi màn hình, rồi **▶ Bắt đầu**. Model opus-mt có sẵn trong APK. |
+| Android 10+ | `ScreenTrans-android.apk` | Cài APK, mở app, cấp quyền hiển thị trên ứng dụng khác và thông báo, rồi bấm **Chọn nguồn chụp…**. Model opus-mt có sẵn trong APK. |
 
-Android: khi cấp quyền ghi màn hình, chọn **"Một ứng dụng" → game** để bản dịch Live không nháy.
+Trên Android, chọn nguồn trong hộp thoại ghi màn hình của hệ thống. Có thể bấm **Dịch một lần** hoặc **Bật Live** trên màn hình chính sau khi chia sẻ nguồn. Mục **Bộ dịch** cho đổi model. **Cài đặt đầy đủ** mở trang riêng với các mục Bộ dịch, Hiển thị và Nhận diện chữ.
 
-Trên Windows, bấm **Chọn nguồn chụp** để xác nhận một cửa sổ hoặc một màn hình. Chọn **Dịch vùng** hay **Dịch toàn bộ** rồi bấm **Dịch một lần** hoặc **Bật Live**. **X** và **Alt+F4** ẩn cửa sổ về khay, giữ Live và phím tắt. Chọn **Mở ScreenTrans** từ khay để mở lại. **Thoát** dừng ứng dụng và các tiến trình hỗ trợ.
+Trên Windows, bấm **Chọn nguồn chụp** để chọn một cửa sổ hoặc một màn hình. Có thể lọc theo loại nguồn và xem ảnh thu nhỏ trước khi xác nhận. **Dịch vùng** mở ảnh nguồn toàn màn hình để kéo chọn vùng. Nhấn **Enter** để xác nhận hoặc **Esc** để hủy. **Dịch toàn bộ** nhận diện chữ trên toàn bộ nguồn đã chọn. Cả hai phạm vi đều dùng được với **Dịch một lần** và **Live**.
+
+Ngay trên màn hình chính của Windows, mục **Bộ dịch** cho chọn model **Ngoại tuyến** hoặc **Trực tuyến** riêng cho **Dịch một lần** và **Dịch Live**. Trong **Cài đặt → Bộ dịch**, có thể nhập khóa API, thử ba câu mẫu để đo độ trễ và đối chiếu bản dịch, hoặc tải **Tencent Hy-MT2-1.8B** (1,8 tỷ tham số, GGUF Q4_K_M, khoảng 1,13 GB) để dịch một lần trên máy.
+
+**X** và **Alt+F4** ẩn cửa sổ về khay, giữ Live và phím tắt. Chọn **Mở ScreenTrans** từ khay để mở lại. **Thoát** dừng ứng dụng và các tiến trình hỗ trợ.
+
+Windows và Android kiểm tra phiên bản ổn định `vX.Y.Z` khi mở app, tối đa một lần mỗi ngày. Khi có bản mới, Windows tải rồi cài khi bấm **Cập nhật & khởi động lại**. Android tải APK và mở trình cài đặt hệ thống để bạn xác nhận. Android yêu cầu APK cập nhật được ký bằng cùng khóa với bản đã cài.
 
 ## Tính năng
 
@@ -117,8 +123,8 @@ Mã thoát: 0 xong (kể cả không có chữ), 2 thiếu/không tải được
 ### CI/CD
 
 - `ci`: test Python + test JVM Android trên mỗi lần push.
-- `build-windows`, `build-android`: build exe / APK (trên `main` và nhánh `phase-*`); trên `main` cập nhật release **`nightly`**.
-- `release`: đẩy tag `v*` → release chính thức kèm exe zip + APK.
+- **Windows** và **Android**: build EXE / APK và đăng bản thử nghiệm riêng theo nền tảng.
+- `release`: phát hành một bản ổn định từ tag `vX.Y.Z` kèm ZIP Windows và APK Android. Dùng khóa ký Android hiện có trong GitHub Secrets để cài đè lên các bản đã ký trước đó.
 - `models`: (chạy tay) export + verify Opus/Vinai CT2 rồi đăng lên Hugging Face `anhbui02/screentrans-models` bằng secret `HF_TOKEN`, merge giữ các model đã có trên manifest.
 
 ## Bản quyền

@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Release notes from CHANGELOG.md
         run: |
-          awk -v tag="${{ github.ref_name }}" '$0 == "## " tag {f=1; next} /^## /{f=0} f' CHANGELOG.md > notes.md
+          awk -v tag="$GITHUB_REF_NAME" '$0 == "## " tag {f=1; next} /^## /{f=0} f' CHANGELOG.md > notes.md
           [ -s notes.md ] || echo "Windows: unzip and run ScreenTrans.exe (the model downloads on first start). Android: install ScreenTrans-android.apk (model included)." > notes.md
       - uses: actions/download-artifact@v4
         with:
@@ -34,6 +34,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ github.ref_name }}" ScreenTrans-windows.zip ScreenTrans-android.apk \
+          gh release create "$GITHUB_REF_NAME" ScreenTrans-windows.zip ScreenTrans-android.apk --verify-tag --latest \
             --repo "${{ github.repository }}" --title "ScreenTrans ${{ github.ref_name }}" \
             --notes-file notes.md

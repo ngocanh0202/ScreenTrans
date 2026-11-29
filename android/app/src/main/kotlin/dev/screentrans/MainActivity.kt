@@ -2,229 +2,357 @@ package dev.screentrans
 
 import android.Manifest
 import android.app.Activity
+import android.app.Dialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.view.WindowInsets
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.app.Dialog
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.GradientDrawable
-import android.os.Handler
-import android.os.Looper
-import android.view.View
 import android.view.Window
+import android.view.WindowInsets
+import android.view.inputmethod.InputMethodManager
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import dev.screentrans.core.Step
 import dev.screentrans.core.nextStep
 import dev.screentrans.core.profile.ProfileLogic
+import dev.screentrans.ui.OCR_OPTIONS
+import dev.screentrans.ui.Prefs
+import dev.screentrans.ui.ScreenTheme
 import dev.screentrans.ui.SettingsPanel
+import dev.screentrans.ui.UpdateDialog
+import dev.screentrans.ui.addDashboardCard
+import dev.screentrans.ui.addDashboardItem
+import dev.screentrans.ui.dashboardButton
+import dev.screentrans.ui.dashboardLabel
+import dev.screentrans.ui.dashboardRow
 import dev.screentrans.ui.dp
+import dev.screentrans.ui.markDashboardChoice
+import dev.screentrans.ui.paintDashboardButton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
-/**
- * Start screen: walks the user through the permissions, then starts CaptureService. Below the buttons: the same
- * ⚙ settings as the floating panel (its 🌐 / 📖 / 🧠 screens open as dialogs; a running session applies changes).
- */
 class MainActivity : Activity() {
+    private lateinit var content: FrameLayout
+    private lateinit var home: View
     private lateinit var status: TextView
-    private lateinit var action: TextView
-    private lateinit var stop: TextView
-    private lateinit var settings: SettingsPanel
+    private lateinit var sourceHint: TextView
+    private lateinit var sourceButton: Button
+    private lateinit var regionScope: Button
+    private lateinit var screenScope: Button
+    private lateinit var chooseRegion: Button
+    private lateinit var oneShot: Button
+    private lateinit var live: Button
+    private lateinit var model: Button
+    private lateinit var ocr: Button
+    private lateinit var update: Button
+    private val pages = ArrayDeque<View>()
+    private var unregisterPageBack: (() -> Unit)? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var dialog: Dialog? = null
+    private val prefs by lazy { Prefs(this) }
+    private var actionAfterBackground: DashboardAction? = null
     private var updateDialog: Dialog? = null
-    private var updateAskedSha: String? = null  // asked in this run (closed with Back: ask again next start only)
+    private var updateAskedVersion: String? = null
 
-    private val host: SettingsHost = object : SettingsHost {
-        override fun present(panel: View, focusable: Boolean) {
-            dialog?.dismiss()
-            dialog = Dialog(this@MainActivity).apply {
-                requestWindowFeature(Window.FEATURE_NO_TITLE)
-                setContentView(panel)
-                window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-                val m = resources.displayMetrics
-                window?.setLayout((m.widthPixels * 0.95f).toInt(), (m.heightPixels * 0.85f).toInt())
-                show()
+    private val screens by lazy {
+        SettingsScreens(this, scope, object : SettingsHost {
+            override fun present(panel: View, focusable: Boolean) = openPage(panel)
+
+            override fun dismiss() = closePage()
+
+            override fun gameId(): String = CaptureService.dashboardGameId()
+                ?: ProfileLogic.pickGame(null, prefs.manualGame, packageName)
+
+            override fun changed(change: SettingsChange) {
+                CaptureService.settingsChanged(change)
+                refresh()
             }
-        }
-
-        override fun dismiss() {
-            dialog?.dismiss()
-            dialog = null
-            settings.render(screens.values())
-        }
-
-        override fun gameId(): String =
-            ProfileLogic.pickGame(null, dev.screentrans.ui.Prefs(this@MainActivity).manualGame, packageName)
-
-        override fun changed(change: SettingsChange) = CaptureService.settingsChanged(change)
+        })
     }
-    private val screens: SettingsScreens by lazy { SettingsScreens(this, scope, host) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        status = TextView(this).apply { textSize = 15f; setPadding(0, 0, 0, dp(16)) }
-        action = pill { onAction() }
-        stop = pill { CaptureService.stop(this@MainActivity); refresh() }.apply {
-            text = "■  Dừng ScreenTrans"
-            paint(this, red)
-        }
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 48, 48, 48)
-            addView(TextView(context).apply {
-                text = "🌐  ScreenTrans"; textSize = 26f; typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, dp(12))
-            })
-            addView(status, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(action, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
-            addView(stop, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            settings = screens.settingsPanel(emptyList(), onClose = null)
-            addView(settings, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = context.dp(16) })
-        }
-        root.setOnApplyWindowInsetsListener { v, insets ->  // targetSdk 35+ draws edge-to-edge
-            if (Build.VERSION.SDK_INT >= 30) {
-                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                v.setPadding(48 + bars.left, 48 + bars.top, 48 + bars.right, 48 + bars.bottom)
+        content = FrameLayout(this).apply {
+            setBackgroundColor(ScreenTheme.page)
+            val pad = dp(16)
+            setPadding(pad, pad, pad, pad)
+            setOnApplyWindowInsetsListener { v, insets ->
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val bars = insets.getInsets(WindowInsets.Type.systemBars() or
+                        WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                    v.setPadding(pad + bars.left, pad + bars.top, pad + bars.right, pad + bars.bottom)
+                }
+                insets
             }
-            insets
         }
-        setContentView(root)
-        // Nightly auto-update: finding a new build adds the "⬆ Cập nhật" tile.
+        home = buildHome()
+        setContentView(content)
+        content.requestApplyInsets()
+        renderPage()
+        if (savedInstanceState?.getBoolean(IN_SETTINGS) == true) openSettings()
+        refresh()
+        scope.launch { CaptureService.running.collect { refresh() } }
+        scope.launch { CaptureService.liveRunning.collect { refresh() } }
         UpdateCenter.maybeCheck(this, scope) {
-            val index = root.indexOfChild(settings)
-            root.removeView(settings)
-            settings = screens.settingsPanel(emptyList(), onClose = null)
-            root.addView(settings, index, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(16) })
-            // Show the update dialog after the settings panel is drawn.
-            Handler(Looper.getMainLooper()).postDelayed({ maybeAskUpdate() }, 300)
+            refresh()
+            content.post { maybeAskUpdate() }
         }
+    }
+
+    private fun buildHome(): View {
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(dashboardLabel("ScreenTrans", 26f, bold = true))
+        status = dashboardLabel("", 14f, ScreenTheme.primary, bold = true)
+        body.addDashboardItem(status, 4)
+        update = dashboardButton("", ScreenTheme.primary, screens::showUpdate)
+        body.addDashboardItem(update)
+
+        body.addDashboardCard("Nguồn chụp và phạm vi").apply {
+            sourceHint = dashboardLabel("", 13f, ScreenTheme.muted)
+            sourceButton = dashboardButton("") {
+                if (CaptureService.running.value) CaptureService.stop(this@MainActivity) else requestSource()
+            }
+            regionScope = dashboardButton("Dịch vùng") { screens.setScreenScope(false) }
+            screenScope = dashboardButton("Toàn màn hình") { screens.setScreenScope(true) }
+            chooseRegion = dashboardButton("Chọn vùng dịch…") { runOnSource(DashboardAction.REGION) }
+            addDashboardItem(sourceHint)
+            addDashboardItem(sourceButton)
+            addDashboardItem(dashboardRow(regionScope, screenScope))
+            addDashboardItem(chooseRegion)
+        }
+
+        body.addDashboardCard("Dịch màn hình").apply {
+            oneShot = dashboardButton("Dịch một lần", ScreenTheme.primary) { runOnSource(DashboardAction.ONCE) }
+            live = dashboardButton("Bật Live") {
+                if (CaptureService.liveRunning.value) CaptureService.runDashboard(DashboardAction.STOP_LIVE)
+                else runOnSource(DashboardAction.START_LIVE)
+            }
+            addDashboardItem(oneShot)
+            addDashboardItem(live)
+        }
+
+        body.addDashboardCard("Bộ dịch").apply {
+            model = dashboardButton("") { screens.showTranslationChoices(model) }
+            addDashboardItem(model)
+        }
+
+        body.addDashboardCard("Nhận diện chữ (OCR)").apply {
+            ocr = dashboardButton("") {
+                PopupMenu(this@MainActivity, ocr).apply {
+                    OCR_OPTIONS.forEach { (key, label) ->
+                        menu.add(label).setOnMenuItemClickListener { screens.setOcr(key); true }
+                    }
+                    show()
+                }
+            }
+            addDashboardItem(ocr)
+        }
+
+        body.addDashboardCard("Công cụ").apply {
+            addDashboardItem(dashboardRow(
+                dashboardButton("Thuật ngữ", action = screens::showTerms),
+                dashboardButton("Dữ liệu", action = screens::showData),
+            ))
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(ScrollView(context).apply {
+                isFillViewport = true
+                addView(body)
+            }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            addDashboardItem(dashboardButton("Cài đặt đầy đủ", action = ::openSettings), 8)
+        }
+    }
+
+    private fun openSettings() = openPage(screens.settingsPanel(emptyList(), onClose = null))
+
+    private fun openPage(panel: View) {
+        hideEditor()
+        if (pages.isEmpty() && Build.VERSION.SDK_INT >= 33) {
+            val dispatcher = onBackInvokedDispatcher
+            val callback = OnBackInvokedCallback { closePage() }
+            dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+            unregisterPageBack = { dispatcher.unregisterOnBackInvokedCallback(callback) }
+        }
+        pages.addLast(panel)
+        renderPage()
+    }
+
+    private fun closePage() {
+        if (pages.isEmpty()) return
+        hideEditor()
+        pages.removeLast()
+        if (pages.isEmpty()) {
+            unregisterPageBack?.invoke()
+            unregisterPageBack = null
+        }
+        renderPage()
+        refresh()
+    }
+
+    private fun hideEditor() {
+        val focused = currentFocus ?: return
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(focused.windowToken, 0)
+        focused.clearFocus()
+    }
+
+    private fun renderPage() {
+        // The last page detaches from its old wrapper before it is shown again.
+        val panel = pages.lastOrNull()
+        content.removeAllViews()
+        if (panel == null) {
+            content.addView(home, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        } else {
+            (panel.parent as? LinearLayout)?.removeView(panel)
+            content.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(dashboardButton("‹  Quay lại", action = ::closePage), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+                addView(panel, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(10) })
+            }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+    }
+
+    // API 33+ goes through the platform callback registered by openPage.
+    @android.annotation.SuppressLint("GestureBackNavigation")
+    @Deprecated("Android versions before API 33 use onBackPressed.")
+    override fun onBackPressed() {
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT < 33 && pages.isNotEmpty()) closePage() else super.onBackPressed()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(IN_SETTINGS, pages.any { it is SettingsPanel })
+        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {
         super.onResume()
         refresh()
-        settings.render(screens.values())  // changed in the floating panel meanwhile
-        maybeAskUpdate()  // found while the app was in the background
+        maybeAskUpdate()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        actionAfterBackground?.let(CaptureService::runDashboard)
+        actionAfterBackground = null
     }
 
     override fun onDestroy() {
-        dialog?.dismiss()
+        unregisterPageBack?.invoke()
         updateDialog?.dismiss()
         scope.cancel()
         super.onDestroy()
     }
 
-    private val green = Color.rgb(22, 163, 74)
-    private val red = Color.rgb(220, 38, 38)
-    private val blue = Color.rgb(37, 99, 235)
-    private val idle = Color.argb(60, 128, 128, 140)
-
-    private fun dp(v: Int) = (this as android.content.Context).dp(v)
-
-    /** A full-width rounded button: an icon and a label in one text. */
-    private fun pill(action: () -> Unit) = TextView(this).apply {
-        textSize = 17f
-        typeface = Typeface.DEFAULT_BOLD
-        gravity = android.view.Gravity.CENTER
-        setTextColor(Color.WHITE)
-        setPadding(dp(16), dp(14), dp(16), dp(14))
-        background = GradientDrawable().apply { cornerRadius = dp(14).toFloat() }
-        setOnClickListener { if (isEnabled) action() }
+    private fun runOnSource(action: DashboardAction) {
+        if (step() != Step.RUNNING) return
+        // Let the target app come to the front before using its frame or showing the region selector.
+        actionAfterBackground = action
+        if (!moveTaskToBack(true)) {
+            actionAfterBackground = null
+            Toast.makeText(this, "Mở ứng dụng cần dịch và dùng nút nổi ScreenTrans.", Toast.LENGTH_SHORT).show()
+        }
     }
 
-    private fun paint(v: TextView, color: Int) {
-        (v.background as GradientDrawable).setColor(color)
-    }
-
-    /**
-     * Asks once per build and run: not after "Để sau" for this build, never twice on screen (onResume and the
-     * check's callback both call this), never on a finishing activity (the delayed call could crash it).
-     */
     private fun maybeAskUpdate() {
         val flow = UpdateCenter.flow
         val info = flow.info ?: return
         if (flow.phase != "available" || isFinishing || isDestroyed) return
-        if (prefs.updateDeferredSha == info.sha || updateAskedSha == info.sha || updateDialog?.isShowing == true) return
-        updateAskedSha = info.sha
+        if (prefs.deferredReleaseVersion == info.version || updateAskedVersion == info.version || updateDialog?.isShowing == true) return
+        updateAskedVersion = info.version
         updateDialog = Dialog(this).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)
-            setContentView(dev.screentrans.ui.UpdateDialog(this@MainActivity, info.sha,
-                onConfirm = {
-                    dismiss()
-                    screens.confirmUpdate()  // progress panel + download
-                },
-                onDefer = {
-                    prefs.updateDeferredSha = info.sha  // the ⬆ tile in ⚙ still updates this build
-                    dismiss()
-                }))
+            setContentView(UpdateDialog(this@MainActivity, info.version,
+                onConfirm = { dismiss(); screens.confirmUpdate() },
+                onDefer = { prefs.deferredReleaseVersion = info.version; dismiss() },
+            ))
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            val m = resources.displayMetrics
-            window?.setLayout((m.widthPixels * 0.9f).toInt(), WRAP_CONTENT)
             setCanceledOnTouchOutside(false)
             setOnDismissListener { updateDialog = null }
             show()
+            window?.setLayout((resources.displayMetrics.widthPixels * 0.9f).toInt(), WRAP_CONTENT)
         }
     }
 
-    private fun notificationsOk(): Boolean =
-        Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-
-    private val prefs by lazy { dev.screentrans.ui.Prefs(this@MainActivity) }
-
     private fun step() = nextStep(
-        Settings.canDrawOverlays(this), notificationsOk(), CaptureService.running.value,
+        Settings.canDrawOverlays(this),
+        Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
+        CaptureService.running.value,
         notificationsAsked = prefs.getBoolean("notifications_asked", false),
     )
 
     private fun refresh() {
-        val s = step()
-        status.text = when (s) {
-            Step.OVERLAY -> "1/3 — Cho phép ScreenTrans hiện trên ứng dụng khác (để vẽ nút nổi và bản dịch)."
-            Step.NOTIFICATIONS -> "2/3 — Cho phép thông báo (để hiện nút Dừng khi đang chạy)."
-            Step.CAPTURE -> "3/3 — Bấm Bắt đầu. Khi Android hỏi quyền ghi màn hình, chọn \"Một ứng dụng\" rồi chọn " +
-                "game (bản dịch Live đè lên chữ mà không nháy). Chọn \"Toàn bộ màn hình\" cũng được, nhưng Live sẽ nháy nhẹ."
-            Step.RUNNING -> "Đang chạy. Mở game, chạm nút nổi để dịch."
+        val step = step()
+        val running = CaptureService.running.value
+        val ready = step == Step.RUNNING
+        val translatingLive = CaptureService.liveRunning.value
+        val values = screens.values()
+        status.text = when {
+            running && !ready -> "Cần quyền hiển thị nút nổi"
+            translatingLive -> "Live đang chạy"
+            running -> "Sẵn sàng dịch"
+            else -> "Chưa chọn nguồn chụp"
         }
-        action.text = when (s) {
-            Step.OVERLAY -> "🔓  Cho phép hiện trên ứng dụng khác"
-            Step.NOTIFICATIONS -> "🔔  Cho phép thông báo"
-            Step.CAPTURE -> "▶  Bắt đầu"
-            Step.RUNNING -> "✔  Đang chạy"
+        sourceHint.text = when (step) {
+            Step.OVERLAY -> "Cấp quyền hiển thị nút nổi để chọn nguồn và xem bản dịch."
+            Step.NOTIFICATIONS -> "Cho phép thông báo để dừng phiên chụp từ thanh thông báo."
+            Step.CAPTURE -> "Android cho chọn một ứng dụng hoặc toàn bộ màn hình."
+            Step.RUNNING -> "Nguồn chụp đang được chia sẻ."
         }
-        paint(action, when (s) {  // the start button stands out; once running it steps back for the red stop
-            Step.CAPTURE -> green
-            Step.RUNNING -> idle
-            else -> blue
-        })
-        action.isEnabled = s != Step.RUNNING
-        stop.visibility = if (s == Step.RUNNING) View.VISIBLE else View.GONE
+        sourceButton.text = if (running) "Dừng chia sẻ" else when (step) {
+            Step.OVERLAY -> "Cho phép hiển thị trên ứng dụng khác"
+            Step.NOTIFICATIONS -> "Cho phép thông báo"
+            Step.CAPTURE -> "Chọn nguồn chụp…"
+            Step.RUNNING -> "Dừng chia sẻ"
+        }
+        regionScope.markDashboardChoice(!values.screenScope)
+        screenScope.markDashboardChoice(values.screenScope)
+        chooseRegion.isEnabled = ready
+        oneShot.isEnabled = ready
+        live.isEnabled = ready
+        listOf(chooseRegion, oneShot, live).forEach { it.alpha = if (it.isEnabled) 1f else 0.5f }
+        live.text = if (translatingLive) "Dừng Live" else "Bật Live"
+        live.paintDashboardButton(if (translatingLive) ScreenTheme.success else ScreenTheme.elevated)
+        model.text = values.translation
+        model.contentDescription = "Chọn model dịch. ${values.translation}"
+        ocr.text = OCR_OPTIONS[values.ocrEngine] ?: OCR_OPTIONS.getValue("paddle")
+        ocr.contentDescription = "Chọn bộ nhận diện chữ. ${ocr.text}"
+        (pages.lastOrNull() as? SettingsPanel)?.render(values)
+        val info = UpdateCenter.flow.info
+        update.visibility = if (info == null || UpdateCenter.flow.phase == "idle") View.GONE else View.VISIBLE
+        if (info != null) update.text = "Cập nhật ${info.version}"
     }
 
-    private fun onAction() {
+    private fun requestSource() {
         when (step()) {
             Step.OVERLAY -> startActivity(
                 Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
             )
             Step.NOTIFICATIONS -> if (Build.VERSION.SDK_INT >= 33) {
-                prefs.edit().putBoolean("notifications_asked", true).apply()  // denied twice -> no dialog: let them go on
+                prefs.edit().putBoolean("notifications_asked", true).apply()
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
             }
             Step.CAPTURE -> {
-                val mpm = getSystemService(MediaProjectionManager::class.java)
+                val manager = getSystemService(MediaProjectionManager::class.java)
                 @Suppress("DEPRECATION")
-                startActivityForResult(mpm.createScreenCaptureIntent(), REQ_CAPTURE)
+                startActivityForResult(manager.createScreenCaptureIntent(), REQ_CAPTURE)
             }
             Step.RUNNING -> Unit
         }
@@ -235,14 +363,14 @@ class MainActivity : Activity() {
         refresh()
     }
 
-    @Deprecated("Activity result API is not used to keep the app free of androidx")
+    @Deprecated("Permission and document results still use Activity callbacks.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
-        if (screens.onActivityResult(requestCode, resultCode, data)) return  // backup/restore via SAF
+        if (screens.onActivityResult(requestCode, resultCode, data)) return
         if (requestCode == REQ_CAPTURE && resultCode == RESULT_OK && data != null) {
             CaptureService.start(this, resultCode, data)
-            moveTaskToBack(true)  // back to the game; the bubble is on screen now
+            moveTaskToBack(true)
         }
         refresh()
     }
@@ -250,5 +378,6 @@ class MainActivity : Activity() {
     private companion object {
         const val REQ_NOTIFY = 1
         const val REQ_CAPTURE = 2
+        const val IN_SETTINGS = "screen_settings"
     }
 }

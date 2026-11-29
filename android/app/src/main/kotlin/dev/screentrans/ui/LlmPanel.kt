@@ -2,13 +2,12 @@ package dev.screentrans.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
 import android.view.Gravity
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import dev.screentrans.core.llm.DEFAULT_MODELS
@@ -25,8 +24,6 @@ data class LlmValues(
     val dailyLimit: Int,
     val usedToday: Int,
     val notes: String,
-    val localModel: String = "",  // the on-device model in use (shown for "Máy")
-    val localModels: List<Pair<String, String>> = emptyList(),  // on-device models on the phone: id to name
     val localModelId: String = "",
 )
 
@@ -54,55 +51,60 @@ class LlmPanel(
     private val v: LlmValues,
     private val onSave: (LlmEdit) -> Unit,
     private val onClose: () -> Unit,
-    private val onMoreModels: () -> Unit = {},
+    private val onMoreModels: () -> Unit,
+    private val localModels: () -> List<Pair<String, String>>,
+    private val installedModel: () -> String,
 ) : LinearLayout(context) {
-    private val blue = Color.rgb(37, 99, 235)
-    private val idle = Color.argb(45, 255, 255, 255)
-    private val engines = listOf("local" to "Máy", "gemini" to "Gemini", "openai" to "OpenAI", "claude" to "Claude", "kaggle" to "Custom server")
-    private var engine = v.engine
+    private val accent = ScreenTheme.primary
+    private val idle = ScreenTheme.elevated
+    private var engine = ""
+    private var lastRemote = v.engine.takeIf { it in NAMES } ?: NAMES.keys.first()
     private var deleteKey = false
-    private val segments = engines.associate { (id, label) -> id to segment(label) { pick(id) } }
+    private val offline = context.dashboardButton("Ngoại tuyến") { pick("local") }
+    private val online = context.dashboardButton("Trực tuyến") { pick(lastRemote) }
+    private val provider = context.dashboardButton("") { chooseProvider() }
     private val key = field("Dán key / token vào đây",  // no keyboard suggestions / learning of the key
         InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
-    private val deleteButton = button("Xóa key") { deleteKey = true; key.setText(""); show() }
+    private val deleteButton = context.dashboardButton("Xóa khóa") { deleteKey = true; key.setText(""); show() }
     private val model = field("Tên model", InputType.TYPE_CLASS_TEXT)
     private val liveModel = field("Để trống: dùng model ở trên", InputType.TYPE_CLASS_TEXT)
     private val modelChips = FlowLayout(context)  // the provider's usual models: tap to fill (any name can be typed)
     private val liveChips = FlowLayout(context)
     private val url = field("https://….ngrok-free.app", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
     private val limit = field("Ký tự mỗi ngày", InputType.TYPE_CLASS_NUMBER).apply { setText(v.dailyLimit.toString()) }
-    private val privacy = TextView(context).apply { textSize = 12f; setTextColor(Color.rgb(250, 190, 90)) }
+    private val privacy = TextView(context).apply { textSize = 12f; setTextColor(ScreenTheme.warning) }
     private val notes = field("Bối cảnh, nhân vật, cách xưng hô (vd: Vertin: nữ, gọi Sonetto là \"em\")",
         InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE).apply { setText(v.notes); minLines = 2 }
-    private val remoteRows = mutableListOf<android.view.View>()
     private var localId = v.localModelId
+    private var savedLocalId = v.localModelId
     private val localChips = FlowLayout(context)  // the on-device models: tap to choose, "+ Tải thêm…" opens 🧠 Model
-    private val localNote = LinearLayout(context).apply {
-        orientation = VERTICAL
-        addView(caption("Model trên máy"))
-        addView(localChips)
-    }
+    private lateinit var localCard: LinearLayout
+    private lateinit var remoteCard: LinearLayout
+    private data class Draft(val key: String, val deleteKey: Boolean, val model: String, val liveModel: String, val url: String)
+    private val drafts = mutableMapOf<String, Draft>()
     private var urlRow: android.view.View? = null
 
     init {
         orientation = VERTICAL
-        background = GradientDrawable().apply { setColor(Color.argb(245, 22, 22, 28)); cornerRadius = context.dp(16).toFloat() }
+        background = ScreenTheme.panel(context)
         val pad = context.dp(12)
         setPadding(pad, pad, pad, pad)
         val body = LinearLayout(context).apply { orientation = VERTICAL }
-        body.addView(TextView(context).apply { text = "🌐  Dịch bằng — ${v.game}"; textSize = 16f; setTextColor(Color.WHITE) })
-        val grid = FlowLayout(context)
-        segments.values.forEach { grid.addView(it) }
-        body.addView(grid)
-        body.addView(localNote)
-        fun row(label: String, view: android.view.View, remote: Boolean = true): android.view.View {
+        body.addView(context.dashboardLabel("Bộ dịch", 22f, bold = true))
+        body.addDashboardItem(context.dashboardLabel(v.game, 13f, ScreenTheme.muted), 4)
+        body.addDashboardCard("Kết nối").addDashboardItem(context.dashboardRow(offline, online))
+        localCard = body.addDashboardCard("Mô hình ngoại tuyến")
+        localCard.addDashboardItem(localChips)
+        localCard.addDashboardItem(context.dashboardButton("Quản lý model", action = onMoreModels))
+        remoteCard = body.addDashboardCard("Cấu hình trực tuyến")
+        remoteCard.addDashboardItem(provider)
+        fun row(label: String, view: android.view.View): android.view.View {
             val r = LinearLayout(context).apply {
                 orientation = VERTICAL
                 addView(caption(label))
                 addView(view)
             }
-            body.addView(r)
-            if (remote) remoteRows.add(r)
+            remoteCard.addDashboardItem(r)
             return r
         }
         row("Key / token", LinearLayout(context).apply {
@@ -123,41 +125,63 @@ class LlmPanel(
         })
         urlRow = row("URL Custom server", url)
         row("Giới hạn mỗi ngày (đã dùng hôm nay: ${v.usedToday} ký tự)", limit)
-        body.addView(privacy)
-        remoteRows.add(privacy)
+        remoteCard.addDashboardItem(privacy)
         row("Ghi chú game cho LLM", notes)
         addView(ScrollView(context).apply { addView(body) }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-        addView(LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            addView(button("Hủy") { onClose() })
-            addView(button("Lưu") { onSave(edit()) })
-        })
+        addDashboardItem(context.dashboardRow(
+            context.dashboardButton("Hủy", action = onClose),
+            context.dashboardButton("Lưu", ScreenTheme.primary) { onSave(edit()) },
+        ))
+        pick(v.engine.takeIf { it in NAMES } ?: "local")
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        val installed = installedModel()
+        if (installed != savedLocalId) {
+            savedLocalId = installed
+            localId = installed
+        }
         showLocal()
-        pick(engine)
+    }
+
+    private fun chooseProvider() {
+        PopupMenu(context, provider).apply {
+            NAMES.forEach { (id, label) ->
+                menu.add(label).setOnMenuItemClickListener { pick(id); true }
+            }
+            show()
+        }
     }
 
     private fun pick(id: String) {
-        if (engine != id) {
-            key.setText("")
-            deleteKey = false
+        if (engine == id) return
+        if (engine in NAMES) {
+            drafts[engine] = Draft(key.text.toString(), deleteKey, model.text.toString(), liveModel.text.toString(), url.text.toString())
         }
         engine = id
-        model.setText(v.models[id] ?: DEFAULT_MODELS[id] ?: "")
-        liveModel.setText(v.liveModels[id] ?: "")
+        if (engine in NAMES) lastRemote = id
+        val draft = drafts[id]
+        key.setText(draft?.key.orEmpty())
+        deleteKey = draft?.deleteKey ?: false
+        model.setText(draft?.model ?: v.models[id] ?: DEFAULT_MODELS[id] ?: "")
+        liveModel.setText(draft?.liveModel ?: v.liveModels[id] ?: "")
         val suggested = dev.screentrans.core.llm.SUGGESTED_MODELS[id].orEmpty()
         for ((chips, target) in listOf(modelChips to model, liveChips to liveModel)) {
             chips.removeAllViews()
             suggested.forEach { name -> chips.addView(suggestion(name) { target.setText(name) }) }
         }
-        url.setText(v.kaggleUrl)
+        url.setText(draft?.url ?: v.kaggleUrl)
         show()
     }
 
     private fun show() {
-        segments.forEach { (id, s) -> (s.background as GradientDrawable).setColor(if (id == engine) blue else idle) }
         val remote = engine in NAMES
-        remoteRows.forEach { it.visibility = if (remote) VISIBLE else GONE }
-        localNote.visibility = if (remote || v.localModels.isEmpty()) GONE else VISIBLE
+        offline.markDashboardChoice(!remote)
+        online.markDashboardChoice(remote)
+        provider.text = NAMES[engine].orEmpty()
+        localCard.visibility = if (remote) GONE else VISIBLE
+        remoteCard.visibility = if (remote) VISIBLE else GONE
         urlRow?.visibility = if (engine == "kaggle") VISIBLE else GONE
         val saved = engine in v.savedKeys && !deleteKey
         key.hint = if (saved) "•••• (đã lưu — nhập để thay)" else "Dán key / token vào đây"
@@ -169,12 +193,13 @@ class LlmPanel(
 
     private fun showLocal() {
         localChips.removeAllViews()
-        v.localModels.forEach { (id, name) ->
+        localModels().forEach { (id, name) ->
             localChips.addView(suggestion(name) { localId = id; showLocal() }.apply {
-                (background as GradientDrawable).setColor(if (id == localId) blue else idle)
+                val color = if (id == localId) accent else idle
+                (background as GradientDrawable).setColor(color)
+                setTextColor(ScreenTheme.textOn(color))
             })
         }
-        localChips.addView(suggestion("+ Tải thêm…") { onMoreModels() })
     }
 
     private fun edit() = LlmEdit(
@@ -191,39 +216,22 @@ class LlmPanel(
 
     private fun field(hint: String, type: Int) = EditText(context).apply {
         this.hint = hint
-        setHintTextColor(Color.GRAY)
-        setTextColor(Color.WHITE)
+        setHintTextColor(ScreenTheme.muted)
+        setTextColor(ScreenTheme.text)
         inputType = type
-    }
-
-    private fun segment(label: String, action: () -> Unit) = TextView(context).apply {
-        text = label
-        gravity = Gravity.CENTER
-        textSize = 14f
-        setTextColor(Color.WHITE)
-        setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
-        background = GradientDrawable().apply { cornerRadius = context.dp(7).toFloat() }
-        setOnClickListener { action() }
     }
 
     private fun suggestion(label: String, action: () -> Unit) = TextView(context).apply {
         text = label
         textSize = 12f
-        setTextColor(Color.WHITE)
+        setTextColor(ScreenTheme.text)
         setPadding(context.dp(7), context.dp(4), context.dp(7), context.dp(4))
         background = GradientDrawable().apply { setColor(idle); cornerRadius = context.dp(6).toFloat() }
         setOnClickListener { action() }
     }
 
     private fun caption(t: String) = TextView(context).apply {
-        text = t; textSize = 12f; setTextColor(Color.rgb(160, 160, 170)); setPadding(0, context.dp(8), 0, context.dp(2))
+        text = t; textSize = 12f; setTextColor(ScreenTheme.muted); setPadding(0, context.dp(8), 0, context.dp(2))
     }
 
-    private fun button(label: String, action: () -> Unit) = Button(context).apply {
-        text = label
-        isAllCaps = false
-        setTextColor(Color.WHITE)
-        setBackgroundColor(Color.TRANSPARENT)
-        setOnClickListener { action() }
-    }
 }

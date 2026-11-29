@@ -26,7 +26,8 @@ def preferred_size(source_line_px: float, dpr: float, scale: float, source_font_
 
 def block_rect(box: tuple[float, float, float, float], origin: tuple[int, int]) -> tuple[int, int, int, int]:
     left, top, right, bottom = box
-    return round(origin[0] + left), round(origin[1] + top), round(right - left), round(bottom - top)
+    x0, y0 = round(origin[0] + left), round(origin[1] + top)
+    return x0, y0, round(origin[0] + right) - x0, round(origin[1] + bottom) - y0
 
 
 def text_rotation(pivot, angle: float) -> QTransform:
@@ -116,7 +117,7 @@ class LayoutBlock:
         self.fit.draw(painter, self.text, self.fg, self.bg, self.started)
 
 
-def place_blocks(blocks: list[LayoutBlock], screen: QRect, mode: str) -> bool:
+def place_blocks(blocks: list[LayoutBlock], screen: QRect, mode: str, covered: tuple[QRect, ...] = ()) -> bool:
     sources = [_bounds(block.source, block.transform) for block in blocks]
     placed = []
     for index, block in enumerate(blocks):
@@ -126,7 +127,7 @@ def place_blocks(blocks: list[LayoutBlock], screen: QRect, mode: str) -> bool:
             transform = block.transform if visible else QTransform()
             block.fit = TextFit(rect, block.preferred_px, rect.height(), transform, 0)
         else:
-            obstacles = sources[:index] + sources[index + 1:] + placed
+            obstacles = sources[:index] + sources[index + 1:] + placed + list(covered)
             block.fit = fit_translation(block.text, block.source, screen, block.preferred_px, mode,
                                         block.transform, obstacles)
         placed.append(block.fit.bounds)
