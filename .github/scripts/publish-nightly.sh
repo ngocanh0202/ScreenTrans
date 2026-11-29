@@ -5,8 +5,8 @@
 set -euo pipefail
 TAG="$1"; shift
 REPO="$GITHUB_REPOSITORY"
-git fetch origin "+refs/heads/$GITHUB_REF_NAME:refs/remotes/origin/$GITHUB_REF_NAME" >/dev/null 2>&1 || true
-if [ "$(git rev-parse "origin/$GITHUB_REF_NAME")" != "$GITHUB_SHA" ]; then
+BRANCH_SHA=$(gh api "repos/$REPO/git/ref/heads/$GITHUB_REF_NAME" --jq '.object.sha')
+if [ "$BRANCH_SHA" != "$GITHUB_SHA" ]; then
   echo "stale run: $GITHUB_REF_NAME has moved past $GITHUB_SHA, skipping publish"
   exit 0
 fi
