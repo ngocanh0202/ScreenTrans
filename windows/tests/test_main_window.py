@@ -54,13 +54,29 @@ def test_render_populates_mobile_style_controls(qtbot):
     assert window.ocr_scale_combo.currentData() == 1.0
 
 
-def test_style_and_long_text_choices_are_gone(qtbot):
+def test_main_window_explains_source_font_and_uses_the_brand_palette(qtbot):
     from PySide6.QtWidgets import QLabel, QPushButton
 
     window = _window(qtbot)
     texts = [w.text() for w in window.findChildren(QLabel) + window.findChildren(QPushButton)]
-    assert not any("Giống game" in t or "Kiểu bản dịch" in t or "bản dịch dài" in t for t in texts)
-    assert not hasattr(window, "style_changed") and not hasattr(window, "long_text_changed")
+    assert any("100% theo cỡ chữ gốc" in text and "bản dịch dài" in text for text in texts)
+    assert "#FF9800" in window.styleSheet() and "#121212" in window.styleSheet()
+
+
+def test_dashboard_group_order_and_keyboard_activation(qtbot):
+    from PySide6.QtCore import Qt
+
+    window = _window(qtbot)
+    layout = window.home.widget().layout()
+    groups = (window.capture_group, window.translation_group, window.engine_group)
+    indices = [layout.indexOf(group) for group in groups]
+    assert 0 < indices[0] < indices[1] < indices[2]
+    assert window.ocr_combo.accessibleName() == "Bộ OCR"
+    assert window.quit_button.accessibleName() == "Thoát"
+    assert window.region_button.nextInFocusChain() is window.fullscreen_button
+    window.show()
+    with qtbot.waitSignal(window.quit_requested):
+        qtbot.keyClick(window.quit_button, Qt.Key_Return)
 
 
 @pytest.mark.parametrize(("button_name", "signal_name"), [

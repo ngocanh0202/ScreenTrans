@@ -1,0 +1,8 @@
+{
+  "name": "screentrans-firefox-translation-runtime",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@browsermt/bergamot-translator": "0.4.9"
+  }
+}

@@ -22,13 +22,16 @@ def resolve_model_dir(config: Config, model_dir: Path | None,
 
 
 def build_pipeline(config: Config, model_dir: Path | None, glossaries: list[Path],
-                   progress: Callable[[int, int], None] | None = None) -> Pipeline:
+                   progress: Callable[[int, int], None] | None = None, *, lazy: bool = False) -> Pipeline:
     data_dir = Path(config.paths.data_dir)
-    resolved = Path(resolve_model_dir(config, model_dir, progress))
-    translator = Ct2Translator(
-        resolved, beam_size=config.translator.beam_size,
-        intra_threads=config.translator.intra_threads,
-    )
+    if lazy:
+        translator = LazyCt2(config, model_dir, progress)
+        version = translator.model_version
+    else:
+        resolved = Path(resolve_model_dir(config, model_dir, progress))
+        translator = Ct2Translator(resolved, beam_size=config.translator.beam_size,
+                                   intra_threads=config.translator.intra_threads)
+        version = resolved.name
     glossary = Glossary.load(*glossaries, COMMON_GLOSSARY)  # game glossaries win over the common one
     cache = TranslationCache(config.cache.max_items, data_dir / "cache.sqlite" if config.cache.persist else None)
     return Pipeline(
@@ -36,5 +39,31 @@ def build_pipeline(config: Config, model_dir: Path | None, glossaries: list[Path
         tracker=ProperNounTracker(load_common_words()),
         pair_logger=PairLogger(data_dir / "translations.jsonl", config.logging.save_pairs),
         corrections=CorrectionLogger(data_dir / "corrections.jsonl", config.logging.save_corrections),
-        model_version=resolved.name,  # data_dir/models/<id>/<version>, or the folder given with --model-dir
+        model_version=version,
     )
+
+
+class LazyCt2:
+    """The Windows GUI can use another provider before its default offline model is downloaded."""
+
+    legacy_cache_namespace = True
+
+    def __init__(self, config, model_dir, progress):
+        from app.models import installed
+
+        self.config = config
+        self.model_dir = model_dir
+        self.progress = progress
+        self.model_id = config.translator.model
+        self._translator = None
+        path = model_dir or config.translator.model_dir
+        items = installed(Path(config.paths.data_dir)).get(self.model_id, [])
+        self.model_version = Path(path).name if path else max(items, default="pending")
+
+    def translate(self, texts: list[str]) -> list[str]:
+        if self._translator is None:
+            resolved = resolve_model_dir(self.config, self.model_dir, self.progress)
+            self._translator = Ct2Translator(resolved, beam_size=self.config.translator.beam_size,
+                                             intra_threads=self.config.translator.intra_threads)
+            self.model_version = Path(resolved).name
+        return self._translator.translate(texts)

@@ -1,10 +1,12 @@
-"""RapidOCR (PaddleOCR models on onnxruntime): an optional, slower OCR engine for one-shot translations."""
+"""PP-OCRv6 Small on CPU for one-shot translations."""
 import math
+from pathlib import Path
 
 from PIL import Image
 
 from app.ocr.base import Line
 from app.ocr.deskew import STRAIGHT_DEG, from_corners
+from app.ocr.engines import rapid_details
 
 
 def lines_from_rapid(result) -> list[Line]:
@@ -37,12 +39,27 @@ def lines_from_rapid(result) -> list[Line]:
 
 class RapidOcr:
     def __init__(self):
-        from rapidocr_onnxruntime import RapidOCR
+        import rapidocr
 
-        self._engine = RapidOCR()
+        models = Path(rapidocr.__file__).parent / "models"
+        self.details = rapid_details()
+        model_paths = {
+            "Det.model_path": models / self.details.detection,
+            "Cls.model_path": models / "ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+            "Rec.model_path": models / self.details.recognition,
+        }
+        for model_path in model_paths.values():
+            if not model_path.is_file():
+                raise FileNotFoundError(f"Thiếu mô hình OCR {model_path.name}")
+        self._engine = rapidocr.RapidOCR(params={
+            **{key: str(path) for key, path in model_paths.items()},
+            "Det.limit_side_len": 256,
+            "EngineConfig.onnxruntime.intra_op_num_threads": 2,
+            "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+        })
 
     def recognize(self, img: Image.Image) -> list[Line]:
-        import numpy as np
-
-        result, _ = self._engine(np.array(img.convert("RGB")))
-        return lines_from_rapid(result)
+        output = self._engine(img.convert("RGB"))
+        if output.boxes is None or output.txts is None or output.scores is None:
+            return []
+        return lines_from_rapid(zip(output.boxes, output.txts, output.scores))

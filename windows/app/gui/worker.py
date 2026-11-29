@@ -40,6 +40,8 @@ class TranslationWorker(QObject):
     ocr_done = Signal(int, object)   # live_ocr: list[list[Paragraph]] per region
     partial = Signal(int, object)    # live_translate: list[list[Segment]] per region, after each sentence
     notice = Signal(str)             # something the user should know (an OCR engine could not load)
+    ocr_used = Signal(int, str)
+    provider_used = Signal(int, str)
     _wake = Signal()
 
     def __init__(self, factory: PipelineFactory):
@@ -50,6 +52,9 @@ class TranslationWorker(QObject):
         self._pending: Job | None = None
         self._live_pending: dict[str, Job] = {}  # one waiting slot per Live job kind: never replace user jobs
         self._control: list[Job] = []
+        self._closed = threading.Event()
+        self.helpers = None
+        self._mode_context = None
         self.is_ready = False
         self.error: str | None = None
         self._wake.connect(self._process)
@@ -77,6 +82,7 @@ class TranslationWorker(QObject):
             return
         self._pipeline = pipeline
         self._fast_ocr = pipeline.ocr  # Live always reads with the fast default engine
+        self._ocr_name = "windows"
         self._live_ocr = self._own_ocr(pipeline.ocr)
         if self._ocr_scale is not None:
             self.set_ocr_scale(self._ocr_scale)
@@ -95,12 +101,16 @@ class TranslationWorker(QObject):
         one of the same kind is superseded. User jobs run first."""
         if job.mode == "live_ocr":
             with self._ocr_cv:
+                if self._closed.is_set():
+                    return
                 old, self._ocr_slot = self._ocr_slot, job
                 self._ocr_cv.notify_all()
             if old is not None:
                 self.job_failed.emit(old.id, SUPERSEDED)
             return
         with self._lock:
+            if self._closed.is_set():
+                return
             if job.mode in CONTROL:
                 self._control.append(job)
                 old = None
@@ -112,8 +122,21 @@ class TranslationWorker(QObject):
             self.job_failed.emit(old.id, SUPERSEDED)
         self._wake.emit()
 
+    def shutdown(self) -> None:
+        """Stop accepting work and wake the OCR thread so it can release its engine."""
+        self._closed.set()
+        with self._lock:
+            self._pending = None
+            self._control.clear()
+            self._live_pending.clear()
+        with self._ocr_cv:
+            self._ocr_slot = None
+            self._ocr_cv.notify_all()
+
     def _take(self) -> Job | None:
         with self._lock:
+            if self._closed.is_set():
+                return None
             if self._control:
                 return self._control.pop(0)
             if self._pending is not None:
@@ -175,8 +198,11 @@ class TranslationWorker(QObject):
     def _ocr_loop(self) -> None:
         while True:
             with self._ocr_cv:
-                while self._ocr_slot is None or not (self.is_ready or self.error is not None):
-                    self._ocr_cv.wait()
+                self._ocr_cv.wait_for(lambda: self._closed.is_set() or (
+                    self._ocr_slot is not None and (self.is_ready or self.error is not None)))
+                if self._closed.is_set():
+                    self._live_ocr = None
+                    return
                 job, self._ocr_slot = self._ocr_slot, None
             if self.error is not None:
                 self.job_failed.emit(job.id, self.error)
@@ -194,6 +220,7 @@ class TranslationWorker(QObject):
 
     def _use_ocr(self, name: str) -> None:
         """The game's OCR engine for one-shot translations; falls back to the default if it cannot load."""
+        self._ocr_name = name
         if name in ("auto", "windows", None):
             self._pipeline.ocr = self._fast_ocr
             return
@@ -202,11 +229,26 @@ class TranslationWorker(QObject):
 
             try:
                 self._engines[name] = engines.create(name)
-            except Exception as e:  # missing package / model: keep working with the default engine
-                self._engines[name] = None
-                label = next((x.label for x in engines.WINDOWS if x.name == name), name)
-                self.notice.emit(f"{label.split(' —')[0]} không dùng được ({e}); dùng Windows OCR.")
+            except Exception as error:
+                self._ocr_failed(error)
         self._pipeline.ocr = self._engines[name] or self._fast_ocr
+
+    def _ocr_failed(self, error: Exception) -> None:
+        from app.ocr import engines
+
+        self._engines[self._ocr_name] = None
+        self._pipeline.ocr = self._fast_ocr
+        label = next((engine.label for engine in engines.WINDOWS if engine.name == self._ocr_name), self._ocr_name)
+        self.notice.emit(f"{label} không dùng được ({error}); dùng Windows OCR.")
+
+    def _recognize_once(self, image):
+        try:
+            return self._pipeline.ocr.recognize(image)
+        except Exception as error:
+            if self._pipeline.ocr is self._fast_ocr:
+                raise
+            self._ocr_failed(error)
+            return self._fast_ocr.recognize(image)
 
     def _use_engine(self, engine: str, llm: dict, game: str | None = None) -> None:
         """The game's translation engine: the local model, or a remote LLM that falls back to it."""
@@ -258,9 +300,8 @@ class TranslationWorker(QObject):
 
     def _run(self, job: Job) -> None:
         self.job_started.emit(job.id)
-        if hasattr(self._pipeline.translator, "timeout_s"):  # remote engine: Live must not stall
-            self._pipeline.translator.timeout_s = 2.5 if job.mode == "live_translate" else 6.0
-            self._pipeline.translator.live = job.mode == "live_translate"  # Live may use its own (faster) model
+        from app.translate.base import ProviderError
+
         try:
             if job.mode == "correct":
                 for src, machine, fixed in job.payload.get("corrections", []):
@@ -279,8 +320,10 @@ class TranslationWorker(QObject):
                                         job.payload.get("auto_overrides") or {})
                 self._load_analysis(job.payload.get("data_dir"), job.payload.get("game"))
                 self._use_ocr(job.payload.get("ocr", "auto"))
-                self._use_engine(job.payload.get("engine", "local"), job.payload.get("llm") or {},
-                                 job.payload.get("game"))
+                self._mode_context = job.payload if "providers" in job.payload else None
+                if self._mode_context is None:
+                    self._use_engine(job.payload.get("engine", "local"), job.payload.get("llm") or {},
+                                     job.payload.get("game"))
                 self.job_done.emit(job.id, [])
                 return
             if job.mode == "live_ocr":
@@ -289,6 +332,10 @@ class TranslationWorker(QObject):
                               for img in job.images or []]  # None: that region could not be captured
                 self.ocr_done.emit(job.id, per_region)
                 return
+            provider = self._select_mode_translator("live" if job.mode == "live_translate" else "one_shot")
+            if hasattr(self._pipeline.translator, "timeout_s"):
+                self._pipeline.translator.timeout_s = 2.5 if job.mode == "live_translate" else 6.0
+                self._pipeline.translator.live = job.mode == "live_translate"
             if job.mode == "live_translate":
                 groups = job.paragraphs or []
                 flat = [p for ps in groups for p in ps]
@@ -305,21 +352,61 @@ class TranslationWorker(QObject):
                 for segs in self._pipeline.iter_sentences(flat, speaker=(job.payload or {}).get("speaker")):
                     last = regroup(segs)
                     self.partial.emit(job.id, last)
+                if provider and any(last):
+                    self.provider_used.emit(job.id, provider)
                 self.job_done.emit(job.id, last)
                 return
+            from app.ocr.engines import actual_label
+
+            lines = self._recognize_once(job.image)
+            self.ocr_used.emit(job.id, actual_label(self._pipeline.ocr))
+            paragraphs = postprocess(lines, self._pipeline.known_speakers())
             if job.mode == "fullscreen":
-                paragraphs = postprocess(self._pipeline.ocr.recognize(job.image), self._pipeline.known_speakers())
                 segments = []
                 for seg in self._pipeline.iter_segments(paragraphs):
                     segments.append(seg)
                     self.segment.emit(job.id, seg)
             else:
-                segments = self._pipeline.run(job.image).segments
+                segments = self._pipeline.translate_paragraphs(paragraphs)
+        except ProviderError as error:
+            self.job_failed.emit(job.id, str(error))
+            return
         except Exception as e:
             traceback.print_exc()
             self.job_failed.emit(job.id, str(e) or type(e).__name__)
             return
+        if provider and segments:
+            self.provider_used.emit(job.id, provider)
         self.job_done.emit(job.id, segments)
+
+    def _select_mode_translator(self, mode: str) -> str | None:
+        if self._mode_context is None:
+            return None
+        from pathlib import Path
+        from app.process_lifecycle import HelperProcesses
+        from app.translate import providers
+
+        context = self._mode_context
+        requested = context["providers"].get(mode, "local")
+        provider = requested if providers.supports(requested, mode) else "local"
+        if provider in providers.NEW:
+            data_dir = Path(context["data_dir"])
+            cache_key = ("offline", provider, data_dir)
+            # Read Google credentials on each job so the Settings page can replace or remove them.
+            translator = self._translators.get(cache_key) if provider in providers.ON_DEVICE else None
+            if translator is None:
+                if self.helpers is None:
+                    self.helpers = HelperProcesses()
+                translator = providers.construct(provider, data_dir, self.helpers)
+                if provider in providers.ON_DEVICE:
+                    self._translators[cache_key] = translator
+            self._pipeline.translator = translator
+        else:
+            llm = context.get("provider_llm", {}).get(provider) or context.get("llm") or {}
+            self._use_engine(provider, llm, context.get("game"))
+            if self._pipeline.translator is self._local:
+                provider = "local"
+        return provider
 
 
 def start_worker(

@@ -95,12 +95,13 @@ def test_area_overlay_uses_the_source_size_and_colours(qtbot):
     ao.set_block("b2", "Một câu khá dài " * 6, (0, 100, 300, 145), (0, 0), font_px=36)
     grown = ao.blocks["b2"]
     assert grown.px == 24 and grown.draw_height > 45  # long_text "grow": the box extends, the font stays
-    assert grown.fg.getRgb()[:3] == (255, 255, 255)  # no sampled colours: white on dark
-    assert grown.bg.alpha() == round(255 * 0.94) and max(grown.bg.getRgb()[:3]) <= 10  # near-black background
-    old = AreaOverlay(Overlay(long_text="shrink"), QRect(0, 0, 1920, 1080), 1.5)  # removed option: ignored
-    qtbot.addWidget(old)
-    old.set_block("b2", "Một câu khá dài " * 6, (0, 100, 300, 145), (0, 0), font_px=36)
-    assert old.blocks["b2"].px == 24
+    assert grown.fg.name() == "#e0e0e0"
+    assert grown.bg.alpha() == round(255 * 0.94) and grown.bg.name() == "#121212"
+    compact = AreaOverlay(Overlay(long_text="shrink"), QRect(0, 0, 1920, 1080), 1.5)
+    qtbot.addWidget(compact)
+    compact.set_block("b2", "Một câu dịch vừa phải", (0, 100, 225, 145), (0, 0), font_px=36)
+    block = compact.blocks["b2"]
+    assert block.px < 24 and block.rect == block.source and not block.fit.scroll
 
 
 def test_tilted_block_is_drawn_rotated(qtbot):
@@ -141,21 +142,17 @@ def test_a_short_line_appearing_on_a_full_screen_counts_as_a_change():
     assert diff(gray_thumb(screen), gray_thumb(flicker)) <= 5
 
 
-def test_live_translation_sits_a_little_higher_but_still_covers_the_source(qtbot):
-    """The text was drawn from the box top + padding, so it looked lower than the game's line."""
+def test_live_translation_stays_anchored_and_covers_the_source(qtbot):
     from PySide6.QtCore import QRect
 
     from app.config import Overlay
-    from app.gui.live_overlay import LIFT, AreaOverlay
+    from app.gui.live_overlay import AreaOverlay
 
     ao = AreaOverlay(Overlay(), QRect(0, 0, 1920, 1080), 1.0)
     qtbot.addWidget(ao)
     ao.set_block("b1", "Chào.", (0, 100, 300, 130), (0, 0), font_px=30)
     b = ao.blocks["b1"]
-    lift = round(30 * LIFT)
-    assert 0 < lift <= 8  # a nudge, not a jump
-    assert b.rect.top() == 100 - lift
-    assert b.rect.top() + b.draw_height >= 130  # the source line stays fully covered
+    assert b.rect.top() == 100 and b.rect.contains(b.source)
     ao.set_block("n1", "Druvis III", (0, 50, 100, 70), (0, 0), "name", font_px=20)
     assert ao.blocks["n1"].rect.top() == 50  # names are not moved
 
@@ -179,8 +176,7 @@ def test_long_live_translations_are_never_cut_and_stay_on_screen(qtbot):
     ao.set_block("b2", short, (0, 1040, 300, 1070), (0, 0), font_px=30)
     low = ao.blocks["b2"]
     assert low.text == short and low.rect.top() < 1040 and low.rect.top() + low.draw_height <= 1080
-    ao.set_block("b3", text * 3, (0, 1040, 300, 1070), (0, 0), font_px=30)  # taller than the screen: from the top
-    assert ao.blocks["b3"].rect.top() == 0
+    assert not low.fit.scroll
 
 
 def test_a_short_source_line_does_not_drop_the_last_word(qtbot):
@@ -189,15 +185,15 @@ def test_a_short_source_line_does_not_drop_the_last_word(qtbot):
     from PySide6.QtGui import QFontMetrics
 
     from app.config import Overlay
-    from app.gui.fullscreen import PAD
-    from app.gui.live_overlay import AreaOverlay, _font
+    from app.gui.live_overlay import AreaOverlay
+    from app.gui.translation_layout import PAD, font_at
 
     ao = AreaOverlay(Overlay(), QRect(0, 0, 1920, 1080), 1.0)
     qtbot.addWidget(ao)
-    source_w = QFontMetrics(_font(30)).horizontalAdvance("Hello") + 2 * PAD  # as wide as the English line
+    source_w = QFontMetrics(font_at(30)).horizontalAdvance("Hello") + 2 * PAD
     ao.set_block("b1", "Xin chào", (0, 100, source_w, 130), (0, 0), font_px=30)
     b = ao.blocks["b1"]
-    assert QFontMetrics(_font(b.px)).horizontalAdvance("Xin chào") <= b.rect.width() - 2 * PAD  # one line
+    assert QFontMetrics(font_at(b.px)).horizontalAdvance("Xin chào") <= b.rect.width() - 2 * b.fit.padding
     assert b.rect.left() == 0
     ao.set_block("b2", "Xin chào", (1860, 300, 1920, 330), (0, 0), font_px=30)
     assert ao.blocks["b2"].rect.right() < 1920  # never past the screen edge
@@ -218,5 +214,23 @@ def test_translations_never_cover_each_other(qtbot):
     placed = ao.placed()
     rects = list(placed.values())
     assert all(not a.intersects(b) for i, a in enumerate(rects) for b in rects[i + 1:])
-    assert placed["n1"].top() == 60 and placed["b2"].top() > 170  # the upper ones stay, the lower one moves
+    assert placed["n1"].top() == 60 and placed["b2"].contains(ao.blocks["b2"].source)
     ao.grab()  # paints at the placed positions
+
+
+def test_oversized_translation_scrolls_in_place_at_readable_size(qtbot):
+    from PySide6.QtCore import QRect
+
+    from app.config import Overlay
+    from app.gui.live_overlay import AreaOverlay
+
+    overlay = AreaOverlay(Overlay(text_scale=1.5), QRect(0, 0, 200, 90), 1.0)
+    qtbot.addWidget(overlay)
+    text = "Đây là bản dịch rất dài. " * 120
+    overlay.set_block("sentence", text, (0, 60, 120, 86), (0, 0), font_px=24)
+    block = overlay.blocks["sentence"]
+    assert block.text == text and block.fit.scroll > 0 and block.px >= 9
+    assert overlay.rect().contains(block.fit.bounds) and block.rect.contains(block.source)
+    assert overlay._scroll_timer.isActive()
+    overlay.remove_block("sentence")
+    assert not overlay._scroll_timer.isActive()

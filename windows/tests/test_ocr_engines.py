@@ -1,7 +1,10 @@
 import math
+from types import SimpleNamespace
+
+from PIL import Image
 
 from app.ocr import engines
-from app.ocr.rapid import lines_from_rapid
+from app.ocr.rapid import RapidOcr, lines_from_rapid
 
 
 def test_rapid_fragments_on_one_row_become_one_line():
@@ -24,7 +27,34 @@ def test_rapid_tilted_box_becomes_a_tilted_line():
 
 
 def test_engine_registry_names_and_availability():
-    assert [e.name for e in engines.WINDOWS] == ["windows", "rapid"]
+    assert [engine.name for engine in engines.WINDOWS] == ["windows", "rapid"]
     assert engines.available("windows") is True
     assert isinstance(engines.available("rapid"), bool)
     assert engines.available("nope") is False
+
+
+def test_rapid_identity_displays_both_models_and_installed_version(monkeypatch):
+    monkeypatch.setattr(engines, "version", lambda name: "3.10.0+test")
+    identity = engines.rapid_details()
+    assert identity.version == "3.10.0+test"
+    assert identity.detection == "PP-OCRv6_det_small.onnx"
+    assert identity.recognition == "PP-OCRv6_rec_small.onnx"
+    assert "3.10.0+test" in identity.label
+
+
+def test_ppocr_v6_converts_structured_results_to_screen_coordinates():
+    engine = RapidOcr.__new__(RapidOcr)
+    image = Image.new("RGBA", (320, 100))
+
+    def recognize(pixels):
+        assert pixels.mode == "RGB" and pixels.size == image.size
+        return SimpleNamespace(boxes=[[[10, 20], [200, 20], [200, 50], [10, 50]]],
+                               txts=("Hello world",), scores=(0.99,))
+
+    engine._engine = recognize
+    (line,) = engine.recognize(image)
+    assert line.text == "Hello world"
+    assert (line.left, line.top, line.right, line.bottom) == (10, 20, 200, 50)
+
+    engine._engine = lambda pixels: SimpleNamespace(boxes=None, txts=None, scores=None)
+    assert engine.recognize(image) == []

@@ -8,6 +8,10 @@ class ModelNotFound(Exception):
     pass
 
 
+class ProviderError(RuntimeError):
+    """A failure the user can resolve without changing the capture/OCR configuration."""
+
+
 class Translator(Protocol):
     model_id: str
 

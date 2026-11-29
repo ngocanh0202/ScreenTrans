@@ -12,10 +12,12 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
                                QLineEdit, QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
 
 from app.gui.overlay import FONT
+from app.gui.theme import COLORS
 
 FILE = "settings.json"
 SCALES = [(0.8, "80%"), (1.0, "100%"), (1.25, "125%"), (1.5, "150%")]
 OPACITIES = [(0.8, "80%"), (0.88, "88%"), (0.94, "94%"), (1.0, "100% (đen đặc)")]  # background darkness
+LONG_TEXT_MODES = [("grow", "Luôn trong màn hình"), ("shrink", "Thu nhỏ để vừa")]
 MODELS = [("vinai-en2vi", "vinai-en2vi (chất lượng cao)"), ("opus-mt-en-vi", "opus-mt-en-vi (nhanh, nhẹ)")]
 ENGINES = [("local", "Model trên máy"), ("gemini", "Gemini"), ("openai", "OpenAI"), ("claude", "Claude"),
            ("kaggle", "Custom server")]
@@ -42,6 +44,12 @@ class SettingsValues:
     ocr_scale: float = 1.0  # enlarge before Windows OCR ("Độ nhận diện chữ")
     auto_every: int = 0     # the current game: auto-analysis after N new lines (0 = off, run it with the button)
     floating_button: bool = True  # show a small floating button when the window is hidden
+    long_text_mode: str = "grow"
+    one_shot_provider: str | None = None
+    live_provider: str | None = None
+    google_key: str = ""
+    delete_google_key: bool = False
+    provider_states: dict[str, str] = field(default_factory=dict)
 
 
 def nearest(options: list[tuple[float, str]], value: float) -> int:
@@ -65,7 +73,7 @@ def save_settings(data_dir: Path, values: dict) -> None:
 
 class SettingsDialog(QDialog):
     def __init__(self, values: SettingsValues, game: str = "", parent=None, on_terms=None, models=None,
-                 on_models=None, on_analysis=None):
+                 on_models=None, on_analysis=None, on_prepare=None):
         super().__init__(parent, Qt.WindowStaysOnTopHint)
         self.setWindowTitle("Cài đặt — ScreenTrans")
         self.setFont(QFont(FONT, 10))
@@ -81,6 +89,13 @@ class SettingsDialog(QDialog):
         for v, label in SCALES:
             self.scale.addItem(label, v)
         self.scale.setCurrentIndex(nearest(SCALES, values.text_scale))
+        self.scale.setToolTip("100% lấy cỡ chữ tiếng Anh gốc. Cỡ lớn hơn vẫn được căn vừa màn hình.")
+
+        self.long_text_mode = QComboBox()
+        for mode, label in LONG_TEXT_MODES:
+            self.long_text_mode.addItem(label, mode)
+        self.long_text_mode.setCurrentIndex(max(0, self.long_text_mode.findData(values.long_text_mode)))
+        self.long_text_mode.setToolTip("Giữ cỡ chữ đã chọn khi còn chỗ, hoặc ưu tiên thu nhỏ để vừa vùng chữ gốc.")
 
         self.opacity = QComboBox()
         for v, label in OPACITIES:
@@ -111,6 +126,7 @@ class SettingsDialog(QDialog):
         self.ocr_note.setObjectName("muted")
 
         self._llm(values)
+        self._provider_controls(values, on_prepare)
 
         self.model = QComboBox()
         labels_map = dict(MODELS)
@@ -178,6 +194,7 @@ class SettingsDialog(QDialog):
 
         display = card("Hiển thị")
         row(display, "Cỡ chữ bản dịch", self.scale)
+        row(display, "Bản dịch dài", self.long_text_mode)
         row(display, "Độ tối nền", self.opacity)
         display.addWidget(self.floating_button_cb)
 
@@ -193,9 +210,20 @@ class SettingsDialog(QDialog):
             row(tr, "Model trên máy", pair(self.model, self.models_button))
         else:
             row(tr, "Model trên máy", self.model)
-        row(tr, "Dịch bằng", self.engine)
+        if self.once_provider is None:
+            row(tr, "Dịch bằng", self.engine)
+        else:
+            row(tr, "Dịch một lần", self.once_provider)
+            row(tr, "Dịch Live", self.live_provider)
+            tr.addWidget(self.provider_note)
+            row(tr, "Khóa Google Cloud Translation", self.google_key)
+            tr.addWidget(self.delete_google_key)
+            if self.prepare_buttons:
+                tr.addWidget(pair(*self.prepare_buttons))
 
-        llm = card("Mô hình lớn qua mạng (LLM)", "Chỉ dùng khi \"Dịch bằng\" là Gemini / OpenAI / Claude / Custom server.")
+        llm = card("Mô hình lớn qua mạng (LLM)", "Dùng khi chọn Gemini, OpenAI, Claude hoặc Custom server.")
+        if self.once_provider is not None:
+            row(llm, "Bộ dịch cần cấu hình", self.engine)
         row(llm, "Key / token", pair(self.key, self.delete_key))
         row(llm, "Tên model", self.model_combo)
         row(llm, "Model cho Live", self.live_combo)
@@ -262,7 +290,65 @@ class SettingsDialog(QDialog):
             ocr_scale=float(self.ocr_scale.currentData()),
             auto_every=int(self.auto_every.value()),
             floating_button=self.floating_button_cb.isChecked(),
+            long_text_mode=str(self.long_text_mode.currentData()),
+            one_shot_provider=self.once_provider.currentData() if self.once_provider is not None else None,
+            live_provider=self.live_provider.currentData() if self.live_provider is not None else None,
+            google_key=self.google_key.text().strip() if self.google_key is not None else "",
+            delete_google_key=self.delete_google_key.isChecked() if self.delete_google_key is not None else False,
         )
+
+    def _provider_controls(self, values: SettingsValues, on_prepare) -> None:
+        self.once_provider = self.live_provider = self.google_key = self.delete_google_key = None
+        self.prepare_buttons = []
+        if values.one_shot_provider is None:
+            return
+        from app.translate import providers
+
+        self.once_provider, self.live_provider = QComboBox(), QComboBox()
+        for combo, mode, active, label in (
+            (self.once_provider, "one_shot", values.one_shot_provider, "Bộ dịch một lần"),
+            (self.live_provider, "live", values.live_provider, "Bộ dịch Live"),
+        ):
+            combo.setAccessibleName(label)
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(12)
+            for provider in providers.NAMES:
+                if providers.supports(provider, mode):
+                    combo.addItem(providers.name(provider), provider)
+            combo.setCurrentIndex(max(0, combo.findData(active)))
+        self.provider_note = QLabel()
+        self.provider_note.setWordWrap(True)
+        self.provider_note.setObjectName("muted")
+        self.provider_states = dict(values.provider_states)
+
+        def describe():
+            states = [f"{providers.NAMES[key]}: {self.provider_states[key]}" for key in
+                      dict.fromkeys((self.once_provider.currentData(), self.live_provider.currentData()))
+                      if key in self.provider_states]
+            self.provider_note.setText("\n".join(states))
+            self.provider_note.setVisible(bool(states))
+
+        self.once_provider.currentIndexChanged.connect(describe)
+        self.live_provider.currentIndexChanged.connect(describe)
+        self._describe_providers = describe
+        describe()
+        self.google_key = QLineEdit()
+        self.google_key.setAccessibleName("Khóa Google Dịch")
+        self.google_key.setEchoMode(QLineEdit.Password)
+        self.google_key.setPlaceholderText("Đã lưu · nhập để thay" if "google" in values.saved_keys else "Dán API key")
+        self.delete_google_key = QCheckBox("Xóa khóa Google đã lưu")
+        self.delete_google_key.setEnabled("google" in values.saved_keys)
+        if on_prepare:
+            for provider in ("firefox", "hy-mt"):
+                label = "Chuẩn bị Firefox" if provider == "firefox" else "Chuẩn bị Hy-MT (1,13 GB)"
+                button = QPushButton(label)
+                button.clicked.connect(lambda _=False, p=provider: on_prepare(p))
+                self.prepare_buttons.append(button)
+
+    def set_provider_state(self, provider: str, state: str) -> None:
+        if self.once_provider is not None:
+            self.provider_states[provider] = state
+            self._describe_providers()
 
     # ---- remote translation engines -------------------------------------------------------------------
     def _llm(self, values: SettingsValues) -> None:
@@ -304,7 +390,7 @@ class SettingsDialog(QDialog):
         self.usage_label.setObjectName("muted")
         self.privacy = QLabel()
         self.privacy.setWordWrap(True)
-        self.privacy.setStyleSheet("color: #fbbf24;")  # amber on the dark theme
+        self.privacy.setStyleSheet(f"color: {COLORS['warning']};")
         self._shown_engine = ""
         self.engine.setCurrentIndex(max(0, self.engine.findData(values.engine)))
         self.engine.currentIndexChanged.connect(lambda _: self._show_engine())

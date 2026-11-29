@@ -242,6 +242,33 @@ def test_an_ocr_engine_that_fails_to_load_falls_back_with_a_notice(qtbot, run_wo
     assert len(notes) == 1 and "RapidOCR" in notes[0]
 
 
+@pytest.mark.parametrize("mode", ["region", "fullscreen"])
+def test_lazy_ocr_failure_falls_back_on_the_same_capture(qtbot, run_worker, monkeypatch, mode):
+    from app.ocr import engines
+
+    calls = []
+
+    def recognize(image):
+        calls.append(image)
+        raise RuntimeError("could not open model")
+
+    engine = FakeOcr([])
+    monkeypatch.setattr(engine, "recognize", recognize)
+    monkeypatch.setattr(engines, "create", lambda name: engine)
+    worker, recording = run_worker()
+    worker.submit(Job(1, "set_game", None, (0, 0), payload={"game": "g", "ocr": "rapid"}))
+    worker.submit(Job(2, mode, IMG, (0, 0)))
+    qtbot.waitUntil(lambda: any(event[1] == 2 for event in recording.of("done")), timeout=5000)
+    worker.submit(Job(3, mode, IMG, (0, 0)))
+    qtbot.waitUntil(lambda: any(event[1] == 3 for event in recording.of("done")), timeout=5000)
+
+    assert calls == [IMG]
+    assert all("Hello there." in [segment.source for segment in event[2]]
+               for event in recording.of("done") if event[1] in (2, 3))
+    (notice,) = recording.of("notice")
+    assert "PP-OCRv6 Small" in notice[1] and "dùng Windows OCR" in notice[1]
+
+
 class FakeLlm:
     name = "Gemini"
 

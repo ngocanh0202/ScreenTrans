@@ -1,0 +1,425 @@
+"""Choose a Windows capture target and draw a region on that target's own pixels."""
+
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from time import monotonic
+
+from PySide6.QtCore import QObject, QPoint, QRect, Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QImage, QPainter, QPixmap
+from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QLabel, QListWidget, QListWidgetItem,
+                               QPushButton, QRubberBand, QVBoxLayout, QWidget)
+
+from app.gui.selector import MIN_SIZE
+from app.gui.theme import COLORS
+from app.gui.win32 import exclude_from_capture
+from app.screen_session import CaptureSource, NormalizedRegion
+
+
+class CaptureTasks(QObject):
+    _finished = Signal(object, object, object)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="screen-capture")
+        self._closed = False
+        self._finished.connect(self._deliver, Qt.QueuedConnection)
+
+    def submit(self, work, done) -> None:
+        if self._closed:
+            return
+        future = self._pool.submit(work)
+
+        def finished(future):
+            if not future.cancelled() and not self._closed:
+                error = future.exception()
+                self._finished.emit(done, None if error else future.result(), error)
+
+        future.add_done_callback(finished)
+
+    @Slot(object, object, object)
+    def _deliver(self, done, result, error) -> None:
+        if not self._closed:
+            done(result, error)
+
+    def shutdown(self) -> None:
+        self._closed = True
+        self._pool.shutdown(wait=False, cancel_futures=True)
+
+
+class SourcePicker(QDialog):
+    refresh_requested = Signal()
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        _style_dialog(self)
+        self.setWindowTitle("Chọn nguồn chụp")
+        self.setMinimumSize(470, 380)
+        self.status = QLabel("Đang tìm cửa sổ và màn hình…")
+        self.status.setWordWrap(True)
+        self.sources = QListWidget()
+        self.sources.setAccessibleName("Cửa sổ và màn hình có thể chụp")
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.confirm = self.buttons.button(QDialogButtonBox.Ok)
+        self.confirm.setText("Chọn nguồn")
+        self.confirm.setEnabled(False)
+        self.buttons.button(QDialogButtonBox.Cancel).setText("Hủy")
+        refresh = QPushButton("Làm mới danh sách")
+        refresh.clicked.connect(self.refresh_requested)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        self.sources.currentItemChanged.connect(lambda current, _: self.confirm.setEnabled(current is not None))
+        self.sources.itemActivated.connect(lambda _: self.accept())
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.status)
+        layout.addWidget(self.sources)
+        layout.addWidget(refresh)
+        layout.addWidget(self.buttons)
+
+    def set_sources(self, sources: list[CaptureSource], error: Exception | None = None) -> None:
+        self.sources.clear()
+        self.status.setText(str(error) if error else (
+            "Chọn một màn hình hoặc cửa sổ." if sources else "Chưa tìm được nguồn chụp. Hãy làm mới danh sách."))
+        for source in sources:
+            prefix = "Màn hình" if source.kind == "monitor" else "Cửa sổ"
+            item = QListWidgetItem(source.label if source.kind == "monitor" else f"{prefix} · {source.label}")
+            item.setData(Qt.UserRole, source)
+            self.sources.addItem(item)
+
+    def selection(self) -> CaptureSource | None:
+        item = self.sources.currentItem()
+        return item.data(Qt.UserRole) if item else None
+
+
+class RegionSurface(QWidget):
+    selected = Signal(object)
+
+    def __init__(self, image, parent=None) -> None:
+        super().__init__(parent)
+        self.setMinimumSize(440, 260)
+        view = QImage(image.tobytes(), image.width, image.height, image.width * 3, QImage.Format_RGB888)
+        self._pixmap = QPixmap.fromImage(view)
+        self._origin = None
+        self._rubber = QRubberBand(QRubberBand.Rectangle, self)
+
+    def _image_rect(self) -> QRect:
+        size = self._pixmap.size()
+        size.scale(self.size(), Qt.KeepAspectRatio)
+        return QRect(QPoint((self.width() - size.width()) // 2, (self.height() - size.height()) // 2), size)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), Qt.black)
+        painter.drawPixmap(self._image_rect(), self._pixmap)
+
+    def mousePressEvent(self, event) -> None:
+        point = event.position().toPoint()
+        if event.button() == Qt.LeftButton and self._image_rect().contains(point):
+            self._origin = point
+            self._rubber.setGeometry(QRect(point, point))
+            self._rubber.show()
+            self.selected.emit(None)
+
+    def _move_selection(self, point: QPoint) -> QRect:
+        chosen = QRect(self._origin, point).normalized().intersected(self._image_rect())
+        self._rubber.setGeometry(chosen)
+        return chosen
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._origin is not None:
+            self._move_selection(event.position().toPoint())
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() != Qt.LeftButton or self._origin is None:
+            return
+        chosen = self._move_selection(event.position().toPoint())
+        self._origin = None
+        area = self._image_rect()
+        region = NormalizedRegion((chosen.left() - area.left()) / area.width(),
+                                  (chosen.top() - area.top()) / area.height(),
+                                  (chosen.right() + 1 - area.left()) / area.width(),
+                                  (chosen.bottom() + 1 - area.top()) / area.height())
+        if min(region.pixels(self._pixmap.width(), self._pixmap.height())[2:]) >= MIN_SIZE:
+            self.selected.emit(region)
+        else:
+            self._rubber.hide()
+
+
+class RegionPicker(QDialog):
+    def __init__(self, frame, parent=None) -> None:
+        super().__init__(parent)
+        _style_dialog(self)
+        self.setWindowTitle("Xác nhận vùng dịch")
+        self.region = None
+        self.surface = RegionSurface(frame.image)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.confirm = buttons.button(QDialogButtonBox.Ok)
+        self.confirm.setText("Dùng vùng này")
+        self.confirm.setEnabled(False)
+        buttons.button(QDialogButtonBox.Cancel).setText("Hủy")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        self.surface.selected.connect(self._selected)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Kéo chuột trên ảnh nguồn để chọn vùng cần đọc."))
+        layout.addWidget(self.surface)
+        layout.addWidget(buttons)
+        self.resize(780, 530)
+
+    def _selected(self, region) -> None:
+        self.region = region
+        self.confirm.setEnabled(region is not None)
+
+
+def _style_dialog(dialog: QDialog) -> None:
+    dialog.setStyleSheet(f"""
+        QDialog {{ background: {COLORS['bg_page']}; color: {COLORS['text_primary']}; }}
+        QLabel, QListWidget, QPushButton {{ color: {COLORS['text_primary']}; }}
+        QListWidget, QPushButton {{ background: {COLORS['bg_surface']}; border: 1px solid {COLORS['border']}; }}
+        QPushButton {{ border-radius: 6px; padding: 8px; }}
+        QPushButton:focus {{ border-color: {COLORS['primary']}; }}
+        QListWidget::item {{ padding: 8px; }}
+        QListWidget::item:selected, QPushButton:hover {{ background: {COLORS['primary']}; color: {COLORS['text_on_primary']}; }}
+        QPushButton:disabled {{ color: {COLORS['text_secondary']}; }}
+    """)
+
+
+class SelectedCapture(QObject):
+    """Keep a committed capture intact while the user previews a replacement."""
+
+    selection_changed = Signal()
+    frame_changed = Signal()
+    message = Signal(str)
+
+    def __init__(self, backend, parent=None) -> None:
+        super().__init__(parent)
+        self.backend = backend
+        self.tasks = CaptureTasks(self)
+        self.source = None
+        self.regions = []
+        self.ignore = []
+        self.scope = "region"
+        self.frame = None
+        self.status = "waiting"
+        self.revision = 0
+        self.dialog = None
+        self._loading = False
+        self._reading = False
+        self.can_read = lambda source: True
+        self._fresh_after = 0.0
+        self._poll = QTimer(self)
+        self._poll.setInterval(350)
+        self._poll.timeout.connect(self._poll_frame)
+
+    def require(self, scope, parent, done) -> None:
+        if self.source is None or self.status == "expired":
+            self.choose_source(parent, scope, done)
+        elif scope == "region" and not self.regions:
+            self.choose_region(parent, done=done)
+        else:
+            self._set_scope(scope)
+            done()
+
+    def choose_source(self, parent, scope=None, done=None) -> None:
+        if self._loading or self.dialog:
+            return
+        scope = scope or self.scope
+        picker = SourcePicker(parent)
+        self.dialog = picker
+
+        def populate(sources, error):
+            if self.dialog is picker:
+                picker.set_sources(sources or [], error)
+
+        def refresh():
+            self.tasks.submit(self.backend.list_sources, populate)
+
+        def finished(result):
+            self.dialog = None
+            candidate = picker.selection() if result == QDialog.Accepted else None
+            picker.deleteLater()
+            if candidate is not None:
+                self._open_candidate(candidate, scope, parent, done)
+
+        picker.refresh_requested.connect(refresh)
+        picker.finished.connect(finished)
+        picker.capture_excluded = exclude_from_capture(int(picker.winId()))
+        picker.open()
+        refresh()
+
+    def _open_candidate(self, candidate, scope, parent, done) -> None:
+        self._loading = True
+
+        def load():
+            source = replace(candidate, source_id=self.backend.open(candidate.source_id))
+            try:
+                status, frame = self.backend.read(source.source_id, wait=1.6)
+                if frame is None:
+                    raise RuntimeError("Không thể lấy ảnh từ nguồn đã chọn. Hãy mở nguồn rồi thử lại.")
+                return source, status, frame
+            except Exception:
+                self.backend.close(source.source_id)
+                raise
+
+        def loaded(result, error):
+            self._loading = False
+            if error:
+                self.message.emit(str(error))
+                return
+            source, status, frame = result
+            if scope == "region":
+                self._pick_region(frame, parent, lambda region: self._commit(
+                    source, status, frame, scope, region, done) if region else self._close(source))
+            else:
+                self._commit(source, status, frame, scope, None, done)
+
+        self.tasks.submit(load, loaded)
+
+    def _commit(self, source, status, frame, scope, region, done) -> None:
+        previous = self.source
+        self.source, self.status, self.frame, self.scope = source, status, frame, scope
+        self.regions = [region] if region else []
+        self.ignore = []
+        self._fresh_after = 0.0
+        self._changed()
+        self._poll.start()
+        if previous is not None:
+            self._close(previous)
+        if done:
+            done()
+
+    def choose_region(self, parent, purpose="replace", done=None) -> None:
+        if self._loading or self.dialog:
+            return
+        if self.source is None or self.status == "expired":
+            self.choose_source(parent, "region", done)
+            return
+        selected = self.source
+        self._loading = True
+
+        def loaded(result, error):
+            self._loading = False
+            if self.source != selected:
+                return
+            frame = result[1] if result else None
+            if frame is None:
+                self.message.emit(str(error) if error else "Nguồn đang tạm dừng. Hãy mở lại nguồn trước khi chọn vùng.")
+                return
+
+            def confirmed(region):
+                if region is None:
+                    return
+                if purpose == "ignore":
+                    self.ignore.append(region)
+                elif purpose == "add":
+                    self.regions.append(region)
+                else:
+                    self.regions = [region]
+                if purpose != "ignore":
+                    self.scope = "region"
+                self._changed()
+                if done:
+                    done()
+
+            self._pick_region(frame, parent, confirmed)
+
+        self.tasks.submit(lambda: self.backend.read(selected.source_id, wait=1.4), loaded)
+
+    def _pick_region(self, frame, parent, done) -> None:
+        picker = RegionPicker(frame, parent)
+        self.dialog = picker
+
+        def finished(result):
+            self.dialog = None
+            region = picker.region if result == QDialog.Accepted else None
+            picker.deleteLater()
+            done(region)
+
+        picker.finished.connect(finished)
+        picker.capture_excluded = exclude_from_capture(int(picker.winId()))
+        picker.open()
+
+    def set_scope(self, scope, parent) -> None:
+        if self.source is not None and scope == "region" and not self.regions:
+            self.choose_region(parent)
+        else:
+            self._set_scope(scope)
+
+    def _set_scope(self, scope) -> None:
+        if scope != self.scope:
+            self.scope = scope
+            self._changed()
+
+    def clear_regions(self) -> None:
+        self.regions = []
+        self.ignore = []
+        self._changed()
+
+    def _changed(self) -> None:
+        self.revision += 1
+        self.selection_changed.emit()
+
+    def _close(self, source) -> None:
+        self.tasks.submit(lambda: self.backend.close(source.source_id), lambda *_: None)
+
+    def read_once(self, done) -> None:
+        source, revision = self.source, self.revision
+        if source is None:
+            return
+        if not self.can_read(source):
+            done(None, RuntimeError("Không thể loại lớp phủ khỏi ảnh màn hình. Hãy đóng lớp phủ và thử lại."))
+            return
+        if self.status == "blocked":
+            self._poll.start()
+
+        def loaded(result, error):
+            if self.source == source and self.revision == revision:
+                if result:
+                    self._receive(*result)
+                done(result[1] if result else None, error)
+
+        after = self._fresh_after
+        self.tasks.submit(lambda: self._read(source.source_id, 1.3, after), loaded)
+
+    def require_fresh_frame(self) -> None:
+        self._fresh_after = monotonic()
+
+    def _read(self, source_id, wait, after):
+        if after:
+            return self.backend.read(source_id, wait=wait, after=after)
+        return self.backend.read(source_id, wait=wait)
+
+    def _poll_frame(self) -> None:
+        if self._reading or self._loading or self.source is None:
+            return
+        source = self.source
+        if not self.can_read(source):
+            self.require_fresh_frame()
+            self._poll.stop()
+            self._receive("blocked", None)
+            return
+        self._reading = True
+
+        def loaded(result, error):
+            self._reading = False
+            if self.source == source:
+                self._receive(*result) if result else self._receive("paused", None)
+
+        after = self._fresh_after
+        self.tasks.submit(lambda: self._read(source.source_id, 0.0, after), loaded)
+
+    def _receive(self, status, frame) -> None:
+        changed = status != self.status or (frame and (
+            self.frame is None or frame.geometry_revision != self.frame.geometry_revision))
+        self.frame, self.status = frame, status
+        if frame is not None:
+            self._fresh_after = 0.0
+        if status == "expired":
+            self._poll.stop()
+        if changed:
+            self.frame_changed.emit()
+
+    def shutdown(self) -> None:
+        self._poll.stop()
+        if self.dialog:
+            self.dialog.reject()
+        self.tasks.shutdown()

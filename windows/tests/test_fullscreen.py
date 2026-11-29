@@ -1,7 +1,7 @@
 from PySide6.QtCore import QPoint, QRect, Qt
 
 from app.config import Overlay as OverlayCfg
-from app.gui.fullscreen import MIN_FONT, FullscreenOverlay, block_rect
+from app.gui.fullscreen import FullscreenOverlay, block_rect
 from app.pipeline import Segment
 
 
@@ -26,7 +26,7 @@ def test_blocks_appear_as_added_at_logical_positions(qtbot):
     assert len(w.blocks) == 1  # visible before finish()
     w.add_segment(seg("Druvis III", None, (557, 763, 706, 793), kind="name"), (0, 0))
     w.add_segment(seg("Hello there.", "Xin chào.", (546, 828, 1181, 859)), (0, 0))
-    assert [b.rect for b in w.blocks] == [QRect(100, 50, 80, 24), QRect(557, 763, 149, 30), QRect(546, 828, 635, 31)]
+    assert [b.source for b in w.blocks] == [QRect(100, 50, 80, 24), QRect(557, 763, 149, 30), QRect(546, 828, 635, 31)]
     assert w.translating
     w.finish()
     assert not w.translating
@@ -35,7 +35,7 @@ def test_blocks_appear_as_added_at_logical_positions(qtbot):
 def test_scaled_screen(qtbot):
     w = _overlay(qtbot, QRect(0, 0, 1280, 720), 1.5)
     w.add_segment(seg("Hi.", "Chào.", (300, 300, 900, 450)), (0, 0))
-    assert w.blocks[0].rect == QRect(200, 200, 400, 100)
+    assert w.blocks[0].source == QRect(200, 200, 400, 100)
 
 
 def test_long_text_is_never_cut(qtbot):
@@ -44,7 +44,7 @@ def test_long_text_is_never_cut(qtbot):
     text = ("rất dài " * 60).strip()
     w.add_segment(seg("x", text, (0, 0, 120, 20)), (0, 0))
     b = w.blocks[0]
-    assert b.font_size >= MIN_FONT and b.text == text and b.draw_height > 20 * 3
+    assert b.text == text and b.draw_height > 20 * 3 and not b.fit.scroll
 
 
 def test_click_block_opens_detail_and_escape_closes(qtbot):
@@ -101,4 +101,22 @@ def test_a_long_block_near_the_bottom_moves_up(qtbot):
     h = w.height()
     w.add_segment(seg("x", text, (0, h - 30, 120, h - 10)), (0, 0))
     b = w.blocks[0]
-    assert b.text == text and b.rect.top() < h - 30 and b.rect.top() + b.draw_height <= h
+    assert b.text == text and b.rect.top() < h - 30 and b.rect.contains(b.source) and w.rect().contains(b.fit.bounds)
+
+
+def test_increased_font_uses_source_size_when_there_is_room(qtbot):
+    w = _overlay(qtbot, QRect(-800, 0, 800, 600), 1.5)
+    w.cfg.text_scale = 1.5
+    w.add_segment(Segment("text", "Hello", "Chào", (100, 110, 400, 190), line_height=30), (-800, 0))
+    block = w.blocks[0]
+    assert block.px == 24 and block.rect.contains(block.source) and not block.fit.scroll
+
+
+def test_rotated_translation_fits_screen_and_keeps_source_covered(qtbot):
+    w = _overlay(qtbot, QRect(0, 0, 500, 250))
+    w.cfg.text_scale = 1.5
+    w.add_segment(Segment("text", "English", "Một bản dịch khá dài. " * 18,
+                          (45, 190, 225, 212), angle=7.0, line_height=22), (0, 0))
+    block = w.blocks[0]
+    assert w.rect().contains(block.fit.bounds) and block.rect.contains(block.source)
+    assert block.fit.transform == block.transform and not block.fit.scroll

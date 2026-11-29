@@ -20,6 +20,7 @@ class Segment:
     translation: str | None
     box: tuple[float, float, float, float]  # left, top, right, bottom
     angle: float = 0.0  # tilted text: the box is in the frame rotated by -angle (ocr/deskew.py)
+    line_height: float = 0.0
 
 
 @dataclass
@@ -90,6 +91,11 @@ class Pipeline:
     @property
     def cache_ns(self) -> str:
         """Cache key prefix: a new model version or glossary edit must not reuse old translations."""
+        version = getattr(self.translator, "model_version", None)
+        if version is not None:
+            if getattr(self.translator, "legacy_cache_namespace", False):
+                return f"{self.translator.model_id}@{version}#{self.glossary.digest()}"
+            return f"{self.translator.model_id}@{version}:en-vi#{self.glossary.digest()}"
         return self._ns(self.translator.model_id)
 
     def _ns(self, model_id: str) -> str:
@@ -172,6 +178,12 @@ class Pipeline:
                 todo.append(s)
         if not todo:
             return done
+        if getattr(self.translator, "send_plain_text", False):
+            outputs = self.translator.translate(todo)
+            for source, output in zip(todo, outputs, strict=True):
+                done[source] = clean_output(source, output)
+                self.cache.put(ns, source, done[source])
+            return done
         remote = getattr(self.translator, "translate_ctx", None)
         if remote is not None:  # a remote LLM: glossary terms go in the prompt, no placeholders
             outputs = remote(todo, self.glossary.terms_in(todo)) if remote_ok else None
@@ -241,8 +253,8 @@ class Pipeline:
     def _segment(p: Paragraph, translated: dict[str, str]) -> Segment:
         box = (p.left, p.top, p.right, p.bottom)
         if p.kind == "name":
-            return Segment("name", p.text, None, box, p.angle)
-        return Segment("text", p.text, " ".join(translated[s] for s in p.sentences), box, p.angle)
+            return Segment("name", p.text, None, box, p.angle, p.line_height)
+        return Segment("text", p.text, " ".join(translated[s] for s in p.sentences), box, p.angle, p.line_height)
 
     def translate_paragraphs(self, paragraphs: list[Paragraph]) -> list[Segment]:
         """One translator batch for every sentence (one-shot region mode)."""

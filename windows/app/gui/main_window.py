@@ -7,6 +7,7 @@ The app has one window: settings, terms, models and corrections open as pages in
 windows stacked on top of each other (push_page).
 """
 from typing import Callable
+from string import Template
 
 from dataclasses import dataclass
 
@@ -18,6 +19,8 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCo
 
 from app.gui.overlay import FONT
 from app.gui.settings_dialog import OPACITIES, SCALES, nearest
+from app.gui.theme import COLORS
+from app.gui.win32 import exclude_from_capture
 from app.ocr.windows_ocr import OCR_SCALES
 
 
@@ -37,6 +40,12 @@ class MainWindowState:
     fullscreen_hotkey: str
     live_hotkey: str
     edit_hotkey: str = ""
+    capture_enabled: bool = False
+    capture_label: str = ""
+    capture_kind: str = ""
+    actual_ocr: str = ""
+    live_engine: str = ""
+    actual_provider: str = ""
 
 
 class _Stepper(QWidget):
@@ -113,11 +122,14 @@ class MainWindow(QMainWindow):
     ocr_changed = Signal(str)
     ocr_scale_changed = Signal(float)
     live_scope_changed = Signal(str)
+    select_source = Signal()
+    translate_selected = Signal()
     visibilityChanged = Signal(bool)
 
     def __init__(self, icon: QIcon, ocr_options: list[tuple[str, str, bool]], parent=None):
         super().__init__(parent)
         self._visible = False
+        self._capture_enabled = False
         self.setWindowTitle("ScreenTrans")
         self.setWindowIcon(icon)
         self.setFont(QFont(FONT, 10))
@@ -151,7 +163,6 @@ class MainWindow(QMainWindow):
         self.game_label.setWordWrap(True)
         layout.addWidget(title)
         layout.addWidget(self.status_label)
-        layout.addWidget(self.game_label)
         self.update_button = self._action("", self.update_clicked.emit, "primary")
         self.update_button.setMinimumHeight(40)
         self.update_button.hide()  # only shown while a nightly update is available/downloading/ready
@@ -161,16 +172,13 @@ class MainWindow(QMainWindow):
         self.analysis_notice.hide()  # an auto-analysis result waits for review
         layout.addWidget(self.analysis_notice)
 
-        # ---- Dịch 1 lần -------------------------------------------------------------------------------
-        translate_once = self._card(layout, "Dịch 1 lần")
-        self.region_button = self._action("", self.translate_region.emit, "primary")
-        self.fullscreen_button = self._action("", self.translate_fullscreen.emit)
-        translate_once.addLayout(self._pair(self.region_button, self.fullscreen_button))
-
-        # ---- Dịch live --------------------------------------------------------------------------------
-        translate_live = self._card(layout, "Dịch live")
-        self.live_button = self._action("", self.toggle_live.emit, "live")
-        translate_live.addWidget(self.live_button)
+        capture = self._card(layout, "Nguồn chụp và phạm vi")
+        self.capture_group = capture.parentWidget()
+        capture.addWidget(self.game_label)
+        self.source_button = QPushButton("Chọn nguồn chụp…")
+        self.source_button.clicked.connect(self.select_source.emit)
+        capture.addWidget(self.source_button)
+        self.source_button.hide()
         self.scope_region_button = self._segment("▭  Vùng", lambda: self.live_scope_changed.emit("region"))
         self.scope_screen_button = self._segment("⛶  Cả màn hình", lambda: self.live_scope_changed.emit("screen"))
         group = QButtonGroup(self)
@@ -183,27 +191,42 @@ class MainWindow(QMainWindow):
         self.select_region_button.clicked.connect(self.select_live_region.emit)
         scope_row = QHBoxLayout()
         scope_row.setSpacing(5)
-        scope_row.addWidget(self._label("Live dịch:"))
+        self.scope_caption = self._label("Phạm vi dịch")
+        scope_row.addWidget(self.scope_caption)
         scope_row.addWidget(self.scope_region_button, 1)
         scope_row.addWidget(self.scope_screen_button, 1)
-        translate_live.addLayout(scope_row)
-        translate_live.addWidget(self.select_region_button)
+        capture.addLayout(scope_row)
+        capture.addWidget(self.select_region_button)
 
-        # ---- Hiển thị ---------------------------------------------------------------------------------
-        display = self._card(layout, "Hiển thị", "Chữ trắng trên nền tối, dễ đọc trên mọi game.")
-        self.scale_stepper = _Stepper(SCALES, self.scale_changed.emit)
-        self.opacity_stepper = _Stepper(OPACITIES, self.opacity_changed.emit)
-        display.addLayout(self._rows([("Cỡ chữ", self.scale_stepper), ("Độ tối nền", self.opacity_stepper)]))
+        translation = self._card(layout, "Dịch màn hình")
+        self.translation_group = translation.parentWidget()
+        self.region_button = self._action("", self.translate_region.emit, "primary")
+        self.fullscreen_button = self._action("", self.translate_fullscreen.emit)
+        translation.addLayout(self._pair(self.region_button, self.fullscreen_button))
+        self.translate_button = self._action("Dịch một lần", self.translate_selected.emit, "primary")
+        translation.addWidget(self.translate_button)
+        self.translate_button.hide()
+        self.live_button = self._action("", self.toggle_live.emit, "live")
+        translation.addWidget(self.live_button)
 
         # ---- Nhận diện chữ ----------------------------------------------------------------------------
-        ocr = self._card(layout, "Nhận diện chữ (OCR)",
+        ocr = self._card(layout, "OCR và bộ dịch",
                          "Bỏ sót chữ nhỏ? Tăng độ nhận diện (phóng ảnh trước khi đọc) — chậm hơn 2–3 lần.")
+        self.engine_group = ocr.parentWidget()
         self.ocr_combo = QComboBox()
+        self.ocr_combo.setAccessibleName("Bộ OCR")
         for engine, label, ok in ocr_options:
             self.ocr_combo.addItem(label, engine)
             self.ocr_combo.model().item(self.ocr_combo.count() - 1).setEnabled(ok)
         self.ocr_combo.currentIndexChanged.connect(self._ocr_selected)
+        self.actual_ocr_label = QLabel()
+        self.actual_ocr_label.setObjectName("muted")
+        self.actual_ocr_label.setWordWrap(True)
+        self.actual_provider_label = QLabel()
+        self.actual_provider_label.setObjectName("muted")
+        self.actual_provider_label.setWordWrap(True)
         self.ocr_scale_combo = QComboBox()
+        self.ocr_scale_combo.setAccessibleName("Độ nhận diện")
         for value, label in OCR_SCALES:
             self.ocr_scale_combo.addItem(label, value)
         self.ocr_scale_combo.currentIndexChanged.connect(self._ocr_scale_selected)
@@ -211,22 +234,30 @@ class MainWindow(QMainWindow):
             combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(8)
         ocr.addLayout(self._rows([("Bộ OCR", self.ocr_combo), ("Độ nhận diện", self.ocr_scale_combo)]))
+        ocr.addWidget(self.actual_ocr_label)
+        ocr.addWidget(self.actual_provider_label)
+        self.actual_ocr_label.hide()
 
         # ---- Công cụ ----------------------------------------------------------------------------------
         tools_box = self._card(layout, "Công cụ")
         tools = QGridLayout()
         tools.setSpacing(6)
+        self.model_button = self._tool(self._open_model_or_live)
         self.engine_button = self._tool(self.open_settings.emit)
-        self.model_button = self._tool(self.open_models.emit)
+        ocr.addLayout(self._pair(self.engine_button, self.model_button))
         self.terms_button = self._tool(self.edit_terms.emit)
         self._set_tool(self.terms_button, "📖  Thuật ngữ")
         self.edit_button = self._tool(self.edit_last.emit)
         self.analysis_button = self._tool(self.open_analysis.emit)
         self._set_tool(self.analysis_button, "🔍  Phân tích game")
-        for i, button in enumerate((self.engine_button, self.model_button, self.terms_button, self.edit_button,
-                                    self.analysis_button)):
+        for i, button in enumerate((self.terms_button, self.edit_button, self.analysis_button)):
             tools.addWidget(button, i // 2, i % 2)
         tools_box.addLayout(tools)
+
+        display = self._card(layout, "Hiển thị", "100% theo cỡ chữ gốc. Chọn cách xử lý bản dịch dài trong Cài đặt.")
+        self.scale_stepper = _Stepper(SCALES, self.scale_changed.emit)
+        self.opacity_stepper = _Stepper(OPACITIES, self.opacity_changed.emit)
+        display.addLayout(self._rows([("Cỡ chữ", self.scale_stepper), ("Độ tối nền", self.opacity_stepper)]))
 
         layout.addStretch(1)
         footer = QHBoxLayout()
@@ -235,6 +266,7 @@ class MainWindow(QMainWindow):
         self.settings_button = QPushButton("⚙  Cài đặt đầy đủ")
         self.settings_button.clicked.connect(self.open_settings.emit)
         self.quit_button = QPushButton("⏻  Thoát")
+        self.quit_button.setAccessibleName("Thoát")
         self.quit_button.clicked.connect(self.quit_requested.emit)
         for button in (self.data_button, self.settings_button, self.quit_button):
             button.setObjectName("link")
@@ -246,6 +278,11 @@ class MainWindow(QMainWindow):
 
     def eventFilter(self, watched, event):
         """Wheel over a value control scrolls its page instead of silently changing the setting."""
+        if (event.type() == QEvent.KeyPress and event.key() in (Qt.Key_Return, Qt.Key_Enter)
+                and isinstance(watched, QPushButton) and self.isAncestorOf(watched) and watched.isEnabled()):
+            if not event.isAutoRepeat():
+                watched.click()
+            return True
         if event.type() == QEvent.Wheel:
             control = watched
             if isinstance(watched, QLineEdit):
@@ -260,6 +297,7 @@ class MainWindow(QMainWindow):
         return super().eventFilter(watched, event)
 
     def showEvent(self, event) -> None:
+        self.capture_excluded = exclude_from_capture(int(self.winId()))
         if not self._visible:
             self._visible = True
             self.visibilityChanged.emit(True)
@@ -284,25 +322,40 @@ class MainWindow(QMainWindow):
         watched = (self, self.ocr_combo, self.ocr_scale_combo, self.scope_region_button, self.scope_screen_button)
         previous = [widget.blockSignals(True) for widget in watched]
         try:
+            self._capture_enabled = state.capture_enabled
             self.status_label.setText(state.status)
-            self.game_label.setText(f"Game: {state.game or '—'}")
+            self.game_label.setText(state.capture_label if state.capture_enabled else f"Game: {state.game or '—'}")
+            self.source_button.setVisible(state.capture_enabled)
+            self.translate_button.setVisible(state.capture_enabled)
+            self.region_button.setVisible(not state.capture_enabled)
+            self.fullscreen_button.setVisible(not state.capture_enabled)
+            whole = {"window": "Toàn cửa sổ", "monitor": "Toàn màn hình"}.get(state.capture_kind, "Dịch toàn bộ")
+            self.scope_screen_button.setText(whole if state.capture_enabled else "⛶  Cả màn hình")
+            self.scope_region_button.setText("Dịch vùng" if state.capture_enabled else "▭  Vùng")
+            self.select_region_button.setText("Chọn vùng dịch…" if state.capture_enabled else "✎  Chọn vùng Live…")
             self.region_button.setText(f"▶  Dịch vùng\n{state.region_hotkey}")
             self.fullscreen_button.setText(f"⛶  Toàn màn hình\n{state.fullscreen_hotkey}")
             live_action = "Dừng Live" if state.live_running else "Bật Live"
             live_icon = "■" if state.live_running else "∞"
-            live_scope = "Cả màn hình" if state.live_scope == "screen" else "Vùng"
+            live_scope = (whole if state.capture_enabled else "Cả màn hình") if state.live_scope == "screen" else "Vùng"
             self.live_button.setText(f"{live_icon}  {live_action} · {live_scope}\n{state.live_hotkey}")
             self.live_button.setProperty("running", state.live_running)
             self.scope_region_button.setChecked(state.live_scope != "screen")
             self.scope_screen_button.setChecked(state.live_scope == "screen")
             # Disable "Chọn vùng Live" when live scope is "screen" (full screen)
-            self.select_region_button.setEnabled(state.live_scope != "screen")
+            self.select_region_button.setEnabled(state.capture_enabled or state.live_scope != "screen")
             self.scale_stepper.set_value(state.text_scale)
             self.opacity_stepper.set_value(state.opacity)
             self.ocr_combo.setCurrentIndex(max(0, self.ocr_combo.findData(state.ocr)))
+            self.actual_ocr_label.setText(f"Dịch một lần đã dùng {state.actual_ocr}" if state.actual_ocr else "")
+            self.actual_ocr_label.setVisible(bool(state.actual_ocr))
             self.ocr_scale_combo.setCurrentIndex(nearest(OCR_SCALES, state.ocr_scale))
-            self._set_tool(self.engine_button, f"🌐  Dịch bằng: {state.engine}")
-            self._set_tool(self.model_button, f"🧠  Model: {state.model}")
+            self._set_tool(self.engine_button, f"Dịch một lần: {state.engine}" if state.capture_enabled
+                           else f"🌐  Dịch bằng: {state.engine}")
+            self._set_tool(self.model_button, f"Live: {state.live_engine}" if state.capture_enabled
+                           else f"🧠  Model: {state.model}")
+            self.actual_provider_label.setText(f"Kết quả gần nhất: {state.actual_provider}" if state.actual_provider else "")
+            self.actual_provider_label.setVisible(bool(state.actual_provider))
             self._set_tool(self.edit_button, "✏  Sửa bản dịch", state.edit_hotkey)
             for widget in (self.live_button, self.scope_region_button, self.scope_screen_button, self.select_region_button):
                 widget.style().unpolish(widget)
@@ -310,6 +363,12 @@ class MainWindow(QMainWindow):
         finally:
             for widget, blocked in zip(watched, previous):
                 widget.blockSignals(blocked)
+
+    def _open_model_or_live(self) -> None:
+        if self._capture_enabled:
+            self.open_settings.emit()
+        else:
+            self.open_models.emit()
 
     # ---- pages: one window, no stacked dialogs -------------------------------------------------------------
     def push_page(self, page: QWidget, key: str, title: str, on_finished: Callable[[int], None]) -> None:
@@ -474,53 +533,61 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _stylesheet() -> str:
-        return """
-            QMainWindow, QScrollArea, QWidget#content { background: #0e0e13; color: #f4f4f5; }
-            QFrame#card { background: #17171e; border: 1px solid #23232c; border-radius: 12px; }
-            QLabel { color: #f4f4f5; background: transparent; }
-            QLabel#title { font-size: 21px; font-weight: 700; }
-            QLabel#status { font-size: 13px; font-weight: 600; color: #86efac; }
-            QLabel#muted { color: #9a9aa5; font-size: 11px; }
-            QLabel#field { color: #c9c9d1; }
+        return Template("""
+            QMainWindow, QScrollArea, QWidget#content { background: $bg_page; color: $text_primary; }
+            QFrame#card { background: $bg_surface; border: 1px solid $border; border-radius: 12px; }
+            QLabel { color: $text_primary; background: transparent; }
+            QLabel#title { font-size: 22px; font-weight: 700; }
+            QLabel#status { font-size: 13px; font-weight: 600; color: $primary; }
+            QLabel#muted { color: $text_secondary; font-size: 11px; }
+            QLabel#field { color: $text_primary; }
             QLabel#value { font-weight: 700; }
             QLabel#section { font-size: 14px; font-weight: 700; }
-            QPushButton { background: #26262f; color: #f4f4f5; border: 0; border-radius: 8px; padding: 7px 10px; }
-            QPushButton:hover { background: #33333e; }
-            QPushButton:disabled { color: #5d5d66; background: #1c1c22; }
+            QPushButton { background: $bg_surface_elevated; color: $text_primary; border: 1px solid $border;
+                          border-radius: 8px; padding: 7px 10px; }
+            QPushButton:hover { background: $bg_glow; border-color: $secondary; }
+            QPushButton:focus, QComboBox:focus { border: 1px solid $primary; }
+            QPushButton:disabled { color: $text_secondary; background: $bg_surface; }
             QPushButton[action="true"] { font-size: 13px; font-weight: 600; text-align: left; padding-left: 14px; }
-            QPushButton[role="primary"] { background: #2563eb; }
-            QPushButton[role="primary"]:hover { background: #3b74f0; }
-            QPushButton[role="live"][running="true"] { background: #16a34a; }
-            QPushButton[segment="true"]:checked { background: #2563eb; font-weight: 700; }
+            QPushButton[role="primary"], QPushButton[segment="true"]:checked {
+                background: $primary; color: $text_on_primary; border-color: $primary; font-weight: 700; }
+            QPushButton[role="primary"]:hover, QPushButton[segment="true"]:checked:hover {
+                background: $accent_hover; border-color: $accent_hover; }
+            QPushButton[role="primary"]:pressed { background: $secondary; border-color: $secondary; }
+            QPushButton[role="live"][running="true"] { background: $success; border-color: $success; }
             QPushButton[tool="true"] { text-align: left; padding-left: 10px; }
             QPushButton[step="true"] { font-size: 16px; font-weight: 700; padding: 0; }
-            QPushButton#link { background: transparent; color: #b5b5bf; padding: 6px 2px; }
-            QPushButton#link:hover { color: #ffffff; }
-            QPushButton#link[danger="true"]:hover { color: #f87171; }
-            QComboBox { background: #26262f; color: #f4f4f5; border: 0; border-radius: 8px; padding: 7px 10px; }
-            QComboBox QAbstractItemView { background: #26262f; color: #f4f4f5; selection-background-color: #2563eb; }
-            QWidget#page, QWidget#page QScrollArea, QWidget#page QDialog { background: #0e0e13; color: #f4f4f5; }
-            QPushButton#back { background: transparent; color: #93b4ff; font-weight: 600; padding: 6px 4px; }
-            QPushButton#back:hover { color: #ffffff; }
-            QLineEdit, QPlainTextEdit, QSpinBox { background: #1d1d25; color: #f4f4f5; border: 1px solid #33333e;
+            QPushButton#link { background: transparent; color: $text_secondary; border-color: transparent; padding: 6px 2px; }
+            QPushButton#link:hover { color: $text_primary; }
+            QPushButton#link:focus { border-color: $primary; }
+            QPushButton#link[danger="true"]:hover { color: $error; }
+            QComboBox { background: $bg_surface_elevated; color: $text_primary; border: 1px solid $border;
+                        border-radius: 8px; padding: 7px 10px; }
+            QComboBox QAbstractItemView { background: $bg_surface_elevated; color: $text_primary;
+                                         selection-background-color: $primary; selection-color: $text_on_primary; }
+            QWidget#page, QWidget#page QScrollArea, QWidget#page QDialog { background: $bg_page; color: $text_primary; }
+            QPushButton#back { background: transparent; color: $primary; border-color: transparent;
+                               font-weight: 600; padding: 6px 4px; }
+            QPushButton#back:hover { color: $accent_hover; }
+            QLineEdit, QPlainTextEdit, QSpinBox { background: $bg_surface; color: $text_primary; border: 1px solid $border;
                                                   border-radius: 6px; padding: 5px 7px;
-                                                  selection-background-color: #2563eb; }
-            QLineEdit:disabled, QPlainTextEdit:disabled, QSpinBox:disabled, QComboBox:disabled { color: #6d6d76; }
-            QTableWidget, QListWidget { background: #17171e; color: #f4f4f5; alternate-background-color: #1d1d25;
-                                        gridline-color: #2a2a33; border: 1px solid #2a2a33; border-radius: 6px;
-                                        selection-background-color: #2563eb; }
-            QHeaderView::section { background: #23232c; color: #c9c9d1; border: 0; padding: 5px; }
-            QTableCornerButton::section { background: #23232c; border: 0; }
-            QCheckBox, QRadioButton { color: #f4f4f5; }
-            QProgressBar { background: #1d1d25; color: #f4f4f5; border: 0; border-radius: 6px; text-align: center; }
-            QProgressBar::chunk { background: #2563eb; border-radius: 6px; }
+                                                  selection-background-color: $primary; selection-color: $text_on_primary; }
+            QLineEdit:disabled, QPlainTextEdit:disabled, QSpinBox:disabled, QComboBox:disabled { color: $text_secondary; }
+            QTableWidget, QListWidget { background: $bg_surface; color: $text_primary; alternate-background-color: $bg_page;
+                                        gridline-color: $border; border: 1px solid $border; border-radius: 6px;
+                                        selection-background-color: $primary; selection-color: $text_on_primary; }
+            QHeaderView::section { background: $bg_surface_elevated; color: $text_primary; border: 0; padding: 5px; }
+            QTableCornerButton::section { background: $bg_surface_elevated; border: 0; }
+            QCheckBox, QRadioButton { color: $text_primary; }
+            QProgressBar { background: $bg_surface; color: $text_primary; border: 0; border-radius: 6px; text-align: center; }
+            QProgressBar::chunk { background: $primary; border-radius: 6px; }
             QScrollBar:vertical { background: transparent; width: 10px; margin: 2px 2px 2px 0; border: 0; }
-            QScrollBar::handle:vertical { background: #3a3a46; border-radius: 3px; min-height: 32px; margin: 0 2px; }
-            QScrollBar::handle:vertical:hover { background: #55556a; margin: 0; border-radius: 4px; }
-            QScrollBar::handle:vertical:pressed { background: #2563eb; margin: 0; border-radius: 4px; }
+            QScrollBar::handle:vertical { background: $border; border-radius: 3px; min-height: 32px; margin: 0 2px; }
+            QScrollBar::handle:vertical:hover { background: $secondary; margin: 0; border-radius: 4px; }
+            QScrollBar::handle:vertical:pressed { background: $primary; margin: 0; border-radius: 4px; }
             QScrollBar:horizontal { background: transparent; height: 10px; margin: 0 2px 2px 2px; border: 0; }
-            QScrollBar::handle:horizontal { background: #3a3a46; border-radius: 3px; min-width: 32px; margin: 2px 0; }
-            QScrollBar::handle:horizontal:hover { background: #55556a; margin: 0; border-radius: 4px; }
+            QScrollBar::handle:horizontal { background: $border; border-radius: 3px; min-width: 32px; margin: 2px 0; }
+            QScrollBar::handle:horizontal:hover { background: $secondary; }
             QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: 0; background: none; }
             QScrollBar::add-page, QScrollBar::sub-page { background: none; }
-        """
+        """).substitute(COLORS)

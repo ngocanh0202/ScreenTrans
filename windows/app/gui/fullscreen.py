@@ -1,55 +1,19 @@
-"""Full-screen mode: translations drawn over each text block of the captured monitor."""
-from dataclasses import dataclass
-
-from PySide6.QtCore import QPoint, QRect, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
+"""One-shot translations drawn over the captured text."""
+from PySide6.QtCore import QRect, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import QWidget
 
 from app.config import Overlay as OverlayCfg
 from app.gui.overlay import FONT, ResultOverlay, background, physical_to_logical
+from app.gui.theme import COLORS
+from app.gui.translation_layout import LayoutBlock, block_rect, place_blocks, preferred_size, text_rotation
 from app.gui.win32 import exclude_from_capture
 from app.pipeline import Segment
 
-MIN_FONT = 9
-GROW = 1.5   # a block may grow to 150% of the original text height before eliding
-PAD = 4
-
-
-def block_rect(box: tuple[float, float, float, float], origin: tuple[int, int]) -> tuple[int, int, int, int]:
-    """Segment box (left, top, right, bottom in image pixels) + capture origin -> physical (x, y, w, h)."""
-    left, top, right, bottom = box
-    return round(origin[0] + left), round(origin[1] + top), round(right - left), round(bottom - top)
-
-
-def fit_text(text: str, width: int, height: int, base: int) -> tuple[int, str, int]:
-    """Largest font (base..MIN_FONT) whose wrapped text fits width x height*GROW; else MIN_FONT and the box
-    grows to the whole text (never cut). Returns (font size, text, drawn height)."""
-    limit = int(height * GROW)
-    inner = max(width - 2 * PAD, 10)
-
-    def needed(size: int, t: str) -> int:
-        fm = QFontMetrics(QFont(FONT, size))
-        return fm.boundingRect(QRect(0, 0, inner, 100000), Qt.TextWordWrap, t).height() + 2 * PAD
-
-    for size in range(base, MIN_FONT - 1, -1):
-        h = needed(size, text)
-        if h <= limit:
-            return size, text, max(h, height)
-    return MIN_FONT, text, max(needed(MIN_FONT, text), height)
-
-
-@dataclass
-class Block:
-    rect: QRect          # widget-local logical coordinates of the source text
-    segment: Segment
-    text: str
-    font_size: int
-    draw_height: int
-    angle: float = 0.0           # tilted text: drawn rotated by `angle` around `pivot`
-    pivot: QPoint | None = None
-
 
 class FullscreenOverlay(QWidget):
+    edit_requested = Signal()
+
     def __init__(self, cfg: OverlayCfg, screen_geometry: QRect, dpr: float):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.cfg = cfg
@@ -57,29 +21,56 @@ class FullscreenOverlay(QWidget):
         self.dpr = dpr
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setGeometry(screen_geometry)
-        self.blocks: list[Block] = []
+        self.blocks: list[LayoutBlock] = []
+        self.segments: list[Segment] = []
         self.translating = True
+        self.capture_excluded = False
         self.detail: ResultOverlay | None = None
+        self._scroll_timer = QTimer(self)
+        self._scroll_timer.setInterval(50)
+        self._scroll_timer.timeout.connect(self.update)
 
     def present(self) -> None:
+        self.capture_excluded = exclude_from_capture(int(self.winId()))
         self.show()
         self.activateWindow()
         self.setFocus()
-        exclude_from_capture(int(self.winId()))
+        self._layout()
+
+    def _block(self, seg: Segment, origin: tuple[int, int]) -> LayoutBlock:
+        source = physical_to_logical(block_rect(seg.box, origin), self.screen_geometry, self.dpr)
+        source.translate(-self.screen_geometry.topLeft())
+        pivot = physical_to_logical((*origin, 0, 0), self.screen_geometry, self.dpr).topLeft()
+        pivot -= self.screen_geometry.topLeft()
+        is_name = seg.kind == "name"
+        size = preferred_size(seg.line_height or seg.box[3] - seg.box[1], self.dpr, self.cfg.text_scale)
+        return LayoutBlock(source, seg.source if is_name else seg.translation or "", size, seg.kind,
+                           QColor(COLORS["warning"] if is_name else COLORS["text_primary"]),
+                           None if is_name else background(self.cfg.opacity), seg.angle,
+                           text_rotation(pivot, seg.angle))
 
     def add_segment(self, seg: Segment, origin: tuple[int, int]) -> None:
-        r = physical_to_logical(block_rect(seg.box, origin), self.screen_geometry, self.dpr)
-        r.translate(-self.screen_geometry.left(), -self.screen_geometry.top())
-        pivot = physical_to_logical((origin[0], origin[1], 0, 0), self.screen_geometry, self.dpr).topLeft()
-        pivot -= self.screen_geometry.topLeft()
-        angle = getattr(seg, "angle", 0.0)
-        if seg.kind == "name":
-            self.blocks.append(Block(r, seg, seg.source, MIN_FONT, r.height(), angle, pivot))
+        self.segments.append(seg)
+        self.blocks.append(self._block(seg, origin))
+        self._layout()
+
+    def set_segments(self, segments: list[Segment], origin: tuple[int, int]) -> None:
+        self.segments = list(segments)
+        self.blocks = [self._block(segment, origin) for segment in segments]
+        self._layout()
+
+    def text(self) -> str:
+        return "\n".join(f"[{segment.source}]" if segment.kind == "name" else segment.translation or ""
+                         for segment in self.segments)
+
+    def _layout(self) -> None:
+        scroll = place_blocks(self.blocks, self.rect(), self.cfg.long_text)
+        if scroll and self.isVisible():
+            if not self._scroll_timer.isActive():
+                self._scroll_timer.start()
         else:
-            size, text, h = fit_text(seg.translation or "", r.width(), r.height(), self.cfg.font_size)
-            if not angle and r.top() + h > self.height():  # never cut, so it may run off: move up, not past the top
-                r.moveTop(max(0, self.height() - h))
-            self.blocks.append(Block(r, seg, text, size, h, angle, pivot))
+            self._scroll_timer.stop()
+        self.setAccessibleDescription(self.text())
         self.update()
 
     def finish(self) -> None:
@@ -87,80 +78,48 @@ class FullscreenOverlay(QWidget):
         self.update()
 
     def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        for b in self.blocks:
-            area = QRect(b.rect.left(), b.rect.top(), b.rect.width(), b.draw_height)
-            tilted = bool(b.angle) and b.pivot is not None
-            if tilted:  # tilted text: draw in its frame, rotated around the image origin
-                p.save()
-                p.translate(b.pivot)
-                p.rotate(b.angle)
-                area.translate(-b.pivot)
-            p.setFont(QFont(FONT, b.font_size))
-            if b.segment.kind == "name":
-                p.setPen(QColor(255, 220, 140))
-                p.drawText(area, Qt.AlignLeft | Qt.AlignVCenter, b.text)
-            else:
-                p.setPen(Qt.NoPen)
-                p.setBrush(background(self.cfg.opacity))
-                p.drawRoundedRect(area, 4, 4)
-                p.setPen(Qt.white)
-                p.drawText(area.adjusted(PAD, PAD, -PAD, -PAD), Qt.TextWordWrap, b.text)
-            if tilted:
-                p.restore()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        for block in self.blocks:
+            block.paint(painter)
         if self.translating:
-            p.setFont(QFont(FONT, 10))
+            painter.setFont(QFont(FONT, 10))
             chip = QRect(self.width() - 140, 12, 128, 26)
-            p.setPen(Qt.NoPen)
-            p.setBrush(background(0.9))
-            p.drawRoundedRect(chip, 6, 6)
-            p.setPen(Qt.white)
-            p.drawText(chip, Qt.AlignCenter, "Đang dịch…")
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(background(0.9))
+            painter.drawRoundedRect(chip, 6, 6)
+            painter.setPen(QColor(COLORS["text_primary"]))
+            painter.drawText(chip, Qt.AlignCenter, "Đang dịch…")
 
-    def _block_at(self, pos) -> Block | None:
-        for b in reversed(self.blocks):
-            p = pos
-            if b.angle and b.pivot is not None:  # into the block's tilted frame
-                from app.ocr.deskew import rotate_point
-
-                x, y = rotate_point(pos.x() - b.pivot.x(), pos.y() - b.pivot.y(), b.angle)
-                p = QPoint(round(b.pivot.x() + x), round(b.pivot.y() + y))
-            if QRect(b.rect.left(), b.rect.top(), b.rect.width(), b.draw_height).contains(p):
-                return b
+    def _block_at(self, pos) -> LayoutBlock | None:
+        for block in reversed(self.blocks):
+            point = block.fit.transform.inverted()[0].map(pos)
+            if block.rect.contains(point):
+                return block
         return None
 
-    def _screen_rect(self, b: Block) -> QRect:
-        """Where the block is drawn (the bounds of the rotated box for tilted text), widget-local."""
-        if not (b.angle and b.pivot is not None):
-            return QRect(b.rect)
-        from app.ocr.deskew import bounds
-
-        px, py = b.pivot.x(), b.pivot.y()
-        l, t, r, bt = bounds((b.rect.left() - px, b.rect.top() - py, b.rect.right() - px, b.rect.top() - py + b.draw_height),
-                             b.angle)
-        return QRect(round(px + l), round(py + t), round(r - l), round(bt - t))
-
-    def mousePressEvent(self, e):
-        block = self._block_at(e.position().toPoint())
-        if block is None or block.segment.kind == "name":
+    def mousePressEvent(self, event):
+        block = self._block_at(event.position().toPoint())
+        if block is None or block.kind == "name":
             self.close()
             return
         if self.detail is not None:
             self.detail.close()
+        index = next(index for index, candidate in enumerate(self.blocks) if candidate is block)
         self.detail = ResultOverlay(self.cfg)
-        self.detail.show_segments([block.segment], show_source=True)
-        local = self._screen_rect(block)
-        local.translate(self.screen_geometry.left(), self.screen_geometry.top())
+        self.detail.edit_requested.connect(self.edit_requested.emit)
+        self.detail.show_segments([self.segments[index]], show_source=True)
+        local = block.fit.bounds.translated(self.screen_geometry.topLeft())
         self.detail.present(local, self.screen_geometry)
 
-    def keyPressEvent(self, e):
-        if e.key() == Qt.Key_Escape:
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
             self.close()
         else:
-            super().keyPressEvent(e)
+            super().keyPressEvent(event)
 
-    def closeEvent(self, e):
+    def closeEvent(self, event):
+        self._scroll_timer.stop()
         if self.detail is not None:
             self.detail.close()
-        super().closeEvent(e)
+        super().closeEvent(event)

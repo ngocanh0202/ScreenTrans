@@ -102,7 +102,7 @@ def game(exe="game.exe", client=(0, 0, 1920, 1080), title="Game", minimized=Fals
     return GameWindow(1, exe, title, client, minimized)
 
 
-def _app(qtbot, ok=True, tmp_path=None, fg=None, window_at=None):
+def _app(qtbot, ok=True, tmp_path=None, fg=None, window_at=None, capture_backend=None):
     from app.main import TrayApp
 
     cfg = Config()
@@ -118,7 +118,8 @@ def _app(qtbot, ok=True, tmp_path=None, fg=None, window_at=None):
     fg = fg or Foreground()
     app = TrayApp(cfg, worker_factory=factory, hotkeys=hotkeys, selector=selector, capture=capture,
                   monitor_at=lambda x, y: (0, 0, 1920, 1080), cursor=lambda: (500, 500), capture_delay_ms=0,
-                  foreground=fg.current, window_of=fg.window, timers=False, window_at=window_at)
+                  foreground=fg.current, window_of=fg.window, timers=False, window_at=window_at,
+                  capture_backend=capture_backend)
     app.start()
     return app, factory, hotkeys, selector, captures
 
@@ -266,6 +267,183 @@ def test_quit_waits_for_threads_and_force_exits_if_stuck(qtbot, monkeypatch):
     app.quit()
     assert waited and waited[0] > 0
     assert exits == [0]
+
+
+def test_quit_from_tray_shares_deadline_and_clears_overlays(qtbot, monkeypatch):
+    import app.main as m
+
+    app, _, hotkeys, _, _ = _app(qtbot)
+    calls = []
+    hotkeys.close = lambda: calls.append("hotkeys")
+    overlay = type("Overlay", (), {"close": lambda self: calls.append("overlay")})()
+    app.region_overlay = overlay
+    retired = FakeThread()
+    app._retired.append((retired, None))
+    app._thread.wait = lambda ms: calls.append(("active", ms)) or True
+    retired.wait = lambda ms: calls.append(("retired", ms)) or True
+    remaining = iter((1200, 40))
+    monkeypatch.setattr(m, "remaining_ms", lambda deadline: next(remaining), raising=False)
+    monkeypatch.setattr(m.QApplication, "quit", staticmethod(lambda: calls.append("quit")))
+
+    next(action for action in app.tray.contextMenu().actions() if action.text() == "Thoát").trigger()
+    app.window.quit_requested.emit()
+
+    assert calls == ["overlay", "hotkeys", ("active", 1200), ("retired", 40), "quit"]
+    assert not app.tray.isVisible() and not app.window.isVisible()
+
+
+class FakeCaptureBackend:
+    def __init__(self):
+        from app.screen_session import CaptureSource
+
+        self.sources = [CaptureSource("target-a", "window", "Window A", (20, 30, 160, 100)),
+                        CaptureSource("target-b", "monitor", "Monitor B", (60, 40, 200, 150))]
+        self.closed = []
+        self.frame_state = "ready"
+        self.revision = 1
+
+    def list_sources(self):
+        return self.sources
+
+    def open(self, token):
+        return f"session-{token}"
+
+    def read(self, source_id, *, wait=0):
+        from app.wgc_capture import CaptureFrame
+
+        if self.frame_state != "ready":
+            return self.frame_state, None
+        target = next(s for s in self.sources if source_id.endswith(s.source_id))
+        bounds = target.bounds
+        return "ready", CaptureFrame(source_id, self.revision, bounds, 1, Image.new("RGB", bounds[2:], "red"))
+
+    def close(self, source_id):
+        self.closed.append(source_id)
+
+
+def test_selected_window_is_cropped_and_not_replaced_by_foreground(qtbot, tmp_path):
+    from app.gui.source_picker import RegionPicker, SourcePicker
+    from app.screen_session import NormalizedRegion
+
+    fg = Foreground()
+    backend = FakeCaptureBackend()
+    app, factory, hotkeys, _, old_captures = _app(qtbot, tmp_path=tmp_path, fg=fg, capture_backend=backend)
+    source = app.selected_capture
+    app._live_timer_enabled = False
+    factory.workers[0].ready.emit()
+    hotkeys.triggered.emit("translate_region")
+    qtbot.waitUntil(lambda: isinstance(source.dialog, SourcePicker) and source.dialog.sources.count() == 2)
+    source.dialog.sources.setCurrentRow(0)
+    source.dialog.accept()
+    qtbot.waitUntil(lambda: isinstance(source.dialog, RegionPicker))
+    source.dialog._selected(NormalizedRegion(0.25, 0.2, 0.75, 0.8))
+    source.dialog.accept()
+    qtbot.waitUntil(lambda: any(job.mode == "region" for job in factory.workers[0].jobs))
+    job = next(job for job in factory.workers[0].jobs if job.mode == "region")
+    assert job.image.size == (80, 60) and job.origin == (60, 50) and not old_captures
+    fg.game = game(exe="different.exe")
+    app._check_foreground()
+    assert source.source.label == "Window A"
+    backend.revision += 1
+    source._poll_frame()
+    qtbot.waitUntil(lambda: app._selected_ticket is None)
+    factory.workers[0].segment.emit(job.id, SEGS[1])
+    assert not app._selected_overlays
+    source.shutdown()
+
+
+def test_selected_monitor_live_survives_cancel_then_pauses_and_resumes(qtbot, tmp_path):
+    from app.gui.source_picker import SourcePicker
+
+    backend = FakeCaptureBackend()
+    app, factory, _, _, old_captures = _app(qtbot, tmp_path=tmp_path, capture_backend=backend)
+    source = app.selected_capture
+    app._live_timer_enabled = False
+    factory.workers[0].ready.emit()
+    app.set_window_scope("screen")
+    app.toggle_live()
+    qtbot.waitUntil(lambda: isinstance(source.dialog, SourcePicker) and source.dialog.sources.count() == 2)
+    source.dialog.sources.setCurrentRow(1)
+    source.dialog.accept()
+    qtbot.waitUntil(lambda: app.live is not None and app.live.running)
+    original = app.live
+    app._choose_source()
+    source.dialog.reject()
+    assert app.live is original and app.live.running and source.source.kind == "monitor"
+    assert app.live.regions == [(60, 40, 200, 150)] and not old_captures
+    backend.frame_state = "paused"
+    source._poll_frame()
+    qtbot.waitUntil(lambda: not app.live.running)
+    assert app._selected_live
+    backend.frame_state = "ready"
+    source._poll_frame()
+    qtbot.waitUntil(lambda: app.live.running)
+    assert app.live.regions == [(60, 40, 200, 150)]
+    app.stop_live()
+    assert not app._selected_live
+    source.shutdown()
+
+
+def test_tray_hide_reopen_and_exit_repeatedly(qtbot, monkeypatch, tmp_path):
+    import app.main as main
+    from time import monotonic
+
+    exits = []
+    monkeypatch.setattr(main.QApplication, "quit", staticmethod(lambda: exits.append(True)))
+    for index in range(10):
+        app, factory, hotkeys, selector, _ = _app(qtbot, tmp_path=tmp_path / str(index))
+        app._live_timer_enabled = False
+        app.set_window_scope("screen")
+        app.start_live()
+        factory.workers[0].ready.emit()
+        assert app.live.running
+        if index < 5:
+            app.live.tick(1000)
+        start = monotonic()
+        app.window.close()
+        assert not app.window.isVisible() and app.tray.isVisible() and monotonic() - start < 2
+        start = monotonic()
+        app.open_action.trigger()
+        assert app.window.isVisible() and monotonic() - start < 2
+        start = monotonic()
+        app.window.quit_requested.emit()
+        assert not app.window.isVisible() and not app.tray.isVisible() and monotonic() - start < 5
+        assert app.live is None or not app.live.running
+    assert len(exits) == 10
+
+
+def test_capture_scope_matrix(qtbot, tmp_path):
+    from dataclasses import replace
+    from itertools import product
+    from app.screen_session import NormalizedRegion
+
+    for i, (source_index, scope, live) in enumerate(product((0, 1), ("region", "whole"), (False, True))):
+        backend = FakeCaptureBackend()
+        app, factory, _, _, desktop_reads = _app(qtbot, tmp_path=tmp_path / str(i), capture_backend=backend)
+        app._live_timer_enabled = False
+        factory.workers[0].ready.emit()
+        candidate = backend.sources[source_index]
+        source = replace(candidate, source_id=backend.open(candidate.source_id))
+        status, frame = backend.read(source.source_id)
+        region = NormalizedRegion(0.25, 0.2, 0.75, 0.8) if scope == "region" else None
+        app.selected_capture._commit(source, status, frame, scope, region, None)
+        left, top, width, height = frame.bounds
+        x, y, w, h = region.pixels(width, height) if region else (0, 0, width, height)
+        if live:
+            app.toggle_live()
+            app.live.tick(1000)
+            job = next(job for job in factory.workers[0].jobs if job.mode == "live_ocr")
+            assert app.live.regions == [(left + x, top + y, w, h)]
+            assert job.images[0].size == (w, h)
+        else:
+            app._translate_selected()
+            mode = "region" if region else "fullscreen"
+            qtbot.waitUntil(lambda: any(job.mode == mode for job in factory.workers[0].jobs))
+            job = next(job for job in factory.workers[0].jobs if job.mode == mode)
+            assert job.origin == (left + x, top + y) and job.image.size == (w, h)
+        assert not desktop_reads
+        app.stop_live()
+        app.selected_capture.shutdown()
 
 
 def test_new_selection_closes_previous_result(qtbot):
@@ -841,7 +1019,8 @@ def test_worker_and_dialog_changes_refresh_window(qtbot, tmp_path):
             return True
 
         def values(self):
-            return SettingsValues(1.25, self.shown.model, self.shown.hotkeys, "rapid", opacity=0.8, ocr_scale=1.5)
+            return SettingsValues(1.25, self.shown.model, self.shown.hotkeys, "rapid", opacity=0.8, ocr_scale=1.5,
+                                  long_text_mode="shrink")
 
     app._settings_factory = FakeSettings
     app.open_settings()
@@ -850,6 +1029,7 @@ def test_worker_and_dialog_changes_refresh_window(qtbot, tmp_path):
     assert app.window.scale_stepper.label.text() == "125%"
     assert app.window.opacity_stepper.label.text() == "80%"
     assert app.window.ocr_scale_combo.currentData() == 1.5
+    assert app.config.overlay.long_text == "shrink"
 
 
 def test_self_test_does_not_create_main_window(monkeypatch):

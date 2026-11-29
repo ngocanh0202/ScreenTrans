@@ -23,3 +23,9 @@ nghiên cứu, phi thương mại) hay dữ liệu sinh bởi LLM thương mại
 CTranslate2 (MIT), ONNX Runtime (MIT), transformers / tokenizers (Apache-2.0), sentencepiece (Apache-2.0), PySide6 (LGPL-3.0), mss (MIT), winocr (MIT), Pillow (MIT-CMU), PyYAML (MIT), Gson (Apache-2.0).
 
 Windows OCR (Windows.Media.Ocr) và ML Kit là thành phần của hệ điều hành / SDK, dùng theo điều khoản của nhà cung cấp.
+
+RapidOCR (RapidAI) và các mô hình PP-OCR đóng gói cho Windows (PaddlePaddle) dùng giấy phép Apache-2.0. [Thông tin giấy phép cho mô hình RapidOCR](https://github.com/RapidAI/RapidOCR/blob/v3.10.0/python/MODEL_LICENSES.md).
+
+- Windows Graphics Capture dùng binding `windows-capture` 2.0.1 (MIT). [Mã nguồn Windows Capture](https://github.com/NiiightmareXD/windows-capture)
+- Firefox Translations dùng mô hình EN → VI `base-memory` v3.0 của Mozilla và Bergamot WebAssembly 0.4.9 (MPL-2.0). Gói Windows chạy helper bằng Node.js. [Mã nguồn Bergamot](https://github.com/browsermt/bergamot-translator) · [Mô hình Mozilla](https://github.com/mozilla/translations) · [MPL 2.0](https://www.mozilla.org/en-US/MPL/2.0/) · [Giấy phép Node.js và phần phụ thuộc](https://github.com/nodejs/node/blob/main/LICENSE)
+- Hy-MT2-1.8B dùng bản GGUF Q4_K_M do Tencent cung cấp (Apache-2.0), tải theo yêu cầu. `llama.cpp` b12359 dùng giấy phép MIT. [Mô hình Tencent](https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF) · [Mã nguồn llama.cpp b12359](https://github.com/ggml-org/llama.cpp/tree/b12359)
