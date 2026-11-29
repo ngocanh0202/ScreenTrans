@@ -4,18 +4,19 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QWidget
 
 from app.config import Overlay as OverlayCfg
-from app.gui.overlay import background, physical_to_logical
+from app.gui.overlay import background, capture_viewport, physical_to_logical, source_is_covered
 from app.gui.theme import COLORS
 from app.gui.translation_layout import LayoutBlock, block_rect, place_blocks, preferred_size, text_rotation
 from app.gui.win32 import exclude_from_capture
 from app.live.style import BlockStyle
+from app.ocr.deskew import bounds
 
 LIVE_FLAGS = (Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
               | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus)
 
 
 class AreaOverlay(QWidget):
-    def __init__(self, cfg: OverlayCfg, screen_geometry: QRect, dpr: float):
+    def __init__(self, cfg: OverlayCfg, screen_geometry: QRect, dpr: float, capture_bounds=None, covered=()):
         super().__init__(None, LIVE_FLAGS)
         self.cfg = cfg
         self.screen_geometry = screen_geometry
@@ -24,6 +25,7 @@ class AreaOverlay(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setGeometry(screen_geometry)
+        self._viewport, self._covered = capture_viewport(screen_geometry, dpr, capture_bounds, covered)
         self._shown_once = False
         self.capture_excluded = False
         self._scroll_timer = QTimer(self)
@@ -62,7 +64,7 @@ class AreaOverlay(QWidget):
             self._shown_once = True
             self.capture_excluded = exclude_from_capture(int(self.winId()))
             self.show()
-        if place_blocks(list(self.blocks.values()), self.rect(), self.cfg.long_text):
+        if place_blocks(list(self.blocks.values()), self._viewport, self.cfg.long_text, self._covered):
             if not self._scroll_timer.isActive():
                 self._scroll_timer.start()
         else:
@@ -72,6 +74,7 @@ class AreaOverlay(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
+        painter.setClipRect(self._viewport)
         for block in self.blocks.values():
             block.paint(painter)
 
@@ -83,23 +86,31 @@ class AreaOverlay(QWidget):
 class DesktopAreaOverlay:
     """Keep each Live block in the coordinate space of its physical monitor."""
 
-    def __init__(self, cfg, screen_for_physical):
+    def __init__(self, cfg, screen_for_physical, capture_bounds=None, covered=()):
         self.cfg = cfg
         self._screen_for_physical = screen_for_physical
+        self._capture_bounds = capture_bounds
+        self._covered = covered
         self._views = {}
         self._blocks = {}
 
     def set_block(self, key, text, box, origin, *args, **kwargs) -> None:
-        x0, y0, x1, y1 = box
+        projected = bounds(box, kwargs.get("angle", 0.0))
+        if source_is_covered(projected, origin, self._covered):
+            self.remove_block(key)
+            return
+        x0, y0, x1, y1 = projected
         screen = self._screen_for_physical(origin[0] + (x0 + x1) / 2, origin[1] + (y0 + y1) / 2)
         if screen is None:
+            self.remove_block(key)
             return
         previous = self._blocks.get(key)
         if previous is not None and previous != screen:
             self._views[previous].remove_block(key)
         self._blocks[key] = screen
         if screen not in self._views:
-            self._views[screen] = AreaOverlay(self.cfg, QRect(screen.geometry()), screen.devicePixelRatio())
+            self._views[screen] = AreaOverlay(self.cfg, QRect(screen.geometry()), screen.devicePixelRatio(),
+                                             self._capture_bounds, self._covered)
         self._views[screen].set_block(key, text, box, origin, *args, **kwargs)
 
     def remove_block(self, key) -> None:

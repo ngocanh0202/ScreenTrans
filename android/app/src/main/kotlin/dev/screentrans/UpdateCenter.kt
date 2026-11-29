@@ -12,17 +12,19 @@ import dev.screentrans.core.update.UpdateFlow
 import dev.screentrans.core.update.parseBuildInfo
 import dev.screentrans.core.update.shouldCheck
 import dev.screentrans.ui.Prefs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * One-tap nightly update (spec §5–§6): the check is throttled to once/24h and only runs for signed CI builds;
+ * Stable release checks run once per day on signed CI builds.
  * the APK is verified (sha256 + PK) before "Cập nhật" opens the system installer, which always asks the user.
  */
 object UpdateCenter {
@@ -36,11 +38,11 @@ object UpdateCenter {
     fun maybeCheck(context: Context, scope: CoroutineScope, onChanged: () -> Unit = {}) {
         val app = context.applicationContext
         val current = buildInfo(app)
-        if (!current.signed || current.sha == "dev") return
+        if (!current.signed || current.version == "dev") return
         val prefs = Prefs(app)
         val now = System.currentTimeMillis()
-        if (!shouldCheck(now, prefs.lastUpdateCheck)) return
-        prefs.lastUpdateCheck = now
+        if (!shouldCheck(now, prefs.lastReleaseCheck(current.version))) return
+        prefs.recordReleaseCheck(current.version, now)
         scope.launch {
             val info = withContext(Dispatchers.IO) { UpdateChecker(::open).check(current) }
             if (info != null) {
@@ -58,22 +60,47 @@ object UpdateCenter {
         onChanged()
         scope.launch {
             var shownAt = 0L
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    UpdateChecker(::open).download(info, File(app.filesDir, "update")) { done, total ->
-                        val now = SystemClock.uptimeMillis()
-                        if (now - shownAt > 300 || done == total) {
-                            shownAt = now
-                            scope.launch { flow.onProgress(done, total); onChanged() }
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val downloaded = UpdateChecker(::open).download(info, File(app.filesDir, "update")) { done, total ->
+                            val now = SystemClock.uptimeMillis()
+                            if (now - shownAt > 300 || done == total) {
+                                shownAt = now
+                                scope.launch {
+                                    if (flow.phase == "downloading") {
+                                        flow.onProgress(done, total)
+                                        onChanged()
+                                    }
+                                }
+                            }
                         }
+                        validateApk(app, downloaded)
+                        downloaded
                     }
                 }
+                result.fold(
+                    onSuccess = { apk = it; flow.onDownloaded() },
+                    onFailure = { flow.onError(it.message ?: "Không tải được bản cập nhật.") },
+                )
+                onChanged()
+            } catch (cancelled: CancellationException) {
+                flow.onError("Quá trình tải bị gián đoạn. Bấm tải lại để tiếp tục.")
+                throw cancelled
             }
-            result.fold(
-                onSuccess = { apk = it; flow.onDownloaded() },
-                onFailure = { flow.onError(it.message ?: "lỗi tải") },
-            )
-            onChanged()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun validateApk(context: Context, apk: File) {
+        val manager = context.packageManager
+        val current = manager.getPackageInfo(context.packageName, 0)
+        val candidate = manager.getPackageArchiveInfo(apk.path, 0)
+        if (candidate == null || current.packageName != candidate.packageName
+            || candidate.longVersionCode <= current.longVersionCode
+        ) {
+            apk.delete()
+            throw IOException("APK tải về không tương thích với bản ScreenTrans đã cài.")
         }
     }
 
@@ -87,10 +114,14 @@ object UpdateCenter {
             return
         }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        context.startActivity(Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        })
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        } catch (_: android.content.ActivityNotFoundException) {
+            android.widget.Toast.makeText(context, "Không tìm thấy trình cài đặt APK.", android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun open(url: String): InputStream {

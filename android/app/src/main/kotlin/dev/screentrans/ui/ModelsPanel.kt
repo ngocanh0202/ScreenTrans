@@ -31,11 +31,11 @@ class ModelsPanel(
     private val onSaveToken: (repo: String, token: String) -> Unit = { _, _ -> },
     private val onDeleteToken: () -> Unit = {},
 ) : LinearLayout(context) {
-    private val idle = Color.argb(45, 255, 255, 255)
-    private val blue = Color.rgb(37, 99, 235)
+    private val idle = ScreenTheme.elevated
+    private val accent = ScreenTheme.primary
     private val list = LinearLayout(context).apply { orientation = VERTICAL }
     private val note = TextView(context).apply {
-        textSize = 12f; setTextColor(Color.rgb(160, 160, 170)); setPadding(0, context.dp(4), 0, context.dp(6))
+        textSize = 12f; setTextColor(ScreenTheme.muted); setPadding(0, context.dp(4), 0, context.dp(6))
     }
     val repoField = textField("anhbui02/screentrans-models-private", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
         .apply { setText(repo.ifBlank { "anhbui02/screentrans-models-private" }) }
@@ -45,12 +45,12 @@ class ModelsPanel(
 
     init {
         orientation = VERTICAL
-        background = GradientDrawable().apply { setColor(Color.argb(245, 22, 22, 28)); cornerRadius = context.dp(16).toFloat() }
+        background = ScreenTheme.panel(context)
         val pad = context.dp(12)
         setPadding(pad, pad, pad, pad)
-        addView(TextView(context).apply { text = "🧠  Model dịch trên máy"; textSize = 16f; setTextColor(Color.WHITE) })
+        addView(TextView(context).apply { text = "🧠  Model dịch trên máy"; textSize = 16f; setTextColor(ScreenTheme.text) })
         addView(note)
-        addView(TextView(context).apply { text = "🔒 Model riêng tư"; textSize = 13f; setTextColor(Color.WHITE) })
+        addView(TextView(context).apply { text = "🔒 Model riêng tư"; textSize = 13f; setTextColor(ScreenTheme.text) })
         addView(repoField)
         addView(LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -66,11 +66,11 @@ class ModelsPanel(
         addView(TextView(context).apply {
             text = "Tạo token fine-grained, chỉ đọc, chỉ cho kho riêng tư tại huggingface.co/settings/tokens. " +
                 "Token được mã hóa trên máy."
-            textSize = 11f; setTextColor(Color.rgb(140, 140, 150))
+            textSize = 11f; setTextColor(ScreenTheme.muted)
         })
         addView(ScrollView(context).apply { addView(list) }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(Button(context).apply {
-            text = "Đóng"; isAllCaps = false; setTextColor(Color.WHITE); setBackgroundColor(Color.TRANSPARENT)
+            text = "Đóng"; isAllCaps = false; setTextColor(ScreenTheme.text); setBackgroundColor(Color.TRANSPARENT)
             setOnClickListener { onClose() }
         })
     }
@@ -80,9 +80,9 @@ class ModelsPanel(
         tokenField.hint = if (tokenSaved) "•••• (đã lưu — nhập để thay)" else "Dán token Hugging Face (chỉ đọc)"
         deleteToken.text = "Xóa"
         deleteToken.textSize = 13f
-        deleteToken.setTextColor(Color.WHITE)
+        deleteToken.setTextColor(ScreenTheme.onPrimary)
         deleteToken.setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
-        deleteToken.background = GradientDrawable().apply { setColor(blue); cornerRadius = context.dp(7).toFloat() }
+        deleteToken.background = GradientDrawable().apply { setColor(accent); cornerRadius = context.dp(7).toFloat() }
         deleteToken.isEnabled = tokenSaved
         deleteToken.alpha = if (tokenSaved) 1f else 0.4f
         deleteToken.setOnClickListener { if (deleteToken.isEnabled) onDeleteToken() }
@@ -105,11 +105,11 @@ class ModelsPanel(
                 setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
                 addView(TextView(context).apply {
                     text = r.label + if (r.active) "  ✓ đang dùng" else ""
-                    textSize = 14f; setTextColor(Color.WHITE); typeface = if (r.active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    textSize = 14f; setTextColor(ScreenTheme.text); typeface = if (r.active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 })
                 addView(TextView(context).apply {
                     text = status + (r.version?.let { " · bản $it" } ?: "")
-                    textSize = 12f; setTextColor(Color.rgb(180, 180, 190))
+                    textSize = 12f; setTextColor(ScreenTheme.muted)
                 })
                 addView(LinearLayout(context).apply {
                     orientation = HORIZONTAL
@@ -129,8 +129,8 @@ class ModelsPanel(
 
     private fun textField(hint: String, type: Int) = EditText(context).apply {
         this.hint = hint
-        setHintTextColor(Color.GRAY)
-        setTextColor(Color.WHITE)
+        setHintTextColor(ScreenTheme.muted)
+        setTextColor(ScreenTheme.text)
         inputType = type
         textSize = 13f
     }
@@ -138,9 +138,9 @@ class ModelsPanel(
     private fun action(label: String, enabled: Boolean, run: () -> Unit) = TextView(context).apply {
         text = label
         textSize = 13f
-        setTextColor(Color.WHITE)
+        setTextColor(ScreenTheme.onPrimary)
         setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
-        background = GradientDrawable().apply { setColor(blue); cornerRadius = context.dp(7).toFloat() }
+        background = GradientDrawable().apply { setColor(accent); cornerRadius = context.dp(7).toFloat() }
         isEnabled = enabled
         alpha = if (enabled) 1f else 0.4f
         layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { setMargins(context.dp(6), context.dp(4), 0, 0) }

@@ -446,6 +446,62 @@ def test_capture_scope_matrix(qtbot, tmp_path):
         app.selected_capture.shutdown()
 
 
+def test_full_source_batches_overlay_positions_and_skips_the_covered_text(qtbot, tmp_path):
+    from dataclasses import replace
+
+    backend = FakeCaptureBackend()
+    app, factory, _, _, _ = _app(qtbot, tmp_path=tmp_path, capture_backend=backend)
+    capture = app.selected_capture
+    worker = factory.workers[0]
+    worker.ready.emit()
+    candidate = backend.sources[0]
+    selected = replace(candidate, source_id=backend.open(candidate.source_id))
+    status, frame = backend.read(selected.source_id)
+    capture._commit(selected, status, frame, "whole", None, None)
+    app._translate_selected()
+    qtbot.waitUntil(lambda: any(job.mode == "fullscreen" for job in worker.jobs))
+    job = next(job for job in worker.jobs if job.mode == "fullscreen")
+    assert job.desktop
+    capture.frame = replace(capture.frame, covered=((120, 40, 50, 40),))
+    mail = Segment("text", "Mail", "Thư", (12, 14, 48, 28))
+    tasks = Segment("text", "Tasks", "Việc", (70, 14, 98, 28))
+    covered = Segment("text", "Archive", "Lưu trữ", (105, 14, 148, 28))
+    worker.segment.emit(job.id, mail)
+    assert not app._selected_overlays
+    worker.job_done.emit(job.id, [mail, tasks, covered])
+    overlay = next(iter(app._selected_overlays.values()))
+    assert overlay.segments == [mail, tasks]
+    assert [block.source.x() for block in overlay.blocks] == [32, 90]
+    app._close_overlays()
+    capture.shutdown()
+
+
+def test_home_switches_offline_and_online_models_independently(qtbot, tmp_path):
+    from app.gui.settings_dialog import load_settings
+
+    app, factory, _, _, _ = _app(qtbot, tmp_path=tmp_path, capture_backend=FakeCaptureBackend())
+    factory.workers[0].ready.emit()
+    window = app.window
+    combo = window.translation_model
+
+    def choose(provider, model):
+        index = next(row for row in range(combo.count()) if combo.itemData(row) == (provider, model))
+        combo.setCurrentIndex(index)
+        combo.activated.emit(index)
+
+    choose("hy-mt", "")
+    assert app._profile().provider("one_shot") == "hy-mt"
+    assert app._profile().provider("live") == "local"
+    window.translation_mode.setCurrentIndex(window.translation_mode.findData("live"))
+    assert not any(combo.itemData(row) == ("hy-mt", "") for row in range(combo.count()))
+    choose("gemini", "gemini-3.5-flash-lite")
+    assert app._profile().provider("live") == "gemini"
+    assert load_settings(tmp_path)["llm"]["live_models"]["gemini"] == "gemini-3.5-flash-lite"
+    window.translation_mode.setCurrentIndex(window.translation_mode.findData("one_shot"))
+    assert combo.currentData() == ("hy-mt", "") and window.isVisible()
+    app.selected_capture.shutdown()
+
+
 def test_new_selection_closes_previous_result(qtbot):
     app, factory, hotkeys, selector, _ = _app(qtbot)
     factory.workers[0].ready.emit()
@@ -937,20 +993,20 @@ def test_startup_close_and_tray_reopen(qtbot):
     assert app.window.isVisible()
 
 
-def test_region_button_hides_window_before_selection(qtbot):
+def test_region_button_keeps_window_visible(qtbot):
     app, factory, _, selector, captures = _app(qtbot)
 
     app.window.translate_region.emit()
 
     qtbot.waitUntil(lambda: selector.begun == 1)
-    assert not app.window.isVisible()
+    assert app.window.isVisible()
     selector.selected.emit((10, 10, 200, 100))
     qtbot.waitUntil(lambda: bool(factory.workers[0].jobs))
     assert factory.workers[0].jobs[0].mode == "region"
     assert captures == [(10, 10, 200, 100)]
 
 
-def test_fullscreen_button_hides_window_before_capture(qtbot):
+def test_fullscreen_button_keeps_window_visible(qtbot):
     app, factory, _, _, _ = _app(qtbot)
     factory.workers[0].ready.emit()
     visible_at_capture = []
@@ -960,11 +1016,11 @@ def test_fullscreen_button_hides_window_before_capture(qtbot):
     app.window.translate_fullscreen.emit()
 
     qtbot.waitUntil(lambda: bool(factory.workers[0].jobs))
-    assert visible_at_capture == [False]
+    assert visible_at_capture == [True]
     assert factory.workers[0].jobs[0].mode == "fullscreen"
 
 
-def test_live_button_hides_window_and_starts_existing_live_flow(qtbot, tmp_path):
+def test_live_button_keeps_window_visible_and_starts_live(qtbot, tmp_path):
     from app.profiles import ProfileStore
 
     _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
@@ -973,7 +1029,7 @@ def test_live_button_hides_window_and_starts_existing_live_flow(qtbot, tmp_path)
     app.window.toggle_live.emit()
 
     qtbot.waitUntil(lambda: app.live is not None and app.live.running)
-    assert not app.window.isVisible() and app.live_action.isChecked()
+    assert app.window.isVisible() and app.live_action.isChecked()
     assert ProfileStore(tmp_path / "profiles").get("game.exe").regions == [(0.0, 0.0, 0.5, 0.5)]
 
 
@@ -1136,7 +1192,7 @@ def test_invalid_quick_values_are_rejected(qtbot, tmp_path):
     assert after == before
 
 
-def test_fullscreen_hotkey_hides_visible_window_before_capture(qtbot):
+def test_fullscreen_hotkey_keeps_open_window_visible(qtbot):
     app, factory, hotkeys, _, _ = _app(qtbot)
     factory.workers[0].ready.emit()
     visible_at_capture = []
@@ -1147,10 +1203,10 @@ def test_fullscreen_hotkey_hides_visible_window_before_capture(qtbot):
     hotkeys.triggered.emit("translate_fullscreen")
 
     qtbot.waitUntil(lambda: bool(factory.workers[0].jobs))
-    assert visible_at_capture == [False]
+    assert visible_at_capture == [True]
 
 
-def test_region_tray_action_hides_visible_window_before_selection(qtbot):
+def test_region_tray_action_keeps_open_window_visible(qtbot):
     app, _, _, selector, _ = _app(qtbot)
     app.show_window()
     action = next(a for a in app._menu.actions() if a.text().startswith("Dịch vùng"))
@@ -1158,7 +1214,7 @@ def test_region_tray_action_hides_visible_window_before_selection(qtbot):
     action.trigger()
 
     qtbot.waitUntil(lambda: selector.begun == 1)
-    assert not app.window.isVisible()
+    assert app.window.isVisible()
 
 
 def _live_a_foreground_b(qtbot, tmp_path):
@@ -1212,7 +1268,7 @@ def test_window_select_region_and_edit_last_buttons(qtbot, tmp_path):
     app.show_window()
     app.window.select_region_button.click()
     qtbot.waitUntil(lambda: selector.begun == 1)
-    assert not app.window.isVisible()
+    assert app.window.isVisible()
     app.window.edit_button.click()
     assert app.last_message == "Chưa có bản dịch nào để sửa."
 
@@ -1531,20 +1587,20 @@ def test_update_found_asks_once_and_the_button_downloads_after_defer(qtbot, tmp_
     from app.update import UpdateInfo
 
     downloads = []
-    monkeypatch.setattr(main_mod, "download_update", lambda info, d, progress: downloads.append(info.sha) or d / "x.zip")
+    monkeypatch.setattr(main_mod, "download_update", lambda info, d, progress: downloads.append(info.version) or d / "x.zip")
     app, *_ = _app(qtbot, tmp_path=tmp_path)
-    info = UpdateInfo("a" * 40, "ScreenTrans-windows.zip", "https://dl/zip", 100, None)
+    info = UpdateInfo("v0.6.0", "ScreenTrans-windows.zip", "https://dl/zip", 100, None)
     app._on_update_found(info)
     dlg = app._update_dialog
     assert dlg is not None and dlg.isVisible()
     assert app._update.phase == "available"  # the button is there too
     dlg.defer_button.click()
     assert app._update_dialog is None
-    assert app._get_deferred_sha() == info.sha
+    assert app._get_deferred_version() == info.version
     app._on_update_found(info)  # the same build again: no dialog
     assert app._update_dialog is None
     app._on_update_clicked()  # but the ⬆ button still updates
-    qtbot.waitUntil(lambda: downloads == [info.sha])
+    qtbot.waitUntil(lambda: downloads == [info.version])
     qtbot.waitUntil(lambda: app._update.phase == "ready")
 
 
@@ -1553,12 +1609,12 @@ def test_update_dialog_confirm_starts_the_download(qtbot, tmp_path, monkeypatch)
     from app.update import UpdateInfo
 
     downloads = []
-    monkeypatch.setattr(main_mod, "download_update", lambda info, d, progress: downloads.append(info.sha) or d / "x.zip")
+    monkeypatch.setattr(main_mod, "download_update", lambda info, d, progress: downloads.append(info.version) or d / "x.zip")
     app, *_ = _app(qtbot, tmp_path=tmp_path)
-    info = UpdateInfo("b" * 40, "ScreenTrans-windows.zip", "https://dl/zip", 100, None)
+    info = UpdateInfo("v0.7.0", "ScreenTrans-windows.zip", "https://dl/zip", 100, None)
     app._on_update_found(info)
     app._update_dialog.update_button.click()
     qtbot.waitUntil(lambda: app._update.phase == "ready")
-    assert downloads == [info.sha]
+    assert downloads == [info.version]
     app._on_update_clicked()  # while ready the button applies; a second download never starts
-    assert downloads == [info.sha]
+    assert downloads == [info.version]

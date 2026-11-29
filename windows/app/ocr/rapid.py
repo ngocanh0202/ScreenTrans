@@ -9,7 +9,7 @@ from app.ocr.deskew import STRAIGHT_DEG, from_corners
 from app.ocr.engines import rapid_details
 
 
-def lines_from_rapid(result) -> list[Line]:
+def lines_from_rapid(result, *, join_rows: bool = True) -> list[Line]:
     """RapidOCR detections [(4 points, text, score)] -> lines: tilted boxes keep their angle (deskewed frame);
     straight fragments on one row are joined left to right."""
     straight: list[tuple[float, float, float, float, str]] = []  # top, bottom, left, right, text
@@ -21,7 +21,10 @@ def lines_from_rapid(result) -> list[Line]:
             out.append(Line(text, *from_corners(pts, angle), angle))
             continue
         xs, ys = [p[0] for p in pts], [p[1] for p in pts]
-        straight.append((min(ys), max(ys), min(xs), max(xs), text))
+        if join_rows:
+            straight.append((min(ys), max(ys), min(xs), max(xs), text))
+        else:
+            out.append(Line(text, min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)))
     rows: list[list[tuple]] = []
     for frag in sorted(straight):
         centre = (frag[0] + frag[1]) / 2
@@ -59,7 +62,13 @@ class RapidOcr:
         })
 
     def recognize(self, img: Image.Image) -> list[Line]:
+        return self._recognize(img, join_rows=True)
+
+    def recognize_screen(self, img: Image.Image) -> list[Line]:
+        return self._recognize(img, join_rows=False)
+
+    def _recognize(self, img: Image.Image, *, join_rows: bool) -> list[Line]:
         output = self._engine(img.convert("RGB"))
         if output.boxes is None or output.txts is None or output.scores is None:
             return []
-        return lines_from_rapid(zip(output.boxes, output.txts, output.scores))
+        return lines_from_rapid(zip(output.boxes, output.txts, output.scores), join_rows=join_rows)

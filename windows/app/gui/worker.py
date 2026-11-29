@@ -8,7 +8,7 @@ from PIL import Image
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from app.pipeline import Pipeline
-from app.text.postprocess import postprocess
+from app.text.postprocess import postprocess, postprocess_screen
 
 SUPERSEDED = "superseded"
 PipelineFactory = Callable[[Callable[[int, int], None]], Pipeline]
@@ -24,9 +24,19 @@ class Job:
     paragraphs: list | None = None   # live_translate: list of paragraphs per region
     payload: dict | None = None      # correct: {"corrections": [[src, machine, fixed]], "terms": [[src, target|None]]}
                                      # set_game: {"game": id, "glossaries": [paths], "overrides": {src: fixed}}
+    desktop: bool = False
 
 
 CONTROL = ("correct", "set_game")  # never superseded, run before anything else
+
+
+def _recognize(ocr, image, desktop: bool):
+    screen_ocr = getattr(ocr, "recognize_screen", None) if desktop else None
+    return (screen_ocr or ocr.recognize)(image)
+
+
+def _paragraphs(lines, known, desktop: bool):
+    return postprocess_screen(lines) if desktop else postprocess(lines, known)
 
 
 class TranslationWorker(QObject):
@@ -210,7 +220,8 @@ class TranslationWorker(QObject):
             self.job_started.emit(job.id)
             try:
                 known = self._pipeline.known_speakers() if self._pipeline is not None else frozenset()
-                per_region = [postprocess(self._live_ocr.recognize(img), known) if img is not None else None
+                per_region = [_paragraphs(_recognize(self._live_ocr, img, job.desktop), known, job.desktop)
+                              if img is not None else None
                               for img in job.images or []]  # None: that region could not be captured
             except Exception as e:
                 traceback.print_exc()
@@ -241,14 +252,14 @@ class TranslationWorker(QObject):
         label = next((engine.label for engine in engines.WINDOWS if engine.name == self._ocr_name), self._ocr_name)
         self.notice.emit(f"{label} không dùng được ({error}); dùng Windows OCR.")
 
-    def _recognize_once(self, image):
+    def _recognize_once(self, image, desktop=False):
         try:
-            return self._pipeline.ocr.recognize(image)
+            return _recognize(self._pipeline.ocr, image, desktop)
         except Exception as error:
             if self._pipeline.ocr is self._fast_ocr:
                 raise
             self._ocr_failed(error)
-            return self._fast_ocr.recognize(image)
+            return _recognize(self._fast_ocr, image, desktop)
 
     def _use_engine(self, engine: str, llm: dict, game: str | None = None) -> None:
         """The game's translation engine: the local model, or a remote LLM that falls back to it."""
@@ -327,7 +338,8 @@ class TranslationWorker(QObject):
                 self.job_done.emit(job.id, [])
                 return
             if job.mode == "live_ocr":
-                per_region = [postprocess(self._fast_ocr.recognize(img), self._pipeline.known_speakers())
+                per_region = [_paragraphs(_recognize(self._fast_ocr, img, job.desktop),
+                                          self._pipeline.known_speakers(), job.desktop)
                               if img is not None else None
                               for img in job.images or []]  # None: that region could not be captured
                 self.ocr_done.emit(job.id, per_region)
@@ -358,10 +370,14 @@ class TranslationWorker(QObject):
                 return
             from app.ocr.engines import actual_label
 
-            lines = self._recognize_once(job.image)
+            lines = self._recognize_once(job.image, job.desktop)
             self.ocr_used.emit(job.id, actual_label(self._pipeline.ocr))
-            paragraphs = postprocess(lines, self._pipeline.known_speakers())
-            if job.mode == "fullscreen":
+            paragraphs = _paragraphs(lines, self._pipeline.known_speakers(), job.desktop)
+            if job.desktop:
+                segments = []
+                for start in range(0, len(paragraphs), 12):
+                    segments.extend(self._pipeline.translate_paragraphs(paragraphs[start:start + 12]))
+            elif job.mode == "fullscreen":
                 segments = []
                 for seg in self._pipeline.iter_segments(paragraphs):
                     segments.append(seg)

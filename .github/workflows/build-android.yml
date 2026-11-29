@@ -1,4 +1,4 @@
-name: build-android
+name: Android
 
 on:
   push:
@@ -8,6 +8,8 @@ on:
       - "shared/**"
       - "models/**"
       - ".github/workflows/build-android.yml"
+      - ".github/scripts/publish-nightly.sh"
+      - ".github/scripts/build-version.sh"
   workflow_dispatch:
   workflow_call:
 
@@ -41,8 +43,31 @@ jobs:
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: write
+    concurrency:
+      group: ${{ github.event_name == 'push' && github.ref_type == 'branch' && 'preview-android-build' || format('android-build-{0}', github.run_id) }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Stamp the release version
+        run: |
+          version=$(bash .github/scripts/build-version.sh)
+          code="$GITHUB_RUN_NUMBER"
+          label="preview-${GITHUB_SHA:0:7}"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            IFS=. read -r major minor patch <<< "${version#v}"
+            if (( major > 2000 || minor > 999 || patch > 999 )); then
+              echo "::error::The release version exceeds Android's versionCode range."
+              exit 1
+            fi
+            code=$((10000000 + major * 1000000 + minor * 1000 + patch))
+            label="${version#v}"
+          fi
+          printf 'SCREEN_RELEASE=%s\nSCREEN_APK_CODE=%s\nSCREEN_APK_LABEL=%s\n' "$version" "$code" "$label" >> "$GITHUB_ENV"
       - uses: astral-sh/setup-uv@v6
       - name: Python env for model export
         run: |
@@ -81,8 +106,11 @@ jobs:
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > $RUNNER_TEMP/release.keystore
             echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> $GITHUB_ENV
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            echo "::error::Configure ANDROID_KEYSTORE_BASE64 to sign stable APK updates with the existing release key."
+            exit 1
           else
-            echo "No ANDROID_KEYSTORE_BASE64 secret: the APK is signed with the debug key."
+            echo "No release key: Android preview will be signed with the debug key."
           fi
       - name: Build APK
         working-directory: android
@@ -96,30 +124,18 @@ jobs:
           if [ "$SIGNED" != "true" ]; then
             echo "::warning::No release keystore: the APK gets a per-run debug key; auto-update is disabled for it."
           fi
-          SHORT=$(echo "${{ github.sha }}" | cut -c1-7)
-          printf '{"sha":"%s","build":%s,"signed":%s}\n' "${{ github.sha }}" "${{ github.run_number }}" "$SIGNED" > app/src/main/assets/build_info.json
-          ./gradlew :app:assembleRelease -PversionCode=${{ github.run_number }} -PversionName=nightly-$SHORT
+          printf '{"sha":"%s","build":%s,"signed":%s,"version":"%s"}\n' "$GITHUB_SHA" "$SCREEN_APK_CODE" "$SIGNED" "$SCREEN_RELEASE" > app/src/main/assets/build_info.json
+          ./gradlew :app:assembleRelease -PversionCode="$SCREEN_APK_CODE" -PversionName="$SCREEN_APK_LABEL"
           cp app/build/outputs/apk/release/*.apk $GITHUB_WORKSPACE/ScreenTrans-android.apk
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'push' || github.ref_type != 'branch'
         with:
           name: ScreenTrans-android
           path: ScreenTrans-android.apk
           retention-days: 30
 
-  nightly:
-    # Rolling pre-release: anyone can download it without logging in (artifacts need a login).
-    needs: apk
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    concurrency: nightly-release
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: ScreenTrans-android
-      - name: Publish to the nightly release
+      - name: Publish Android preview
+        if: github.event_name == 'push' && github.ref_type == 'branch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/publish-nightly.sh nightly-android ScreenTrans-android.apk

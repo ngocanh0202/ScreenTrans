@@ -38,8 +38,6 @@ import dev.screentrans.core.ui.PanelState
 import dev.screentrans.core.ui.TranslateMode
 import dev.screentrans.ui.ControlPanel
 import dev.screentrans.ui.PanelTile
-import dev.screentrans.ui.SettingsPanel
-import dev.screentrans.ui.SettingsValues
 import dev.screentrans.ui.CorrectView
 import dev.screentrans.ui.Fix
 import dev.screentrans.ui.LlmPanel
@@ -69,7 +67,11 @@ import java.util.concurrent.Executors
  */
 private const val BLOCKED = "Game này chặn chụp màn hình (FLAG_SECURE), không dịch được."
 
-class Controller(private val context: Context, projection: MediaProjection) {
+class Controller(
+    private val context: Context,
+    projection: MediaProjection,
+    private val onLiveChanged: (Boolean) -> Unit,
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val engineThread = Executors.newSingleThreadExecutor { r -> Thread(r, "screentrans-engine") }
     private val capturer = ScreenCapturer(projection, context)
@@ -213,7 +215,7 @@ class Controller(private val context: Context, projection: MediaProjection) {
 
         override fun dismiss() = closeMenu()
 
-        override fun gameId(): String = if (live.running) liveGame ?: this@Controller.gameId() else this@Controller.gameId()
+        override fun gameId(): String = settingsGameId()
 
         override fun changed(change: SettingsChange) = onSettingsChanged(change)
     })
@@ -222,20 +224,40 @@ class Controller(private val context: Context, projection: MediaProjection) {
     fun onSettingsChanged(change: SettingsChange) {
         when (change) {
             SettingsChange.STYLE -> if (menu != null) restartLiveOnClose = true else if (live.running) startLive()
+            SettingsChange.SCOPE -> if (live.running) startLive()
             SettingsChange.MODEL -> {
                 engine.reload()  // the old model keeps translating until the new one is loaded
                 engineGame = null  // then the game (glossary, engine) again
-                useGame(profile())
+                useGame(profile(settingsGameId()))
             }
             SettingsChange.GAME -> {
                 engineGame = null  // send the game (glossary, engine) to the engine again
-                useGame(profile())
+                useGame(profile(settingsGameId()))
             }
             SettingsChange.OCR -> {
                 engine.reload()  // switch OCR engine requires a new bundle
                 engineGame = null
-                useGame(profile())
+                useGame(profile(settingsGameId()))
             }
+        }
+    }
+
+    internal fun settingsGameId(): String = liveGame?.takeIf { live.running } ?: gameId()
+
+    internal fun runDashboard(action: DashboardAction) {
+        closeMenu()
+        when (action) {
+            DashboardAction.REGION -> chooseRegion(null)
+            DashboardAction.ONCE -> {
+                prefs.translateMode = TranslateMode.ONCE.key
+                stopLive()
+                if (profile().scope == "screen") translateFullScreen() else translateRegion()
+            }
+            DashboardAction.START_LIVE -> {
+                prefs.translateMode = TranslateMode.LIVE.key
+                startLive()
+            }
+            DashboardAction.STOP_LIVE -> stopLive()
         }
     }
 
@@ -271,6 +293,7 @@ class Controller(private val context: Context, projection: MediaProjection) {
     private fun stopLive() {
         live.stop()
         bubble.live = false
+        onLiveChanged(false)
     }
 
     private fun closeMenu() {
@@ -307,7 +330,10 @@ class Controller(private val context: Context, projection: MediaProjection) {
             overlays.remove(selector)
             selector = null
             syncLivePause()
-            if (regions != null) repo.save(ProfileLogic.withRegions(p, regions))
+            if (regions != null) {
+                val profile = if (regions.isNotEmpty()) p.copy(scope = "region") else p
+                repo.save(ProfileLogic.withRegions(profile, regions))
+            }
             when {
                 regions != null && regions.isNotEmpty() && after != null -> after()
                 wasLive -> startLive()
@@ -454,6 +480,7 @@ class Controller(private val context: Context, projection: MediaProjection) {
             live.start(listOf(intArrayOf(0, 0, capturer.width, capturer.height)), "screen", ignorePx, params, p.style,
                 prefs.textScale, prefs.longText != "shrink")
             bubble.live = true
+            onLiveChanged(true)
             return
         }
         val px = ProfileLogic.regionsOf(p).filter { it.isUsable(capturer.width, capturer.height) }.map { rel ->
@@ -466,6 +493,7 @@ class Controller(private val context: Context, projection: MediaProjection) {
         }
         live.start(px, "region", ignorePx, params, p.style, prefs.textScale, prefs.longText != "shrink")
         bubble.live = true
+        onLiveChanged(true)
     }
 
     // ---- corrections ----------------------------------------------------------------------------

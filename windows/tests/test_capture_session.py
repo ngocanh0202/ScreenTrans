@@ -55,6 +55,47 @@ def test_ticket_rejects_late_result_after_geometry_or_provider_changes():
     assert not session.accepts(ticket, 2)
 
 
+def test_source_filter_and_preview_follow_the_selected_window(qtbot):
+    from PIL import Image
+    from app.gui.source_picker import SourcePicker
+    from app.screen_session import CaptureSource
+
+    monitor = CaptureSource("m", "monitor", "Màn hình 1", (0, 0, 1920, 1080))
+    mail = CaptureSource("w", "window", "Mail", (40, 60, 640, 480))
+    picker = SourcePicker()
+    qtbot.addWidget(picker)
+    picker.show()
+    picker.set_sources([monitor, mail])
+    picker.source_filter.setCurrentIndex(picker.source_filter.findData("window"))
+    assert picker.sources.item(0).isHidden()
+    with qtbot.waitSignal(picker.preview_requested, check_params_cb=lambda source: source == mail):
+        picker.sources.setCurrentRow(1)
+    picker.show_preview(monitor, Image.new("RGB", (200, 100), "red"))
+    assert picker.preview_image.pixmap().isNull()
+    picker.show_preview(mail, Image.new("RGB", (200, 100), "blue"))
+    assert picker.preview_image.pixmap().toImage().pixelColor(30, 30).name() == "#0000ff"
+
+
+def test_fullscreen_region_selection_maps_back_to_the_source(qtbot):
+    from PIL import Image
+    from PySide6.QtCore import QPoint, Qt
+    from app.gui.source_picker import RegionPicker
+
+    frame = CaptureFrame("w", 1, (40, 60, 320, 200), 1, Image.new("RGB", (320, 200)))
+    picker = RegionPicker(frame)
+    qtbot.addWidget(picker)
+    picker.open_fullscreen()
+    assert picker.isFullScreen()
+    area = picker.surface._image_rect()
+    start = area.topLeft() + QPoint(area.width() // 4, area.height() // 4)
+    end = area.topLeft() + QPoint(area.width() * 3 // 4 - 1, area.height() * 3 // 4 - 1)
+    qtbot.mousePress(picker.surface, Qt.LeftButton, pos=start)
+    qtbot.mouseRelease(picker.surface, Qt.LeftButton, pos=end)
+    with qtbot.waitSignal(picker.accepted):
+        qtbot.keyClick(picker.confirm, Qt.Key_Return)
+    assert picker.region.pixels(320, 200) == pytest.approx((80, 50, 160, 100), abs=1)
+
+
 @pytest.mark.local
 @pytest.mark.skipif(sys.platform != "win32", reason="requires the Windows desktop")
 def test_native_captures_exact_window_even_when_occluded():
@@ -93,10 +134,19 @@ app.exec()
             with pytest.raises(CaptureError, match="chọn lại nguồn"):
                 backend.open("expired-token")
             for key, expected in (("A", (255, 0, 0)), ("B", (0, 0, 255))):
+                preview = backend.preview(candidates[key].source_id)
+                assert preview is not None and preview.width <= 384 and preview.height <= 240
+                assert preview.getpixel((preview.width // 2, preview.height // 2)) == expected
                 source_id = backend.open(candidates[key].source_id)
                 status, frame = backend.read(source_id, wait=1.8)
                 assert status == "ready" and frame is not None
                 assert frame.image.getpixel((frame.image.width // 2, frame.image.height // 2)) == expected
+                if key == "A":
+                    assert candidates["B"].bounds in frame.covered
+                status, snapshot = backend.snapshot(source_id)
+                assert status == "ready" and snapshot.source_id == source_id
+                assert snapshot.timestamp >= frame.timestamp and snapshot.bounds == frame.bounds
+                assert snapshot.image.getpixel((snapshot.image.width // 2, snapshot.image.height // 2)) == expected
                 backend.close(source_id)
                 backend.close(source_id)
                 assert backend.read(source_id) == ("expired", None)

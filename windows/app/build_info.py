@@ -1,4 +1,4 @@
-"""The commit this build was made from (nightly update checks).
+"""Commit and release version stamped into packaged builds.
 
 CI writes app/_build.py (gitignored) before packaging; local/dev builds fall back to "dev",
 which disables the update check. The static `from app import _build` below is required:
@@ -21,5 +21,7 @@ try:
     from app import _build
 
     BUILD_SHA = str(getattr(_build, "BUILD_SHA", "dev"))
+    BUILD_VERSION = str(getattr(_build, "BUILD_VERSION", "dev"))
 except ImportError:
     BUILD_SHA = read_stamp(Path(__file__).with_name("_build.py"))
+    BUILD_VERSION = "dev"

@@ -18,12 +18,12 @@ Kind = Literal["auth", "quota", "timeout", "network", "server", "bad_reply"]
 NAMES = {"gemini": "Gemini", "openai": "OpenAI", "claude": "Claude", "kaggle": "Custom server"}
 # shown as suggestions in the settings ("Tên model"); any other name of the provider can be typed
 SUGGESTED_MODELS = {
-    "gemini": ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"],
+    "gemini": ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-neon"],
     "openai": ["gpt-5-mini", "gpt-5-nano", "gpt-5"],
     "claude": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
     "kaggle": [],
 }
-DEFAULT_MODELS = {"gemini": "gemini-2.5-flash", "openai": "gpt-5-mini", "claude": "claude-opus-5-5", "kaggle": "server"}
+DEFAULT_MODELS = {"gemini": "gemini-3.8-flash", "openai": "gpt-5-mini", "claude": "claude-opus-5-5", "kaggle": "server"}
 MAX_TOKENS = 4096
 
 
@@ -135,8 +135,12 @@ class GeminiClient(_HttpClient):
     def complete(self, system: str, user: str, timeout_s: float, schema: dict | None = None,
                  max_tokens: int | None = None, images: list[bytes] = ()) -> str:
         parts = [{"inline_data": {"mime_type": "image/png", "data": _b64(i)}} for i in images] + [{"text": user}]
-        config = {"responseMimeType": "application/json",
-                  "thinkingConfig": {"thinkingBudget": 0}}  # translation: no reasoning, fast
+        config = {"responseMimeType": "application/json"}
+        if self.model.startswith(("gemini-3.", "gemini-4-")):
+            level = "minimal" if self.model == "gemini-3.5-flash-lite" else "low"
+            config["thinkingConfig"] = {"thinkingLevel": level}
+        elif self.model.startswith("gemini-2.5-flash"):
+            config["thinkingConfig"] = {"thinkingBudget": 0}
         if max_tokens:
             config["maxOutputTokens"] = max_tokens
         data = self._post(

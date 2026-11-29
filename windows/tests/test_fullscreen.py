@@ -38,6 +38,20 @@ def test_scaled_screen(qtbot):
     assert w.blocks[0].source == QRect(200, 200, 400, 100)
 
 
+def test_window_overlay_anchors_to_native_pixels_and_stays_out_of_covering_window(qtbot):
+    origin = (-1400, 163)
+    w = FullscreenOverlay(OverlayCfg(), QRect(-1536, 0, 1024, 768), 1.5,
+                          (*origin, 750, 510), ((-1100, 163, 150, 510),))
+    qtbot.addWidget(w)
+    w.set_segments([seg("Mail", "Thư mới cần xử lý và lưu trữ" * 3, (15, 18, 75, 42)),
+                    seg("Tasks", "Việc", (105, 18, 165, 42))], origin)
+    assert w.blocks[0].source == QRect(101, 121, 40, 16)
+    assert w.blocks[1].source == QRect(161, 121, 40, 16)
+    assert all(w._viewport.contains(block.fit.bounds) for block in w.blocks)
+    assert not w.blocks[0].fit.bounds.intersects(w.blocks[1].source)
+    assert all(not block.fit.bounds.intersects(w._covered[0]) for block in w.blocks)
+
+
 def test_long_text_is_never_cut(qtbot):
     """The whole translation is shown: the box may run past the source text (no "…", no expand button)."""
     w = _overlay(qtbot)

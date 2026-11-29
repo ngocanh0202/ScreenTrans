@@ -6,9 +6,10 @@ from time import monotonic
 
 from PySide6.QtCore import QObject, QPoint, QRect, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QImage, QPainter, QPixmap
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QLabel, QListWidget, QListWidgetItem,
-                               QPushButton, QRubberBand, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+                               QPushButton, QRubberBand, QSizePolicy, QVBoxLayout, QWidget)
 
+from app.gui.overlay import screen_for_physical
 from app.gui.selector import MIN_SIZE
 from app.gui.theme import COLORS
 from app.gui.win32 import exclude_from_capture
@@ -48,16 +49,37 @@ class CaptureTasks(QObject):
 
 class SourcePicker(QDialog):
     refresh_requested = Signal()
+    preview_requested = Signal(object)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         _style_dialog(self)
         self.setWindowTitle("Chọn nguồn chụp")
-        self.setMinimumSize(470, 380)
+        self.resize(780, 450)
+        self.setMinimumSize(590, 360)
         self.status = QLabel("Đang tìm cửa sổ và màn hình…")
         self.status.setWordWrap(True)
         self.sources = QListWidget()
         self.sources.setAccessibleName("Cửa sổ và màn hình có thể chụp")
+        self.sources.setTextElideMode(Qt.ElideMiddle)
+        self.sources.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.source_filter = QComboBox()
+        self.source_filter.setAccessibleName("Loại nguồn chụp")
+        for label, kind in (("Tất cả nguồn", ""), ("Màn hình", "monitor"), ("Cửa sổ", "window")):
+            self.source_filter.addItem(label, kind)
+        self.source_filter.currentIndexChanged.connect(self._filter_sources)
+        self.preview_title = QLabel("Ảnh xem trước")
+        self.preview_title.setTextFormat(Qt.PlainText)
+        self.preview_title.setWordWrap(True)
+        self.preview_image = QLabel("Chọn một nguồn để xem trước.")
+        self.preview_image.setAccessibleName("Ảnh xem trước nguồn chụp")
+        self.preview_image.setObjectName("sourcePreview")
+        self.preview_image.setMinimumSize(260, 200)
+        self.preview_image.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        self.preview_image.setAlignment(Qt.AlignCenter)
+        self.preview_image.setWordWrap(True)
+        self._preview_timer = QTimer(self, singleShot=True, interval=150)
+        self._preview_timer.timeout.connect(self._request_preview)
         self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self.confirm = self.buttons.button(QDialogButtonBox.Ok)
         self.confirm.setText("Chọn nguồn")
@@ -67,12 +89,22 @@ class SourcePicker(QDialog):
         refresh.clicked.connect(self.refresh_requested)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
-        self.sources.currentItemChanged.connect(lambda current, _: self.confirm.setEnabled(current is not None))
+        self.sources.currentItemChanged.connect(self._selection_changed)
         self.sources.itemActivated.connect(lambda _: self.accept())
         layout = QVBoxLayout(self)
         layout.addWidget(self.status)
-        layout.addWidget(self.sources)
-        layout.addWidget(refresh)
+        toolbar = QHBoxLayout()
+        toolbar.addWidget(self.source_filter)
+        toolbar.addStretch()
+        toolbar.addWidget(refresh)
+        layout.addLayout(toolbar)
+        columns = QHBoxLayout()
+        columns.addWidget(self.sources, 1)
+        preview = QVBoxLayout()
+        preview.addWidget(self.preview_title)
+        preview.addWidget(self.preview_image, 1)
+        columns.addLayout(preview, 1)
+        layout.addLayout(columns, 1)
         layout.addWidget(self.buttons)
 
     def set_sources(self, sources: list[CaptureSource], error: Exception | None = None) -> None:
@@ -80,10 +112,42 @@ class SourcePicker(QDialog):
         self.status.setText(str(error) if error else (
             "Chọn một màn hình hoặc cửa sổ." if sources else "Chưa tìm được nguồn chụp. Hãy làm mới danh sách."))
         for source in sources:
-            prefix = "Màn hình" if source.kind == "monitor" else "Cửa sổ"
-            item = QListWidgetItem(source.label if source.kind == "monitor" else f"{prefix} · {source.label}")
+            item = QListWidgetItem(source.label if source.kind == "monitor" else f"Cửa sổ · {source.label}")
             item.setData(Qt.UserRole, source)
+            item.setToolTip(source.label)
             self.sources.addItem(item)
+        self._filter_sources()
+
+    def _filter_sources(self) -> None:
+        kind = self.source_filter.currentData()
+        for row in range(self.sources.count()):
+            item = self.sources.item(row)
+            item.setHidden(bool(kind and item.data(Qt.UserRole).kind != kind))
+        current = self.sources.currentItem()
+        if current is not None and current.isHidden():
+            self.sources.setCurrentRow(-1)
+
+    def _selection_changed(self, current, _previous) -> None:
+        self.confirm.setEnabled(current is not None)
+        self._preview_timer.stop()
+        source = self.selection()
+        self.preview_title.setText(source.label if source else "Ảnh xem trước")
+        self.preview_image.setText("Đang lấy ảnh xem trước…" if source else "Chọn một nguồn để xem trước.")
+        if source:
+            self._preview_timer.start()
+
+    def _request_preview(self) -> None:
+        if source := self.selection():
+            self.preview_requested.emit(source)
+
+    def show_preview(self, source, image) -> None:
+        if source != self.selection():
+            return
+        if image is None:
+            self.preview_image.setText("Ảnh xem trước tạm thời không có.")
+            return
+        self.preview_image.setPixmap(_pixmap(image).scaled(self.preview_image.size(), Qt.KeepAspectRatio,
+                                                           Qt.SmoothTransformation))
 
     def selection(self) -> CaptureSource | None:
         item = self.sources.currentItem()
@@ -95,10 +159,9 @@ class RegionSurface(QWidget):
 
     def __init__(self, image, parent=None) -> None:
         super().__init__(parent)
-        self.setMinimumSize(440, 260)
-        view = QImage(image.tobytes(), image.width, image.height, image.width * 3, QImage.Format_RGB888)
-        self._pixmap = QPixmap.fromImage(view)
+        self._pixmap = _pixmap(image)
         self._origin = None
+        self._selection = None
         self._rubber = QRubberBand(QRubberBand.Rectangle, self)
 
     def _image_rect(self) -> QRect:
@@ -115,6 +178,7 @@ class RegionSurface(QWidget):
         point = event.position().toPoint()
         if event.button() == Qt.LeftButton and self._image_rect().contains(point):
             self._origin = point
+            self._selection = None
             self._rubber.setGeometry(QRect(point, point))
             self._rubber.show()
             self.selected.emit(None)
@@ -139,9 +203,17 @@ class RegionSurface(QWidget):
                                   (chosen.right() + 1 - area.left()) / area.width(),
                                   (chosen.bottom() + 1 - area.top()) / area.height())
         if min(region.pixels(self._pixmap.width(), self._pixmap.height())[2:]) >= MIN_SIZE:
+            self._selection = region
             self.selected.emit(region)
         else:
             self._rubber.hide()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self._selection is not None:
+            area = self._image_rect()
+            left, top, width, height = self._selection.pixels(area.width(), area.height())
+            self._rubber.setGeometry(QRect(area.left() + left, area.top() + top, width, height))
 
 
 class RegionPicker(QDialog):
@@ -149,6 +221,7 @@ class RegionPicker(QDialog):
         super().__init__(parent)
         _style_dialog(self)
         self.setWindowTitle("Xác nhận vùng dịch")
+        self.setWindowFlags(self.windowFlags() | Qt.FramelessWindowHint)
         self.region = None
         self.surface = RegionSurface(frame.image)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -160,25 +233,52 @@ class RegionPicker(QDialog):
         buttons.rejected.connect(self.reject)
         self.surface.selected.connect(self._selected)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Kéo chuột trên ảnh nguồn để chọn vùng cần đọc."))
-        layout.addWidget(self.surface)
-        layout.addWidget(buttons)
-        self.resize(780, 530)
+        header = QHBoxLayout()
+        hint = QLabel("Kéo để chọn vùng dịch · Enter xác nhận · Esc hủy")
+        hint.setWordWrap(True)
+        header.addWidget(hint, 1)
+        header.addWidget(buttons)
+        layout.addLayout(header)
+        layout.addWidget(self.surface, 1)
+        self._bounds = frame.bounds
+
+    def open_fullscreen(self) -> None:
+        left, top, width, height = self._bounds
+        screen = screen_for_physical(left + width / 2, top + height / 2)
+        self.winId()
+        if screen is not None:
+            self.windowHandle().setScreen(screen)
+            self.setGeometry(screen.geometry())
+        self.setWindowState(self.windowState() | Qt.WindowFullScreen)
+        self.open()
 
     def _selected(self, region) -> None:
         self.region = region
         self.confirm.setEnabled(region is not None)
+        if region is not None:
+            self.confirm.setFocus()
+
+
+def _pixmap(image) -> QPixmap:
+    image = image.convert("RGB")
+    return QPixmap.fromImage(QImage(image.tobytes(), image.width, image.height, image.width * 3, QImage.Format_RGB888))
 
 
 def _style_dialog(dialog: QDialog) -> None:
     dialog.setStyleSheet(f"""
         QDialog {{ background: {COLORS['bg_page']}; color: {COLORS['text_primary']}; }}
-        QLabel, QListWidget, QPushButton {{ color: {COLORS['text_primary']}; }}
+        QLabel, QListWidget, QPushButton, QComboBox {{ color: {COLORS['text_primary']}; }}
         QListWidget, QPushButton {{ background: {COLORS['bg_surface']}; border: 1px solid {COLORS['border']}; }}
-        QPushButton {{ border-radius: 6px; padding: 8px; }}
-        QPushButton:focus {{ border-color: {COLORS['primary']}; }}
+        QComboBox, QComboBox QAbstractItemView {{
+            background: {COLORS['bg_surface_elevated']}; color: {COLORS['text_primary']};
+            border: 1px solid {COLORS['border']}; selection-background-color: {COLORS['primary']};
+            selection-color: {COLORS['text_on_primary']};
+        }}
+        QPushButton, QComboBox {{ border-radius: 6px; padding: 8px; }}
+        QPushButton:focus, QComboBox:focus {{ border-color: {COLORS['primary']}; }}
         QListWidget::item {{ padding: 8px; }}
         QListWidget::item:selected, QPushButton:hover {{ background: {COLORS['primary']}; color: {COLORS['text_on_primary']}; }}
+        QLabel#sourcePreview {{ background: {COLORS['bg_surface']}; border: 1px solid {COLORS['border']}; }}
         QPushButton:disabled {{ color: {COLORS['text_secondary']}; }}
     """)
 
@@ -204,6 +304,7 @@ class SelectedCapture(QObject):
         self.dialog = None
         self._loading = False
         self._reading = False
+        self._once_request = 0
         self.can_read = lambda source: True
         self._fresh_after = 0.0
         self._poll = QTimer(self)
@@ -225,6 +326,8 @@ class SelectedCapture(QObject):
         scope = scope or self.scope
         picker = SourcePicker(parent)
         self.dialog = picker
+        latest_preview = None
+        preview_busy = False
 
         def populate(sources, error):
             if self.dialog is picker:
@@ -232,6 +335,27 @@ class SelectedCapture(QObject):
 
         def refresh():
             self.tasks.submit(self.backend.list_sources, populate)
+
+        def preview(candidate):
+            nonlocal latest_preview, preview_busy
+            latest_preview = candidate
+            if preview_busy:
+                return
+            fetch = getattr(self.backend, "preview", None)
+            if fetch is None:
+                picker.show_preview(candidate, None)
+                return
+            preview_busy = True
+
+            def ready(image, error):
+                nonlocal preview_busy
+                preview_busy = False
+                if self.dialog is picker:
+                    picker.show_preview(candidate, image)
+                    if latest_preview != candidate and latest_preview == picker.selection():
+                        preview(latest_preview)
+
+            self.tasks.submit(lambda: fetch(candidate.source_id), ready)
 
         def finished(result):
             self.dialog = None
@@ -241,6 +365,7 @@ class SelectedCapture(QObject):
                 self._open_candidate(candidate, scope, parent, done)
 
         picker.refresh_requested.connect(refresh)
+        picker.preview_requested.connect(preview)
         picker.finished.connect(finished)
         picker.capture_excluded = exclude_from_capture(int(picker.winId()))
         picker.open()
@@ -335,8 +460,8 @@ class SelectedCapture(QObject):
             done(region)
 
         picker.finished.connect(finished)
+        picker.open_fullscreen()
         picker.capture_excluded = exclude_from_capture(int(picker.winId()))
-        picker.open()
 
     def set_scope(self, scope, parent) -> None:
         if self.source is not None and scope == "region" and not self.regions:
@@ -365,20 +490,24 @@ class SelectedCapture(QObject):
         source, revision = self.source, self.revision
         if source is None:
             return
+        self._once_request += 1
+        request = self._once_request
         if not self.can_read(source):
-            done(None, RuntimeError("Không thể loại lớp phủ khỏi ảnh màn hình. Hãy đóng lớp phủ và thử lại."))
+            done(None, RuntimeError("Windows không loại được giao diện ScreenTrans khỏi ảnh. Hãy đóng bằng X hoặc chọn một cửa sổ làm nguồn."))
             return
         if self.status == "blocked":
             self._poll.start()
 
         def loaded(result, error):
-            if self.source == source and self.revision == revision:
+            if request == self._once_request and self.source == source and self.revision == revision:
                 if result:
                     self._receive(*result)
                 done(result[1] if result else None, error)
 
         after = self._fresh_after
-        self.tasks.submit(lambda: self._read(source.source_id, 1.3, after), loaded)
+        snapshot = getattr(self.backend, "snapshot", None)
+        work = (lambda: snapshot(source.source_id)) if snapshot else lambda: self._read(source.source_id, 1.3, after)
+        self.tasks.submit(work, loaded)
 
     def require_fresh_frame(self) -> None:
         self._fresh_after = monotonic()

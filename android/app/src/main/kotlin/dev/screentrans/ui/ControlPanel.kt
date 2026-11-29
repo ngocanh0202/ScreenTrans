@@ -2,7 +2,6 @@ package dev.screentrans.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -34,10 +33,10 @@ class ControlPanel(
     extras: List<PanelTile>,
     private val onClose: () -> Unit,
 ) : LinearLayout(context) {
-    private val blue = Color.rgb(37, 99, 235)
-    private val green = Color.rgb(22, 163, 74)
-    private val red = Color.rgb(220, 38, 38)
-    private val idle = Color.argb(45, 255, 255, 255)
+    private val accent = ScreenTheme.primary
+    private val green = ScreenTheme.success
+    private val red = ScreenTheme.error
+    private val idle = ScreenTheme.elevated
     private val modeOnce = tile("①", "Dịch 1 lần") { onMode(TranslateMode.ONCE) }
     private val modeLive = tile("∞", "Tự động") { onMode(TranslateMode.LIVE) }
     private val scopeRegion = tile("▭", "Vùng") { onScope(false) }
@@ -47,7 +46,7 @@ class ControlPanel(
 
     init {
         orientation = VERTICAL
-        background = GradientDrawable().apply { setColor(Color.argb(240, 22, 22, 28)); cornerRadius = context.dp(16).toFloat() }
+        background = ScreenTheme.panel(context)
         val pad = context.dp(8)
         setPadding(pad, pad, pad, pad)
         addView(row(listOf(modeOnce, modeLive)))
@@ -61,10 +60,10 @@ class ControlPanel(
     /** Redraw after a toggle changed (the controller passes the new state). */
     fun render(s: PanelState) {
         state = s
-        paint(modeOnce, if (s.mode == TranslateMode.ONCE) blue else idle, s.mode == TranslateMode.ONCE)
-        paint(modeLive, if (s.mode == TranslateMode.LIVE) blue else idle, s.mode == TranslateMode.LIVE)
-        paint(scopeRegion, if (!s.screen) blue else idle, !s.screen)
-        paint(scopeScreen, if (s.screen) blue else idle, s.screen)
+        paint(modeOnce, if (s.mode == TranslateMode.ONCE) accent else idle, s.mode == TranslateMode.ONCE)
+        paint(modeLive, if (s.mode == TranslateMode.LIVE) accent else idle, s.mode == TranslateMode.LIVE)
+        paint(scopeRegion, if (!s.screen) accent else idle, !s.screen)
+        paint(scopeScreen, if (s.screen) accent else idle, s.screen)
         paint(chooseRegion, idle, false)
         chooseRegion.isEnabled = s.chooseRegionEnabled
         chooseRegion.alpha = if (s.chooseRegionEnabled) 1f else 0.3f
@@ -74,7 +73,7 @@ class ControlPanel(
         paint(primary, when (action) {
             PanelAction.START_LIVE -> green
             PanelAction.STOP_LIVE -> red
-            else -> blue
+            else -> accent
         }, true)
     }
 
@@ -97,13 +96,13 @@ class ControlPanel(
             text = icon
             gravity = Gravity.CENTER
             textSize = if (small) 18f else 24f
-            setTextColor(Color.WHITE)
+            setTextColor(ScreenTheme.text)
         })
         addView(TextView(context).apply {
             text = label
             gravity = Gravity.CENTER
             textSize = if (small) 11f else 13f
-            setTextColor(Color.WHITE)
+            setTextColor(ScreenTheme.text)
             maxLines = 2
         })
         setOnClickListener { action() }
@@ -112,7 +111,7 @@ class ControlPanel(
     private fun paint(tile: LinearLayout, color: Int, strong: Boolean) {
         (tile.background as GradientDrawable).setColor(color)
         (tile.getChildAt(1) as TextView).apply {
-            setTextColor(if (strong) Color.WHITE else Color.rgb(200, 200, 210))
+            setTextColor(if (strong) ScreenTheme.textOn(color) else ScreenTheme.muted)
             typeface = if (strong) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         }
     }

@@ -90,15 +90,16 @@ class Prefs(context: Context) {
         get() = sp.getString("ocr_engine", "paddle") ?: "paddle"
         set(v) = sp.edit().putString("ocr_engine", v).apply()
 
-    /** Last nightly update check (epoch ms, 0 = never): throttled to once per 24h. */
-    var lastUpdateCheck: Long
-        get() = sp.getLong("last_update_check", 0L)
-        set(v) = sp.edit().putLong("last_update_check", v).apply()
+    fun lastReleaseCheck(version: String): Long =
+        if (sp.getString("release_check_version", null) == version) sp.getLong("release_check_time", 0L) else 0L
 
-    /** SHA of the update version the user deferred (null = no pending defer; different SHA means show again). */
-    var updateDeferredSha: String?
-        get() = sp.getString("update_deferred_sha", null)
-        set(v) = sp.edit().putString("update_deferred_sha", v).apply()
+    fun recordReleaseCheck(version: String, now: Long) {
+        sp.edit().putString("release_check_version", version).putLong("release_check_time", now).apply()
+    }
+
+    var deferredReleaseVersion: String?
+        get() = sp.getString("deferred_release_version", null)
+        set(v) = sp.edit().putString("deferred_release_version", v).apply()
 
     /** "📊 Dữ liệu": record translations.jsonl + corrections.jsonl for fine-tuning (default off, on-device only). */
     var savePairs: Boolean

@@ -4,9 +4,22 @@ from pathlib import Path
 import pytest
 
 from app.ocr.base import Line
-from app.text.postprocess import postprocess, split_sentences
+from app.text.postprocess import postprocess, postprocess_screen, split_sentences
 
 FIXTURES = sorted((Path(__file__).parents[2] / "shared" / "fixtures" / "postprocess").glob("*.json"))
+
+
+def test_desktop_controls_keep_separate_boxes_and_are_translated_as_text():
+    from app.ocr.windows_ocr import screen_lines_from_words
+
+    words = [{"text": label, "bounding_rect": {"x": x, "y": 12, "width": width, "height": 16}}
+             for label, x, width in [("Mail", 20, 36), ("Tasks", 110, 44)]]
+    lines = screen_lines_from_words("Mail Tasks", words, 1)
+    lines += [Line("Archive", 20, 36, 64, 16), Line("To", 220, 52, 18, 16)]
+    assert [(p.kind, p.text, (p.left, p.top, p.right, p.bottom)) for p in postprocess_screen(lines)] == [
+        ("text", "Mail", (20, 12, 56, 28)), ("text", "Tasks", (110, 12, 154, 28)),
+        ("text", "Archive", (20, 36, 84, 52)), ("text", "To", (220, 52, 238, 68)),
+    ]
 
 
 def test_fixture_set_is_present():

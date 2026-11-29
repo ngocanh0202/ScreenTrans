@@ -69,7 +69,7 @@ class Bubble(context: Context, private val onTap: () -> Unit, private val onMove
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val arrow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = context.dp(3).toFloat()
+        color = ScreenTheme.text; style = Paint.Style.STROKE; strokeWidth = context.dp(3).toFloat()
         strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
     private val path = android.graphics.Path()
@@ -93,7 +93,7 @@ class Bubble(context: Context, private val onTap: () -> Unit, private val onMove
         val h = height.toFloat()
         val r = w * 0.9f
         val left = onLeftSide()
-        paint.color = if (live) Color.rgb(22, 163, 74) else Color.rgb(37, 99, 235)
+        paint.color = if (live) ScreenTheme.success else ScreenTheme.primary
         paint.alpha = 200
         // rounded on the screen side away from the edge only
         val rect = RectF(if (left) -r else 0f, 0f, if (left) w else w + r, h)
@@ -148,13 +148,13 @@ class Bubble(context: Context, private val onTap: () -> Unit, private val onMove
 class MenuPanel(context: Context, items: List<Pair<String, () -> Unit>>, private val onClose: () -> Unit) : LinearLayout(context) {
     init {
         orientation = VERTICAL
-        setBackgroundColor(Color.argb(235, 20, 20, 24))
+        setBackgroundColor(ScreenTheme.translucent(ScreenTheme.page, 235))
         setPadding(context.dp(4), context.dp(4), context.dp(4), context.dp(4))
         for ((label, action) in items) {
             addView(Button(context).apply {
                 text = label
                 isAllCaps = false
-                setTextColor(Color.WHITE)
+                setTextColor(ScreenTheme.text)
                 setBackgroundColor(Color.TRANSPARENT)
                 setOnClickListener { onClose(); action() }
             })

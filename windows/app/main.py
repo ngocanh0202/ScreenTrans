@@ -25,7 +25,7 @@ from app.gui.fullscreen import FullscreenOverlay
 from app.gui.hotkeys import HotkeyManager
 from app.gui.live_overlay import AreaOverlay, DesktopAreaOverlay
 from app.gui.main_window import MainWindow, MainWindowState
-from app.gui.overlay import ResultOverlay, physical_to_logical
+from app.gui.overlay import ResultOverlay, physical_to_logical, screen_for_physical, source_is_covered
 from app.gui.theme import COLORS, MENU_STYLE
 from app.gui.selector import RegionSelector
 from app.gui.source_picker import SelectedCapture
@@ -47,7 +47,7 @@ from app.process_lifecycle import HelperProcesses, remaining_ms
 from app.screen_session import ScreenSession
 from app.wgc_capture import WindowsCaptureBackend
 from app.paths import default_config_path
-from app.build_info import BUILD_SHA
+from app.build_info import BUILD_SHA, BUILD_VERSION
 from app.update import UpdateError, UpdateState, check_for_update, download_update, prepare_apply, should_check
 
 MODELS = ["vinai-en2vi", "opus-mt-en-vi"]
@@ -102,23 +102,12 @@ def app_icon() -> QIcon:
     return QIcon(pix)
 
 
-def screen_for_physical(x: int, y: int):
-    """QScreen whose physical area contains (x, y), physical pixels. On Windows Qt keeps each screen's NATIVE
-    (physical) origin and only its size is logical (see overlay.physical_to_logical): the area is
-    [left, left + width * dpr). Scaling the origin too put secondary monitors in the wrong place."""
-    for screen in QGuiApplication.screens():
-        g, dpr = screen.geometry(), screen.devicePixelRatio()
-        if g.left() <= x < g.left() + g.width() * dpr and g.top() <= y < g.top() + g.height() * dpr:
-            return screen
-    return QGuiApplication.primaryScreen()
-
-
 def game_glossaries() -> list[Path]:
     return sorted(games_dir().glob("*.json"))
 
 
 class TrayApp(QObject):
-    # Nightly update: worker threads only emit; the slots touch Qt state on the GUI thread.
+    # Update workers only emit; the slots touch Qt state on the GUI thread.
     update_found = Signal(object)
     analysis_done = Signal(str, object)  # game id, Proposal | None (auto-analysis thread)
     update_progress = Signal(int, int)
@@ -205,7 +194,8 @@ class TrayApp(QObject):
                                                                on_terms=self.edit_terms, models=self._model_ids(),
                                                                on_models=self.open_models,
                                                                on_analysis=lambda: self.open_analysis(),
-                                                               on_prepare=self._prepare_provider)
+                                                               on_prepare=self._prepare_provider,
+                                                               on_read_key=self._read_provider_key)
         self._terms_factory = TermsDialog
         self._models_factory = ModelsDialog
         from app.gui.analysis_page import AnalysisPage
@@ -301,6 +291,7 @@ class TrayApp(QObject):
         self.window.translate_fullscreen.connect(lambda: self._run_from_window(self.translate_fullscreen))
         self.window.select_source.connect(self._choose_source)
         self.window.translate_selected.connect(lambda: self._run_from_window(self._translate_selected))
+        self.window.translation_changed.connect(self._select_home_translation)
         self.window.toggle_live.connect(lambda: self._run_from_window(self.toggle_live))
         self.window.open_settings.connect(self.open_window_settings)
         self.window.edit_terms.connect(self.edit_terms)
@@ -332,7 +323,7 @@ class TrayApp(QObject):
             self._floating_button.hide()
 
     def _on_window_visibility_changed(self, visible: bool) -> None:
-        """Show the floating button when the main window disappears (close, Esc, minimize→hide)."""
+        """Show the floating button when the main window closes to the tray."""
         if not visible and self._floating_button is not None and not self._closing:
             self._floating_button.show()
             self._floating_button.move_to_current_position()
@@ -348,6 +339,7 @@ class TrayApp(QObject):
         source = selected.source if selected is not None else None
         p = self._window_profile()
         hk = self.config.hotkeys
+        options, once, live = self._home_translation_options(p) if selected is not None else ((), ("local", ""), ("local", ""))
         engine = NAMES.get(p.engine, p.engine) if p.engine != "local" else "Máy"  # the model has its own tile
         return MainWindowState(
             status=self._capture_message or self.status_action.text(), game=p.name or p.id,
@@ -362,7 +354,66 @@ class TrayApp(QObject):
             capture_enabled=selected is not None, capture_kind=source.kind if source else "",
             capture_label=source.label if source else "Chưa chọn nguồn chụp",
             actual_ocr=self._actual_ocr,
+            translation_options=options, one_shot_choice=once, live_choice=live,
         )
+
+    def _home_translation_options(self, profile):
+        from app.translate.providers import NAMES
+        from app.translate.remote import DEFAULT_MODELS, SUGGESTED_MODELS
+
+        llm = self._llm_settings()
+        options = [("local", model, model, model) for model in self.model_actions]
+        defaults = {"local": (self.config.translator.model,) * 2}
+        for provider, label in NAMES.items():
+            if provider == "local":
+                continue
+            model = llm["models"].get(provider) or DEFAULT_MODELS.get(provider, "")
+            live_model = llm["live_models"].get(provider) or model
+            defaults[provider] = model, live_model
+            if provider in SUGGESTED_MODELS:
+                for variant in dict.fromkeys((*SUGGESTED_MODELS[provider], model, live_model)):
+                    options.append((provider, variant, variant, f"{label} · {variant}"))
+            else:
+                options.append((provider, model, live_model, label))
+        once, live = profile.provider("one_shot"), profile.provider("live")
+        return tuple(options), (once, defaults[once][0]), (live, defaults[live][1])
+
+    def _select_home_translation(self, mode: str, provider: str, model: str) -> None:
+        from app.translate.providers import supports
+        from app.translate.remote import DEFAULT_MODELS
+
+        if self.selected_capture is None or mode not in ("one_shot", "live") or not supports(provider, mode):
+            return
+        profile = self._window_profile()
+        options, once, live = self._home_translation_options(profile)
+        choice = (provider, model)
+        index = 2 if mode == "live" else 1
+        if choice == (live if mode == "live" else once) or not any(
+                (option[0], option[index]) == choice for option in options):
+            return
+        if mode == "live":
+            profile.live_provider = provider
+        else:
+            profile.one_shot_provider = provider
+        self.profiles.save(profile)
+        settings = load_settings(self._data_dir())
+        if provider in DEFAULT_MODELS:
+            llm = self._llm_settings()
+            llm["live_models" if mode == "live" else "models"][provider] = model
+            settings["llm"] = llm
+        if provider == "local":
+            settings["model"] = model
+        save_settings(self._data_dir(), settings)
+        self._worker_game = None
+        self._actual_provider = ""
+        self._close_overlays()
+        if provider == "local" and model != self.config.translator.model:
+            self.switch_model(model)
+        elif self._selected_live:
+            self._restart_live()
+        else:
+            self._send_set_game(profile)
+        self.refresh_window()
 
     def refresh_window(self) -> None:
         self.window.render(self._window_state())
@@ -372,18 +423,10 @@ class TrayApp(QObject):
             self.show_window()
 
     def _run_from_window(self, action: Callable[[], None]) -> None:
-        """Any capture entry point: hide a visible control window first; preserve the old path when already hidden."""
         if self._closing:
             return
         self._remember_game()  # same game context as the hotkey path; our own window is ignored by current_game
-        if not self.window.isVisible():
-            action()
-            return
-        self.window.hide()
-        if self._capture_delay_ms <= 0:
-            action()
-        else:
-            QTimer.singleShot(self._capture_delay_ms, lambda: None if self._closing else action())
+        action()
 
     def notify(self, message: str) -> None:
         self.last_message = message
@@ -415,30 +458,32 @@ class TrayApp(QObject):
         self.restart_worker()
         self._maybe_check_update()
 
-    # ---- nightly update -------------------------------------------------------------------------
-    def _deferred_sha_path(self) -> Path:
-        return self._data_dir() / "update" / "deferred_sha"
+    # ---- stable release updates -----------------------------------------------------------------
+    def _deferred_version_path(self) -> Path:
+        return self._data_dir() / "update" / "deferred_version"
 
-    def _get_deferred_sha(self) -> str:
+    def _get_deferred_version(self) -> str:
         try:
-            return self._deferred_sha_path().read_text(encoding="utf-8").strip()
+            return self._deferred_version_path().read_text(encoding="utf-8").strip()
         except (OSError, ValueError):
             return ""
 
-    def _set_deferred_sha(self, sha: str) -> None:
+    def _set_deferred_version(self, version: str) -> None:
         try:
-            self._deferred_sha_path().parent.mkdir(parents=True, exist_ok=True)
-            self._deferred_sha_path().write_text(sha, encoding="utf-8")
+            self._deferred_version_path().parent.mkdir(parents=True, exist_ok=True)
+            self._deferred_version_path().write_text(version, encoding="utf-8")
         except OSError:
             pass
 
     def _maybe_check_update(self) -> None:
-        """At startup: surface a previous apply error, then check the nightly tag at most once/24h."""
+        """Surface a previous installation failure and check stable releases at most once per day."""
         marker = self._data_dir() / "update" / "update-error.txt"
         if marker.is_file():
             self.notify("Cập nhật lần trước lỗi; hãy tải bản mới từ trang phát hành.")
             marker.unlink(missing_ok=True)
-        stamp = self._data_dir() / "update" / "last_check"
+        if BUILD_VERSION == "dev":
+            return
+        stamp = self._data_dir() / "update" / ("last_check_" + BUILD_VERSION)
         try:
             last = float(stamp.read_text(encoding="utf-8").strip())
         except (OSError, ValueError):
@@ -451,7 +496,7 @@ class TrayApp(QObject):
                 stamp.write_text(str(time.time()), encoding="utf-8")
             except OSError:
                 pass
-            info = check_for_update(BUILD_SHA)
+            info = check_for_update(BUILD_VERSION)
             if info is not None:
                 self.update_found.emit(info)
         threading.Thread(target=run, name="update-check", daemon=True).start()
@@ -461,11 +506,11 @@ class TrayApp(QObject):
         if s.phase == "idle":
             text = None
         elif s.phase == "available":
-            text = f"⬆  Có bản mới {s.info.sha[:7]} — Tải cập nhật"
+            text = f"⬆  Có bản mới {s.info.version} — Tải cập nhật"
         elif s.phase == "downloading":
             text = f"Đang tải cập nhật… {s.percent}%"
         else:
-            text = f"⬆  Cập nhật & khởi động lại ({s.info.sha[:7]})"
+            text = f"⬆  Cập nhật & khởi động lại ({s.info.version})"
         self.update_action.setVisible(text is not None)
         self.update_action.setEnabled(s.phase != "downloading")
         if text:
@@ -474,19 +519,18 @@ class TrayApp(QObject):
 
     @Slot(object)
     def _on_update_found(self, info) -> None:
-        """A newer nightly: the ⬆ button always appears (update any time); the dialog asks once per build unless the
-        user chose "Để sau" for this build."""
+        """Keep the update available after the confirmation is deferred."""
         self._update.on_found(info)
         self._render_update()
-        if self._get_deferred_sha() == info.sha or getattr(self, "_update_dialog", None) is not None:
+        if self._get_deferred_version() == info.version or getattr(self, "_update_dialog", None) is not None:
             return
 
         def closed() -> None:
             self._update_dialog = None
 
-        dlg = UpdateDialog(info.sha, parent=None,
+        dlg = UpdateDialog(info.version, parent=None,
                            on_confirm=lambda: (closed(), self._start_download(info)),
-                           on_defer=lambda: (closed(), self._set_deferred_sha(info.sha)))
+                           on_defer=lambda: (closed(), self._set_deferred_version(info.version)))
         dlg.rejected.connect(closed)
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         self._update_dialog = dlg
@@ -721,7 +765,6 @@ class TrayApp(QObject):
         if not self._current():
             return
         if self._selected_accepts(job_id):
-            self._show_selected_segment(segment)
             return
         if job_id == self._fullscreen_job and self.fullscreen_overlay is not None:
             self.fullscreen_overlay.add_segment(segment, self._fullscreen_origin)
@@ -879,7 +922,8 @@ class TrayApp(QObject):
             return True
         modern = sys.getwindowsversion().build >= 19041
         for window in QApplication.topLevelWidgets():
-            if isinstance(window, (AreaOverlay, FullscreenOverlay, ResultOverlay)) and window.isVisible():
+            control = isinstance(window, MainWindow) and QGuiApplication.platformName() == "windows"
+            if (control or isinstance(window, (AreaOverlay, FullscreenOverlay, ResultOverlay))) and window.isVisible():
                 if not modern or not getattr(window, "capture_excluded", False):
                     return False
         return True
@@ -912,7 +956,7 @@ class TrayApp(QObject):
                 return
             x, y, w, h = capture.regions[0].pixels(width, height)
             image, origin, mode = image.crop((x, y, x + w, y + h)), (left + x, top + y), "region"
-        job = Job(next(self._ids), mode, image, origin)
+        job = Job(next(self._ids), mode, image, origin, desktop=mode == "fullscreen")
         profile = self._profile()
         session = ScreenSession(job.id, frame.source_id, capture.scope, "one_shot", profile.id, profile.ocr,
                                 profile.provider("one_shot"), self.config.translator.model, capture.revision,
@@ -926,20 +970,12 @@ class TrayApp(QObject):
 
     def _selected_accepts(self, job_id: int) -> bool:
         session, ticket = self._selected_one_shot, self._selected_ticket
-        return session is not None and ticket is not None and session.accepts(ticket, job_id)
-
-    def _show_selected_segment(self, segment) -> None:
-        left, top = self._fullscreen_origin
-        x0, y0, x1, y1 = segment.box
-        screen = screen_for_physical(left + (x0 + x1) / 2, top + (y0 + y1) / 2)
-        if screen is not None:
-            overlay = self._selected_overlays.get(screen)
-            if overlay is None:
-                overlay = self._new_translation_overlay(screen)
-                self._selected_overlays[screen] = overlay
-                overlay.present()
-            overlay.add_segment(segment, self._fullscreen_origin)
-        self._last_segments.append(segment)
+        if session is None or ticket is None or not session.accepts(ticket, job_id):
+            return False
+        capture = self.selected_capture
+        frame = capture.frame
+        return (frame is not None and frame.source_id == ticket.source_id and capture.revision == ticket.revision
+                and frame.geometry_revision == ticket.geometry_revision)
 
     def _finish_selected(self, segments) -> None:
         self._selected_ticket = None
@@ -947,12 +983,29 @@ class TrayApp(QObject):
             self._close_overlays()
             self._capture_status("Không tìm thấy chữ trong phần nguồn đã chọn.")
             return
-        already_shown = len(self._last_segments)
-        for segment in segments[already_shown:]:
-            self._show_selected_segment(segment)
-        for overlay in self._selected_overlays.values():
+        from app.ocr.deskew import bounds
+
+        self._last_segments = list(segments)
+        frame = self.selected_capture.frame
+        left, top = self._fullscreen_origin
+        layouts = {}
+        for segment in segments:
+            if not segment.translation and segment.kind != "name":
+                continue
+            projected = bounds(segment.box, segment.angle)
+            if source_is_covered(projected, self._fullscreen_origin, frame.covered):
+                continue
+            x0, y0, x1, y1 = projected
+            screen = screen_for_physical(left + (x0 + x1) / 2, top + (y0 + y1) / 2, fallback=False)
+            if screen is not None:
+                layouts.setdefault(screen, []).append(segment)
+        for screen, blocks in layouts.items():
+            overlay = self._new_translation_overlay(screen, frame.bounds, frame.covered)
+            self._selected_overlays[screen] = overlay
+            overlay.set_segments(blocks, self._fullscreen_origin)
             overlay.finish()
-        self._capture_status("")
+            overlay.present()
+        self._capture_status("" if layouts else "Không có bản dịch ở phần nguồn đang hiển thị.")
 
     def _enable_selected_live(self) -> None:
         self._selected_live = True
@@ -984,7 +1037,7 @@ class TrayApp(QObject):
             next_id=lambda: next(self._ids), notify=self.notify, overlay_factory=self._live_overlay,
             scope="screen" if source.scope == "whole" else "region", area_min_interval_ms=lc.area_min_interval_ms,
             area_max_blocks=lc.area_max_blocks, use_timer=self._live_timer_enabled, on_screen=self._on_screen,
-            style=LIVE_STYLE,
+            style=LIVE_STYLE, desktop=source.scope == "whole",
         )
         rel = [(r.left, r.top, r.right - r.left, r.bottom - r.top) for r in source.regions]
         ignore = [(r.left, r.top, r.right - r.left, r.bottom - r.top) for r in source.ignore]
@@ -1042,8 +1095,9 @@ class TrayApp(QObject):
         region = physical_to_logical(self._region_rect, screen.geometry(), screen.devicePixelRatio())
         self.region_overlay.present(region, screen.geometry())
 
-    def _new_translation_overlay(self, screen) -> FullscreenOverlay:
-        result = FullscreenOverlay(self.config.overlay, QRect(screen.geometry()), screen.devicePixelRatio())
+    def _new_translation_overlay(self, screen, capture_bounds=None, covered=()) -> FullscreenOverlay:
+        result = FullscreenOverlay(self.config.overlay, QRect(screen.geometry()), screen.devicePixelRatio(),
+                                   capture_bounds, covered)
         result.edit_requested.connect(self.edit_last)
         return result
 
@@ -1386,6 +1440,11 @@ class TrayApp(QObject):
                      else "Cần chuẩn bị mô hình 1,13 GB. Chỉ dịch một lần.",
         }
         return {provider: "Đang chuẩn bị…" if provider in self._preparing else state for provider, state in states.items()}
+
+    def _read_provider_key(self, provider: str) -> str:
+        from app.secrets import KeyStore
+
+        return KeyStore(self._data_dir()).get(provider)
 
     def _prepare_provider(self, provider: str) -> None:
         from app.translate import assets
@@ -1752,7 +1811,9 @@ class TrayApp(QObject):
 
     def _live_overlay(self, region: tuple[int, int, int, int]):
         if self.selected_capture is not None:
-            return DesktopAreaOverlay(self.config.overlay, screen_for_physical)
+            frame = self.selected_capture.frame
+            return DesktopAreaOverlay(self.config.overlay, lambda x, y: screen_for_physical(x, y, fallback=False),
+                                      frame.bounds, frame.covered)
         x, y, w, h = region
         screen = screen_for_physical(x + w // 2, y + h // 2)
         return AreaOverlay(self.config.overlay, QRect(screen.geometry()), screen.devicePixelRatio())

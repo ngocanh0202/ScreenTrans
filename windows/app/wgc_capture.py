@@ -77,6 +77,7 @@ class CaptureFrame:
     bounds: tuple[int, int, int, int]
     timestamp: float
     image: Image.Image
+    covered: tuple[tuple[int, int, int, int], ...] = ()
 
     @classmethod
     def decode(cls, header: dict, pixels: bytes) -> CaptureFrame:
@@ -84,12 +85,15 @@ class CaptureFrame:
             bounds = tuple(header["bounds"])
             _, _, width, height = bounds
             stride = header["stride"]
+            covered = tuple(tuple(rect) for rect in header.get("covered", ()))
             if (any(type(part) is not int for part in bounds) or width <= 0 or height <= 0
-                    or type(stride) is not int or stride < width * 4 or len(pixels) != stride * height):
+                    or type(stride) is not int or stride < width * 4 or len(pixels) != stride * height
+                    or any(len(rect) != 4 or any(type(part) is not int for part in rect) or min(rect[2:]) <= 0
+                           for rect in covered)):
                 raise ValueError("Invalid capture geometry")
             image = Image.frombytes("RGB", (width, height), pixels, "raw", "BGRX", stride, 1)
             return cls(str(header["source_id"]), int(header["geometry_revision"]), bounds,
-                       float(header["timestamp"]), image)
+                       float(header["timestamp"]), image, covered)
         except (KeyError, TypeError, ValueError) as error:
             raise ProtocolError("Invalid capture image") from error
 
@@ -155,8 +159,25 @@ class WindowsCaptureBackend:
         header, _ = self._request("open", token=token, timeout=4)
         return header["source_id"]
 
+    def preview(self, token: str) -> Image.Image | None:
+        header, pixels = self._request("preview", token=token, timeout=2.5)
+        if not pixels:
+            return None
+        width, height = header['size_px']
+        if not (0 < width <= 384 and 0 < height <= 240 and len(pixels) == width * height * 3):
+            raise ProtocolError("Invalid capture preview size")
+        return Image.frombytes("RGB", (width, height), pixels)
+
+    def snapshot(self, source_id: str) -> tuple[str, CaptureFrame | None]:
+        header, pixels = self._request("snapshot", source_id=source_id, timeout=4)
+        return self._decode_frame(header, pixels, source_id)
+
     def read(self, source_id: str, *, wait: float = 0.0, after: float = 0.0) -> tuple[str, CaptureFrame | None]:
         header, pixels = self._request("read", source_id=source_id, wait=wait, after=after, timeout=wait + 1.0)
+        return self._decode_frame(header, pixels, source_id)
+
+    @staticmethod
+    def _decode_frame(header, pixels, source_id) -> tuple[str, CaptureFrame | None]:
         frame = CaptureFrame.decode(header, pixels) if pixels else None
         if frame is not None and frame.source_id != source_id:
             raise ProtocolError("Capture frame belongs to a different source")

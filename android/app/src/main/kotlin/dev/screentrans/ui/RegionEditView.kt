@@ -37,9 +37,9 @@ class RegionEditView(
     private val dim = Paint().apply { color = Color.argb(77, 0, 0, 0) }
     private val clear = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
     private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = context.dp(2).toFloat() }
-    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ScreenTheme.text }
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE; textSize = context.dp(14).toFloat(); isFakeBoldText = true
+        color = ScreenTheme.text; textSize = context.dp(14).toFloat(); isFakeBoldText = true
     }
 
     // current gesture
@@ -54,8 +54,8 @@ class RegionEditView(
         setLayerType(LAYER_TYPE_HARDWARE, null)
         val hint = TextView(context).apply {
             text = "Kéo chỗ trống để thêm vùng · kéo góc để đổi cỡ · kéo giữa để di chuyển"
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.argb(200, 20, 20, 24))
+            setTextColor(ScreenTheme.text)
+            setBackgroundColor(ScreenTheme.translucent(ScreenTheme.page, 200))
             setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
         }
         addView(hint, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
@@ -94,7 +94,7 @@ class RegionEditView(
         all.forEachIndexed { i, r ->
             val f = android.graphics.RectF(r[0].toFloat(), r[1].toFloat(), r[2].toFloat(), r[3].toFloat())
             canvas.drawRect(f, clear)
-            border.color = if (i == selected) Color.rgb(80, 160, 255) else Color.rgb(200, 200, 200)
+            border.color = if (i == selected) ScreenTheme.primary else ScreenTheme.muted
             canvas.drawRect(f, border)
             if (i < rects.size) {
                 for ((x, y) in listOf(r[0] to r[1], r[2] to r[1], r[0] to r[3], r[2] to r[3])) {

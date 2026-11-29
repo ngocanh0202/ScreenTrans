@@ -18,6 +18,34 @@ def test_windows_provider_controls_store_independent_choices_and_mask_google_key
     saved = dlg.values()
     assert (saved.one_shot_provider, saved.live_provider, saved.google_key) == ("hy-mt", "google", "test-key")
 
+
+def test_online_offline_switch_preserves_independent_modes_and_shows_sample_results(qtbot, monkeypatch):
+    values = SettingsValues(1.0, "opus-mt-en-vi", one_shot_provider="hy-mt", live_provider="google")
+    dlg = SettingsDialog(values, on_read_key=lambda provider: "test-key" if provider == "google" else "")
+    qtbot.addWidget(dlg)
+    assert dlg.offline_button.isChecked() and not dlg._offline_panel.isHidden()
+    assert "Tencent Hy-MT2-1.8B" == dlg.once_provider.currentText()
+    dlg.online_button.click()
+    assert dlg.once_provider.currentData() == "google" and dlg.once_provider.view().isRowHidden(0)
+    dlg.offline_button.click()
+    assert dlg.once_provider.currentData() == "hy-mt"
+    dlg.provider_mode.setCurrentIndex(dlg.provider_mode.findData("live"))
+    assert dlg.online_button.isChecked() and not dlg._google_panel.isHidden()
+    assert "google-nmt" in dlg.online_review.text()
+
+    calls = []
+
+    def measure(provider, models, key, url):
+        calls.append((provider, models, key, url))
+        return [("google-nmt", 42, ["Bản dịch mẫu"], "")]
+
+    monkeypatch.setattr("app.translate.benchmark.benchmark_models", measure)
+    with qtbot.waitSignal(dlg.model_test_finished):
+        dlg.run_model_test.click()
+    assert calls == [("google", ("google-nmt",), "test-key", "")]
+    assert "42 ms" in dlg.model_test_output.text() and "Bản tham chiếu" in dlg.model_test_output.text()
+
+
 V = SettingsValues(text_scale=1.0, model="vinai-en2vi", hotkeys={"Dịch vùng": "Ctrl+Alt+T"}, ocr="windows")
 
 
@@ -122,7 +150,7 @@ def test_model_suggestions_and_a_separate_live_model(qtbot):  # 5c
     d = SettingsDialog(SettingsValues(**{**V.__dict__, "engine": "gemini", "llm_live_models": {"gemini": "gemini-2.5-flash-lite"}}))
     qtbot.addWidget(d)
     items = [d.model_combo.itemText(i) for i in range(d.model_combo.count())]
-    assert "gemini-2.5-pro" in items and "gemini-2.5-flash-lite" in items  # suggestions, any name can still be typed
+    assert {"gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-neon"}.issubset(items)
     assert d.live_model.text() == "gemini-2.5-flash-lite"
     d.llm_model.setText("gemini-2.5-pro")
     d.live_model.setText("")  # empty: Live uses the same model

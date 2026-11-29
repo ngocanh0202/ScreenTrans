@@ -50,7 +50,9 @@ class Desktop:
         self.user.GetWindowTextW.argtypes = [W.HWND, W.LPWSTR, ctypes.c_int]
         self.user.GetMonitorInfoW.argtypes = [W.HMONITOR, ctypes.POINTER(MonitorInfo)]
         self.user.GetWindowDisplayAffinity.argtypes = [W.HWND, ctypes.POINTER(W.DWORD)]
+        self.user.GetWindowLongW.argtypes = [W.HWND, ctypes.c_int]
         self.dwm.DwmGetWindowAttribute.argtypes = [W.HWND, W.DWORD, ctypes.c_void_p, W.DWORD]
+        self._window_callback = ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
 
     def _monitor(self, handle: int):
         info = MonitorInfo(size=ctypes.sizeof(MonitorInfo))
@@ -83,6 +85,44 @@ class Desktop:
                 return bounds
         return None
 
+    def _cloaked(self, handle: int) -> bool:
+        cloaked = W.DWORD()
+        self.dwm.DwmGetWindowAttribute(handle, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+        return bool(cloaked.value)
+
+    def _window_title(self, handle: int) -> str:
+        title = ctypes.create_unicode_buffer(512)
+        self.user.GetWindowTextW(handle, title, len(title))
+        return title.value
+
+    def covered(self, target: Target, geometry) -> tuple:
+        x, y, width, height = geometry
+        covered = set()
+
+        @self._window_callback
+        def window(handle, data):
+            if target.kind == "window" and handle == target.handle:
+                return False
+            pid = self._window_pid(handle)
+            if pid == self.parent_pid:
+                if self._window_title(handle) != "ScreenTrans":
+                    return True
+            elif target.kind == "monitor" or pid == os.getpid():
+                return True
+            if (not self.user.IsWindowVisible(handle) or self.user.IsIconic(handle)
+                    or self.user.GetWindowLongW(handle, -20) & 0x20 or self._cloaked(handle)):
+                return True
+            bounds = self._window_rect(handle)
+            if bounds is not None:
+                left, top = max(x, bounds[0]), max(y, bounds[1])
+                right, bottom = min(x + width, bounds[0] + bounds[2]), min(y + height, bounds[1] + bounds[3])
+                if left < right and top < bottom:
+                    covered.add((left, top, right - left, bottom - top))
+            return True
+
+        self.user.EnumWindows(window, 0)
+        return tuple(sorted(covered))
+
     def geometry(self, target: Target):
         if target.kind == "monitor":
             info = self._monitor(target.handle)
@@ -94,7 +134,7 @@ class Desktop:
         affinity = W.DWORD()
         if self.user.GetWindowDisplayAffinity(target.handle, ctypes.byref(affinity)) and affinity.value:
             return "paused", None
-        if self.user.IsIconic(target.handle) or not self.user.IsWindowVisible(target.handle):
+        if self.user.IsIconic(target.handle) or not self.user.IsWindowVisible(target.handle) or self._cloaked(target.handle):
             return "paused", None
         bounds = self._window_rect(target.handle)
         return ("ready", bounds) if bounds else ("paused", None)
@@ -102,7 +142,6 @@ class Desktop:
     def list(self) -> list[Target]:
         monitors, windows = [], []
         monitor_cb = ctypes.WINFUNCTYPE(W.BOOL, W.HMONITOR, W.HDC, ctypes.POINTER(W.RECT), W.LPARAM)
-        window_cb = ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
 
         @monitor_cb
         def monitor(handle, dc, rect, data):
@@ -114,19 +153,17 @@ class Desktop:
                                        f"Màn hình {number} · {bounds[2]} × {bounds[3]}", bounds))
             return True
 
-        @window_cb
+        @self._window_callback
         def window(handle, data):
             pid = self._window_pid(handle)
             if not pid or pid in (self.parent_pid, os.getpid()) or not self.user.IsWindowVisible(handle):
                 return True
-            cloaked = W.DWORD()
-            self.dwm.DwmGetWindowAttribute(handle, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
-            title = ctypes.create_unicode_buffer(512)
-            if not cloaked.value and self.user.GetWindowTextW(handle, title, len(title)):
+            title = self._window_title(handle)
+            if title and not self._cloaked(handle):
                 bounds = self._window_rect(handle)
                 if bounds:
                     app_id = self._app_id(pid)
-                    windows.append(Target("window", handle, pid, f"{title.value}  ·  {app_id or f'PID {pid}'}", bounds, app_id))
+                    windows.append(Target("window", handle, pid, f"{title}  ·  {app_id or f'PID {pid}'}", bounds, app_id))
             return True
 
         self.user.EnumDisplayMonitors(None, None, monitor, 0)
@@ -184,6 +221,34 @@ class Session:
         if not self._closed:
             self._control.stop()
 
+    def _track_geometry(self, geometry) -> tuple:
+        covered = self.desktop.covered(self.target, geometry)
+        state = geometry, covered
+        if state != self._last_geometry:
+            self._revision += 1
+            self._last_geometry = state
+        return covered
+
+    def snapshot(self):
+        """Start a fresh capture so even a static window supplies a frame for this request."""
+        status, _ = self.desktop.geometry(self.target)
+        if self._closed or status != "ready":
+            return {"status": "expired" if self._closed else status}, b""
+        fresh = Session(self.desktop, self.target)
+        try:
+            info, pixels = fresh.read(1.5, 0.0)
+        finally:
+            fresh.stop()
+        with self._changed:
+            status, geometry = self.desktop.geometry(self.target)
+            if self._closed or status != "ready":
+                return {"status": "expired" if self._closed else status}, b""
+            if not pixels or info["bounds"] != geometry:
+                return {"status": "waiting"}, b""
+            covered = self._track_geometry(geometry)
+            info.update(source_id=self.id, geometry_revision=self._revision, covered=covered)
+            return info, pixels
+
     def read(self, wait: float, after: float):
         deadline = monotonic() + max(0, min(wait, 2.0))
         with self._changed:
@@ -194,14 +259,12 @@ class Session:
                 if status != "ready":
                     self._frame = None
                     return {"status": "paused"}, b""
-                if geometry != self._last_geometry:
-                    self._revision += 1
-                    self._last_geometry = geometry
                 if self._frame is not None and self._frame[0][2:] == geometry[2:] and self._frame[1] >= after:
                     _, timestamp, pixels = self._frame
+                    covered = self._track_geometry(geometry)
                     return {"status": "ready", "source_id": self.id, "bounds": geometry,
                             "geometry_revision": self._revision, "timestamp": timestamp,
-                            "stride": geometry[2] * 4}, pixels
+                            "stride": geometry[2] * 4, "covered": covered}, pixels
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     return {"status": "waiting"}, b""
@@ -238,19 +301,38 @@ def run(parent_pid: int) -> int:
                     tokens_expire = monotonic() + 120
                     response["sources"] = [dict(source_id=key, kind=item.kind, label=item.label, bounds=item.bounds)
                                            | {"app_id": item.app_id} for key, item in tokens.items()]
-                elif op == "open":
-                    target = tokens.pop(request.get("token"), None)
+                elif op in ("open", "preview"):
+                    token = request.get("token")
+                    target = tokens.pop(token, None) if op == "open" else tokens.get(token)
                     if target is None or monotonic() > tokens_expire or desktop.geometry(target)[0] == "expired":
                         raise ValueError("Nguồn đã thay đổi. Hãy làm mới danh sách và chọn lại nguồn.")
-                    if len(sessions) >= 2:
+                    if op == "preview":
+                        from PIL import Image
+
+                        if desktop.geometry(target)[0] != "ready":
+                            raise ValueError("Nguồn tạm thời không có ảnh xem trước.")
+                        preview = Session(desktop, target)
+                        try:
+                            info, raw = preview.read(0.65, 0.0)
+                            if raw:
+                                thumb = Image.frombytes("RGB", info["bounds"][2:], raw, "raw", "BGRX")
+                                thumb.thumbnail((384, 240), Image.Resampling.LANCZOS)
+                                response["size_px"] = thumb.size
+                                pixels = thumb.tobytes()
+                        finally:
+                            preview.stop()
+                    elif len(sessions) >= 2:
                         raise ValueError("Hãy đóng bộ chọn đang mở trước khi chọn nguồn mới.")
-                    session = Session(desktop, target)
-                    sessions[session.id] = session
-                    response["source_id"] = session.id
-                elif op == "read":
+                    else:
+                        session = Session(desktop, target)
+                        sessions[session.id] = session
+                        response["source_id"] = session.id
+                elif op in ("read", "snapshot"):
                     session = sessions.get(request.get("source_id"))
                     if session is None:
                         status = {"status": "expired"}
+                    elif op == "snapshot":
+                        status, pixels = session.snapshot()
                     else:
                         status, pixels = session.read(float(request.get("wait", 0)), float(request.get("after", 0)))
                     response.update(status)

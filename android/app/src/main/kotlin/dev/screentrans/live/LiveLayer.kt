@@ -3,7 +3,7 @@ package dev.screentrans.live
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
+import dev.screentrans.ui.ScreenTheme
 import android.graphics.Paint
 import android.graphics.RectF
 import android.text.StaticLayout
@@ -46,8 +46,8 @@ class LiveAreaLayer(context: Context) : View(context) {
     fun set(key: String, text: String, box: FloatArray, kind: Kind, fontPx: Float? = null, style: BlockStyle? = null,
             angle: Float = 0f) {
         val rect = RectF(box[0], box[1], box[2], box[3])
-        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = style?.bgArgb ?: Color.argb(204, 20, 20, 24) }
-        val fg = style?.textArgb ?: if (kind == Kind.NAME) Color.rgb(255, 220, 140) else Color.WHITE
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = style?.bgArgb ?: ScreenTheme.translucent(ScreenTheme.page, 204) }
+        val fg = style?.textArgb ?: if (kind == Kind.NAME) ScreenTheme.warning else ScreenTheme.text
         val base = ((fontPx ?: basePx) * scale).coerceAtLeast(minPx)
         if (kind == Kind.NAME) {
             val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = fg; textSize = base; isFakeBoldText = true }

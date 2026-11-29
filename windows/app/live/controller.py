@@ -59,6 +59,7 @@ class LiveController(QObject):
         use_timer: bool = True,
         on_screen: Callable[[Region], bool] = lambda r: True,
         style: str = "match",
+        desktop: bool = False,
     ):
         super().__init__()
         self.params = params
@@ -74,6 +75,7 @@ class LiveController(QObject):
         self._use_timer = use_timer
         self._on_screen = on_screen
         self.style = style
+        self.desktop = desktop
         self._ocr_images: dict[int, list] = {}  # OCR job -> region images, to sample the source colours
         self._rel: list[Rel] | None = None          # regions relative to the game window (4b)
         self._ignore_rel: list[Rel] = []
@@ -253,7 +255,7 @@ class LiveController(QObject):
                 self._submitted_final[job_id] = self._pending
                 self._ocr_images[job_id] = images
                 self.ocr_job, self._pending = job_id, None
-                self._submit(Job(job_id, "live_ocr", None, (0, 0), images=images))  # None keeps region slots
+                self._submit(Job(job_id, "live_ocr", None, (0, 0), images=images, desktop=self.desktop))
         self._schedule(self.machine.next_delay_ms())
 
     # ---- worker results -------------------------------------------------------------------------
@@ -268,7 +270,7 @@ class LiveController(QObject):
         for i, paragraphs in enumerate(paragraphs_per_region[: len(self.regions)]):
             if paragraphs is None:
                 continue
-            d = self._trackers[i].update([p for p in paragraphs if worth_translating(p)])  # no OCR noise / labels
+            d = self._trackers[i].update(paragraphs if self.desktop else [p for p in paragraphs if worth_translating(p)])
             carry: dict[str, str] = {}  # translations of blocks that only got a new key (moved / re-read)
             for b in d.removed:
                 old = self._blocks.pop((i, b.key), None)
@@ -326,6 +328,9 @@ class LiveController(QObject):
         """Font size from the source line height; colours remembered per cell of the region (style_cell): every
         block of the dialogue box gets the same colours, sampled once (again only while sampling fails)."""
         st = self._blocks.setdefault((i, key), _BlockState())
+        if self.desktop and self.style == "classic":
+            st.font_px = font_px_for(p.line_height)
+            return
         size = (image.width, image.height) if image is not None else (max(1, self.regions[i][2]), max(1, self.regions[i][3]))
         cell = (i, style_cell((p.left, p.top), size, p.kind))
         # the OCR line height depends on the letters ("Thy" vs "ace"): every line of the dialogue box keeps one size
@@ -356,7 +361,8 @@ class LiveController(QObject):
     def _update_block(self, i: int, key: str, p: Paragraph, final: bool, carry: dict | None = None) -> list:
         st = self._blocks.setdefault((i, key), _BlockState())
         st.kind = p.kind
-        st.box = steady_box(st.box, (p.left, p.top, p.right, p.bottom))  # no jumping with OCR jitter
+        box = (p.left, p.top, p.right, p.bottom)
+        st.box = box if self.desktop else steady_box(st.box, box)
         st.angle = getattr(p, "angle", 0.0)
         if p.kind == "name":
             st.sentences, st.done = [p.text], 1

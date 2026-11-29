@@ -36,8 +36,8 @@ class CorrectView(
     private val onDone: (fixes: List<Fix>, terms: List<Pair<String, String?>>) -> Unit,
     private val onCancel: () -> Unit,
 ) : LinearLayout(context) {
-    private val blue = Color.rgb(37, 99, 235)
-    private val chipIdle = Color.argb(45, 255, 255, 255)
+    private val accent = ScreenTheme.primary
+    private val chipIdle = ScreenTheme.elevated
     private val rows = segments.filter { it.kind == Kind.TEXT && !it.translation.isNullOrEmpty() }
     private val tokens = rows.map { Terms.tokens(it.source) }
     private val selection = WordSelection()
@@ -48,16 +48,16 @@ class CorrectView(
     private val edits = rows.map { seg ->
         EditText(context).apply {
             setText(seg.translation)
-            setTextColor(Color.WHITE)
+            setTextColor(ScreenTheme.text)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         }
     }
-    private val selectedLabel = TextView(context).apply { setTextColor(Color.rgb(170, 170, 170)); textSize = 13f }
+    private val selectedLabel = TextView(context).apply { setTextColor(ScreenTheme.muted); textSize = 13f }
     private val keep = button("Giữ nguyên") { addPicked(null) }
     private val target = EditText(context).apply {
         hint = "Bản dịch cố định"
-        setHintTextColor(Color.GRAY)
-        setTextColor(Color.WHITE)
+        setHintTextColor(ScreenTheme.muted)
+        setTextColor(ScreenTheme.text)
         inputType = InputType.TYPE_CLASS_TEXT
         imeOptions = EditorInfo.IME_ACTION_DONE
         setOnEditorActionListener { _, _, _ -> addPicked(text.toString()); true }  // Enter adds, never saves
@@ -69,13 +69,13 @@ class CorrectView(
     init {
         orientation = VERTICAL
         background = GradientDrawable().apply {
-            setColor(Color.argb(240, 20, 20, 24))
+            setColor(ScreenTheme.translucent(ScreenTheme.page, 240))
             cornerRadius = context.dp(10).toFloat()
         }
         setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(8))
         addView(TextView(context).apply {
             text = "Sửa bản dịch (lần sau gặp đúng câu này sẽ dùng bản của bạn)"
-            setTextColor(Color.WHITE)
+            setTextColor(ScreenTheme.text)
         })
         val list = LinearLayout(context).apply { orientation = VERTICAL }
         rows.indices.forEach { s ->
@@ -122,7 +122,11 @@ class CorrectView(
 
     private fun refreshSelection() {
         wordViews.forEachIndexed { s, views ->
-            views.forEachIndexed { i, v -> (v.background as GradientDrawable).setColor(if (selection.isSelected(s, i)) blue else chipIdle) }
+            views.forEachIndexed { i, v ->
+                val color = if (selection.isSelected(s, i)) accent else chipIdle
+                (v.background as GradientDrawable).setColor(color)
+                v.setTextColor(ScreenTheme.textOn(color))
+            }
         }
         val text = selection.text(tokens)
         selectedLabel.text = if (text.isEmpty()) "Chạm chữ ở câu gốc (chạm thêm để chọn cả cụm) để thêm thuật ngữ." else "Đã chọn: “$text”"
@@ -142,20 +146,20 @@ class CorrectView(
     private fun chip(label: String, color: Int, action: () -> Unit) = TextView(context).apply {
         text = label
         textSize = 14f
-        setTextColor(Color.WHITE)
+        setTextColor(ScreenTheme.textOn(color))
         setPadding(context.dp(7), context.dp(5), context.dp(7), context.dp(5))
         background = GradientDrawable().apply { setColor(color); cornerRadius = context.dp(6).toFloat() }
         setOnClickListener { action() }
     }
 
     private fun caption(t: String) = TextView(context).apply {
-        text = t; textSize = 12f; setTextColor(Color.rgb(160, 160, 170)); setPadding(0, context.dp(8), 0, context.dp(4))
+        text = t; textSize = 12f; setTextColor(ScreenTheme.muted); setPadding(0, context.dp(8), 0, context.dp(4))
     }
 
     private fun button(label: String, action: () -> Unit) = Button(context).apply {
         text = label
         isAllCaps = false
-        setTextColor(Color.WHITE)
+        setTextColor(ScreenTheme.text)
         setBackgroundColor(Color.TRANSPARENT)
         setOnClickListener { action() }
     }
