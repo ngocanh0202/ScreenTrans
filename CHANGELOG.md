@@ -2,6 +2,10 @@
 
 ## Chưa phát hành
 
+## v0.5.2
+
+- Phát hành ZIP Windows và APK Android đã ký để kiểm tra cập nhật từ v0.5.1 qua GitHub công khai.
+
 ## v0.5.1
 
 - **Windows** có ảnh xem trước khi chọn nguồn, bộ chọn vùng toàn màn hình và lớp phủ bám vị trí từng nhãn OCR. Nút **X** đóng về khay. Nút **Thoát** dừng ứng dụng.
