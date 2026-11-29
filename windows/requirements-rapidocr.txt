@@ -1,3 +1,2 @@
-# OCR engine "RapidOCR (PaddleOCR)" (settings "Bộ OCR"). Bundled in the exe by build-windows.yml (~100-190 MB with
-# OpenCV + onnxruntime). From source: .venv\Scripts\pip install -r windows\requirements-rapidocr.txt
-rapidocr_onnxruntime
+rapidocr==3.10.0
+onnxruntime

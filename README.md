@@ -15,17 +15,17 @@ Bản build mới nhất từ `main`: [Releases → nightly](https://github.com/
 
 Android: khi cấp quyền ghi màn hình, chọn **"Một ứng dụng" → game** để bản dịch Live không nháy.
 
-Windows: cửa sổ chính có các nút **Dịch vùng / Toàn màn hình / Bật Live**, cài đặt nhanh và các mục **Dịch bằng / Thuật ngữ / Model**. Nhấn **X** hoặc thu nhỏ chỉ ẩn cửa sổ xuống tray, Live và phím tắt vẫn hoạt động; click biểu tượng tray hoặc chọn **Mở ScreenTrans** để mở lại. Chọn **Thoát** mới dừng ứng dụng.
+Trên Windows, bấm **Chọn nguồn chụp** để xác nhận một cửa sổ hoặc một màn hình. Chọn **Dịch vùng** hay **Dịch toàn bộ** rồi bấm **Dịch một lần** hoặc **Bật Live**. **X** và **Alt+F4** ẩn cửa sổ về khay, giữ Live và phím tắt. Chọn **Mở ScreenTrans** từ khay để mở lại. **Thoát** dừng ứng dụng và các tiến trình hỗ trợ.
 
 ## Tính năng
 
 | Tính năng | Dùng để | Windows | Android |
 |---|---|---|---|
-| Dịch vùng | Dịch chữ trong vùng đã chọn | Cửa sổ chính → "Dịch vùng", hoặc `Ctrl+Alt+T` | Nút nổi → "Dịch 1 lần" + "Vùng" |
-| Toàn màn hình | Dịch mọi chữ trên màn hình một lần, bản dịch đè đúng chỗ | Cửa sổ chính → "Toàn màn hình", hoặc `Ctrl+Alt+F` | Nút nổi → "Toàn màn hình" |
+| Dịch vùng | Dịch chữ trong vùng đã xác nhận trên nguồn | Cửa sổ chính → **Dịch vùng** → **Dịch một lần**, hoặc `Ctrl+Alt+T` | Nút nổi → "Dịch 1 lần" + "Vùng" |
+| Dịch toàn bộ | Dịch chữ trên toàn bộ nguồn đã chọn | Cửa sổ chính → **Toàn cửa sổ** hoặc **Toàn màn hình** → **Dịch một lần**, hoặc `Ctrl+Alt+F` | Nút nổi → "Toàn màn hình" |
 | Live | Tự dịch khi chữ đổi, bản dịch đè lên chữ gốc từng câu ngay khi câu hiện xong; câu đã dịch không gửi dịch lại; khung không nhảy, không đè nhau, câu ngắn không rớt chữ | Cửa sổ chính → "Bật Live", hoặc `Ctrl+Alt+L` | Nút nổi → "Tự động" |
-| Hiển thị bản dịch | Windows: chữ trắng trên nền tối (dễ đọc), chỉnh cỡ chữ và độ tối nền; bản dịch dài thì khung kéo dài, không cắt chữ. Android: "Giống game" hoặc "Dễ đọc" | Cửa sổ chính → "Hiển thị" (áp dụng ngay), hoặc Cài đặt | ⚙ Cài đặt, hoặc màn hình mở app |
-| Phạm vi Live | Toàn màn hình, hoặc chỉ các vùng đã chọn (kèm vùng bỏ qua); chữ nghiêng được vẽ nghiêng theo | Tray → "Live dịch", "Vùng Live" | Nút nổi → "Vùng" / "Toàn màn hình", "Chọn vùng", ⚙ → "Vùng bỏ qua" |
+| Hiển thị bản dịch | Windows: bản dịch phủ chữ gốc, cỡ 100% theo chữ gốc. Bản dịch dài có hai chế độ **Luôn trong màn hình** và **Thu nhỏ để vừa**. Android: "Giống game" hoặc "Dễ đọc" | Cửa sổ chính → "Hiển thị", hoặc Cài đặt → "Bản dịch dài" | ⚙ Cài đặt, hoặc màn hình mở app |
+| Phạm vi Live | Toàn bộ nguồn hoặc chỉ các vùng đã chọn, có vùng bỏ qua. Chữ nghiêng được vẽ nghiêng theo | **Nguồn chụp** và **Phạm vi dịch** trên cửa sổ chính | Nút nổi → "Vùng" / "Toàn màn hình", "Chọn vùng", ⚙ → "Vùng bỏ qua" |
 | Hồ sơ theo game | Tự nhận game; nhớ vùng, kiểu, bộ dịch, bản sửa, thuật ngữ riêng từng game | Tự động | Usage Access hoặc chọn tay (⚙ → "🎮 Game") |
 | Sửa bản dịch | Lần sau gặp đúng câu sẽ dùng bản của bạn; chọn chữ ở câu gốc để thêm thuật ngữ (giữ nguyên / dịch cố định), có gợi ý tên riêng | `Ctrl+Alt+E` | Nút nổi → "✍ Sửa bản dịch" |
 | Bảng thuật ngữ | Xem / thêm / sửa / xóa thuật ngữ của game (để trống bản dịch = giữ nguyên); áp dụng ngay | Cài đặt → "Xem / sửa thuật ngữ…", tray → "Thuật ngữ của game…" | ⚙ → "📖 Thuật ngữ" |
@@ -34,7 +34,8 @@ Windows: cửa sổ chính có các nút **Dịch vùng / Toàn màn hình / B�
 | Model riêng tư 🔒 | Model bạn train bằng chữ trong game / dữ liệu LLM (notebook đưa lên kho Hugging Face **riêng tư** của bạn); nhập token Hugging Face **chỉ đọc** một lần (mã hóa trên máy) là thấy và tải được như model thường; token chỉ gửi tới huggingface.co | Quản lý model → "🔒 Model riêng tư" | ⚙ → "🧠 Model" → "🔒 Model riêng tư" |
 | Model trên máy | `vinai-en2vi` (chất lượng), `opus-mt-en-vi` (nhanh, mặc định), `screentrans-en-vi` (opus-mt tinh chỉnh cho thoại game, Phase 6) | Cả ba | opus-mt (có sẵn) + model tải về |
 | Dịch bằng mô hình lớn qua mạng | Dịch tự nhiên hơn: nhớ 10 câu trước của từng game, người nói, ghi chú game (nhân vật, xưng hô) và các câu bạn đã sửa; model riêng cho Live; lỗi / hết hạn mức → tự dùng model trên máy | Cài đặt → "Dịch bằng" (theo game) | ⚙ → "🌐 Dịch bằng" (theo game) |
-| Bộ OCR | Windows OCR (mặc định) hoặc RapidOCR; **Độ nhận diện chữ** (Thường / Chữ nhỏ ×1,5 / Chữ rất nhỏ ×2: phóng ảnh trước khi đọc, giúp chữ nhỏ, chậm hơn) | Cửa sổ chính → "Nhận diện chữ", hoặc Cài đặt | ML Kit |
+| Bộ OCR | **Windows OCR** mặc định và dùng cho Live. **RapidOCR 3.10.0** chạy PP-OCRv6 Small cho cả phát hiện và nhận dạng chữ khi dịch một lần. [Kết quả đo OCR](docs/superpowers/reports/windows-capture-ocr-results.md) | Cửa sổ chính → **OCR và bộ dịch**, hoặc Cài đặt → **Bộ OCR** | ML Kit |
+| Bộ dịch Windows | **Firefox Translations** xử lý trên máy. **Google Dịch** cần API key của Google Cloud và chỉ gửi văn bản OCR. **Hy-MT2-1.8B** xử lý trên máy sau lần chuẩn bị, dùng cho dịch một lần. | Cài đặt → **Dịch một lần** và **Dịch Live** | — |
 | Tắt nhanh | Dừng ScreenTrans (X trên cửa sổ Windows chỉ ẩn xuống tray) | Cửa sổ chính hoặc tray → "Thoát" | Nút nổi → "✖ Tắt", hoặc "■ Dừng" ở màn hình mở app |
 
 Dịch qua mạng: nhập key trong Cài đặt (Windows: mã hóa DPAPI; Android: Android Keystore; không ghi ra file cấu hình
@@ -81,7 +82,7 @@ uv pip install --python .venv -r windows/requirements-dev.txt
 
 - Chạy app Windows từ mã nguồn: `cd windows; ..\.venv\Scripts\python -m app` (thêm `--config <file>` nếu cần).
 - Android: build trên CI (`build-android`); test JVM chạy được trên máy có JDK 17: `cd android; ./gradlew :text-core:test :app-core:test`.
-- Bộ OCR RapidOCR (tùy chọn, chậm, ~190 MB, không có trong exe): `uv pip install --python .venv -r windows/requirements-rapidocr.txt`, rồi chọn trong Cài đặt → Bộ OCR.
+- **RapidOCR · PP-OCRv6 Small** chạy trên máy và được đóng gói trong bản Windows. Chạy từ mã nguồn thì cài `uv pip install --python .venv -r windows/requirements-rapidocr.txt`, rồi chọn **Cài đặt → Bộ OCR**. Nếu đang nâng cấp môi trường đã có RapidOCR PP-OCRv4, chạy `uv pip uninstall --python .venv rapidocr-onnxruntime opencv-python` trước khi cài.
 - Export model (máy dev): cài thêm torch CPU rồi `uv pip install --python .venv -r models/requirements.txt`.
 
 ### Model: export và đăng lên Hugging Face

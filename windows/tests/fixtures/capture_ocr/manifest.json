@@ -1,0 +1,25 @@
+{
+  "groups": {
+    "region": [550, 140],
+    "window": [960, 540],
+    "monitor": [1920, 1080]
+  },
+  "lines": [
+    "Follow the river to the old bridge.",
+    "The northern gate opens at sunset.",
+    "Pick up the blue key by the stairs.",
+    "Hold your position until dawn.",
+    "The wind carries news from the coast.",
+    "Check the map before leaving camp.",
+    "Return to the market after the rain.",
+    "The last train leaves in ten minutes.",
+    "Keep the lantern above the water.",
+    "Wait for the signal near the tower."
+  ],
+  "styles": [
+    ["segoeui.ttf", 18, 0], ["segoeui.ttf", 22, 0], ["segoeui.ttf", 25, 0],
+    ["consola.ttf", 17, 0], ["consola.ttf", 24, 8], ["segoeui.ttf", 24, -9],
+    ["impact.ttf", 25, 0], ["impact.ttf", 28, 4], ["segoeui.ttf", 14, 0],
+    ["consola.ttf", 20, -6]
+  ]
+}

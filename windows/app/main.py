@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
@@ -22,10 +23,12 @@ from app.glossary import COMMON_GLOSSARY, Glossary, games_dir
 from app.gui.floating_button import FloatingButton
 from app.gui.fullscreen import FullscreenOverlay
 from app.gui.hotkeys import HotkeyManager
-from app.gui.live_overlay import AreaOverlay
+from app.gui.live_overlay import AreaOverlay, DesktopAreaOverlay
 from app.gui.main_window import MainWindow, MainWindowState
 from app.gui.overlay import ResultOverlay, physical_to_logical
+from app.gui.theme import COLORS, MENU_STYLE
 from app.gui.selector import RegionSelector
+from app.gui.source_picker import SelectedCapture
 from app.gui.win32 import cursor_pos_physical, monitor_rect_at
 from app.gui.worker import SUPERSEDED, Job, start_worker
 from app.live.controller import LiveController
@@ -35,9 +38,14 @@ from app.gui.correct_dialog import CorrectDialog
 from app.gui.models_dialog import ModelsDialog
 from app.gui.terms_dialog import TermsDialog
 from app.gui.update_dialog import UpdateDialog
-from app.gui.settings_dialog import OPACITIES, SCALES, SettingsDialog, SettingsValues, load_settings, save_settings
+from app.gui.settings_dialog import (
+    LONG_TEXT_MODES, OPACITIES, SCALES, SettingsDialog, SettingsValues, load_settings, save_settings,
+)
 from app.gui.foreground import current_game, game_window, window_at as window_at_point
 from app.profiles import DEFAULT_ID, Profile, ProfileStore, _rel, to_rel
+from app.process_lifecycle import HelperProcesses, remaining_ms
+from app.screen_session import ScreenSession
+from app.wgc_capture import WindowsCaptureBackend
 from app.paths import default_config_path
 from app.build_info import BUILD_SHA
 from app.update import UpdateError, UpdateState, check_for_update, download_update, prepare_apply, should_check
@@ -84,10 +92,10 @@ def app_icon() -> QIcon:
     pix.fill(QColor(0, 0, 0, 0))
     p = QPainter(pix)
     p.setRenderHint(QPainter.Antialiasing)
-    p.setBrush(QColor(37, 99, 235))
-    p.setPen(QColor(37, 99, 235))
+    p.setBrush(QColor(COLORS["primary"]))
+    p.setPen(QColor(COLORS["primary"]))
     p.drawRoundedRect(2, 2, 60, 60, 14, 14)
-    p.setPen(QColor(255, 255, 255))
+    p.setPen(QColor(COLORS["text_on_primary"]))
     p.setFont(QFont("Segoe UI", 30, QFont.Bold))
     p.drawText(pix.rect(), 0x84, "T")  # Qt.AlignCenter
     p.end()
@@ -116,6 +124,7 @@ class TrayApp(QObject):
     update_progress = Signal(int, int)
     update_done = Signal()
     update_failed = Signal(str)
+    provider_prepared = Signal(str, str)
 
     def __init__(
         self,
@@ -131,6 +140,7 @@ class TrayApp(QObject):
         window_of: Callable = game_window,
         timers: bool = True,
         window_at: Callable | None = None,
+        capture_backend=None,
     ):
         super().__init__()
         self.config = config
@@ -142,6 +152,21 @@ class TrayApp(QObject):
         self._cursor = cursor
         self._capture_delay_ms = capture_delay_ms
         self._exit = os._exit  # last resort when a worker thread is stuck in a download / model load
+        self._closing = False
+        self._helpers = HelperProcesses()
+        if capture_backend is None and capture is capture_region and os.name == "nt":
+            capture_backend = WindowsCaptureBackend(self._helpers)
+        self.selected_capture = SelectedCapture(capture_backend, self) if capture_backend is not None else None
+        self._selected_live = False
+        self._selected_one_shot = None
+        self._selected_ticket = None
+        self._selected_overlays = {}
+        self._capture_message = ""
+        self._actual_ocr = ""
+        self._actual_provider = ""
+        self._preparing = set()
+        self._provider_settings = None
+        self.provider_prepared.connect(self._on_provider_prepared)
         self._ids = itertools.count(1)
         self._thread = None
         self.worker = None
@@ -149,7 +174,7 @@ class TrayApp(QObject):
         self.ready = False
         self.error: str | None = None
         self.last_message = ""
-        self.region_overlay: ResultOverlay | None = None
+        self.region_overlay: ResultOverlay | FullscreenOverlay | None = None
         self.fullscreen_overlay: FullscreenOverlay | None = None
         self._region_job: int | None = None
         self._region_rect: tuple[int, int, int, int] | None = None
@@ -179,7 +204,8 @@ class TrayApp(QObject):
         self._settings_factory = lambda values: SettingsDialog(values, self._settings_dialog_game or self._profile().name,
                                                                on_terms=self.edit_terms, models=self._model_ids(),
                                                                on_models=self.open_models,
-                                                               on_analysis=lambda: self.open_analysis())
+                                                               on_analysis=lambda: self.open_analysis(),
+                                                               on_prepare=self._prepare_provider)
         self._terms_factory = TermsDialog
         self._models_factory = ModelsDialog
         from app.gui.analysis_page import AnalysisPage
@@ -198,6 +224,12 @@ class TrayApp(QObject):
         self._apply_saved_settings()
         self._build_tray()
         self._build_window()
+        if self.selected_capture is not None:
+            self.selected_capture.selection_changed.connect(self._selected_source_changed)
+            self.selected_capture.frame_changed.connect(self._selected_geometry_changed)
+            self.selected_capture.message.connect(self._capture_status)
+            if isinstance(self.selected_capture.backend, WindowsCaptureBackend):
+                self.selected_capture.can_read = self._clean_selected_capture
         if timers:
             self._game_timer = QTimer(self)
             self._game_timer.timeout.connect(self._check_foreground)
@@ -210,6 +242,7 @@ class TrayApp(QObject):
         self.tray = QSystemTrayIcon(app_icon())
         self.tray.setToolTip("ScreenTrans")
         menu = QMenu()
+        menu.setStyleSheet(MENU_STYLE)
         hk = self.config.hotkeys
         self.open_action = menu.addAction("Mở ScreenTrans", self.show_window)
         menu.addAction(f"Dịch vùng ({display_combo(hk.translate_region)})",
@@ -266,6 +299,8 @@ class TrayApp(QObject):
         self.window = MainWindow(app_icon(), options)
         self.window.translate_region.connect(lambda: self._run_from_window(self.translate_region))
         self.window.translate_fullscreen.connect(lambda: self._run_from_window(self.translate_fullscreen))
+        self.window.select_source.connect(self._choose_source)
+        self.window.translate_selected.connect(lambda: self._run_from_window(self._translate_selected))
         self.window.toggle_live.connect(lambda: self._run_from_window(self.toggle_live))
         self.window.open_settings.connect(self.open_window_settings)
         self.window.edit_terms.connect(self.edit_terms)
@@ -298,7 +333,7 @@ class TrayApp(QObject):
 
     def _on_window_visibility_changed(self, visible: bool) -> None:
         """Show the floating button when the main window disappears (close, Esc, minimize→hide)."""
-        if not visible and self._floating_button is not None:
+        if not visible and self._floating_button is not None and not self._closing:
             self._floating_button.show()
             self._floating_button.move_to_current_position()
         elif visible and self._floating_button is not None:
@@ -306,18 +341,27 @@ class TrayApp(QObject):
 
     def _window_state(self) -> MainWindowState:
         from app.translate.remote import NAMES
+        from app.translate.providers import name
 
-        live_running = self.live is not None and self.live.running
+        live_running = self._selected_live or (self.live is not None and self.live.running)
+        selected = self.selected_capture
+        source = selected.source if selected is not None else None
         p = self._window_profile()
         hk = self.config.hotkeys
         engine = NAMES.get(p.engine, p.engine) if p.engine != "local" else "Máy"  # the model has its own tile
         return MainWindowState(
-            status=self.status_action.text(), game=p.name or p.id, model=self.config.translator.model, engine=engine,
-            live_running=live_running, live_scope=p.scope, text_scale=self.config.overlay.text_scale,
+            status=self._capture_message or self.status_action.text(), game=p.name or p.id,
+            model=self.config.translator.model, engine=name(p.provider("one_shot")) if selected is not None else engine,
+            live_running=live_running, live_engine=name(p.provider("live")), actual_provider=self._actual_provider,
+            live_scope=("screen" if selected.scope == "whole" else "region") if selected is not None else p.scope,
+            text_scale=self.config.overlay.text_scale,
             opacity=self.config.overlay.opacity, ocr=p.ocr if p.ocr != "auto" else "windows",
             ocr_scale=self.config.ocr.upscale,
             region_hotkey=display_combo(hk.translate_region), fullscreen_hotkey=display_combo(hk.translate_fullscreen),
             live_hotkey=display_combo(hk.toggle_live), edit_hotkey=display_combo(hk.edit_last),
+            capture_enabled=selected is not None, capture_kind=source.kind if source else "",
+            capture_label=source.label if source else "Chưa chọn nguồn chụp",
+            actual_ocr=self._actual_ocr,
         )
 
     def refresh_window(self) -> None:
@@ -329,6 +373,8 @@ class TrayApp(QObject):
 
     def _run_from_window(self, action: Callable[[], None]) -> None:
         """Any capture entry point: hide a visible control window first; preserve the old path when already hidden."""
+        if self._closing:
+            return
         self._remember_game()  # same game context as the hotkey path; our own window is ignored by current_game
         if not self.window.isVisible():
             action()
@@ -337,7 +383,7 @@ class TrayApp(QObject):
         if self._capture_delay_ms <= 0:
             action()
         else:
-            QTimer.singleShot(self._capture_delay_ms, action)
+            QTimer.singleShot(self._capture_delay_ms, lambda: None if self._closing else action())
 
     def notify(self, message: str) -> None:
         self.last_message = message
@@ -504,6 +550,9 @@ class TrayApp(QObject):
     def restart_worker(self) -> None:
         self._worker_game = None  # a new pipeline starts with the default glossary
         if self._thread is not None:
+            shutdown = getattr(self.worker, "shutdown", None)
+            if shutdown is not None:
+                shutdown()
             self._thread.quit()
             # keep the old worker alive until its thread ends; its signals are ignored (see _current)
             self._retired.append((self._thread, self.worker))
@@ -515,7 +564,7 @@ class TrayApp(QObject):
         glossaries = game_glossaries()
 
         def pipeline_factory(progress):
-            return factory.build_pipeline(cfg, None, glossaries, progress)
+            return factory.build_pipeline(cfg, None, glossaries, progress, lazy=self.selected_capture is not None)
 
         self._thread, self.worker = self._worker_factory(pipeline_factory, connect=self._connect)
         self._restart_live()  # jobs of the retired worker never come back: restart on the new one, same game
@@ -531,6 +580,11 @@ class TrayApp(QObject):
         worker.ocr_done.connect(self._on_live_ocr_done)
         worker.partial.connect(self._on_live_partial)
         worker.notice.connect(self._on_notice)
+        if hasattr(worker, "ocr_used"):
+            worker.ocr_used.connect(self._on_ocr_used)
+        if hasattr(worker, "provider_used"):
+            worker.helpers = self._helpers
+            worker.provider_used.connect(self._on_provider_used)
 
     def switch_model(self, model_id: str) -> None:
         if model_id == self.config.translator.model and self.error is None:
@@ -600,20 +654,37 @@ class TrayApp(QObject):
 
     def _current(self) -> bool:
         """Only the active worker may change app state; a retired one (model switch) is ignored."""
-        return self.sender() is self.worker
+        return not self._closing and self.sender() is self.worker
 
     def quit(self) -> None:
+        if self._closing:
+            return
+        self._closing = True
+        deadline = time.monotonic() + QUIT_WAIT_MS / 1000
         self.stop_live()
+        self._close_overlays()
+        if self.selected_capture is not None:
+            self.selected_capture.shutdown()
+        cancel = getattr(self.selector, "cancel", None)
+        if cancel is not None:
+            cancel()
         closer = getattr(self.hotkeys, "close", None)
         if callable(closer):
             closer()
         self.tray.hide()
-        threads = [t for t in [self._thread, *(t for t, _ in self._retired)] if t is not None]
-        for t in threads:
-            t.quit()
+        self.window.hide()
+        if self._floating_button is not None:
+            self._floating_button.close()
+        threads = [(t, worker) for t, worker in [(self._thread, self.worker), *self._retired] if t is not None]
+        for thread, worker in threads:
+            shutdown = getattr(worker, "shutdown", None)
+            if shutdown is not None:
+                shutdown()
+            thread.quit()
+        self._helpers.close(deadline)
         # Destroying a running QThread aborts the process: wait, and if a thread is stuck in a
         # download or model load, end the process directly instead of crashing on exit.
-        stuck = [t for t in threads if not t.wait(QUIT_WAIT_MS)]
+        stuck = [thread for thread, _ in threads if not thread.wait(remaining_ms(deadline))]
         if stuck:
             self._exit(0)
             return
@@ -649,6 +720,9 @@ class TrayApp(QObject):
     def _on_segment(self, job_id: int, segment) -> None:
         if not self._current():
             return
+        if self._selected_accepts(job_id):
+            self._show_selected_segment(segment)
+            return
         if job_id == self._fullscreen_job and self.fullscreen_overlay is not None:
             self.fullscreen_overlay.add_segment(segment, self._fullscreen_origin)
             self._last_segments.append(segment)
@@ -657,6 +731,20 @@ class TrayApp(QObject):
     def _on_notice(self, message: str) -> None:
         if self._current():
             self.notify(message)
+
+    @Slot(int, str)
+    def _on_ocr_used(self, job_id: int, label: str) -> None:
+        if self._current() and (self._selected_accepts(job_id) or job_id in (self._region_job, self._fullscreen_job)):
+            self._actual_ocr = label
+            self.refresh_window()
+
+    @Slot(int, str)
+    def _on_provider_used(self, job_id: int, provider: str) -> None:
+        from app.translate.providers import name
+
+        if self._current() and (self._selected_accepts(job_id) or (self.live is not None and self.live.owns(job_id))):
+            self._actual_provider = name(provider)
+            self.refresh_window()
 
     @Slot(int, object)
     def _on_live_ocr_done(self, job_id: int, per_region) -> None:
@@ -672,14 +760,27 @@ class TrayApp(QObject):
     def _on_job_done(self, job_id: int, segments) -> None:
         if not self._current():
             return
+        if self._selected_accepts(job_id):
+            self._finish_selected(segments)
+            return
         if self.live is not None and self.live.owns(job_id):
             self.live.on_job_done(job_id, segments)
             return
         if job_id == self._region_job:
             self._region_job = None
             self._last_segments = list(segments)
-            self.region_overlay.show_segments(segments, self.config.overlay.show_source)
-            self._present_region()
+            if any(segment.translation for segment in self._last_segments):
+                self.region_overlay.close()
+                left, top, width, height = self._region_rect
+                screen = screen_for_physical(left + width // 2, top + height // 2)
+                result = self._new_translation_overlay(screen)
+                result.set_segments(self._last_segments, (left, top))
+                result.finish()
+                result.present()
+                self.region_overlay = result
+            else:
+                self.region_overlay.show_segments(self._last_segments, self.config.overlay.show_source)
+                self._present_region()
         elif job_id == self._fullscreen_job and self.fullscreen_overlay is not None:
             self._fullscreen_job = None
             self.fullscreen_overlay.finish()
@@ -687,6 +788,11 @@ class TrayApp(QObject):
     @Slot(int, str)
     def _on_job_failed(self, job_id: int, why: str) -> None:
         if not self._current():
+            return
+        if self._selected_accepts(job_id):
+            self._close_overlays()
+            if why != SUPERSEDED:
+                self._capture_status(f"Lỗi dịch: {why}")
             return
         if job_id == self._set_game_job:  # e.g. a broken user glossary: the game was not applied, try again later
             self._worker_game = self._set_game_job = None
@@ -727,18 +833,180 @@ class TrayApp(QObject):
 
     def _close_overlays(self) -> None:
         """Results from the previous press must not grab input or end up in the next capture."""
+        self._region_job = self._fullscreen_job = None
+        self._selected_one_shot = self._selected_ticket = None
+        for overlay in self._selected_overlays.values():
+            overlay.close()
+        self._selected_overlays.clear()
         if self.region_overlay is not None:
             self.region_overlay.close()
         if self.fullscreen_overlay is not None:
             self.fullscreen_overlay.close()
 
+    def _choose_source(self) -> None:
+        if self.selected_capture is not None:
+            self.selected_capture.choose_source(self.window)
+
+    def _capture_status(self, message: str) -> None:
+        self._capture_message = message
+        if message and not self.window.isVisible():
+            self.notify(message)
+        self.refresh_window()
+
+    def _selected_source_changed(self) -> None:
+        self._close_overlays()
+        self._capture_message = ""
+        if self._selected_live:
+            self._start_selected_live()
+        self.refresh_window()
+
+    def _selected_geometry_changed(self) -> None:
+        source = self.selected_capture
+        self._close_overlays()
+        if self._selected_live:
+            self._start_selected_live()
+        reason = {
+            "expired": "Nguồn đã đóng hoặc mất kết nối. Hãy chọn lại nguồn.",
+            "paused": "Không thể đọc nguồn lúc này. Live sẽ tiếp tục khi nguồn khả dụng.",
+            "waiting": "Đang đợi ảnh mới từ nguồn…",
+            "blocked": "Live tạm dừng vì Windows chưa loại được lớp phủ khỏi ảnh chụp. Hãy thử lại hoặc chọn cửa sổ.",
+        }.get(source.status, "")
+        self._capture_status(reason)
+
+    @staticmethod
+    def _clean_selected_capture(source) -> bool:
+        if source.kind != "monitor":
+            return True
+        modern = sys.getwindowsversion().build >= 19041
+        for window in QApplication.topLevelWidgets():
+            if isinstance(window, (AreaOverlay, FullscreenOverlay, ResultOverlay)) and window.isVisible():
+                if not modern or not getattr(window, "capture_excluded", False):
+                    return False
+        return True
+
+    def _translate_selected(self, scope=None) -> None:
+        source = self.selected_capture
+        if source is not None:
+            source.require(scope or source.scope, self.window, self._read_selected_once)
+
+    def _read_selected_once(self) -> None:
+        capture = self.selected_capture
+        if capture.source is not None and not capture.can_read(capture.source):
+            capture.require_fresh_frame()
+        self._close_overlays()
+        self._capture_status("Đang chụp nguồn…")
+        self.selected_capture.read_once(self._submit_selected_frame)
+
+    def _submit_selected_frame(self, frame, error) -> None:
+        capture = self.selected_capture
+        if frame is None:
+            self._capture_status(str(error) if error else "Không thể chụp nguồn. Hãy mở lại nguồn và thử lại.")
+            return
+        if self.error is not None:
+            self._capture_status(f"Lỗi dịch: {self.error}")
+            return
+        left, top, width, height = frame.bounds
+        image, origin, mode = frame.image, (left, top), "fullscreen"
+        if capture.scope == "region":
+            if not capture.regions:
+                return
+            x, y, w, h = capture.regions[0].pixels(width, height)
+            image, origin, mode = image.crop((x, y, x + w, y + h)), (left + x, top + y), "region"
+        job = Job(next(self._ids), mode, image, origin)
+        profile = self._profile()
+        session = ScreenSession(job.id, frame.source_id, capture.scope, "one_shot", profile.id, profile.ocr,
+                                profile.provider("one_shot"), self.config.translator.model, capture.revision,
+                                frame.geometry_revision, "translating")
+        self._selected_one_shot, self._selected_ticket = session, session.issue(job.id)
+        self._fullscreen_origin = origin
+        self._last_segments = []
+        self._send_set_game(profile)
+        self._capture_status(TRANSLATING)
+        self.worker.submit(job)
+
+    def _selected_accepts(self, job_id: int) -> bool:
+        session, ticket = self._selected_one_shot, self._selected_ticket
+        return session is not None and ticket is not None and session.accepts(ticket, job_id)
+
+    def _show_selected_segment(self, segment) -> None:
+        left, top = self._fullscreen_origin
+        x0, y0, x1, y1 = segment.box
+        screen = screen_for_physical(left + (x0 + x1) / 2, top + (y0 + y1) / 2)
+        if screen is not None:
+            overlay = self._selected_overlays.get(screen)
+            if overlay is None:
+                overlay = self._new_translation_overlay(screen)
+                self._selected_overlays[screen] = overlay
+                overlay.present()
+            overlay.add_segment(segment, self._fullscreen_origin)
+        self._last_segments.append(segment)
+
+    def _finish_selected(self, segments) -> None:
+        self._selected_ticket = None
+        if not segments:
+            self._close_overlays()
+            self._capture_status("Không tìm thấy chữ trong phần nguồn đã chọn.")
+            return
+        already_shown = len(self._last_segments)
+        for segment in segments[already_shown:]:
+            self._show_selected_segment(segment)
+        for overlay in self._selected_overlays.values():
+            overlay.finish()
+        self._capture_status("")
+
+    def _enable_selected_live(self) -> None:
+        self._selected_live = True
+        if self.selected_capture.status == "blocked":
+            self.selected_capture.read_once(lambda frame, error: self._start_selected_live() if frame else None)
+            return
+        self._start_selected_live()
+
+    def _start_selected_live(self) -> None:
+        source = self.selected_capture
+        if self.live is not None:
+            self.live.stop()
+        if source.frame is None or (source.scope == "region" and not source.regions):
+            self.live_action.setChecked(self._selected_live)
+            self.refresh_window()
+            return
+        profile = self._profile()
+        lc = self.config.live
+        params = LiveParams(profile.interval_ms, lc.active_interval_ms, profile.settle_ms, lc.max_wait_ms,
+                            profile.change_threshold, lc.partial_interval_ms)
+
+        def crop(left, top, width, height):
+            current = source.frame
+            x, y = max(0, left - current.bounds[0]), max(0, top - current.bounds[1])
+            return current.image.crop((x, y, min(current.image.width, x + width), min(current.image.height, y + height)))
+
+        self.live = LiveController(
+            params, capture=crop, submit=lambda job: self._submit_live(profile.id, job),
+            next_id=lambda: next(self._ids), notify=self.notify, overlay_factory=self._live_overlay,
+            scope="screen" if source.scope == "whole" else "region", area_min_interval_ms=lc.area_min_interval_ms,
+            area_max_blocks=lc.area_max_blocks, use_timer=self._live_timer_enabled, on_screen=self._on_screen,
+            style=LIVE_STYLE,
+        )
+        rel = [(r.left, r.top, r.right - r.left, r.bottom - r.top) for r in source.regions]
+        ignore = [(r.left, r.top, r.right - r.left, r.bottom - r.top) for r in source.ignore]
+        self.live.start_relative(rel if source.scope == "region" else [(0.0, 0.0, 1.0, 1.0)],
+                                 lambda: source.frame.bounds if source.frame else None, ignore)
+        self._live_game = profile.id
+        self._send_set_game(profile)
+        self.live_action.setChecked(True)
+        self.refresh_window()
+
     def translate_region(self) -> None:
+        if self.selected_capture is not None:
+            self._translate_selected("region")
+            return
         self._close_overlays()
         self._selecting_live = False
         self.selector.begin()
 
     @Slot(tuple)
     def _on_region_selected(self, rect) -> None:
+        if self._closing:
+            return
         if self._selecting_live:
             self._selecting_live = False
             self._on_live_region_selected(tuple(rect))
@@ -750,7 +1018,7 @@ class TrayApp(QObject):
         self._send_set_game(self._profile())  # the game's glossary and the user's corrections
         job = Job(next(self._ids), "region", image, (rect[0], rect[1]))
         self._region_job, self._region_rect = job.id, rect
-        if self.region_overlay is None:
+        if not isinstance(self.region_overlay, ResultOverlay):
             self.region_overlay = ResultOverlay(self.config.overlay)
             self.region_overlay.edit_requested.connect(self.edit_last)
         if self.error is not None:
@@ -774,13 +1042,20 @@ class TrayApp(QObject):
         region = physical_to_logical(self._region_rect, screen.geometry(), screen.devicePixelRatio())
         self.region_overlay.present(region, screen.geometry())
 
+    def _new_translation_overlay(self, screen) -> FullscreenOverlay:
+        result = FullscreenOverlay(self.config.overlay, QRect(screen.geometry()), screen.devicePixelRatio())
+        result.edit_requested.connect(self.edit_last)
+        return result
+
     def translate_fullscreen(self) -> None:
+        if self.selected_capture is not None:
+            self._translate_selected("whole")
+            return
         self._close_overlays()
         mon = self._monitor_at(*self._cursor())
         image = self._capture(*mon)
         screen = screen_for_physical(mon[0] + mon[2] // 2, mon[1] + mon[3] // 2)
-        self.fullscreen_overlay = FullscreenOverlay(self.config.overlay, QRect(screen.geometry()),
-                                                    screen.devicePixelRatio())
+        self.fullscreen_overlay = self._new_translation_overlay(screen)
         self.fullscreen_overlay.present()
         self._last_segments = []
         self._send_set_game(self._profile())
@@ -806,6 +1081,11 @@ class TrayApp(QObject):
         return self._game
 
     def _profile(self, gw=None) -> Profile:
+        if self.selected_capture is not None:
+            source = self.selected_capture.source
+            if source is not None and source.app_id:
+                return self.profiles.get_or_default(source.app_id, source.app_id)
+            return self.profiles.get_or_default(DEFAULT_ID, "Mặc định")
         gw = gw or self._game
         if gw is None:
             return self.profiles.get_or_default(DEFAULT_ID, "Mặc định")
@@ -820,7 +1100,9 @@ class TrayApp(QObject):
 
     def _restart_live(self) -> None:
         """Restart for settings/model changes without moving Live to whichever game is now in front."""
-        if self.live is not None and self.live.running:
+        if self.selected_capture is not None and self._selected_live:
+            self._start_selected_live()
+        elif self.live is not None and self.live.running:
             self.start_live(game_id=self._live_game)
 
     def _frame_of(self, gw) -> tuple[int, int, int, int]:
@@ -832,6 +1114,8 @@ class TrayApp(QObject):
         self._auto_ticks += 1
         if self._auto_ticks % 60 == 0:  # once a minute: an auto-analysis that is due
             self.maybe_auto_analyse()
+        if self.selected_capture is not None:
+            return
         before = self._game.exe if self._game else None
         gw = self._remember_game()
         if gw is None or gw.exe == before:
@@ -843,6 +1127,12 @@ class TrayApp(QObject):
 
     # ---- live -------------------------------------------------------------------------------------
     def toggle_live(self) -> None:
+        if self.selected_capture is not None:
+            if self._selected_live:
+                self.stop_live()
+            else:
+                self.selected_capture.require(self.selected_capture.scope, self.window, self._enable_selected_live)
+            return
         if self.live is not None and self.live.running:
             self.stop_live()
             return
@@ -853,6 +1143,9 @@ class TrayApp(QObject):
             self.start_live()
 
     def _begin_select(self, purpose: str) -> None:
+        if self.selected_capture is not None:
+            self.selected_capture.choose_region(self.window, purpose)
+            return
         was_live = self.live is not None and self.live.running
         self.stop_live()
         self._close_overlays()
@@ -907,6 +1200,9 @@ class TrayApp(QObject):
         return gw
 
     def clear_live_regions(self) -> None:
+        if self.selected_capture is not None:
+            self.selected_capture.clear_regions()
+            return
         p = self._profile()
         p.regions, p.ignore = [], []
         self.profiles.save(p)
@@ -914,6 +1210,9 @@ class TrayApp(QObject):
             self.stop_live()
 
     def set_live_scope(self, scope: str) -> None:
+        if self.selected_capture is not None:
+            self.set_window_scope(scope)
+            return
         p = self._profile()
         p.scope = scope
         self.profiles.save(p)
@@ -925,6 +1224,10 @@ class TrayApp(QObject):
         """Live scope from the main window: the profile it shows (Live's game while Live runs)."""
         if scope not in [sc for sc, _ in LIVE_SCOPES]:
             raise ValueError(f"Unknown Live scope: {scope}")
+        if self.selected_capture is not None:
+            self.selected_capture.set_scope("whole" if scope == "screen" else "region", self.window)
+            self.refresh_window()
+            return
         p = self._window_profile()
         p.scope = scope
         self.profiles.save(p)
@@ -938,6 +1241,9 @@ class TrayApp(QObject):
         self.refresh_window()
 
     def start_live(self, game_id: str | None = None) -> None:
+        if self.selected_capture is not None:
+            self.selected_capture.require(self.selected_capture.scope, self.window, self._enable_selected_live)
+            return
         gw = self._game
         p = self._profile(gw) if game_id is None else self.profiles.get_or_default(game_id)
         if p.scope == "region" and not p.regions:
@@ -1037,6 +1343,9 @@ class TrayApp(QObject):
             o.text_scale = float(s["text_scale"])
         if isinstance(s.get("opacity"), (int, float)) and 0.5 <= s["opacity"] <= 1:
             o.opacity = float(s["opacity"])
+        mode = s.get("long_text_mode")
+        if isinstance(mode, str) and mode in dict(LONG_TEXT_MODES):
+            o.long_text = mode
         if isinstance(s.get("ocr_scale"), (int, float)) and 1 <= s["ocr_scale"] <= 3:
             self.config.ocr.upscale = float(s["ocr_scale"])
         if isinstance(s.get("model"), str) and s["model"] in self._model_ids():
@@ -1056,11 +1365,60 @@ class TrayApp(QObject):
                 "live_models": {k: v for k, v in (llm.get("live_models") or {}).items()
                                 if isinstance(k, str) and isinstance(v, str)} if isinstance(llm.get("live_models"), dict) else {}}
 
-    def _llm_payload(self, p: Profile) -> dict:
+    def _llm_payload(self, p: Profile, engine: str | None = None) -> dict:
         llm = self._llm_settings()
-        return {"model": llm["models"].get(p.engine, ""), "url": llm["kaggle_url"] if p.engine == "kaggle" else "",
+        engine = engine or p.engine
+        return {"model": llm["models"].get(engine, ""), "url": llm["kaggle_url"] if engine == "kaggle" else "",
                 "daily_limit": llm["daily_limit"], "data_dir": str(self._data_dir()), "notes": p.llm_notes,
-                "live_model": llm["live_models"].get(p.engine, "")}
+                "live_model": llm["live_models"].get(engine, "")}
+
+    def _provider_states(self, keys) -> dict[str, str]:
+        from app.translate import assets
+
+        data_dir = self._data_dir()
+        model = assets.firefox_model(data_dir)
+        node, script = assets.firefox_worker()
+        states = {
+            "google": "Đã có khóa · chỉ gửi văn bản OCR khi được chọn." if keys.get("google") else "Cần API key.",
+            "firefox": ("Sẵn sàng" if node and node.is_file() and script.is_file() else "Thiếu bộ chạy Windows.")
+                       if model else "Cần chuẩn bị mô hình.",
+            "hy-mt": "Sẵn sàng" if assets.hy_mt_model(data_dir) and assets.llama_server(data_dir)
+                     else "Cần chuẩn bị mô hình 1,13 GB. Chỉ dịch một lần.",
+        }
+        return {provider: "Đang chuẩn bị…" if provider in self._preparing else state for provider, state in states.items()}
+
+    def _prepare_provider(self, provider: str) -> None:
+        from app.translate import assets
+
+        if provider in self._preparing or self._closing:
+            return
+        self._preparing.add(provider)
+        if self._provider_settings is not None:
+            self._provider_settings.set_provider_state(provider, "Đang chuẩn bị…")
+        data_dir = self._data_dir()
+
+        def install():
+            error = ""
+            try:
+                assets.prepare(provider, data_dir)
+            except (OSError, ValueError, ImportError) as reason:
+                error = str(reason)
+            self.provider_prepared.emit(provider, error)
+
+        threading.Thread(target=install, name=f"prepare-{provider}", daemon=True).start()
+
+    @Slot(str, str)
+    def _on_provider_prepared(self, provider: str, error: str) -> None:
+        from app.secrets import KeyStore
+
+        self._preparing.discard(provider)
+        state = f"Lỗi tải mô hình: {error}" if error else self._provider_states(KeyStore(self._data_dir()))[provider]
+        if self._provider_settings is not None:
+            try:
+                self._provider_settings.set_provider_state(provider, state)
+            except RuntimeError:  # the page may have been closed during preparation
+                self._provider_settings = None
+        self.notify(state)
 
     def open_window_settings(self) -> None:
         self.open_settings(use_live_profile=True)
@@ -1084,12 +1442,18 @@ class TrayApp(QObject):
                                engine=p0.engine, llm_models=llm["models"], llm_live_models=llm["live_models"],
                                kaggle_url=llm["kaggle_url"],
                                daily_limit=llm["daily_limit"],
-                               saved_keys=tuple(e for e in NAMES if keys.get(e)),
+                               saved_keys=tuple(e for e in (*NAMES, "google") if keys.get(e)),
                                used_today=Usage(self._data_dir()).used(), llm_notes=p0.llm_notes,
                                opacity=self.config.overlay.opacity, ocr_scale=self.config.ocr.upscale,
                                auto_every=self._auto_every(p0.id),
-                               floating_button=getattr(self.config, "floating_button", True))
+                               floating_button=getattr(self.config, "floating_button", True),
+                               long_text_mode=self.config.overlay.long_text,
+                               one_shot_provider=p0.provider("one_shot") if self.selected_capture is not None else None,
+                               live_provider=p0.provider("live") if self.selected_capture is not None else None,
+                               provider_states=self._provider_states(keys) if self.selected_capture is not None else {})
         dialog = self._settings_factory(shown)
+        if hasattr(dialog, "set_provider_state"):
+            self._provider_settings = dialog
         self._present(dialog, "settings", "⚙  Cài đặt", lambda: self._apply_settings(dialog.values(), p0, llm, keys))
 
     def _auto_every(self, game_id: str) -> int:
@@ -1109,16 +1473,29 @@ class TrayApp(QObject):
             keys.set(engine, "")
         for engine, key in v.keys.items():  # encrypted, never in settings.json
             keys.set(engine, key)
+        if v.delete_google_key or v.google_key:
+            keys.set("google", v.google_key)
         new_llm = {"models": dict(v.llm_models), "kaggle_url": v.kaggle_url, "daily_limit": v.daily_limit,
                    "live_models": dict(v.llm_live_models)}
-        engine_changed = (v.engine != p.engine or bool(v.keys) or bool(v.delete_keys) or new_llm != llm
+        split = v.one_shot_provider is not None
+        provider_changed = split and (v.one_shot_provider != p.provider("one_shot") or v.live_provider != p.provider("live"))
+        engine_changed = (provider_changed or (not split and v.engine != p.engine) or bool(v.keys)
+                          or bool(v.delete_keys) or bool(v.google_key) or v.delete_google_key or new_llm != llm
                           or v.llm_notes != p.llm_notes)
         ocr_changed = v.ocr != (p.ocr if p.ocr != "auto" else "windows") or engine_changed
         if ocr_changed:
-            p.ocr, p.engine, p.llm_notes = v.ocr, v.engine, v.llm_notes
+            p.ocr, p.llm_notes = v.ocr, v.llm_notes
+            if split:
+                p.one_shot_provider, p.live_provider = v.one_shot_provider, v.live_provider
+            else:
+                p.engine = v.engine
             self.profiles.save(p)
             self._worker_game = None  # send the game (with its OCR engine) to the worker again
+        if engine_changed:
+            self._close_overlays()
+            self._actual_provider = ""
         self.config.overlay.text_scale, self.config.overlay.opacity = v.text_scale, v.opacity
+        self.config.overlay.long_text = v.long_text_mode
         scale_changed = v.ocr_scale != self.config.ocr.upscale
         self.config.ocr.upscale = v.ocr_scale
         self.config.floating_button = v.floating_button
@@ -1132,7 +1509,7 @@ class TrayApp(QObject):
         values = load_settings(self._data_dir())  # keep keys this page does not edit (e.g. private_models_repo)
         values.pop("long_text", None)
         values.update({"text_scale": v.text_scale, "opacity": v.opacity, "ocr_scale": v.ocr_scale, "model": v.model,
-                       "llm": new_llm, "floating_button": v.floating_button})
+                       "llm": new_llm, "floating_button": v.floating_button, "long_text_mode": v.long_text_mode})
         save_settings(self._data_dir(), values)
         if scale_changed:
             self._send_ocr_scale()
@@ -1140,7 +1517,7 @@ class TrayApp(QObject):
             if v.model in self.model_actions:
                 self.model_actions[v.model].setChecked(True)
             self.switch_model(v.model)  # restarts the worker, and Live with it
-        elif self.live is not None and self.live.running:
+        elif self._selected_live or (self.live is not None and self.live.running):
             self._restart_live()
         elif ocr_changed:
             self._send_set_game(p)
@@ -1336,10 +1713,13 @@ class TrayApp(QObject):
         user = self._user_glossary(p.id)
         glossaries = ([str(user)] if user.exists() else []) + [str(g) for g in game_glossaries()] + [str(COMMON_GLOSSARY)]
         self._set_game_job = next(self._ids)
-        self.worker.submit(Job(self._set_game_job, "set_game", None, (0, 0),
-                               payload={"game": p.id, "glossaries": glossaries, "overrides": dict(p.overrides),
-                                        "ocr": p.ocr, "engine": p.engine, "llm": self._llm_payload(p),
-                                        "auto_overrides": self._auto_overrides(p.id), "data_dir": str(self._data_dir())}))
+        payload = {"game": p.id, "glossaries": glossaries, "overrides": dict(p.overrides), "ocr": p.ocr,
+                   "engine": p.engine, "llm": self._llm_payload(p), "auto_overrides": self._auto_overrides(p.id),
+                   "data_dir": str(self._data_dir())}
+        if self.selected_capture is not None:
+            choices = {mode: p.provider(mode) for mode in ("one_shot", "live")}
+            payload.update(providers=choices, provider_llm={e: self._llm_payload(p, e) for e in set(choices.values())})
+        self.worker.submit(Job(self._set_game_job, "set_game", None, (0, 0), payload=payload))
         self._worker_game = p.id
 
     def _auto_overrides(self, game_id: str) -> dict[str, str]:
@@ -1351,8 +1731,12 @@ class TrayApp(QObject):
         return self._data_dir() / "glossary" / "games" / f"{game_id}.json"
 
     def stop_live(self) -> None:
+        self._selected_live = False
         if self.live is not None:
             self.live.stop()
+        if self.selected_capture is not None:
+            self._close_overlays()
+            self._capture_message = ""
         self.live_action.setChecked(False)
         self.refresh_window()
 
@@ -1367,6 +1751,8 @@ class TrayApp(QObject):
         return False
 
     def _live_overlay(self, region: tuple[int, int, int, int]):
+        if self.selected_capture is not None:
+            return DesktopAreaOverlay(self.config.overlay, screen_for_physical)
         x, y, w, h = region
         screen = screen_for_physical(x + w // 2, y + h // 2)
         return AreaOverlay(self.config.overlay, QRect(screen.geometry()), screen.devicePixelRatio())
@@ -1403,8 +1789,13 @@ class TrayApp(QObject):
         if fixed and self._last_segments:
             self._last_segments = [replace_translation(s, fixed) for s in self._last_segments]
             if self.region_overlay is not None and self.region_overlay.isVisible():
-                self.region_overlay.show_segments(self._last_segments, self.config.overlay.show_source)
-                self._present_region()
+                if isinstance(self.region_overlay, FullscreenOverlay):
+                    self.region_overlay.set_segments(self._last_segments, self._region_rect[:2])
+                else:
+                    self.region_overlay.show_segments(self._last_segments, self.config.overlay.show_source)
+                    self._present_region()
+            elif self.fullscreen_overlay is not None and self.fullscreen_overlay.isVisible():
+                self.fullscreen_overlay.set_segments(self._last_segments, self._fullscreen_origin)
 
     def edit_terms(self) -> None:
         """Cài đặt → Thuật ngữ: the game's own terms, saved to its glossary file and applied at once."""
@@ -1509,7 +1900,7 @@ def replace_translation(seg, fixed: dict[str, str]):
     """A one-shot segment after the user corrected some of its sentences (whole-segment match)."""
     if seg.kind != "text" or seg.source not in fixed:
         return seg
-    return type(seg)(seg.kind, seg.source, fixed[seg.source], seg.box)
+    return replace(seg, translation=fixed[seg.source])
 
 
 def self_test(model_dir: Path | None = None) -> int:
@@ -1530,8 +1921,19 @@ def self_test(model_dir: Path | None = None) -> int:
         sample = ", sample: " + Ct2Translator(model_dir).translate(["Good morning."])[0]
     from app.ocr import engines
 
+    ppocr_status = "chưa cài"
+    if engines.available("rapid"):
+        from PIL import Image, ImageDraw, ImageFont
+
+        image = Image.new("RGB", (320, 100), "white")
+        ImageDraw.Draw(image).text((20, 20), "Hello world", font=ImageFont.load_default(size=36), fill="black")
+        lines = engines.create("rapid").recognize(image)
+        if " ".join(line.text for line in lines).casefold() != "hello world":
+            raise RuntimeError(f"PP-OCRv6 failed to recognize the sample: {lines}")
+        ppocr_status = "OK"
+
     print(f"OK (ctranslate2 {ctranslate2.__version__}, english ocr: {language_available('en')}, "
-          f"rapidocr: {engines.available('rapid')}, build {BUILD_SHA[:7]}{sample})")
+          f"ppocr-v6: {ppocr_status}, build {BUILD_SHA[:7]}{sample})")
     return 0
 
 

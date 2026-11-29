@@ -46,6 +46,25 @@ def test_second_run_hits_cache():
     assert len(tr.calls) == 1
 
 
+def test_plain_provider_gets_ocr_text_and_has_its_own_versioned_cache():
+    glossary = Glossary.load(SHARED / "games" / "reverse1999.json")
+    local = FakeTranslator(lambda s: s + " (local)")
+    cloud = FakeTranslator(lambda s: s + " (google)")
+    cloud.model_id = "google-cloud-translation-basic"
+    cloud.model_version = "v2"
+    cloud.send_plain_text = True
+    pipeline = _pipeline([Line("Hello Vertin.", 20, 10, 200, 30)], local, glossary=glossary)
+    pipeline.run(IMG)
+    pipeline.translator = cloud
+    pipeline.run(IMG)
+    assert cloud.calls == [["Hello Vertin."]]
+    pipeline.run(IMG)
+    assert len(cloud.calls) == 1
+    cloud.model_version = "future"
+    pipeline.run(IMG)
+    assert len(cloud.calls) == 2
+
+
 def test_broken_placeholder_falls_back_to_plain_translation():
     g = Glossary.load(SHARED / "games" / "reverse1999.json")
     tr = FakeTranslator(lambda s: s.replace(PLACEHOLDER.format(i=0), "") + " (vi)")

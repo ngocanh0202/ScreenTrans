@@ -1,6 +1,8 @@
 .venv/
+venv/
 __pycache__/
 *.pyc
+*.egg-info/
 .pytest_cache/
 models/out/
 spikes/out/
@@ -23,6 +25,7 @@ spikes/ocr/data/*
 windows/out/
 windows/dist/
 windows/build/
+windows/native/bergamot/node_modules/
 
 # CI build stamps (nightly auto-update)
 windows/app/_build.py

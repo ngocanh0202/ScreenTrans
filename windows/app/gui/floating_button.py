@@ -1,7 +1,9 @@
 """Small floating button that appears when the main window is hidden (like Android's FAB)."""
 from PySide6.QtCore import QPoint, Qt, Signal
-from PySide6.QtGui import QFont, QPainter, QGuiApplication
+from PySide6.QtGui import QColor, QFont, QPainter, QGuiApplication
 from PySide6.QtWidgets import QWidget
+
+from app.gui.theme import COLORS
 
 
 class FloatingButton(QWidget):
@@ -31,9 +33,10 @@ class FloatingButton(QWidget):
     def paintEvent(self, event) -> None:  # type: ignore[override]
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.setBrush(Qt.darkBlue)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(COLORS["primary"]))
         painter.drawEllipse(2, 2, self._SIZE - 4, self._SIZE - 4)
-        painter.setPen(Qt.white)
+        painter.setPen(QColor(COLORS["text_on_primary"]))
         painter.drawText(self.rect(), Qt.AlignCenter, "ST")
         painter.end()
 

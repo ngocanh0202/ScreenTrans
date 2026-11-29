@@ -3,6 +3,8 @@ pillow
 numpy
 mss
 winocr
+windows-capture==2.0.1; platform_system == "Windows" and platform_machine == "AMD64"
+zstandard==0.25.0
 ctranslate2
 transformers
 sentencepiece

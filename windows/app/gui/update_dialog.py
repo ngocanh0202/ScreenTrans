@@ -4,6 +4,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from app.gui.overlay import FONT
+from app.gui.theme import COLORS
 
 
 class UpdateDialog(QDialog):
@@ -19,7 +20,7 @@ class UpdateDialog(QDialog):
         from app.gui.main_window import MainWindow
 
         # its own window: the same dark theme as the main window, whatever the system theme is
-        self.setStyleSheet(MainWindow._stylesheet() + " QDialog { background: #0e0e13; }")
+        self.setStyleSheet(MainWindow._stylesheet() + f" QDialog {{ background: {COLORS['bg_page']}; }}")
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)

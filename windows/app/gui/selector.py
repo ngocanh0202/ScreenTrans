@@ -6,6 +6,7 @@ from PySide6.QtCore import QObject, QPoint, QRect, Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+from app.gui.theme import COLORS
 from app.gui.win32 import cursor_pos_physical
 
 MIN_SIZE = 8
@@ -34,7 +35,7 @@ class _ScreenShade(QWidget):
             p.setCompositionMode(QPainter.CompositionMode_Clear)
             p.fillRect(r, Qt.transparent)
             p.setCompositionMode(QPainter.CompositionMode_SourceOver)
-            p.setPen(QPen(QColor(80, 160, 255), 2))
+            p.setPen(QPen(QColor(COLORS["primary"]), 2))
             p.drawRect(r)
 
     def mousePressEvent(self, e):
@@ -93,6 +94,10 @@ class RegionSelector(QObject):
         windows, self.windows = self.windows, []
         for w in windows:
             w.close()
+
+    def cancel(self) -> None:
+        if self.windows:
+            self._finish(None)
 
     def _finish(self, rect: tuple[int, int, int, int] | None) -> None:
         self._finish_windows()

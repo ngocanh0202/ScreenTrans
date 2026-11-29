@@ -68,6 +68,15 @@ class Profile:
     change_threshold: float = 5.0
     glossary: str | None = None
     overrides: dict[str, str] = field(default_factory=dict)
+    one_shot_provider: str | None = None
+    live_provider: str | None = None
+
+    def provider(self, mode: str) -> str:
+        from app.translate.providers import supports
+
+        explicit = self.live_provider if mode == "live" else self.one_shot_provider
+        selected = self.engine if explicit is None else explicit
+        return selected if supports(selected, mode) else "local"
 
     @classmethod
     def parse(cls, text: str) -> "Profile | None":
@@ -99,16 +108,23 @@ class Profile:
             glossary=d["glossary"] if isinstance(d.get("glossary"), str) else None,
             overrides={_norm(k): v for k, v in overrides.items() if isinstance(k, str) and _norm(k)
                        and isinstance(v, str)},
+            one_shot_provider=d["one_shot_provider"] if isinstance(d.get("one_shot_provider"), str) else None,
+            live_provider=d["live_provider"] if isinstance(d.get("live_provider"), str) else None,
         )
 
     def to_json(self) -> dict:
-        return {
+        data = {
             "id": self.id, "name": self.name, "ocr": self.ocr, "engine": self.engine, "llm_notes": self.llm_notes,
             "live": {"scope": self.scope, "style": self.style, "interval_ms": self.interval_ms, "settle_ms": self.settle_ms,
                      "change_threshold": self.change_threshold},
             "regions": [list(r) for r in self.regions], "ignore_regions": [list(r) for r in self.ignore],
             "glossary": self.glossary, "overrides": dict(self.overrides),
         }
+        if self.one_shot_provider is not None:
+            data["one_shot_provider"] = self.provider("one_shot")
+        if self.live_provider is not None:
+            data["live_provider"] = self.provider("live")
+        return data
 
 
 def to_px(rel: Rel, frame: tuple[int, int, int, int]) -> tuple[int, int, int, int]:

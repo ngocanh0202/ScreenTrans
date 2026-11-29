@@ -43,7 +43,7 @@ class Overlay:
     opacity: float = 0.94     # background behind the translation (main window "Độ tối nền")
     show_source: bool = False
     text_scale: float = 1.0   # translation text size factor (settings window)
-    long_text: str = "grow"   # no longer used (Live always extends the box); kept so old config files load
+    long_text: str = "grow"
 
 
 @dataclass

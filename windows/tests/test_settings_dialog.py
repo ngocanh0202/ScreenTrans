@@ -1,5 +1,23 @@
 from app.gui.settings_dialog import SettingsDialog, SettingsValues
 
+
+def test_windows_provider_controls_store_independent_choices_and_mask_google_key(qtbot):
+    from PySide6.QtWidgets import QLineEdit
+
+    values = SettingsValues(1.0, "opus-mt-en-vi", one_shot_provider="hy-mt", live_provider="firefox")
+    prepared = []
+    dlg = SettingsDialog(values, on_prepare=prepared.append)
+    qtbot.addWidget(dlg)
+    assert dlg.once_provider.currentData() == "hy-mt"
+    assert dlg.live_provider.findData("hy-mt") == -1
+    assert dlg.google_key.echoMode() == QLineEdit.Password
+    dlg.prepare_buttons[1].click()
+    assert prepared == ["hy-mt"]
+    dlg.live_provider.setCurrentIndex(dlg.live_provider.findData("google"))
+    dlg.google_key.setText("test-key")
+    saved = dlg.values()
+    assert (saved.one_shot_provider, saved.live_provider, saved.google_key) == ("hy-mt", "google", "test-key")
+
 V = SettingsValues(text_scale=1.0, model="vinai-en2vi", hotkeys={"Dịch vùng": "Ctrl+Alt+T"}, ocr="windows")
 
 
@@ -10,11 +28,13 @@ def test_dialog_shows_and_returns_the_values(qtbot):
     d.scale.setCurrentIndex(d.scale.findData(1.25))
     d.opacity.setCurrentIndex(d.opacity.findData(1.0))
     d.ocr_scale.setCurrentIndex(d.ocr_scale.findData(2.0))
+    d.long_text_mode.setCurrentIndex(d.long_text_mode.findData("shrink"))
     d.model.setCurrentIndex(d.model.findData("opus-mt-en-vi"))
     d.ocr.setCurrentIndex(d.ocr.findData("rapid"))
     got = d.values()
     assert (got.text_scale, got.opacity, got.ocr_scale, got.model) == (1.25, 1.0, 2.0, "opus-mt-en-vi")
     assert got.ocr == "rapid"
+    assert got.long_text_mode == "shrink"
 
 
 def test_only_engines_of_this_platform_are_listed(qtbot):

@@ -3,20 +3,22 @@ import html
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QTextDocument
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from app.config import Overlay as OverlayCfg
+from app.gui.theme import COLORS
 from app.gui.win32 import exclude_from_capture
 from app.pipeline import Segment
 
 GAP = 6
 MIN_WIDTH = 420
 FONT = "Segoe UI"
-BG_RGB = (8, 8, 10)  # background behind translations: near black, alpha = overlay.opacity
 
 
 def background(opacity: float) -> QColor:
-    return QColor(*BG_RGB, round(255 * max(0.0, min(1.0, opacity))))
+    color = QColor(COLORS["bg_page"])
+    color.setAlphaF(max(0.0, min(1.0, opacity)))
+    return color
 
 
 def place_overlay(region: QRect, size: QSize, screen: QRect, gap: int = GAP) -> QPoint:
@@ -29,7 +31,7 @@ def place_overlay(region: QRect, size: QSize, screen: QRect, gap: int = GAP) -> 
     above = region.top() - gap - size.height()
     if above >= screen.top():
         return QPoint(x, above)
-    return QPoint(x, screen.bottom() + 1 - size.height())
+    return QPoint(x, max(screen.top(), screen.bottom() + 1 - size.height()))
 
 
 def physical_to_logical(rect_phys: tuple[int, int, int, int], screen_geometry: QRect, dpr: float) -> QRect:
@@ -53,13 +55,15 @@ class ResultOverlay(QWidget):
         self.label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         font = QFont(FONT, cfg.font_size)
         self.label.setFont(font)
-        self.label.setStyleSheet("color: white;")
+        self.label.setStyleSheet(f"color: {COLORS['text_primary']};")
         self.copy_button = QPushButton("Copy")
         self.copy_button.setFont(QFont(FONT, 9))
         self.copy_button.setCursor(Qt.PointingHandCursor)
         self.copy_button.setStyleSheet(
-            "QPushButton { color: white; background: rgba(255,255,255,40); border: none; padding: 3px 10px; }"
-            "QPushButton:disabled { color: rgba(255,255,255,90); }")
+            f"QPushButton {{ color: {COLORS['text_on_primary']}; background: {COLORS['primary']}; "
+            "border: none; border-radius: 5px; padding: 3px 10px; }"
+            f"QPushButton:hover {{ background: {COLORS['accent_hover']}; }}"
+            f"QPushButton:disabled {{ background: {COLORS['bg_surface']}; color: {COLORS['text_secondary']}; }}")
         self.copy_button.clicked.connect(self._copy)
         self.edit_button = QPushButton("Sửa")
         self.edit_button.setFont(QFont(FONT, 9))
@@ -72,7 +76,13 @@ class ResultOverlay(QWidget):
         buttons.addWidget(self.copy_button)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 10, 14, 10)
-        layout.addWidget(self.label)
+        self.scroll = QScrollArea()
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setStyleSheet("background: transparent;")
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setWidget(self.label)
+        layout.addWidget(self.scroll)
         layout.addLayout(buttons)
 
     def paintEvent(self, event):
@@ -100,7 +110,7 @@ class ResultOverlay(QWidget):
 
     def show_error(self, text: str) -> None:
         self._translations = []
-        self._set(f"<span style='color:#ff9a9a'>{html.escape(text)}</span>", False)
+        self._set(f"<b style='color:{COLORS['error']}'>{html.escape(text)}</b>", False)
 
     def show_segments(self, segments: list[Segment], show_source: bool) -> None:
         parts = []
@@ -110,7 +120,7 @@ class ResultOverlay(QWidget):
                 parts.append(f"<b>[{html.escape(s.source)}]</b>")
                 continue
             if show_source:
-                parts.append(f"<span style='color:#b8b8b8'>{html.escape(s.source)}</span>")
+                parts.append(f"<span style='color:{COLORS['text_secondary']}'>{html.escape(s.source)}</span>")
             parts.append(html.escape(s.translation or ""))
             self._translations.append(s.translation or "")
         self._set("<br>".join(parts) if parts else "<i>(không tìm thấy chữ)</i>", bool(self._translations))
@@ -119,10 +129,16 @@ class ResultOverlay(QWidget):
         """Size to content (at least the region / MIN_WIDTH, at most 90% of the screen) and show."""
         width = min(max(region.width(), MIN_WIDTH), int(screen.width() * 0.9))
         self.setFixedWidth(width)
+        layout = self.layout()
+        margins = layout.contentsMargins()
+        usable_width = max(1, width - margins.left() - margins.right())
+        chrome = margins.top() + margins.bottom() + layout.spacing() + self.copy_button.sizeHint().height()
+        label_height = self.label.heightForWidth(usable_width)
+        self.scroll.setFixedHeight(max(1, min(label_height, screen.height() - chrome)))
         self.adjustSize()
         self.move(place_overlay(region, self.size(), screen))
         self.show()
-        exclude_from_capture(int(self.winId()))
+        self.capture_excluded = exclude_from_capture(int(self.winId()))
 
     def _copy(self) -> None:
         QGuiApplication.clipboard().setText("\n".join(self._translations))
