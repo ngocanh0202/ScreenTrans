@@ -7,13 +7,14 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from PySide6.QtCore import Signal, Qt
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
 
-from app.gui.overlay import FONT
+from app.gui.model_choices import add_connection_heading
 from app.gui.model_guide import ONLINE_GUIDE
+from app.gui.overlay import FONT
 from app.gui.theme import COLORS
 
 FILE = "settings.json"
@@ -52,6 +53,7 @@ class SettingsValues:
     google_key: str = ""
     delete_google_key: bool = False
     provider_states: dict[str, str] = field(default_factory=dict)
+    hy_mt_installed: bool = False
 
 
 def nearest(options: list[tuple[float, str]], value: float) -> int:
@@ -210,42 +212,25 @@ class SettingsDialog(QDialog):
 
         tr = card(f"Bộ dịch{suffix}")
         model_card = tr if self.once_provider is None else card("Mô hình ngoại tuyến")
-        if on_models is not None:
-            self.models_button = QPushButton("Quản lý model…")
-            self.models_button.clicked.connect(on_models)
-            row(model_card, "Model CTranslate2", pair(self.model, self.models_button))
-        else:
-            row(model_card, "Model CTranslate2", self.model)
+        row(model_card, "Model CTranslate2", self.model)
         if self.once_provider is None:
             row(tr, "Dịch bằng", self.engine)
         else:
             row(tr, "Cấu hình cho", self.provider_mode)
-            toggle_row = QHBoxLayout()
-            toggle_row.addWidget(self.offline_button, 1)
-            toggle_row.addWidget(self.online_button, 1)
-            tr.addLayout(toggle_row)
             row(tr, "Bộ dịch", self.once_provider)
             tr.addWidget(self.live_provider)
             tr.addWidget(self.provider_note)
             self._offline_panel = model_card.parentWidget()
-            self._firefox_download, self._hy_download = QWidget(), QWidget()
-            for container, title, description, position in (
-                (self._firefox_download, "Firefox Translations", "Mô hình Anh → Việt chạy trên máy sau khi chuẩn bị.", 0),
-                (self._hy_download, "Tencent Hy-MT2-1.8B",
-                 "1,8 tỷ tham số · GGUF Q4_K_M · Tải khoảng 1,13 GB · Chỉ dịch một lần.", 1),
-            ):
-                info = QVBoxLayout(container)
-                info.setContentsMargins(0, 3, 0, 0)
-                detail = QLabel(f"{title}\n{description}")
-                detail.setWordWrap(True)
-                info.addWidget(detail)
-                if self.prepare_buttons:
-                    info.addWidget(self.prepare_buttons[position])
-                model_card.addWidget(container)
+            if self.prepare_firefox is not None:
+                model_card.addWidget(self.prepare_firefox)
             google = card("Google Cloud Translation", "NMT nhận văn bản OCR cần dịch sau khi bạn chọn Google Dịch.")
             self._google_panel = google.parentWidget()
             row(google, "Khóa API", self.google_key)
             google.addWidget(self.delete_google_key)
+        if on_models is not None:
+            self.models_button = QPushButton("Quản lý model ngoại tuyến…")
+            self.models_button.clicked.connect(on_models)
+            tr.addWidget(self.models_button)
 
         llm = card("Mô hình lớn qua mạng (LLM)", "Dùng khi chọn Gemini, OpenAI, Claude hoặc Custom server.")
         if self.once_provider is not None:
@@ -359,39 +344,23 @@ class SettingsDialog(QDialog):
 
     def _provider_controls(self, values: SettingsValues, on_prepare) -> None:
         self.once_provider = self.live_provider = self.google_key = self.delete_google_key = None
-        self.prepare_buttons = []
+        self.prepare_firefox = None
         if values.one_shot_provider is None:
             return
-        from app.translate import providers
-
         self.once_provider, self.live_provider = QComboBox(), QComboBox()
         self.provider_mode = QComboBox()
         self.provider_mode.setAccessibleName("Chế độ dịch cần cấu hình")
         self.provider_mode.addItem("Dịch một lần", "one_shot")
         self.provider_mode.addItem("Dịch Live", "live")
-        self.offline_button = QPushButton("Ngoại tuyến")
-        self.online_button = QPushButton("Trực tuyến")
-        toggle = QButtonGroup(self)
-        for button, online in ((self.offline_button, False), (self.online_button, True)):
-            button.setCheckable(True)
-            button.setProperty("segment", True)
-            button.setMinimumHeight(36)
-            toggle.addButton(button)
-            button.clicked.connect(lambda _checked, enabled=online: self._toggle_online(enabled))
-        self._last_provider = {}
-        for combo, mode, active, label in (
-            (self.once_provider, "one_shot", values.one_shot_provider, "Bộ dịch một lần"),
-            (self.live_provider, "live", values.live_provider, "Bộ dịch Live"),
+        self._hy_mt_installed = values.hy_mt_installed
+        for combo, active, label in (
+            (self.once_provider, values.one_shot_provider, "Bộ dịch một lần"),
+            (self.live_provider, values.live_provider, "Bộ dịch Live"),
         ):
             combo.setAccessibleName(label)
             combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(12)
-            for provider in providers.NAMES:
-                if providers.supports(provider, mode):
-                    combo.addItem(providers.NAMES[provider], provider)
-            combo.setCurrentIndex(max(0, combo.findData(active)))
-            selected = combo.currentData()
-            self._last_provider[mode, selected not in providers.ON_DEVICE] = selected
+            self._fill_providers(combo, active)
         self.provider_note = QLabel()
         self.provider_note.setWordWrap(True)
         self.provider_note.setObjectName("muted")
@@ -404,21 +373,25 @@ class SettingsDialog(QDialog):
         self.delete_google_key = QCheckBox("Xóa khóa Google đã lưu")
         self.delete_google_key.setEnabled("google" in values.saved_keys)
         if on_prepare:
-            for provider in ("firefox", "hy-mt"):
-                label = "Chuẩn bị Firefox" if provider == "firefox" else "Tải Hy-MT2-1.8B"
-                button = QPushButton(label)
-                button.clicked.connect(lambda _=False, p=provider: on_prepare(p))
-                self.prepare_buttons.append(button)
+            self.prepare_firefox = QPushButton("Chuẩn bị Firefox")
+            self.prepare_firefox.clicked.connect(lambda: on_prepare("firefox"))
+
+    def _fill_providers(self, combo, active) -> None:
+        from app.translate.providers import NAMES, ON_DEVICE
+
+        with QSignalBlocker(combo):
+            combo.clear()
+            for title, offline in (("Ngoại tuyến", True), ("Trực tuyến", False)):
+                add_connection_heading(combo, title)
+                for provider, label in NAMES.items():
+                    if (provider in ON_DEVICE) == offline and (provider != "hy-mt" or self._hy_mt_installed):
+                        combo.addItem(label, provider)
+            index = combo.findData(active) if active else -1
+            combo.setCurrentIndex(index if index >= 0 else combo.findData("local"))
 
     def _mode_provider(self):
         mode = self.provider_mode.currentData()
         return mode, self.live_provider if mode == "live" else self.once_provider
-
-    def _toggle_online(self, online: bool) -> None:
-        mode, combo = self._mode_provider()
-        provider = self._last_provider.get((mode, online), "google" if online else "local")
-        combo.setCurrentIndex(combo.findData(provider))
-        self._sync_provider_panel()
 
     def _sync_provider_panel(self) -> None:
         from app.translate.providers import ON_DEVICE
@@ -427,13 +400,8 @@ class SettingsDialog(QDialog):
         mode, combo = self._mode_provider()
         provider = combo.currentData()
         online = provider not in ON_DEVICE
-        self._last_provider[mode, online] = provider
-        self.offline_button.setChecked(not online)
-        self.online_button.setChecked(online)
         self.once_provider.setVisible(mode == "one_shot")
         self.live_provider.setVisible(mode == "live")
-        for index in range(combo.count()):
-            combo.view().setRowHidden(index, (combo.itemData(index) not in ON_DEVICE) != online)
         state = self.provider_states.get(provider, "")
         self.provider_note.setText(state)
         self.provider_note.setVisible(bool(state))
@@ -445,9 +413,8 @@ class SettingsDialog(QDialog):
         self._review_panel.setVisible(online)
         if online and provider != "google":
             self.engine.setCurrentIndex(self.engine.findData(provider))
-        for index, key in enumerate(("firefox", "hy-mt")):
-            if self.prepare_buttons:
-                self.prepare_buttons[index].setEnabled(not self.provider_states.get(key, "").startswith("Đang"))
+        if self.prepare_firefox is not None:
+            self.prepare_firefox.setEnabled(not self.provider_states.get("firefox", "").startswith("Đang"))
         self._review_models = ("google-nmt",) if provider == "google" else tuple(SUGGESTED_MODELS.get(provider, ("server",)))
         self.online_review.setText("\n\n".join(f"{model} · {ONLINE_GUIDE[model][0]}\n{ONLINE_GUIDE[model][1]}"
                                               for model in self._review_models))
@@ -501,9 +468,13 @@ class SettingsDialog(QDialog):
         self._model_test_running = False
         self._sync_provider_panel()
 
-    def set_provider_state(self, provider: str, state: str) -> None:
+    def set_provider_state(self, provider: str, state: str, *, hy_mt_installed: bool | None = None) -> None:
         if self.once_provider is not None:
             self.provider_states[provider] = state
+            if hy_mt_installed is not None and hy_mt_installed != self._hy_mt_installed:
+                self._hy_mt_installed = hy_mt_installed
+                for combo in (self.once_provider, self.live_provider):
+                    self._fill_providers(combo, combo.currentData())
             self._sync_provider_panel()
 
     # ---- remote translation engines -------------------------------------------------------------------

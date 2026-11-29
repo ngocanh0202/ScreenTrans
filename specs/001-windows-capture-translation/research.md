@@ -42,7 +42,7 @@
 
 ## Hy-MT
 
-**Quyết định** — Dùng `Hy-MT2-1.8B-Q4_K_M.gguf` chính thức của Tencent, chuẩn bị theo yêu cầu và xác minh SHA-256. Dùng bản CPU x64 của `llama-server`, lấy `b12359` trong phép thử hiện có làm bản đối chiếu đầu tiên. Tiến trình app quản lý chạy trên loopback và chỉ được dùng cho dịch một lần.
+**Quyết định** — Dùng `Hy-MT2-1.8B-Q4_K_M.gguf` chính thức của Tencent, tải theo yêu cầu và xác minh SHA-256. Dùng bản CPU x64 của `llama-server`, lấy `b12359` trong phép thử hiện có làm bản đối chiếu đầu tiên. Tiến trình app quản lý chạy trên loopback. Sau khi tải, người dùng có thể chọn chạy riêng cho dịch một lần hoặc Live.
 
 **Lý do** — Đã có thử nghiệm Windows trên i5-10300H. Trong các câu phân định được chất lượng, Hy-MT2 được chọn 24/33, và trung bình khoảng 1,63 giây mỗi câu trên mẫu đã đo. Cấu hình Live được lưu riêng để tốc độ của Hy-MT không thay đổi hành vi dịch nền mặc định.
 

@@ -154,6 +154,7 @@ class TrayApp(QObject):
         self._actual_ocr = ""
         self._actual_provider = ""
         self._preparing = set()
+        self._hy_mt_download_error = ""
         self._provider_settings = None
         self.provider_prepared.connect(self._on_provider_prepared)
         self._ids = itertools.count(1)
@@ -343,8 +344,8 @@ class TrayApp(QObject):
         engine = NAMES.get(p.engine, p.engine) if p.engine != "local" else "Máy"  # the model has its own tile
         return MainWindowState(
             status=self._capture_message or self.status_action.text(), game=p.name or p.id,
-            model=self.config.translator.model, engine=name(p.provider("one_shot")) if selected is not None else engine,
-            live_running=live_running, live_engine=name(p.provider("live")), actual_provider=self._actual_provider,
+            model=self.config.translator.model, engine=name(once[0]) if selected is not None else engine,
+            live_running=live_running, live_engine=name(live[0]), actual_provider=self._actual_provider,
             live_scope=("screen" if selected.scope == "whole" else "region") if selected is not None else p.scope,
             text_scale=self.config.overlay.text_scale,
             opacity=self.config.overlay.opacity, ocr=p.ocr if p.ocr != "auto" else "windows",
@@ -358,14 +359,16 @@ class TrayApp(QObject):
         )
 
     def _home_translation_options(self, profile):
+        from app.translate import assets
         from app.translate.providers import NAMES
         from app.translate.remote import DEFAULT_MODELS, SUGGESTED_MODELS
 
         llm = self._llm_settings()
         options = [("local", model, model, model) for model in self.model_actions]
         defaults = {"local": (self.config.translator.model,) * 2}
+        hy_mt_installed = assets.hy_mt_ready(self._data_dir())
         for provider, label in NAMES.items():
-            if provider == "local":
+            if provider == "local" or (provider == "hy-mt" and not hy_mt_installed):
                 continue
             model = llm["models"].get(provider) or DEFAULT_MODELS.get(provider, "")
             live_model = llm["live_models"].get(provider) or model
@@ -376,7 +379,15 @@ class TrayApp(QObject):
             else:
                 options.append((provider, model, live_model, label))
         once, live = profile.provider("one_shot"), profile.provider("live")
+        once = once if once in defaults else "local"
+        live = live if live in defaults else "local"
         return tuple(options), (once, defaults[once][0]), (live, defaults[live][1])
+
+    def _available_provider(self, profile, mode: str) -> str:
+        from app.translate import assets
+
+        provider = profile.provider(mode)
+        return "local" if provider == "hy-mt" and not assets.hy_mt_ready(self._data_dir()) else provider
 
     def _select_home_translation(self, mode: str, provider: str, model: str) -> None:
         from app.translate.providers import supports
@@ -678,6 +689,7 @@ class TrayApp(QObject):
     def open_models(self) -> None:
         """Cài đặt → Quản lý model: download / update / delete / use, or add an exported model from a folder."""
         from app.secrets import KeyStore
+        from app.translate import assets
 
         def save_repo(repo: str) -> None:  # not a secret: settings.json (the token stays in the key store)
             values = load_settings(self._data_dir())
@@ -689,12 +701,16 @@ class TrayApp(QObject):
                                       self.config.translator.model, self.switch_model,
                                       token_store=KeyStore(self._data_dir()),
                                       private_repo=repo if isinstance(repo, str) else "", save_repo=save_repo)
+        if self.selected_capture is not None and isinstance(dialog, ModelsDialog):
+            dialog.add_hy_mt_download(lambda: self._prepare_provider("hy-mt"))
+            dialog.set_hy_mt_state(assets.hy_mt_ready(self._data_dir()), "hy-mt" in self._preparing,
+                                   self._hy_mt_download_error)
 
         def closed() -> None:
             self._fill_model_menu()
             self.refresh_window()
 
-        self._present(dialog, "models", "🧠  Quản lý model", on_close=closed)
+        self._present(dialog, "models", "🧠  Quản lý model ngoại tuyến", on_close=closed)
 
     def _current(self) -> bool:
         """Only the active worker may change app state; a retired one (model switch) is ignored."""
@@ -959,7 +975,7 @@ class TrayApp(QObject):
         job = Job(next(self._ids), mode, image, origin, desktop=mode == "fullscreen")
         profile = self._profile()
         session = ScreenSession(job.id, frame.source_id, capture.scope, "one_shot", profile.id, profile.ocr,
-                                profile.provider("one_shot"), self.config.translator.model, capture.revision,
+                                self._available_provider(profile, "one_shot"), self.config.translator.model, capture.revision,
                                 frame.geometry_revision, "translating")
         self._selected_one_shot, self._selected_ticket = session, session.issue(job.id)
         self._fullscreen_origin = origin
@@ -1436,8 +1452,8 @@ class TrayApp(QObject):
             "google": "Đã có khóa · chỉ gửi văn bản OCR khi được chọn." if keys.get("google") else "Cần API key.",
             "firefox": ("Sẵn sàng" if node and node.is_file() and script.is_file() else "Thiếu bộ chạy Windows.")
                        if model else "Cần chuẩn bị mô hình.",
-            "hy-mt": "Sẵn sàng" if assets.hy_mt_model(data_dir) and assets.llama_server(data_dir)
-                     else "Cần chuẩn bị mô hình 1,13 GB. Chỉ dịch một lần.",
+            "hy-mt": "Sẵn sàng · Live có độ trễ tùy CPU." if assets.hy_mt_ready(data_dir)
+                     else "Tải mô hình trong Quản lý model ngoại tuyến.",
         }
         return {provider: "Đang chuẩn bị…" if provider in self._preparing else state for provider, state in states.items()}
 
@@ -1452,6 +1468,11 @@ class TrayApp(QObject):
         if provider in self._preparing or self._closing:
             return
         self._preparing.add(provider)
+        if provider == "hy-mt":
+            self._hy_mt_download_error = ""
+            for page in self.window.pages():
+                if isinstance(page, ModelsDialog):
+                    page.set_hy_mt_state(False, downloading=True)
         if self._provider_settings is not None:
             self._provider_settings.set_provider_state(provider, "Đang chuẩn bị…")
         data_dir = self._data_dir()
@@ -1469,21 +1490,34 @@ class TrayApp(QObject):
     @Slot(str, str)
     def _on_provider_prepared(self, provider: str, error: str) -> None:
         from app.secrets import KeyStore
+        from app.translate import assets
 
         self._preparing.discard(provider)
         state = f"Lỗi tải mô hình: {error}" if error else self._provider_states(KeyStore(self._data_dir()))[provider]
+        installed = None
+        if provider == "hy-mt":
+            installed = assets.hy_mt_ready(self._data_dir())
+            self._hy_mt_download_error = error
+            for page in self.window.pages():
+                if isinstance(page, ModelsDialog):
+                    page.set_hy_mt_state(installed, error=error)
+            self._worker_game = None
+            if installed and self._selected_live and self._window_profile().provider("live") == "hy-mt":
+                self._restart_live()
         if self._provider_settings is not None:
             try:
-                self._provider_settings.set_provider_state(provider, state)
+                self._provider_settings.set_provider_state(provider, state, hy_mt_installed=installed)
             except RuntimeError:  # the page may have been closed during preparation
                 self._provider_settings = None
         self.notify(state)
+        self.refresh_window()
 
     def open_window_settings(self) -> None:
         self.open_settings(use_live_profile=True)
 
     def open_settings(self, use_live_profile: bool = False) -> None:
         from app.secrets import KeyStore
+        from app.translate import assets
         from app.translate.remote import NAMES
         from app.usage import Usage
 
@@ -1509,7 +1543,8 @@ class TrayApp(QObject):
                                long_text_mode=self.config.overlay.long_text,
                                one_shot_provider=p0.provider("one_shot") if self.selected_capture is not None else None,
                                live_provider=p0.provider("live") if self.selected_capture is not None else None,
-                               provider_states=self._provider_states(keys) if self.selected_capture is not None else {})
+                               provider_states=self._provider_states(keys) if self.selected_capture is not None else {},
+                               hy_mt_installed=self.selected_capture is not None and assets.hy_mt_ready(self._data_dir()))
         dialog = self._settings_factory(shown)
         if hasattr(dialog, "set_provider_state"):
             self._provider_settings = dialog
@@ -1776,7 +1811,7 @@ class TrayApp(QObject):
                    "engine": p.engine, "llm": self._llm_payload(p), "auto_overrides": self._auto_overrides(p.id),
                    "data_dir": str(self._data_dir())}
         if self.selected_capture is not None:
-            choices = {mode: p.provider(mode) for mode in ("one_shot", "live")}
+            choices = {mode: self._available_provider(p, mode) for mode in ("one_shot", "live")}
             payload.update(providers=choices, provider_llm={e: self._llm_payload(p, e) for e in set(choices.values())})
         self.worker.submit(Job(self._set_game_job, "set_game", None, (0, 0), payload=payload))
         self._worker_game = p.id

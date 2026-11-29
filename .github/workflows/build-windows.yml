@@ -11,6 +11,10 @@ on:
       - ".github/scripts/build-version.sh"
   workflow_dispatch:
   workflow_call:
+    inputs:
+      upload_release:
+        type: boolean
+        default: false
 
 jobs:
   exe:
@@ -64,11 +68,18 @@ jobs:
         run: Compress-Archive -Path windows\dist\ScreenTrans -DestinationPath ScreenTrans-windows.zip
 
       - uses: actions/upload-artifact@v4
-        if: github.event_name != 'push' || github.ref_type != 'branch'
+        if: ${{ !inputs.upload_release && (github.event_name != 'push' || github.ref_type != 'branch') }}
         with:
           name: ScreenTrans-windows
           path: ScreenTrans-windows.zip
           retention-days: 30
+
+      - name: Upload Windows package to the draft release
+        if: inputs.upload_release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/upload-release-asset.sh ScreenTrans-windows.zip
 
       - name: Publish Windows preview
         if: github.event_name == 'push' && github.ref_type == 'branch'

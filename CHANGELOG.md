@@ -2,6 +2,13 @@
 
 ## Chưa phát hành
 
+## v0.5.1
+
+- **Windows** có ảnh xem trước khi chọn nguồn, bộ chọn vùng toàn màn hình và lớp phủ bám vị trí từng nhãn OCR. Nút **X** đóng về khay. Nút **Thoát** dừng ứng dụng.
+- **Android** có màn hình chính và trang Cài đặt theo bố cục Windows. Có thể chọn model, đổi phạm vi và bật Live từ màn hình chính.
+- **Bộ dịch** dùng tiêu đề màu cam cho các nhóm **Ngoại tuyến** và **Trực tuyến**. Trên Windows, tải **Tencent Hy-MT2-1.8B** từ **Quản lý model ngoại tuyến** để dùng cho dịch một lần hoặc Live.
+- **Cập nhật** trên cả hai nền tảng theo phiên bản ổn định. Bản phát hành gồm ZIP Windows và APK Android đã ký.
+
 ## v0.2.0
 
 - **Sửa Live vùng (Windows) dịch sai chỗ / ngoài vùng**: vùng Live giờ thuộc về cửa sổ nằm dưới vùng vừa chọn, không phải cửa sổ đang ở trước đó (mở app từ taskbar/tray từng làm taskbar `explorer.exe` thành "game", vùng bị tính theo dải taskbar rồi bị cắt). Taskbar / desktop / Start không bao giờ được nhận là game. Hoàn tác thay đổi tọa độ màn hình phụ (gốc màn hình trong Qt là điểm ảnh thật).

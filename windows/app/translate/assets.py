@@ -76,6 +76,10 @@ def llama_server(data_dir: Path) -> Path | None:
                  if path.is_file()), None)
 
 
+def hy_mt_ready(data_dir: Path) -> bool:
+    return hy_mt_model(data_dir) is not None and llama_server(data_dir) is not None
+
+
 def _download(asset: Asset, directory: Path, progress) -> Path:
     target = directory / (asset.name + ".download")
     digest = hashlib.sha256()

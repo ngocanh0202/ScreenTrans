@@ -27,6 +27,7 @@ import dev.screentrans.ui.Prefs
 import dev.screentrans.ui.SettingsPanel
 import dev.screentrans.ui.SettingsValues
 import dev.screentrans.ui.TermsPanel
+import dev.screentrans.ui.addConnectionHeading
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -156,9 +157,9 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     fun showTranslationChoices(anchor: View) {
         val p = profile()
         val popup = PopupMenu(context, anchor)
-        val offline = popup.menu.addSubMenu("Ngoại tuyến")
+        popup.menu.addConnectionHeading("Ngoại tuyến")
         localModels().forEach { (id, label) ->
-            offline.add(label).setOnMenuItemClickListener {
+            popup.menu.add(label).setOnMenuItemClickListener {
                 val changedModel = prefs.modelId != id
                 prefs.modelId = id
                 repo.save(profile(p.id).copy(engine = "local"))
@@ -166,12 +167,12 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
                 true
             }
         }
-        val online = popup.menu.addSubMenu("Trực tuyến")
+        popup.menu.addConnectionHeading("Trực tuyến")
         for ((engine, provider) in NAMES) {
             val selected = prefs.llmModels[engine] ?: DEFAULT_MODELS[engine].orEmpty()
             val choices = (listOf(selected) + SUGGESTED_MODELS[engine].orEmpty()).distinct()
             choices.forEach { model ->
-                online.add(if (model.isBlank()) provider else "$provider · $model").setOnMenuItemClickListener {
+                popup.menu.add(if (model.isBlank()) provider else "$provider · $model").setOnMenuItemClickListener {
                     if (!keyVault.has(engine)) {
                         showLlm(engine, model)
                     } else {

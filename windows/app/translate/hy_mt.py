@@ -22,12 +22,13 @@ def _free_port() -> int:
 class HyMtTranslate:
     model_id = "hy-mt2-1.8b-q4_k_m"
     model_version = "gguf-dc5f44fc-llama-b12359"
+    live = False
 
     def __init__(self, data_dir, helpers):
         self._model = assets.hy_mt_model(data_dir)
         self._server = assets.llama_server(data_dir)
         if self._model is None or self._server is None:
-            raise ProviderError("Hãy chuẩn bị Hy-MT2-1.8B trong Cài đặt.")
+            raise ProviderError("Hãy chuẩn bị Hy-MT2-1.8B trong Quản lý model ngoại tuyến.")
         self._helpers = helpers
         self._process = None
         self._base = ""
@@ -75,7 +76,7 @@ class HyMtTranslate:
                 prompt = f"Translate the following segment into Vietnamese, without additional explanation.\n\n{text}"
                 body = {"messages": [{"role": "user", "content": prompt}], "temperature": 0.0, "max_tokens": 768,
                         "stream": False}
-                reply = self._request("/v1/chat/completions", body=body, timeout=45.0)
+                reply = self._request("/v1/chat/completions", body=body, timeout=15.0 if self.live else 45.0)
                 content = reply["choices"][0]["message"]["content"]
                 if not isinstance(content, str) or not content.strip():
                     raise ValueError("empty translation")

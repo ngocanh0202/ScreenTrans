@@ -16,7 +16,7 @@ Bốn tổ hợp dùng cho cả một lần và Live. Nút hoặc phím tắt hi
 - Trạng thái hiển thị tên nguồn và phạm vi, phân biệt sẵn sàng, đang dịch, đang Live, tạm dừng, cần chọn nguồn lại, lỗi lấy ảnh, thiếu chữ và lỗi dịch.
 - Khi nguồn di chuyển, Live tính lại vùng và tọa độ lớp phủ. Cùng nguồn khả dụng lại có thể tự tiếp tục. Nguồn đóng hoặc màn hình mất kết nối cần người dùng chọn lại.
 - Lớp phủ che đúng khối chữ gốc, giữ hướng chữ và gỡ kết quả đã lệch vị trí. Ở 100%, cỡ chữ được ước lượng từ chiều cao dòng OCR. Hai chế độ căn trong màn hình giữ hành vi hiện có. Trường hợp bản dịch vượt sức chứa ở cỡ còn đọc được vẫn đọc được tới cuối bằng cuộn trong khung.
-- Mỗi chế độ có bộ dịch riêng, nhãn **Trên máy** hoặc **Trực tuyến**, trạng thái chuẩn bị và tên bộ thực sự tạo kết quả. **Hy-MT** chỉ khả dụng cho dịch một lần. Google Dịch cần người dùng chủ động chọn và nhập khóa.
+- Mỗi chế độ có bộ dịch riêng, tiêu đề nhóm **Ngoại tuyến** và **Trực tuyến**, trạng thái chuẩn bị và tên bộ thực sự tạo kết quả. **Hy-MT** xuất hiện cho cả hai chế độ sau khi tải từ Quản lý model ngoại tuyến. Google Dịch cần người dùng chủ động chọn và nhập khóa.
 
 ## Vòng đời cửa sổ
 

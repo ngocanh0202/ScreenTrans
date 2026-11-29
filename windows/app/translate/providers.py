@@ -13,7 +13,7 @@ ON_DEVICE = {"local", "firefox", "hy-mt"}
 
 
 def supports(provider, mode: str) -> bool:
-    return isinstance(provider, str) and provider in NAMES and (mode != "live" or provider != "hy-mt")
+    return mode in ("one_shot", "live") and isinstance(provider, str) and provider in NAMES
 
 
 def name(provider: str) -> str:

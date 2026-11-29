@@ -476,13 +476,32 @@ def test_full_source_batches_overlay_positions_and_skips_the_covered_text(qtbot,
     capture.shutdown()
 
 
-def test_home_switches_offline_and_online_models_independently(qtbot, tmp_path):
+def test_home_switches_offline_and_online_models_independently(qtbot, tmp_path, monkeypatch):
+    from app.gui.models_dialog import ModelsDialog
     from app.gui.settings_dialog import load_settings
+    from app.translate import assets
 
+    installed = False
+    monkeypatch.setattr(assets, "hy_mt_ready", lambda _: installed)
+    def prepare(provider, _):
+        nonlocal installed
+        assert provider == "hy-mt"
+        installed = True
+
+    monkeypatch.setattr(assets, "prepare", prepare)
     app, factory, _, _, _ = _app(qtbot, tmp_path=tmp_path, capture_backend=FakeCaptureBackend())
     factory.workers[0].ready.emit()
     window = app.window
     combo = window.translation_model
+    assert not any(combo.itemData(row) == ("hy-mt", "") for row in range(combo.count()))
+    app._models_factory = lambda *args, **kwargs: ModelsDialog(*args, **kwargs, fetch=lambda _: [], background=False)
+    app.open_models()
+    manager = window.pages()[-1]
+    assert manager.hy_mt_download.isEnabled()
+    manager.hy_mt_download.click()
+    qtbot.waitUntil(lambda: "Đã tải" in manager.hy_mt_status.text())
+    assert not manager.hy_mt_download.isEnabled()
+    manager.accept()
 
     def choose(provider, model):
         index = next(row for row in range(combo.count()) if combo.itemData(row) == (provider, model))
@@ -493,7 +512,8 @@ def test_home_switches_offline_and_online_models_independently(qtbot, tmp_path):
     assert app._profile().provider("one_shot") == "hy-mt"
     assert app._profile().provider("live") == "local"
     window.translation_mode.setCurrentIndex(window.translation_mode.findData("live"))
-    assert not any(combo.itemData(row) == ("hy-mt", "") for row in range(combo.count()))
+    choose("hy-mt", "")
+    assert app._profile().provider("live") == "hy-mt"
     choose("gemini", "gemini-3.5-flash-lite")
     assert app._profile().provider("live") == "gemini"
     assert load_settings(tmp_path)["llm"]["live_models"]["gemini"] == "gemini-3.5-flash-lite"

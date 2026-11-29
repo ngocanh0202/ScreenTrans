@@ -146,6 +146,33 @@ def test_live_translate_emits_partials_grouped_per_region(qtbot, run_worker):
     assert [[s.translation for s in g] for g in final] == [["VI One."], ["VI Two."]]
 
 
+def test_hy_mt_live_runs_one_sentence_at_a_time_and_ends_when_live_stops(qtbot, run_worker, monkeypatch, tmp_path):
+    from app.text.postprocess import Paragraph
+    from app.translate import providers
+
+    translated = []
+    tr = FakeTranslator(lambda source: "VI " + source)
+    tr.live = False
+
+    def translate(texts):
+        assert tr.live
+        translated.extend(texts)
+        return ["VI " + text for text in texts]
+
+    tr.translate = translate
+    monkeypatch.setattr(providers, "construct", lambda provider, *_: tr if provider == "hy-mt" else None)
+    w, rec = run_worker()
+    w.submit(Job(1, "set_game", None, (0, 0), payload={"data_dir": str(tmp_path),
+                                                     "providers": {"live": "hy-mt"}}))
+    qtbot.waitUntil(lambda: any(e[1] == 1 for e in rec.of("done")))
+    first = Paragraph("text", "First.", ["First."], 0, 0, 100, 20)
+    second = Paragraph("text", "Second.", ["Second."], 0, 30, 100, 50)
+    w.submit(Job(2, "live_translate", None, (0, 0), paragraphs=[[first, second]],
+                 live_active=lambda: not translated))
+    qtbot.waitUntil(lambda: ("job_failed", 2, "superseded") in rec.events)
+    assert translated == ["First."]
+
+
 def test_live_jobs_never_supersede_user_jobs(qtbot, run_worker):
     w, rec = run_worker(delay=0.3)
     qtbot.waitUntil(lambda: w.is_ready, timeout=5000)
