@@ -339,8 +339,8 @@ class MainActivity : Activity() {
         ocr.contentDescription = "Chọn bộ nhận diện chữ. ${ocr.text}"
         (pages.lastOrNull() as? SettingsPanel)?.render(values)
         val info = UpdateCenter.flow.info
-        update.visibility = if (info == null || UpdateCenter.flow.phase == "idle") View.GONE else View.VISIBLE
-        if (info != null) update.text = "Cập nhật ${info.version}"
+        update.visibility = View.VISIBLE
+        update.text = if (info != null) "Cập nhật ${info.version}" else "Cập nhật"
     }
 
     private fun requestSource() {
