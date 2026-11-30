@@ -9,6 +9,7 @@ import androidx.core.content.FileProvider
 import dev.screentrans.core.update.BuildInfo
 import dev.screentrans.core.update.UpdateChecker
 import dev.screentrans.core.update.UpdateFlow
+import dev.screentrans.core.update.UpdateInfo
 import dev.screentrans.core.update.parseBuildInfo
 import dev.screentrans.core.update.shouldCheck
 import dev.screentrans.ui.Prefs
@@ -48,6 +49,20 @@ object UpdateCenter {
             if (info != null) {
                 flow.onFound(info)
                 onChanged()
+            }
+        }
+    }
+
+    /** Manual "Cập nhật" tap: check the latest stable release now (no throttle write), then hand the found update
+     * to the UI through [onFound] — the caller opens the confirm dialog for it. Dev/unsigned builds never check. */
+    fun checkNow(context: Context, scope: CoroutineScope, onFound: (UpdateInfo) -> Unit) {
+        val current = buildInfo(context)
+        if (!current.signed || current.version == "dev") return
+        scope.launch {
+            val info = withContext(Dispatchers.IO) { UpdateChecker(::open).check(current) }
+            if (info != null) {
+                flow.onFound(info)
+                onFound(info)
             }
         }
     }

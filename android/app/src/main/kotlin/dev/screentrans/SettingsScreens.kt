@@ -201,22 +201,35 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     /** Shows the confirmation dialog first; after confirming, presents the download/install panel. */
     fun showUpdate() {
         val flow = UpdateCenter.flow
-        val info = flow.info ?: return
-        if (flow.phase !in listOf("available", "ready", "downloading")) return
+        if (flow.phase in listOf("available", "ready", "downloading")) {
+            val info = flow.info ?: return
 
-        // If already downloading or ready to install, skip confirmation and go straight to the panel
-        if (flow.phase in listOf("downloading", "ready")) {
-            showInstallPanel()
+            // If already downloading or ready to install, skip confirmation and go straight to the panel
+            if (flow.phase in listOf("downloading", "ready")) {
+                showInstallPanel()
+                return
+            }
+
+            val dialog = dev.screentrans.ui.UpdateDialog(context, info.version,
+                onConfirm = ::confirmUpdate,
+                onDefer = {
+                    prefs.deferredReleaseVersion = info.version
+                    host.dismiss()
+                })
+            host.present(dialog, focusable = false)
             return
         }
 
-        val dialog = dev.screentrans.ui.UpdateDialog(context, info.version,
-            onConfirm = ::confirmUpdate,
-            onDefer = {
-                prefs.deferredReleaseVersion = info.version
-                host.dismiss()
-            })
-        host.present(dialog, focusable = false)
+        // idle: the tap is the manual check — run it and ask through the update it finds
+        UpdateCenter.checkNow(context, scope) { found ->
+            val dialog = dev.screentrans.ui.UpdateDialog(context, found.version,
+                onConfirm = ::confirmUpdate,
+                onDefer = {
+                    prefs.deferredReleaseVersion = found.version
+                    host.dismiss()
+                })
+            host.present(dialog, focusable = false)
+        }
     }
 
     /** "Cập nhật ngay": the progress panel, and the download starts at once (it used to need a second tap). */
