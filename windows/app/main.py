@@ -113,6 +113,8 @@ class TrayApp(QObject):
     update_progress = Signal(int, int)
     update_done = Signal()
     update_failed = Signal(str)
+    update_notice = Signal(str)
+    manual_check_done = Signal()
     provider_prepared = Signal(str, str)
 
     def __init__(
@@ -208,10 +210,13 @@ class TrayApp(QObject):
         self.analysis_done.connect(self._on_analysis_done)
         self._update = UpdateState()
         self._update_zip: Path | None = None
+        self._manual_checking = False
         self.update_found.connect(self._on_update_found)
         self.update_progress.connect(self._on_update_progress)
         self.update_done.connect(self._on_update_done)
         self.update_failed.connect(self._on_update_failed)
+        self.update_notice.connect(self._on_update_notice)
+        self.manual_check_done.connect(self._on_manual_check_done)
         self._apply_saved_settings()
         self._build_tray()
         self._build_window()
@@ -492,6 +497,7 @@ class TrayApp(QObject):
         if marker.is_file():
             self.notify("Cập nhật lần trước lỗi; hãy tải bản mới từ trang phát hành.")
             marker.unlink(missing_ok=True)
+        self._render_update()  # manual entry stays visible even when the automatic check is skipped
         if BUILD_VERSION == "dev":
             return
         stamp = self._data_dir() / "update" / ("last_check_" + BUILD_VERSION)
@@ -565,6 +571,14 @@ class TrayApp(QObject):
         self._render_update()
         self.notify(f"Cập nhật: {message}")
 
+    @Slot(str)
+    def _on_update_notice(self, message: str) -> None:
+        self.notify(message)
+
+    @Slot()
+    def _on_manual_check_done(self) -> None:
+        self._manual_checking = False
+
     def _start_download(self, info) -> None:
         """"Cập nhật ngay" in the dialog, or the ⬆ button while an update is available."""
         if self._update.phase != "available" or self._update.info is None:
@@ -584,21 +598,30 @@ class TrayApp(QObject):
         threading.Thread(target=run, name="update-download", daemon=True).start()
 
     def _check_now(self) -> None:
+        if BUILD_VERSION == "dev" or self._manual_checking:
+            return
+        self._manual_checking = True
+
         def run() -> None:
-            info = check_for_update(BUILD_VERSION)
-            if info is not None:
-                self.update_found.emit(info)
-            else:
-                self.notify("Bản cập nhật mới nhất đã sẵn sàng.")  # inform: up to date
+            try:
+                info = check_for_update(BUILD_VERSION)
+                if info is not None:
+                    self.update_found.emit(info)
+                else:
+                    self.update_notice.emit("Bạn đang dùng phiên bản mới nhất.")
+            finally:
+                self.manual_check_done.emit()
         threading.Thread(target=run, name="update-check-manual", daemon=True).start()
 
     def _on_update_clicked(self) -> None:
-        """The ⬆ button: download an available update (also after "Để sau" or a failed try), apply a ready one."""
+        """Download an available update, apply a ready one, or check only from the idle phase."""
         if self._update.phase == "available" and self._update.info is not None:
             self._start_download(self._update.info)
-        elif self._update.can_apply:
+            return
+        if self._update.can_apply:
             self._apply_update()
-        else:
+            return
+        if self._update.phase == "idle":
             self._check_now()
 
     def _apply_update(self) -> None:
