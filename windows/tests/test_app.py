@@ -1638,3 +1638,107 @@ def test_update_dialog_confirm_starts_the_download(qtbot, tmp_path, monkeypatch)
     assert downloads == [info.version]
     app._on_update_clicked()  # while ready the button applies; a second download never starts
     assert downloads == [info.version]
+
+
+def test_idle_update_buttons_offer_a_manual_check(qtbot, tmp_path):
+    app, *_ = _app(qtbot, tmp_path=tmp_path)
+
+    assert app.update_action.isVisible()
+    assert app.update_action.text() == "Kiểm tra cập nhật"
+    assert app.window.update_button.isVisibleTo(app.window)
+    assert app.window.update_button.text() == "Kiểm tra cập nhật"
+
+
+def test_update_click_is_ignored_while_downloading(qtbot, tmp_path, monkeypatch):
+    from app.update import UpdateInfo
+
+    app, *_ = _app(qtbot, tmp_path=tmp_path)
+    app._update.on_found(UpdateInfo("v0.8.0", "ScreenTrans-windows.zip", "https://dl/zip", 100, None))
+    app._update.on_progress(10, 100)
+    checks = []
+    monkeypatch.setattr(app, "_check_now", lambda: checks.append("check"))
+
+    app._on_update_clicked()
+
+    assert checks == []
+
+
+def test_manual_check_reports_up_to_date_on_the_gui_thread(qtbot, tmp_path, monkeypatch):
+    import threading
+    import app.main as main_mod
+
+    app, *_ = _app(qtbot, tmp_path=tmp_path)
+    monkeypatch.setattr(main_mod, "BUILD_VERSION", "v0.7.0")
+    monkeypatch.setattr(main_mod, "check_for_update", lambda version: None)
+    shown = []
+    monkeypatch.setattr(app.tray, "showMessage", lambda title, message: shown.append(
+        (message, threading.current_thread() is threading.main_thread())))
+
+    app._on_update_clicked()
+
+    qtbot.waitUntil(lambda: bool(shown))
+    assert shown == [("Bạn đang dùng phiên bản mới nhất.", True)]
+
+
+def test_dev_build_never_starts_a_manual_update_check(qtbot, tmp_path, monkeypatch):
+    import app.main as main_mod
+
+    monkeypatch.setattr(main_mod, "BUILD_VERSION", "dev")
+    started = []
+
+    class RecordingThread:
+        def __init__(self, target, **kwargs):
+            self.target = target
+
+        def start(self):
+            started.append(self.target)
+
+    monkeypatch.setattr(main_mod.threading, "Thread", RecordingThread)
+    app, *_ = _app(qtbot, tmp_path=tmp_path)
+
+    app._on_update_clicked()
+
+    assert started == []
+
+
+def test_repeated_manual_clicks_share_the_in_flight_check(qtbot, tmp_path, monkeypatch):
+    import app.main as main_mod
+
+    app, *_ = _app(qtbot, tmp_path=tmp_path)
+    monkeypatch.setattr(main_mod, "BUILD_VERSION", "v0.7.0")
+    started = []
+
+    class RecordingThread:
+        def __init__(self, target, **kwargs):
+            self.target = target
+
+        def start(self):
+            started.append(self.target)
+
+    monkeypatch.setattr(main_mod.threading, "Thread", RecordingThread)
+
+    app._on_update_clicked()
+    app._on_update_clicked()
+
+    assert len(started) == 1
+
+
+def test_dev_build_manual_check_never_contacts_the_release_server(qtbot, tmp_path, monkeypatch):
+    import app.main as main_mod
+
+    class InlineThread:
+        def __init__(self, target, **kwargs):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    app, *_ = _app(qtbot, tmp_path=tmp_path)
+    calls = []
+    monkeypatch.setattr(main_mod, "BUILD_VERSION", "dev")
+    monkeypatch.setattr(main_mod, "check_for_update", lambda version: calls.append(version))
+    monkeypatch.setattr(main_mod.threading, "Thread", InlineThread)
+
+    app._on_update_clicked()
+
+    assert calls == []
