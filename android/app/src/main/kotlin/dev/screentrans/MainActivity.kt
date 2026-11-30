@@ -122,7 +122,7 @@ class MainActivity : Activity() {
         body.addView(dashboardLabel("ScreenTrans", 26f, bold = true))
         status = dashboardLabel("", 14f, ScreenTheme.primary, bold = true)
         body.addDashboardItem(status, 4)
-        update = dashboardButton("", ScreenTheme.primary, screens::showUpdate)
+        update = dashboardButton("", ScreenTheme.primary, action = screens::showUpdate)
         body.addDashboardItem(update)
 
         body.addDashboardCard("Nguồn chụp và phạm vi", outlineIcon(R.drawable.ic_outline_display, ScreenTheme.primary)).apply {
