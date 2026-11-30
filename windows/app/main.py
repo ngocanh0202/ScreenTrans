@@ -515,7 +515,7 @@ class TrayApp(QObject):
     def _render_update(self) -> None:
         s = self._update
         if s.phase == "idle":
-            text = None
+            text = "Kiểm tra cập nhật"
         elif s.phase == "available":
             text = f"⬆  Có bản mới {s.info.version} — Tải cập nhật"
         elif s.phase == "downloading":
@@ -583,12 +583,23 @@ class TrayApp(QObject):
             self.update_done.emit()
         threading.Thread(target=run, name="update-download", daemon=True).start()
 
+    def _check_now(self) -> None:
+        def run() -> None:
+            info = check_for_update(BUILD_VERSION)
+            if info is not None:
+                self.update_found.emit(info)
+            else:
+                self.notify("Bản cập nhật mới nhất đã sẵn sàng.")  # inform: up to date
+        threading.Thread(target=run, name="update-check-manual", daemon=True).start()
+
     def _on_update_clicked(self) -> None:
         """The ⬆ button: download an available update (also after "Để sau" or a failed try), apply a ready one."""
         if self._update.phase == "available" and self._update.info is not None:
             self._start_download(self._update.info)
         elif self._update.can_apply:
             self._apply_update()
+        else:
+            self._check_now()
 
     def _apply_update(self) -> None:
         if not getattr(sys, "frozen", False):
