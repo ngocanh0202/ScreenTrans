@@ -3,6 +3,7 @@ package dev.screentrans.ui
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.SpannableString
@@ -28,15 +29,16 @@ internal fun Menu.addConnectionHeading(title: String) {
     add(highlighted).isEnabled = false
 }
 
-internal fun Context.dashboardLabel(label: String, size: Float, color: Int = ScreenTheme.text, bold: Boolean = false) =
+internal fun Context.dashboardLabel(label: String, size: Float, color: Int = ScreenTheme.text, bold: Boolean = false, icon: Drawable? = null) =
     TextView(this).apply {
         text = label
         textSize = size
         setTextColor(color)
         if (bold) typeface = Typeface.DEFAULT_BOLD
+        if (icon != null) setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
     }
 
-internal fun Context.dashboardButton(label: String, fill: Int = ScreenTheme.elevated, action: () -> Unit) =
+internal fun Context.dashboardButton(label: String, fill: Int = ScreenTheme.elevated, icon: Drawable? = null, action: () -> Unit) =
     Button(this).apply {
         text = label
         isAllCaps = false
@@ -46,6 +48,7 @@ internal fun Context.dashboardButton(label: String, fill: Int = ScreenTheme.elev
         minHeight = context.dp(48)
         stateListAnimator = null
         setPadding(context.dp(10), context.dp(6), context.dp(10), context.dp(6))
+        if (icon != null) setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
         paintDashboardButton(fill)
         setOnClickListener { action() }
     }
@@ -67,12 +70,12 @@ internal fun Button.markDashboardChoice(selected: Boolean) {
     paintDashboardButton(if (selected) ScreenTheme.primary else ScreenTheme.elevated)
 }
 
-internal fun LinearLayout.addDashboardCard(title: String): LinearLayout = LinearLayout(context).also { card ->
+internal fun LinearLayout.addDashboardCard(title: String, icon: Drawable? = null): LinearLayout = LinearLayout(context).also { card ->
     card.orientation = LinearLayout.VERTICAL
     card.background = ScreenTheme.panel(context)
     val padding = context.dp(12)
     card.setPadding(padding, padding, padding, padding)
-    card.addView(context.dashboardLabel(title, 15f, bold = true))
+    card.addView(context.dashboardLabel(title, 15f, bold = true, icon = icon))
     addDashboardItem(card, 10)
 }
 

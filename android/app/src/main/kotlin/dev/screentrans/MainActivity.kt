@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -124,23 +125,23 @@ class MainActivity : Activity() {
         update = dashboardButton("", ScreenTheme.primary, screens::showUpdate)
         body.addDashboardItem(update)
 
-        body.addDashboardCard("Nguồn chụp và phạm vi").apply {
+        body.addDashboardCard("Nguồn chụp và phạm vi", outlineIcon(R.drawable.ic_outline_display, ScreenTheme.primary)).apply {
             sourceHint = dashboardLabel("", 13f, ScreenTheme.muted)
             sourceButton = dashboardButton("") {
                 if (CaptureService.running.value) CaptureService.stop(this@MainActivity) else requestSource()
             }
-            regionScope = dashboardButton("Dịch vùng") { screens.setScreenScope(false) }
-            screenScope = dashboardButton("Toàn màn hình") { screens.setScreenScope(true) }
-            chooseRegion = dashboardButton("Chọn vùng dịch…") { runOnSource(DashboardAction.REGION) }
+            regionScope = dashboardButton("Dịch vùng", icon = outlineIcon(R.drawable.ic_outline_translate, ScreenTheme.primary)) { screens.setScreenScope(false) }
+            screenScope = dashboardButton("Toàn màn hình", icon = outlineIcon(R.drawable.ic_outline_display, ScreenTheme.primary)) { screens.setScreenScope(true) }
+            chooseRegion = dashboardButton("Chọn vùng dịch…", icon = outlineIcon(R.drawable.ic_outline_display, ScreenTheme.primary)) { runOnSource(DashboardAction.REGION) }
             addDashboardItem(sourceHint)
             addDashboardItem(sourceButton)
             addDashboardItem(dashboardRow(regionScope, screenScope))
             addDashboardItem(chooseRegion)
         }
 
-        body.addDashboardCard("Dịch màn hình").apply {
-            oneShot = dashboardButton("Dịch một lần", ScreenTheme.primary) { runOnSource(DashboardAction.ONCE) }
-            live = dashboardButton("Bật Live") {
+        body.addDashboardCard("Dịch màn hình", outlineIcon(R.drawable.ic_outline_translate, ScreenTheme.primary)).apply {
+            oneShot = dashboardButton("Dịch một lần", ScreenTheme.primary, icon = outlineIcon(R.drawable.ic_outline_translate, ScreenTheme.textOn(ScreenTheme.primary))) { runOnSource(DashboardAction.ONCE) }
+            live = dashboardButton("Bật Live", icon = outlineIcon(R.drawable.ic_outline_display, ScreenTheme.primary)) {
                 if (CaptureService.liveRunning.value) CaptureService.runDashboard(DashboardAction.STOP_LIVE)
                 else runOnSource(DashboardAction.START_LIVE)
             }
@@ -148,13 +149,13 @@ class MainActivity : Activity() {
             addDashboardItem(live)
         }
 
-        body.addDashboardCard("Bộ dịch").apply {
-            model = dashboardButton("") { screens.showTranslationChoices(model) }
+        body.addDashboardCard("Bộ dịch", outlineIcon(R.drawable.ic_outline_translate, ScreenTheme.primary)).apply {
+            model = dashboardButton("", icon = outlineIcon(R.drawable.ic_outline_translate, ScreenTheme.primary)) { screens.showTranslationChoices(model) }
             addDashboardItem(model)
         }
 
-        body.addDashboardCard("Nhận diện chữ (OCR)").apply {
-            ocr = dashboardButton("") {
+        body.addDashboardCard("Nhận diện chữ (OCR)", outlineIcon(R.drawable.ic_outline_ocr, ScreenTheme.primary)).apply {
+            ocr = dashboardButton("", icon = outlineIcon(R.drawable.ic_outline_ocr, ScreenTheme.primary)) {
                 PopupMenu(this@MainActivity, ocr).apply {
                     OCR_OPTIONS.forEach { (key, label) ->
                         menu.add(label).setOnMenuItemClickListener { screens.setOcr(key); true }
@@ -165,10 +166,10 @@ class MainActivity : Activity() {
             addDashboardItem(ocr)
         }
 
-        body.addDashboardCard("Công cụ").apply {
+        body.addDashboardCard("Công cụ", outlineIcon(R.drawable.ic_outline_tools, ScreenTheme.primary)).apply {
             addDashboardItem(dashboardRow(
-                dashboardButton("Thuật ngữ", action = screens::showTerms),
-                dashboardButton("Dữ liệu", action = screens::showData),
+                dashboardButton("Thuật ngữ", icon = outlineIcon(R.drawable.ic_outline_terms, ScreenTheme.primary), action = screens::showTerms),
+                dashboardButton("Dữ liệu", icon = outlineIcon(R.drawable.ic_outline_data, ScreenTheme.primary), action = screens::showData),
             ))
         }
         return LinearLayout(this).apply {
@@ -177,9 +178,11 @@ class MainActivity : Activity() {
                 isFillViewport = true
                 addView(body)
             }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-            addDashboardItem(dashboardButton("Cài đặt đầy đủ", action = ::openSettings), 8)
+            addDashboardItem(dashboardButton("Cài đặt đầy đủ", icon = outlineIcon(R.drawable.ic_outline_settings, ScreenTheme.primary), action = ::openSettings), 8)
         }
     }
+
+    private fun outlineIcon(resId: Int, color: Int): Drawable? = getDrawable(resId)?.apply { setTint(color) }
 
     private fun openSettings() = openPage(screens.settingsPanel(emptyList(), onClose = null))
 

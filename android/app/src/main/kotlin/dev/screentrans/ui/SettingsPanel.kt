@@ -5,6 +5,7 @@ import android.content.Context
 import android.view.MotionEvent
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import dev.screentrans.R
 
 data class SettingsValues(
     val readable: Boolean,
@@ -36,7 +37,7 @@ class SettingsPanel(
     private val paddle = context.dashboardButton(OCR_OPTIONS.getValue("paddle")) { onOcrEngine("paddle") }
     private val mlkit = context.dashboardButton(OCR_OPTIONS.getValue("mlkit")) { onOcrEngine("mlkit") }
     private val scale = context.dashboardLabel("", 15f, bold = true).apply { gravity = android.view.Gravity.CENTER }
-    private val translation = context.dashboardButton("") { open(onTranslation) }
+    private val translation = context.dashboardButton("", icon = context.getDrawable(R.drawable.ic_outline_translate)?.apply { setTint(ScreenTheme.primary) }) { open(onTranslation) }
     private val profile = context.dashboardLabel("", 13f, ScreenTheme.muted)
 
     init {
@@ -46,33 +47,33 @@ class SettingsPanel(
             val pad = context.dp(12)
             setPadding(pad, pad, pad, pad)
         }
-        addView(context.dashboardLabel("Cài đặt", 22f, bold = true))
+        addView(context.dashboardLabel("Cài đặt", 22f, bold = true, icon = context.getDrawable(R.drawable.ic_outline_settings)?.apply { setTint(ScreenTheme.primary) }))
         val body = LinearLayout(context).apply { orientation = VERTICAL }
-        body.addDashboardCard("Bộ dịch").apply {
+        body.addDashboardCard("Bộ dịch", context.getDrawable(R.drawable.ic_outline_translate)?.apply { setTint(ScreenTheme.primary) }).apply {
             addDashboardItem(profile)
             addDashboardItem(translation)
-            addDashboardItem(context.dashboardButton("Quản lý model ngoại tuyến") { open(onModels) })
+            addDashboardItem(context.dashboardButton("Quản lý model ngoại tuyến", icon = context.getDrawable(R.drawable.ic_outline_model)?.apply { setTint(ScreenTheme.primary) }) { open(onModels) })
         }
-        body.addDashboardCard("Hiển thị").apply {
-            addDashboardItem(context.dashboardLabel("Kiểu bản dịch", 13f))
+        body.addDashboardCard("Hiển thị", context.getDrawable(R.drawable.ic_outline_display)?.apply { setTint(ScreenTheme.primary) }).apply {
+            addDashboardItem(context.dashboardLabel("Kiểu bản dịch", 13f, icon = context.getDrawable(R.drawable.ic_outline_display)?.apply { setTint(ScreenTheme.primary) }))
             addDashboardItem(context.dashboardRow(readable, likeGame))
-            addDashboardItem(context.dashboardLabel("Cỡ chữ bản dịch", 13f))
+            addDashboardItem(context.dashboardLabel("Cỡ chữ bản dịch", 13f, icon = context.getDrawable(R.drawable.ic_outline_display)?.apply { setTint(ScreenTheme.primary) }))
             addDashboardItem(context.dashboardRow(
-                context.dashboardButton("Giảm") { onScale(false) },
+                context.dashboardButton("Giảm", icon = context.getDrawable(R.drawable.ic_outline_display)?.apply { setTint(ScreenTheme.primary) }) { onScale(false) },
                 scale,
-                context.dashboardButton("Tăng") { onScale(true) },
+                context.dashboardButton("Tăng", icon = context.getDrawable(R.drawable.ic_outline_display)?.apply { setTint(ScreenTheme.primary) }) { onScale(true) },
             ))
-            addDashboardItem(context.dashboardLabel("Bản dịch dài", 13f))
+            addDashboardItem(context.dashboardLabel("Bản dịch dài", 13f, icon = context.getDrawable(R.drawable.ic_outline_translate)?.apply { setTint(ScreenTheme.primary) }))
             addDashboardItem(context.dashboardRow(grow, shrink))
         }
-        body.addDashboardCard("Nhận diện chữ (OCR)").apply {
+        body.addDashboardCard("Nhận diện chữ (OCR)", context.getDrawable(R.drawable.ic_outline_ocr)?.apply { setTint(ScreenTheme.primary) }).apply {
             addDashboardItem(paddle)
             addDashboardItem(mlkit)
         }
         if (tools.isNotEmpty()) {
-            val card = body.addDashboardCard("Công cụ")
+            val card = body.addDashboardCard("Công cụ", context.getDrawable(R.drawable.ic_outline_tools)?.apply { setTint(ScreenTheme.primary) })
             tools.forEach { tile ->
-                card.addDashboardItem(context.dashboardButton(tile.label) { open(tile.action) })
+                card.addDashboardItem(context.dashboardButton(tile.label, icon = context.getDrawable(R.drawable.ic_outline_tools)?.apply { setTint(ScreenTheme.primary) }) { open(tile.action) })
             }
         }
         addView(ScrollView(context).apply {

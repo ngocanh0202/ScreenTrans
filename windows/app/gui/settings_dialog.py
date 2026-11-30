@@ -12,6 +12,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
 
+from app.gui.icons import outline_icon
 from app.gui.model_choices import add_connection_heading
 from app.gui.model_guide import ONLINE_GUIDE
 from app.gui.overlay import FONT
@@ -148,6 +149,7 @@ class SettingsDialog(QDialog):
         self.auto_every.setSuffix(" câu mới")
         self.auto_every.setValue(values.auto_every)
         self.floating_button_cb = QCheckBox("Hiển thị nút nổi khi ẩn cửa sổ")
+        self.floating_button_cb.setIcon(outline_icon("capture"))
         self.floating_button_cb.setChecked(values.floating_button)
 
         # every combo / field shrinks to the page width: a long item must never widen the page past the window
@@ -229,6 +231,7 @@ class SettingsDialog(QDialog):
             google.addWidget(self.delete_google_key)
         if on_models is not None:
             self.models_button = QPushButton("Quản lý model ngoại tuyến…")
+            self.models_button.setIcon(outline_icon("model"))
             self.models_button.clicked.connect(on_models)
             tr.addWidget(self.models_button)
 
@@ -258,6 +261,7 @@ class SettingsDialog(QDialog):
             self.online_review.setWordWrap(True)
             review.addWidget(self.online_review)
             self.run_model_test = QPushButton("Đo tốc độ và đối chiếu 3 câu mẫu qua API")
+            self.run_model_test.setIcon(outline_icon("analysis"))
             self.run_model_test.clicked.connect(self._run_model_test)
             review.addWidget(self.run_model_test)
             self.model_test_output = QLabel()
@@ -281,11 +285,13 @@ class SettingsDialog(QDialog):
         row(g, "Ghi chú game cho LLM", self.notes)
         if on_terms is not None:
             self.terms_button = QPushButton("Xem / sửa thuật ngữ…")
+            self.terms_button.setIcon(outline_icon("terms"))
             self.terms_button.clicked.connect(on_terms)
             g.addWidget(self.terms_button)
         row(g, "Tự phân tích khi có", self.auto_every)
         if on_analysis is not None:
             self.analysis_button = QPushButton("Phân tích game…")
+            self.analysis_button.setIcon(outline_icon("analysis"))
             self.analysis_button.clicked.connect(on_analysis)
             g.addWidget(self.analysis_button)
 
@@ -371,9 +377,11 @@ class SettingsDialog(QDialog):
         self.google_key.setEchoMode(QLineEdit.Password)
         self.google_key.setPlaceholderText("Đã lưu · nhập để thay" if "google" in values.saved_keys else "Dán API key")
         self.delete_google_key = QCheckBox("Xóa khóa Google đã lưu")
+        self.delete_google_key.setIcon(outline_icon("key"))
         self.delete_google_key.setEnabled("google" in values.saved_keys)
         if on_prepare:
             self.prepare_firefox = QPushButton("Chuẩn bị Firefox")
+            self.prepare_firefox.setIcon(outline_icon("model"))
             self.prepare_firefox.clicked.connect(lambda: on_prepare("firefox"))
 
     def _fill_providers(self, combo, active) -> None:
@@ -488,6 +496,7 @@ class SettingsDialog(QDialog):
         self._saved_keys, self._used_today = tuple(values.saved_keys), values.used_today
         self._deleted: list[str] = []
         self.delete_key = QPushButton("Xóa key đã lưu")
+        self.delete_key.setIcon(outline_icon("key"))
         self.delete_key.clicked.connect(self._delete_key)
         self.notes = QPlainTextEdit(values.llm_notes)
         self.notes.setPlaceholderText("Bối cảnh, nhân vật và cách xưng hô — gửi kèm mỗi lần dịch bằng LLM.\n"

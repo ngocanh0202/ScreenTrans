@@ -2,6 +2,10 @@
 
 ## Chưa phát hành
 
+## v0.6.0
+
+- **Giao diện (cả hai nền tảng)**: Android và Windows dùng **Outline icon** trước mỗi nhãn trong màn hình chính và cài đặt, màu icon lấy từ theme hiện tại của app.
+
 ## v0.5.2
 
 - Phát hành ZIP Windows và APK Android đã ký để kiểm tra cập nhật từ v0.5.1 qua GitHub công khai.
