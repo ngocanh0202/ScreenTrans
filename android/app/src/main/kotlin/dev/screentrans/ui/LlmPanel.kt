@@ -10,6 +10,7 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
+import dev.screentrans.R
 import dev.screentrans.core.llm.DEFAULT_MODELS
 import dev.screentrans.core.llm.NAMES
 
@@ -87,12 +88,12 @@ class LlmPanel(
         val pad = context.dp(12)
         setPadding(pad, pad, pad, pad)
         val body = LinearLayout(context).apply { orientation = VERTICAL }
-        body.addView(context.dashboardLabel("Bộ dịch", 22f, bold = true))
+        body.addView(context.dashboardLabel("Bộ dịch", 22f, bold = true, icon = context.getDrawable(R.drawable.ic_outline_translate)?.apply { setTint(ScreenTheme.primary) }))
         body.addDashboardItem(context.dashboardLabel(v.game, 13f, ScreenTheme.muted), 4)
-        body.addDashboardCard("Bộ dịch đang dùng").addDashboardItem(provider)
-        localCard = body.addDashboardCard("Mô hình ngoại tuyến")
+        body.addDashboardCard("Bộ dịch đang dùng", context.getDrawable(R.drawable.ic_outline_translate)?.apply { setTint(ScreenTheme.primary) }).addDashboardItem(provider)
+        localCard = body.addDashboardCard("Mô hình ngoại tuyến", context.getDrawable(R.drawable.ic_outline_model)?.apply { setTint(ScreenTheme.primary) })
         localCard.addDashboardItem(localChips)
-        localCard.addDashboardItem(context.dashboardButton("Quản lý model", action = onMoreModels))
+        localCard.addDashboardItem(context.dashboardButton("Quản lý model", icon = context.getDrawable(R.drawable.ic_outline_model)?.apply { setTint(ScreenTheme.primary) }, action = onMoreModels))
         remoteCard = body.addDashboardCard("Cấu hình trực tuyến")
         fun row(label: String, view: android.view.View): android.view.View {
             val r = LinearLayout(context).apply {

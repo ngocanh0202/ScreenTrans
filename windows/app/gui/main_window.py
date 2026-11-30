@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCo
                                QLabel, QLineEdit, QMainWindow, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
                                QVBoxLayout, QWidget)
 
+from app.gui.icons import outline_icon
 from app.gui.overlay import FONT
 from app.gui.settings_dialog import OPACITIES, SCALES, nearest
 from app.gui.theme import COLORS
@@ -180,16 +181,18 @@ class MainWindow(QMainWindow):
         self.capture_group = capture.parentWidget()
         capture.addWidget(self.game_label)
         self.source_button = QPushButton("Chọn nguồn chụp…")
+        self.source_button.setIcon(outline_icon("capture"))
         self.source_button.clicked.connect(self.select_source.emit)
         capture.addWidget(self.source_button)
         self.source_button.hide()
-        self.scope_region_button = self._segment("▭  Vùng", lambda: self.live_scope_changed.emit("region"))
-        self.scope_screen_button = self._segment("⛶  Cả màn hình", lambda: self.live_scope_changed.emit("screen"))
+        self.scope_region_button = self._segment("▭  Vùng", lambda: self.live_scope_changed.emit("region"), outline_icon("region"))
+        self.scope_screen_button = self._segment("⛶  Cả màn hình", lambda: self.live_scope_changed.emit("screen"), outline_icon("screen"))
         group = QButtonGroup(self)
         group.setExclusive(True)
         group.addButton(self.scope_region_button)
         group.addButton(self.scope_screen_button)
         self.select_region_button = QPushButton("✎  Chọn vùng Live…")
+        self.select_region_button.setIcon(outline_icon("region"))
         self.select_region_button.setProperty("segment", True)
         self.select_region_button.setMinimumHeight(34)
         self.select_region_button.clicked.connect(self.select_live_region.emit)
@@ -205,12 +208,16 @@ class MainWindow(QMainWindow):
         translation = self._card(layout, "Dịch màn hình")
         self.translation_group = translation.parentWidget()
         self.region_button = self._action("", self.translate_region.emit, "primary")
+        self.region_button.setIcon(outline_icon("region"))
         self.fullscreen_button = self._action("", self.translate_fullscreen.emit)
+        self.fullscreen_button.setIcon(outline_icon("screen"))
         translation.addLayout(self._pair(self.region_button, self.fullscreen_button))
         self.translate_button = self._action("Dịch một lần", self.translate_selected.emit, "primary")
+        self.translate_button.setIcon(outline_icon("translate"))
         translation.addWidget(self.translate_button)
         self.translate_button.hide()
         self.live_button = self._action("", self.toggle_live.emit, "live")
+        self.live_button.setIcon(outline_icon("live"))
         translation.addWidget(self.live_button)
 
         quick = self._card(layout, "Bộ dịch")
@@ -266,10 +273,10 @@ class MainWindow(QMainWindow):
         self.engine_button = self._tool(self.open_settings.emit)
         ocr.addLayout(self._pair(self.engine_button, self.model_button))
         self.terms_button = self._tool(self.edit_terms.emit)
-        self._set_tool(self.terms_button, "📖  Thuật ngữ")
+        self._set_tool(self.terms_button, "Thuật ngữ", icon=outline_icon("terms"))
         self.edit_button = self._tool(self.edit_last.emit)
         self.analysis_button = self._tool(self.open_analysis.emit)
-        self._set_tool(self.analysis_button, "🔍  Phân tích game")
+        self._set_tool(self.analysis_button, "Phân tích game", icon=outline_icon("analysis"))
         for i, button in enumerate((self.terms_button, self.edit_button, self.analysis_button)):
             tools.addWidget(button, i // 2, i % 2)
         tools_box.addLayout(tools)
@@ -281,11 +288,14 @@ class MainWindow(QMainWindow):
 
         layout.addStretch(1)
         footer = QHBoxLayout()
-        self.data_button = QPushButton("📁  Dữ liệu")
+        self.data_button = QPushButton("Dữ liệu")
+        self.data_button.setIcon(outline_icon("data"))
         self.data_button.clicked.connect(self.open_data_dir.emit)
-        self.settings_button = QPushButton("⚙  Cài đặt đầy đủ")
+        self.settings_button = QPushButton("Cài đặt đầy đủ")
+        self.settings_button.setIcon(outline_icon("settings"))
         self.settings_button.clicked.connect(self.open_settings.emit)
-        self.quit_button = QPushButton("⏻  Thoát")
+        self.quit_button = QPushButton("Thoát")
+        self.quit_button.setIcon(outline_icon("power"))
         self.quit_button.setAccessibleName("Thoát")
         self.quit_button.clicked.connect(self.quit_requested.emit)
         for button in (self.data_button, self.settings_button, self.quit_button):
@@ -378,12 +388,12 @@ class MainWindow(QMainWindow):
             self.actual_ocr_label.setVisible(bool(state.actual_ocr))
             self.ocr_scale_combo.setCurrentIndex(nearest(OCR_SCALES, state.ocr_scale))
             self._set_tool(self.engine_button, f"Dịch một lần: {state.engine}" if state.capture_enabled
-                           else f"🌐  Dịch bằng: {state.engine}")
+                           else f"Dịch bằng: {state.engine}", icon=outline_icon("translate"))
             self._set_tool(self.model_button, f"Live: {state.live_engine}" if state.capture_enabled
-                           else f"🧠  Model: {state.model}")
+                           else f"Model: {state.model}", icon=outline_icon("model"))
             self.actual_provider_label.setText(f"Kết quả gần nhất: {state.actual_provider}" if state.actual_provider else "")
             self.actual_provider_label.setVisible(bool(state.actual_provider))
-            self._set_tool(self.edit_button, "✏  Sửa bản dịch", state.edit_hotkey)
+            self._set_tool(self.edit_button, "Sửa bản dịch", state.edit_hotkey, icon=outline_icon("edit"))
             for widget in (self.live_button, self.scope_region_button, self.scope_screen_button, self.select_region_button):
                 widget.style().unpolish(widget)
                 widget.style().polish(widget)
@@ -520,11 +530,13 @@ class MainWindow(QMainWindow):
         button.clicked.connect(slot)
         return button
 
-    def _segment(self, text: str, slot) -> QPushButton:
+    def _segment(self, text: str, slot, icon=None) -> QPushButton:
         button = QPushButton(text)
         button.setCheckable(True)
         button.setProperty("segment", True)
         button.setMinimumHeight(34)
+        if icon is not None:
+            button.setIcon(icon)
         button.clicked.connect(slot)
         return button
 
@@ -537,9 +549,11 @@ class MainWindow(QMainWindow):
         return button
 
     @staticmethod
-    def _set_tool(button: "_ToolButton", text: str, hotkey: str = "") -> None:
+    def _set_tool(button: "_ToolButton", text: str, hotkey: str = "", icon=None) -> None:
         button.set_full_text(text)
         button.setToolTip(f"{text} ({hotkey})" if hotkey else text)
+        if icon is not None:
+            button.setIcon(icon)
 
     @staticmethod
     def _label(text: str) -> QLabel:
