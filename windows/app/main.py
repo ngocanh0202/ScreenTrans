@@ -2060,10 +2060,12 @@ def self_test(model_dir: Path | None = None) -> int:
     import mss  # noqa: F401
     from transformers import MarianTokenizer, MBartTokenizerFast  # noqa: F401
 
+    from app.gui.icons import validate_icons
     from app.ocr.windows_ocr import language_available
 
     Glossary.load(*game_glossaries(), COMMON_GLOSSARY)
     app_icon()
+    icon_count = validate_icons()
     sample = ""
     if model_dir is not None:
         from app.translate.ct2 import Ct2Translator
@@ -2083,7 +2085,7 @@ def self_test(model_dir: Path | None = None) -> int:
         ppocr_status = "OK"
 
     print(f"OK (ctranslate2 {ctranslate2.__version__}, english ocr: {language_available('en')}, "
-          f"ppocr-v6: {ppocr_status}, build {BUILD_SHA[:7]}{sample})")
+          f"ppocr-v6: {ppocr_status}, icons: {icon_count}, build {BUILD_SHA[:7]}{sample})")
     return 0
 
 
