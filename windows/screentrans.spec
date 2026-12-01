@@ -13,6 +13,7 @@ datas = [
     (str(ROOT / "windows" / "config.yaml"), "windows"),
     (str(ROOT / "LICENSE"), "."),
     (str(ROOT / "NOTICE.md"), "."),
+    (str(ROOT / "windows" / "app" / "gui" / "assets"), "app/gui/assets"),
 ]
 hiddenimports = (
     collect_submodules("winrt")
