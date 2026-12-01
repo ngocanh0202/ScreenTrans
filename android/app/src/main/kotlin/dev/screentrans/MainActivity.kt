@@ -286,6 +286,7 @@ class MainActivity : Activity() {
             setContentView(UpdateDialog(this@MainActivity, info.version,
                 onConfirm = { dismiss(); screens.confirmUpdate() },
                 onDefer = { prefs.deferredReleaseVersion = info.version; dismiss() },
+                notes = info.notes,
             ))
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setCanceledOnTouchOutside(false)

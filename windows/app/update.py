@@ -29,6 +29,7 @@ class UpdateInfo:
     asset_url: str
     size: int
     digest: str | None
+    notes: str = ""
 
 
 def _open(url: str) -> bytes:
@@ -109,7 +110,7 @@ def check_for_update(current_version: str, opener=_open) -> UpdateInfo | None:
         size = int(asset["size"])
         if asset["browser_download_url"] != url or size <= 0:
             return None
-        return UpdateInfo(tag, ASSET_NAME, url, size, asset.get("digest"))
+        return UpdateInfo(tag, ASSET_NAME, url, size, asset.get("digest"), release.get("body") or "")
     except (OSError, TypeError, ValueError, KeyError, StopIteration):
         return None
 
