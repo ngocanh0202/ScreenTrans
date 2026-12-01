@@ -1640,13 +1640,27 @@ def test_update_dialog_confirm_starts_the_download(qtbot, tmp_path, monkeypatch)
     assert downloads == [info.version]
 
 
-def test_idle_update_buttons_offer_a_manual_check(qtbot, tmp_path):
+def test_no_update_button_on_main_screen_or_tray(qtbot, tmp_path):
     app, *_ = _app(qtbot, tmp_path=tmp_path)
 
-    assert app.update_action.isVisible()
-    assert app.update_action.text() == "Kiểm tra cập nhật"
-    assert app.window.update_button.isVisibleTo(app.window)
-    assert app.window.update_button.text() == "Kiểm tra cập nhật"
+    assert not hasattr(app, "update_action")
+    assert not hasattr(app.window, "update_button")
+    assert all("cập nhật" not in a.text().lower() for a in app._menu.actions())
+
+
+def test_update_button_at_bottom_of_settings(qtbot, tmp_path):
+    app, *_ = _app(qtbot, tmp_path=tmp_path)
+
+    app.open_settings()
+    dialog = app._settings_update_dialog
+    assert dialog.update_button.text() == "Kiểm tra cập nhật"
+    assert dialog.layout().itemAt(dialog.layout().count() - 1).widget() is dialog.update_button
+
+
+def test_header_shows_current_version(qtbot, tmp_path):
+    app, *_ = _app(qtbot, tmp_path=tmp_path)
+
+    assert app.window.version_label.text() != ""
 
 
 def test_update_click_is_ignored_while_downloading(qtbot, tmp_path, monkeypatch):

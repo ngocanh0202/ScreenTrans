@@ -78,6 +78,7 @@ def save_settings(data_dir: Path, values: dict) -> None:
 
 class SettingsDialog(QDialog):
     model_test_finished = Signal(str, object)
+    update_clicked = Signal()
 
     def __init__(self, values: SettingsValues, game: str = "", parent=None, on_terms=None, models=None,
                  on_models=None, on_analysis=None, on_prepare=None, on_read_key=None):
@@ -317,8 +318,18 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        # update lives at the bottom of Settings, separate from saving settings
+        self.update_button = QPushButton("Kiểm tra cập nhật")
+        self.update_button.setMinimumHeight(40)
+        self.update_button.clicked.connect(self.update_clicked.emit)
+        layout.addWidget(self.update_button)
         # no fixed size: shown as a page of the 520 px main window, which scrolls it (a 520 px dialog was cut off)
         self.setMinimumWidth(0)
+
+    def set_update(self, text: str | None, enabled: bool = True) -> None:
+        """Update button at the bottom of Settings; `text` mirrors `UpdateState` (None → manual check)."""
+        self.update_button.setText(text or "Kiểm tra cập nhật")
+        self.update_button.setEnabled(enabled)
 
     def values(self) -> SettingsValues:
         ocr = str(self.ocr.currentData()) or "windows"

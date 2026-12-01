@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCo
                                QVBoxLayout, QWidget)
 
 from app.gui.icons import outline_icon
+from app.build_info import BUILD_VERSION
 from app.gui.overlay import FONT
 from app.gui.settings_dialog import OPACITIES, SCALES, nearest
 from app.gui.theme import COLORS
@@ -158,20 +159,24 @@ class MainWindow(QMainWindow):
         layout.setSpacing(10)
 
         # ---- header: what the app is doing, for which game -------------------------------------------
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
         title = QLabel("🌐  ScreenTrans")
         title.setObjectName("title")
+        self.version_label = QLabel(BUILD_VERSION)
+        self.version_label.setObjectName("muted")
+        self.version_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        header.addWidget(title)
+        header.addStretch(1)
+        header.addWidget(self.version_label)
         self.status_label = QLabel()
         self.status_label.setObjectName("status")
         self.status_label.setWordWrap(True)
         self.game_label = QLabel()
         self.game_label.setObjectName("muted")
         self.game_label.setWordWrap(True)
-        layout.addWidget(title)
+        layout.addLayout(header)
         layout.addWidget(self.status_label)
-        self.update_button = self._action("", self.update_clicked.emit, "primary")
-        self.update_button.setMinimumHeight(40)
-        self.update_button.hide()
-        layout.addWidget(self.update_button)
         self.analysis_notice = self._action("", self.open_analysis.emit, "primary")
         self.analysis_notice.setMinimumHeight(40)
         self.analysis_notice.hide()  # an auto-analysis result waits for review
@@ -499,10 +504,8 @@ class MainWindow(QMainWindow):
             self.analysis_notice.setText(text)
 
     def show_update(self, text: str | None) -> None:
-        """Display update availability or download progress."""
-        self.update_button.setVisible(bool(text))
-        if text:
-            self.update_button.setText(text)
+        """Update button lives in Settings now; kept for caller compatibility."""
+        return
 
     # ---- building blocks ---------------------------------------------------------------------------------
     def _card(self, parent_layout: QVBoxLayout, title: str, hint: str = "") -> QVBoxLayout:

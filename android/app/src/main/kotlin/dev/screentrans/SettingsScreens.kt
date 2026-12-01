@@ -190,12 +190,11 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     // ---- stable release update -----------------------------------------------------------------
     private var updatePanel: dev.screentrans.ui.UpdatePanel? = null
 
-    /** Only shown while an update is available/downloading/ready (signed CI builds only, see UpdateCenter). */
+    /** Single update entry at the bottom of Settings; idle → manual check, otherwise existing update flow. */
     private fun updateTiles(): List<PanelTile> {
-        val flow = UpdateCenter.flow
-        val info = flow.info ?: return emptyList()
-        if (flow.phase == "idle") return emptyList()
-        return listOf(PanelTile("⬆", "Cập nhật ${info.version}", ::showUpdate))
+        val info = UpdateCenter.flow.info
+        val label = if (info != null) "Cập nhật ${info.version}" else "Cập nhật"
+        return listOf(PanelTile("⬆", label, ::showUpdate))
     }
 
     /** Shows the confirmation dialog first; after confirming, presents the download/install panel. */

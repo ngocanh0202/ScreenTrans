@@ -211,6 +211,7 @@ class TrayApp(QObject):
         self._update = UpdateState()
         self._update_zip: Path | None = None
         self._manual_checking = False
+        self._settings_update_dialog = None
         self.update_found.connect(self._on_update_found)
         self.update_progress.connect(self._on_update_progress)
         self.update_done.connect(self._on_update_done)
@@ -277,8 +278,6 @@ class TrayApp(QObject):
         self.models_menu = menu.addMenu("Model")
         self.model_actions: dict[str, QAction] = {}
         self._fill_model_menu()
-        self.update_action = menu.addAction("", self._on_update_clicked)
-        self.update_action.setVisible(False)
         menu.addAction("Cài đặt…", self.open_settings)
         menu.addAction("Mở thư mục dữ liệu", self._open_data_dir)
         menu.addSeparator()
@@ -518,7 +517,7 @@ class TrayApp(QObject):
                 self.update_found.emit(info)
         threading.Thread(target=run, name="update-check", daemon=True).start()
 
-    def _render_update(self) -> None:
+    def _update_button_state(self) -> tuple[str | None, bool]:
         s = self._update
         if s.phase == "idle":
             text = "Kiểm tra cập nhật"
@@ -528,11 +527,15 @@ class TrayApp(QObject):
             text = f"Đang tải cập nhật… {s.percent}%"
         else:
             text = f"⬆  Cập nhật & khởi động lại ({s.info.version})"
-        self.update_action.setVisible(text is not None)
-        self.update_action.setEnabled(s.phase != "downloading")
-        if text:
-            self.update_action.setText(text)
-        self.window.show_update(text)
+        return text, s.phase != "downloading"
+
+    def _refresh_settings_update(self, text: str | None, enabled: bool = True) -> None:
+        dialog = self._settings_update_dialog
+        if dialog is not None and hasattr(dialog, "set_update"):
+            dialog.set_update(text, enabled)
+
+    def _render_update(self) -> None:
+        self._refresh_settings_update(*self._update_button_state())
 
     @Slot(object)
     def _on_update_found(self, info) -> None:
@@ -1582,6 +1585,11 @@ class TrayApp(QObject):
         dialog = self._settings_factory(shown)
         if hasattr(dialog, "set_provider_state"):
             self._provider_settings = dialog
+        if hasattr(dialog, "update_clicked"):
+            dialog.update_clicked.connect(self._on_update_clicked)
+        self._settings_update_dialog = dialog
+        if hasattr(dialog, "set_update"):
+            dialog.set_update(*self._update_button_state())
         self._present(dialog, "settings", "⚙  Cài đặt", lambda: self._apply_settings(dialog.values(), p0, llm, keys))
 
     def _auto_every(self, game_id: str) -> int:
