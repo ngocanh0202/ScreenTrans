@@ -23,6 +23,7 @@ tasks.test {
     val repo = rootProject.projectDir.parentFile
     val shared = System.getProperty("shared.dir") ?: File(repo, "shared").path
     systemProperty("shared.dir", shared)
+    systemProperty("app.dir", File(rootProject.projectDir, "app").path)
     inputs.dir(shared)  // shared fixtures: editing them must re-run the tests
     testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }

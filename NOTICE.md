@@ -18,6 +18,10 @@ nghiên cứu, phi thương mại) hay dữ liệu sinh bởi LLM thương mại
 - `shared/glossary/common_words_en.txt`: 5.000 từ tiếng Anh thông dụng nhất, sinh từ [wordfreq](https://github.com/rspeer/wordfreq) (Robyn Speer) bằng `shared/glossary/make_common_words.py`. Dữ liệu wordfreq: **CC BY-SA 4.0** — file này phân phối lại theo cùng giấy phép.
 - Fixtures và câu thử nghiệm trong repo là **câu tự viết**; toạ độ OCR lấy từ ảnh chụp màn hình của người dùng (ảnh không nằm trong repo). Tên nhân vật trong `shared/glossary/games/` chỉ dùng làm thuật ngữ.
 
+## Icon giao diện
+
+Các icon `ic_outline_*` (Android VectorDrawable) và `windows/app/gui/assets/*.svg` dùng **Material Icons Outlined** của Google, từ [google/material-design-icons](https://github.com/google/material-design-icons), giấy phép **Apache-2.0**. Asset được lưu tĩnh trong ứng dụng; màu được tint hoặc điều chỉnh để phù hợp theme ScreenTrans.
+
 ## Thư viện chính
 
 CTranslate2 (MIT), ONNX Runtime (MIT), transformers / tokenizers (Apache-2.0), sentencepiece (Apache-2.0), PySide6 (LGPL-3.0), mss (MIT), winocr (MIT), Pillow (MIT-CMU), PyYAML (MIT), Gson (Apache-2.0).
