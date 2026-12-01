@@ -131,9 +131,11 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             tools = tools + listOf(
                 PanelTile("📖", "Thuật ngữ", ::showTerms),
                 PanelTile("📊", "Dữ liệu", ::showData),
-            ) + updateTiles(),
+            ),
+            updateTiles = updateTiles(),
             onClose = onClose,
         )
+        settingsPanel = panel
         return panel
     }
 
@@ -222,7 +224,9 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         // idle: the tap is the manual check — run it and ask through the update it finds
         UpdateCenter.checkNow(context, scope, onUpToDate = {
             Toast.makeText(context, "Bạn đang dùng phiên bản mới nhất.", Toast.LENGTH_LONG).show()
+            renderUpdate()
         }) { found ->
+            renderUpdate()
             val dialog = dev.screentrans.ui.UpdateDialog(context, found.version,
                 onConfirm = ::confirmUpdate,
                 onDefer = {
@@ -239,9 +243,12 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         UpdateCenter.download(context, scope, ::renderUpdate)
     }
 
+    private var settingsPanel: SettingsPanel? = null
+
     /** Called from MainActivity after download/install panel actions. */
     fun renderUpdate() {
         updatePanel?.render(UpdateCenter.flow)
+        settingsPanel?.renderUpdate(updateTiles())
     }
 
     /** Shows the install panel directly (called after user confirms in UpdateDialog). */

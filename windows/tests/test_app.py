@@ -1756,3 +1756,40 @@ def test_dev_build_manual_check_never_contacts_the_release_server(qtbot, tmp_pat
     app._on_update_clicked()
 
     assert calls == []
+
+
+def test_render_update_after_settings_closed_does_not_raise_and_still_opens_dialog(qtbot, tmp_path, monkeypatch):
+    import app.main as main_mod
+    from app.update import UpdateInfo
+
+    app, *_ = _app(qtbot, tmp_path=tmp_path)
+    monkeypatch.setattr(main_mod, "BUILD_VERSION", "v0.7.0")
+
+    app.open_settings()
+    app._settings_update_dialog.reject()  # close settings page -> Qt destroys it
+    qtbot.wait(50)
+
+    info = UpdateInfo("v0.8.0", "ScreenTrans-windows.zip", "https://dl/zip", 100, None)
+    app._render_update()  # must not raise on a stale settings dialog
+    app.update_found.emit(info)  # auto-found still opens the update dialog
+    qtbot.waitUntil(lambda: app._update_dialog is not None)
+    assert app._update.phase == "available"
+
+
+def test_manual_check_starts_download_when_settings_already_closed(qtbot, tmp_path, monkeypatch):
+    import app.main as main_mod
+    from app.update import UpdateInfo
+
+    app, *_ = _app(qtbot, tmp_path=tmp_path)
+    monkeypatch.setattr(main_mod, "BUILD_VERSION", "v0.7.0")
+    downloads = []
+    monkeypatch.setattr(app, "_start_download", lambda info: downloads.append(info.version))
+
+    app.open_settings()
+    app._settings_update_dialog.reject()
+    app._render_update()  # stale; must not raise
+
+    info = UpdateInfo("v0.8.0", "ScreenTrans-windows.zip", "https://dl/zip", 100, None)
+    app._on_update_found(info)
+    app._start_download(info)
+    assert downloads == ["v0.8.0"]

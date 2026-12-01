@@ -529,10 +529,20 @@ class TrayApp(QObject):
             text = f"⬆  Cập nhật & khởi động lại ({s.info.version})"
         return text, s.phase != "downloading"
 
+    def _clear_settings_update(self, dialog) -> None:
+        if self._settings_update_dialog is dialog:
+            self._settings_update_dialog = None
+
     def _refresh_settings_update(self, text: str | None, enabled: bool = True) -> None:
         dialog = self._settings_update_dialog
-        if dialog is not None and hasattr(dialog, "set_update"):
+        if dialog is None or not hasattr(dialog, "set_update"):
+            return
+        try:
             dialog.set_update(text, enabled)
+        except RuntimeError:
+            # the settings page was closed and its Qt widgets destroyed; never let update rendering
+            # abort `_render_update` (and with it `_on_update_found` / `_start_download`).
+            self._settings_update_dialog = None
 
     def _render_update(self) -> None:
         self._refresh_settings_update(*self._update_button_state())
@@ -1590,7 +1600,8 @@ class TrayApp(QObject):
         self._settings_update_dialog = dialog
         if hasattr(dialog, "set_update"):
             dialog.set_update(*self._update_button_state())
-        self._present(dialog, "settings", "⚙  Cài đặt", lambda: self._apply_settings(dialog.values(), p0, llm, keys))
+        self._present(dialog, "settings", "⚙  Cài đặt", lambda: self._apply_settings(dialog.values(), p0, llm, keys),
+                      on_close=lambda: self._clear_settings_update(dialog))
 
     def _auto_every(self, game_id: str) -> int:
         from app.analysis.analyser import load_state
