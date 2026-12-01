@@ -22,8 +22,10 @@ tasks.test {
     useJUnitPlatform()
     val repo = rootProject.projectDir.parentFile
     val shared = System.getProperty("shared.dir") ?: File(repo, "shared").path
+    val app = File(rootProject.projectDir, "app")
     systemProperty("shared.dir", shared)
-    systemProperty("app.dir", File(rootProject.projectDir, "app").path)
+    systemProperty("app.dir", app.path)
     inputs.dir(shared)  // shared fixtures: editing them must re-run the tests
+    inputs.files(fileTree(File(app, "src/main/res/drawable")) { include("ic_outline_*.xml") })
     testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
