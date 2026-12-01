@@ -221,7 +221,9 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         }
 
         // idle: the tap is the manual check — run it and ask through the update it finds
-        UpdateCenter.checkNow(context, scope) { found ->
+        UpdateCenter.checkNow(context, scope, onUpToDate = {
+            Toast.makeText(context, "Bạn đang dùng phiên bản mới nhất.", Toast.LENGTH_LONG).show()
+        }) { found ->
             val dialog = dev.screentrans.ui.UpdateDialog(context, found.version,
                 onConfirm = ::confirmUpdate,
                 onDefer = {

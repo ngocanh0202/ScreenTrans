@@ -54,8 +54,9 @@ object UpdateCenter {
     }
 
     /** Manual "Cập nhật" tap: check the latest stable release now (no throttle write), then hand the found update
-     * to the UI through [onFound] — the caller opens the confirm dialog for it. Dev/unsigned builds never check. */
-    fun checkNow(context: Context, scope: CoroutineScope, onFound: (UpdateInfo) -> Unit) {
+     * to the UI through [onFound] — the caller opens the confirm dialog for it; [onUpToDate] runs when nothing
+     * newer is found. Dev/unsigned builds never check. */
+    fun checkNow(context: Context, scope: CoroutineScope, onUpToDate: () -> Unit = {}, onFound: (UpdateInfo) -> Unit) {
         val current = buildInfo(context)
         if (!current.signed || current.version == "dev") return
         scope.launch {
@@ -63,6 +64,8 @@ object UpdateCenter {
             if (info != null) {
                 flow.onFound(info)
                 onFound(info)
+            } else {
+                onUpToDate()
             }
         }
     }
