@@ -63,7 +63,6 @@ class MainActivity : Activity() {
     private lateinit var live: Button
     private lateinit var model: Button
     private lateinit var ocr: Button
-    private lateinit var update: Button
     private val pages = ArrayDeque<View>()
     private var unregisterPageBack: (() -> Unit)? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -119,11 +118,13 @@ class MainActivity : Activity() {
 
     private fun buildHome(): View {
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        body.addView(dashboardLabel("ScreenTrans", 26f, bold = true))
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL }
+        header.addView(dashboardLabel("ScreenTrans", 26f, bold = true))
+        header.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 0, 1f) })
+        header.addView(dashboardLabel(UpdateCenter.buildInfo(this@MainActivity).version, 12f, ScreenTheme.muted))
+        body.addView(header)
         status = dashboardLabel("", 14f, ScreenTheme.primary, bold = true)
         body.addDashboardItem(status, 4)
-        update = dashboardButton("", ScreenTheme.primary, action = screens::showUpdate)
-        body.addDashboardItem(update)
 
         body.addDashboardCard("Nguồn chụp và phạm vi", outlineIcon(R.drawable.ic_outline_display, ScreenTheme.primary)).apply {
             sourceHint = dashboardLabel("", 13f, ScreenTheme.muted)
@@ -338,9 +339,6 @@ class MainActivity : Activity() {
         ocr.text = OCR_OPTIONS[values.ocrEngine] ?: OCR_OPTIONS.getValue("paddle")
         ocr.contentDescription = "Chọn bộ nhận diện chữ. ${ocr.text}"
         (pages.lastOrNull() as? SettingsPanel)?.render(values)
-        val info = UpdateCenter.flow.info
-        update.visibility = View.VISIBLE
-        update.text = if (info != null) "Cập nhật ${info.version}" else "Cập nhật"
     }
 
     private fun requestSource() {
