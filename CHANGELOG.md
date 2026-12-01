@@ -2,6 +2,10 @@
 
 ## Chưa phát hành
 
+## v0.6.1
+
+- **Nút "Kiểm tra cập nhật" thủ công (Windows + Android)**: bấm nút trên cửa sổ chính / khay (Windows) hoặc trên màn hình chính (Android) để kiểm tra ngay bản phát hành ổn định mới nhất, **không bị giới hạn 24h** của kiểm tra tự động. Có bản mới → hiện hộp thoại cập nhật (Cập nhật ngay / Để sau); không có → báo "Bạn đang dùng phiên bản mới nhất." Bản dev / chưa ký không kiểm tra. Nút trên Android luôn hiện; khi đang có bản mới / đang tải / sẵn sàng giữ hành vi cũ. Kiểm tra thủ công không ảnh hưởng mốc thời gian kiểm tra tự động.
+
 ## v0.6.0
 
 - **Giao diện (cả hai nền tảng)**: Android và Windows dùng **Outline icon** trước mỗi nhãn trong màn hình chính và cài đặt, màu icon lấy từ theme hiện tại của app.
