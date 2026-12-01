@@ -2,6 +2,11 @@
 
 ## Chưa phát hành
 
+## v0.6.3
+
+- **Outline icon rõ nghĩa trên Windows + Android**: thay toàn bộ hình vuông/chữ nhật giữ chỗ bằng Material Icons Outlined cho nhãn và nút trên màn hình chính, Cài đặt; giữ kích thước và màu theo theme. Bản Windows đóng gói đủ SVG và tự kiểm tra render khi chạy packaged self-test.
+- **Cập nhật và Cài đặt**: hộp thoại cập nhật trên cả hai nền tảng hiển thị ghi chú phát hành; sửa lỗi crash khi mở Cài đặt đầy đủ trên Android do các thành phần cập nhật được khởi tạo sai thứ tự.
+
 ## v0.6.2
 
 - **Nút cập nhật chuyển vào Cài đặt (Windows + Android)**: nút **Cập nhật / Kiểm tra cập nhật** nằm ở **cuối màn hình Cài đặt**, không còn ở màn hình chính; **Windows bỏ khỏi khay**. Giữ nguyên logic kiểm tra/tải/cài + kiểm tra thủ công. Thêm **số version nhỏ bên phải header "ScreenTrans"** (cả hai nền tảng).
