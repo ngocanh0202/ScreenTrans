@@ -15,6 +15,7 @@ class UpdateDialog(
     private val version: String,
     private val onConfirm: () -> Unit,
     private val onDefer: () -> Unit,
+    private val notes: String = "",
 ) : LinearLayout(context) {
     private val accent = ScreenTheme.primary
 
@@ -40,6 +41,25 @@ class UpdateDialog(
             setTextColor(ScreenTheme.muted)
             setPadding(0, 0, 0, context.dp(16))
         })
+
+        // What's new in this version (release notes from CHANGELOG / GitHub body)
+        if (notes.isNotBlank()) {
+            addView(TextView(context).apply {
+                text = "Có gì mới:"
+                textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(ScreenTheme.text)
+                setPadding(0, 0, 0, context.dp(4))
+            })
+            addView(android.widget.ScrollView(context).apply {
+                addView(TextView(context).apply {
+                    text = notes.trim()
+                    textSize = 12f
+                    setTextColor(ScreenTheme.muted)
+                })
+                layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, context.dp(160))
+            })
+        }
 
         // Buttons row
         val btnRow = LinearLayout(context).apply {

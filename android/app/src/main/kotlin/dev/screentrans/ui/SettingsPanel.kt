@@ -42,6 +42,26 @@ class SettingsPanel(
     private val translation = context.dashboardButton("", icon = context.getDrawable(R.drawable.ic_outline_translate)?.apply { setTint(ScreenTheme.primary) }) { open(onTranslation) }
     private val profile = context.dashboardLabel("", 13f, ScreenTheme.muted)
 
+    // update tile(s) rendered at the bottom; state declared BEFORE init so renderUpdateTiles is safe to call in init
+    private var updateCard: LinearLayout? = null
+    private val updateButtons = mutableListOf<Button>()
+
+    private fun renderUpdateTiles(card: LinearLayout, tiles: List<PanelTile>) {
+        updateCard = card
+        updateButtons.forEach { card.removeView(it) }
+        updateButtons.clear()
+        tiles.forEach { tile ->
+            val b = context.dashboardButton(tile.label, icon = context.getDrawable(R.drawable.ic_outline_tools)?.apply { setTint(ScreenTheme.primary) }) { open(tile.action) }
+            updateButtons.add(b)
+            card.addDashboardItem(b)
+        }
+    }
+
+    /** Re-render only the update tile(s) at the bottom (manual-check state changes). */
+    fun renderUpdate(updateTiles: List<PanelTile>) {
+        updateCard?.let { renderUpdateTiles(it, updateTiles) }
+    }
+
     init {
         orientation = VERTICAL
         if (onClose != null) {
@@ -85,26 +105,6 @@ class SettingsPanel(
         }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         if (onClose != null) addDashboardItem(context.dashboardButton("Đóng", action = onClose))
         render(values)
-    }
-
-    private var updateCard: LinearLayout? = null
-
-    private fun renderUpdateTiles(card: LinearLayout, tiles: List<PanelTile>) {
-        updateCard = card
-        updateButtons.forEach { card.removeView(it) }
-        updateButtons.clear()
-        tiles.forEach { tile ->
-            val b = context.dashboardButton(tile.label, icon = context.getDrawable(R.drawable.ic_outline_tools)?.apply { setTint(ScreenTheme.primary) }) { open(tile.action) }
-            updateButtons.add(b)
-            card.addDashboardItem(b)
-        }
-    }
-
-    private val updateButtons = mutableListOf<Button>()
-
-    /** Re-render only the update tile(s) at the bottom (manual-check state changes). */
-    fun renderUpdate(updateTiles: List<PanelTile>) {
-        updateCard?.let { renderUpdateTiles(it, updateTiles) }
     }
 
     fun render(values: SettingsValues) {

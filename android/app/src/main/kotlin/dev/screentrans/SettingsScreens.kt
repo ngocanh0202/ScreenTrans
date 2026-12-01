@@ -216,7 +216,8 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
                 onDefer = {
                     prefs.deferredReleaseVersion = info.version
                     host.dismiss()
-                })
+                },
+                notes = info.notes)
             host.present(dialog, focusable = false)
             return
         }
@@ -232,7 +233,8 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
                 onDefer = {
                     prefs.deferredReleaseVersion = found.version
                     host.dismiss()
-                })
+                },
+                notes = found.notes)
             host.present(dialog, focusable = false)
         }
     }

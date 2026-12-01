@@ -560,7 +560,8 @@ class TrayApp(QObject):
 
         dlg = UpdateDialog(info.version, parent=None,
                            on_confirm=lambda: (closed(), self._start_download(info)),
-                           on_defer=lambda: (closed(), self._set_deferred_version(info.version)))
+                           on_defer=lambda: (closed(), self._set_deferred_version(info.version)),
+                           notes=info.notes)
         dlg.rejected.connect(closed)
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         self._update_dialog = dlg

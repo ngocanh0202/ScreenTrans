@@ -1,7 +1,7 @@
 """Stable release update confirmation."""
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout
 
 from app.gui.overlay import FONT
 from app.gui.theme import COLORS
@@ -11,7 +11,7 @@ class UpdateDialog(QDialog):
     """Non-blocking: shown with open(); `on_confirm` / `on_defer` run after it closes. Closing with X / Esc is
     "not now" for this run only (asked again next start), "Để sau" skips this build for good."""
 
-    def __init__(self, version: str, on_confirm, on_defer, parent=None):
+    def __init__(self, version: str, on_confirm, on_defer, parent=None, notes: str = ""):
         super().__init__(parent, Qt.WindowStaysOnTopHint)
         self.setWindowTitle("Cập nhật ScreenTrans")
         self.setFont(QFont(FONT, 10))
@@ -36,6 +36,21 @@ class UpdateDialog(QDialog):
         info.setWordWrap(True)
         info.setObjectName("field")
         layout.addWidget(info)
+
+        notes_text = (notes or "").strip()
+        if notes_text:
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.NoFrame)
+            notes_label = QLabel(notes_text)
+            notes_label.setWordWrap(True)
+            notes_label.setObjectName("muted")
+            notes_label.setTextFormat(Qt.PlainText)
+            scroll.setWidget(notes_label)
+            scroll.setMinimumHeight(80)
+            scroll.setMaximumHeight(220)
+            layout.addWidget(QLabel("Có gì mới:"))
+            layout.addWidget(scroll)
 
         row = QHBoxLayout()
         row.setSpacing(10)

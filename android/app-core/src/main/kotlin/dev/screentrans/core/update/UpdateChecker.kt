@@ -10,7 +10,7 @@ import java.security.MessageDigest
 const val RELEASE_REPO = "ngocanh0202/ScreenTrans"
 private const val DAY_MS = 24L * 3600 * 1000
 
-data class UpdateInfo(val version: String, val assetName: String, val assetUrl: String, val size: Long, val digest: String?)
+data class UpdateInfo(val version: String, val assetName: String, val assetUrl: String, val size: Long, val digest: String?, val notes: String = "")
 
 /** At most one update check per 24h (lastMs is an epoch ms timestamp; 0 = never checked). */
 fun shouldCheck(nowMs: Long, lastMs: Long): Boolean = nowMs - lastMs >= DAY_MS
@@ -45,7 +45,9 @@ class UpdateChecker(private val open: (String) -> InputStream) {
             UpdateInfo(tag, assetName, url, size,
                 // GitHub sends "digest": null for assets uploaded before digests existed: Gson gives a JsonNull
                 // (not Kotlin null) and asString would throw, so no update was ever offered
-                a["digest"]?.takeUnless { it.isJsonNull }?.asString?.substringAfter(':'))
+                a["digest"]?.takeUnless { it.isJsonNull }?.asString?.substringAfter(':'),
+                // release notes (GitHub body, filled from CHANGELOG by release.yml); shown in the update dialog
+                release["body"]?.takeUnless { it.isJsonNull }?.asString ?: "")
         } catch (e: Exception) {
             null
         }

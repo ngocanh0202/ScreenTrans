@@ -1793,3 +1793,19 @@ def test_manual_check_starts_download_when_settings_already_closed(qtbot, tmp_pa
     app._on_update_found(info)
     app._start_download(info)
     assert downloads == ["v0.8.0"]
+
+
+def test_update_dialog_shows_release_notes_when_present(qtbot, tmp_path, monkeypatch):
+    import app.main as main_mod
+    from app.update import UpdateInfo
+
+    app, *_ = _app(qtbot, tmp_path=tmp_path)
+    monkeypatch.setattr(main_mod, "BUILD_VERSION", "v0.7.0")
+    info = UpdateInfo("v0.8.0", "ScreenTrans-windows.zip", "https://dl/zip", 100, None,
+                      notes="- Nút cập nhật chuyển vào Cài đặt\n- Version ở header")
+    app.update_found.emit(info)
+    qtbot.waitUntil(lambda: app._update_dialog is not None)
+    dlg = app._update_dialog
+    from PySide6.QtWidgets import QLabel
+    blob = " ".join(w.text() for w in dlg.findChildren(QLabel))
+    assert "Nút cập nhật chuyển vào Cài đặt" in blob
