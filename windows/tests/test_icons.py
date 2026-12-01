@@ -1,5 +1,7 @@
+import ast
 import hashlib
 import json
+from pathlib import Path
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -59,6 +61,41 @@ def test_validate_icons_rejects_a_missing_asset(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(icons, "ASSETS", tmp_path)
     with pytest.raises(RuntimeError, match=r"power\.svg"):
         icons.validate_icons()
+
+
+@pytest.mark.parametrize("source", [
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"/>',
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">'
+    '<rect width="24" height="24" fill="#000000" fill-opacity="0"/></svg>',
+    '<svg',
+], ids=["empty", "transparent", "malformed"])
+def test_validate_icons_rejects_an_invisible_or_broken_asset(qapp, tmp_path, monkeypatch, source):
+    (tmp_path / "power.svg").write_text(source, encoding="utf-8")
+    monkeypatch.setattr(icons, "ASSETS", tmp_path)
+    monkeypatch.setattr(icons, "ICON_NAMES", ("power",))
+    with pytest.raises(RuntimeError, match=r"power\.svg"):
+        icons.validate_icons()
+
+
+def test_every_literal_icon_reference_is_registered_and_every_asset_is_covered(qapp):
+    references = set()
+    for source in Path(icons.__file__).resolve().parent.rglob("*.py"):
+        tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not node.args:
+                continue
+            function = node.func
+            if (isinstance(function, ast.Name) and function.id == "outline_icon"
+                    or isinstance(function, ast.Attribute) and function.attr == "outline_icon"):
+                if isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                    references.add(node.args[0].value)
+
+    names = icons.ICON_NAMES
+    assert len(names) == len(set(names)), "ICON_NAMES contains duplicates"
+    assert set(names) == set(EXPECTED_SHAPES)
+    assert set(names) == {path.stem for path in icons.ASSETS.glob("*.svg")}
+    assert references <= set(names), f"Unregistered icon references: {sorted(references - set(names))}"
+    assert icons.validate_icons() == len(names) == 15
 
 
 def test_self_test_validates_and_reports_icons(qapp, monkeypatch, capsys):

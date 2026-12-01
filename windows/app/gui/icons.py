@@ -20,6 +20,10 @@ def validate_icons() -> int:
     for name in ICON_NAMES:
         path = ASSETS / f"{name}.svg"
         icon = outline_icon(name)
-        if icon.isNull() or icon.pixmap(24, 24).isNull():
+        pixmap = icon.pixmap(24, 24)
+        if icon.isNull() or pixmap.isNull() or pixmap.width() != 24 or pixmap.height() != 24:
             raise RuntimeError(f"Cannot render outline icon: {path}")
+        image = pixmap.toImage()
+        if not any(image.pixelColor(x, y).alpha() for y in range(image.height()) for x in range(image.width())):
+            raise RuntimeError(f"Outline icon renders empty: {path}")
     return len(ICON_NAMES)
