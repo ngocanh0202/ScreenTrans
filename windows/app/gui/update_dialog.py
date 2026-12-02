@@ -3,6 +3,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout
 
+from app.gui.icons import outline_icon
 from app.gui.overlay import FONT
 from app.gui.theme import COLORS
 
@@ -26,7 +27,7 @@ class UpdateDialog(QDialog):
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(12)
 
-        title = QLabel("⬆  Có bản cập nhật mới")
+        title = QLabel("Có bản cập nhật mới")
         title.setFont(QFont(FONT, 13, QFont.Bold))
         layout.addWidget(title)
 
@@ -55,13 +56,15 @@ class UpdateDialog(QDialog):
         row = QHBoxLayout()
         row.setSpacing(10)
         self.update_button = QPushButton("Cập nhật ngay")
+        self.update_button.setIcon(outline_icon("download"))
         self.update_button.setMinimumHeight(36)
         self.update_button.setDefault(True)
         self.update_button.setProperty("role", "primary")
         self.update_button.clicked.connect(lambda: self._close_with("confirm"))
         self.defer_button = QPushButton("Để sau")
+        self.defer_button.setIcon(outline_icon("close"))
         self.defer_button.setMinimumHeight(36)
-        self.defer_button.setToolTip("Không hỏi lại bản này; vẫn cập nhật được bằng nút ⬆ trong cửa sổ chính / khay.")
+        self.defer_button.setToolTip("Không hỏi lại bản này; vẫn cập nhật được bằng nút cập nhật trong cửa sổ chính / khay.")
         self.defer_button.clicked.connect(lambda: self._close_with("defer"))
         row.addWidget(self.update_button, 1)
         row.addWidget(self.defer_button, 1)

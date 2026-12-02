@@ -47,4 +47,31 @@ class OutlineIconAssetsTest {
             assertEquals(expectedDigest, digest, "$name is not the approved Material Icons Outlined asset")
         }
     }
+
+    @Test
+    fun `every bundled outline icon is a tintable 24dp vector with visible paths`() {
+        val appDir = File(System.getProperty("app.dir") ?: "../app")
+        val assets = File(appDir, "src/main/res/drawable").listFiles { file ->
+            file.name.startsWith("ic_outline_") && file.extension == "xml"
+        }?.sortedBy { it.name }.orEmpty()
+        assertTrue(assets.size >= 41, "Expected the full outline icon set, found ${assets.size}")
+        val parser = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+
+        for (asset in assets) {
+            val vector = parser.parse(asset).documentElement
+            assertEquals("24dp", vector.getAttribute("android:width"), "${asset.name} width")
+            assertEquals("24dp", vector.getAttribute("android:height"), "${asset.name} height")
+            assertEquals("24", vector.getAttribute("android:viewportWidth"), "${asset.name} viewport width")
+            assertEquals("24", vector.getAttribute("android:viewportHeight"), "${asset.name} viewport height")
+            val nodes = vector.getElementsByTagName("path")
+            assertTrue(nodes.length > 0, "${asset.name} has no visible path")
+            for (index in 0 until nodes.length) {
+                val path = nodes.item(index)
+                val fill = path.attributes.getNamedItem("android:fillColor")?.nodeValue
+                assertEquals("@android:color/white", fill, "${asset.name} must remain tintable")
+                assertTrue(path.attributes.getNamedItem("android:pathData").nodeValue.isNotBlank(),
+                    "${asset.name} has an empty pathData")
+            }
+        }
+    }
 }

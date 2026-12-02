@@ -262,7 +262,7 @@ class SettingsDialog(QDialog):
             self.online_review.setWordWrap(True)
             review.addWidget(self.online_review)
             self.run_model_test = QPushButton("Đo tốc độ và đối chiếu 3 câu mẫu qua API")
-            self.run_model_test.setIcon(outline_icon("analysis"))
+            self.run_model_test.setIcon(outline_icon("speed"))
             self.run_model_test.clicked.connect(self._run_model_test)
             review.addWidget(self.run_model_test)
             self.model_test_output = QLabel()
@@ -313,13 +313,16 @@ class SettingsDialog(QDialog):
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Save).setText("Lưu")
+        buttons.button(QDialogButtonBox.Save).setIcon(outline_icon("check"))
         buttons.button(QDialogButtonBox.Save).setProperty("role", "primary")
         buttons.button(QDialogButtonBox.Cancel).setText("Hủy")
+        buttons.button(QDialogButtonBox.Cancel).setIcon(outline_icon("close"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         # update lives at the bottom of Settings, separate from saving settings
         self.update_button = QPushButton("Kiểm tra cập nhật")
+        self.update_button.setIcon(outline_icon("update"))
         self.update_button.setMinimumHeight(40)
         self.update_button.clicked.connect(self.update_clicked.emit)
         layout.addWidget(self.update_button)
@@ -329,6 +332,7 @@ class SettingsDialog(QDialog):
     def set_update(self, text: str | None, enabled: bool = True) -> None:
         """Update button at the bottom of Settings; `text` mirrors `UpdateState` (None → manual check)."""
         self.update_button.setText(text or "Kiểm tra cập nhật")
+        self.update_button.setIcon(outline_icon("refresh" if text and "Đang tải" in text else "update"))
         self.update_button.setEnabled(enabled)
 
     def values(self) -> SettingsValues:
@@ -388,11 +392,11 @@ class SettingsDialog(QDialog):
         self.google_key.setEchoMode(QLineEdit.Password)
         self.google_key.setPlaceholderText("Đã lưu · nhập để thay" if "google" in values.saved_keys else "Dán API key")
         self.delete_google_key = QCheckBox("Xóa khóa Google đã lưu")
-        self.delete_google_key.setIcon(outline_icon("key"))
+        self.delete_google_key.setIcon(outline_icon("delete"))
         self.delete_google_key.setEnabled("google" in values.saved_keys)
         if on_prepare:
             self.prepare_firefox = QPushButton("Chuẩn bị Firefox")
-            self.prepare_firefox.setIcon(outline_icon("model"))
+            self.prepare_firefox.setIcon(outline_icon("download"))
             self.prepare_firefox.clicked.connect(lambda: on_prepare("firefox"))
 
     def _fill_providers(self, combo, active) -> None:
@@ -507,7 +511,7 @@ class SettingsDialog(QDialog):
         self._saved_keys, self._used_today = tuple(values.saved_keys), values.used_today
         self._deleted: list[str] = []
         self.delete_key = QPushButton("Xóa key đã lưu")
-        self.delete_key.setIcon(outline_icon("key"))
+        self.delete_key.setIcon(outline_icon("delete"))
         self.delete_key.clicked.connect(self._delete_key)
         self.notes = QPlainTextEdit(values.llm_notes)
         self.notes.setPlaceholderText("Bối cảnh, nhân vật và cách xưng hô — gửi kèm mỗi lần dịch bằng LLM.\n"

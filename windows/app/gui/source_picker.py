@@ -9,6 +9,7 @@ from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QPushButton, QRubberBand, QSizePolicy, QVBoxLayout, QWidget)
 
+from app.gui.icons import outline_icon
 from app.gui.overlay import screen_for_physical
 from app.gui.selector import MIN_SIZE
 from app.gui.theme import COLORS
@@ -83,9 +84,12 @@ class SourcePicker(QDialog):
         self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self.confirm = self.buttons.button(QDialogButtonBox.Ok)
         self.confirm.setText("Chọn nguồn")
+        self.confirm.setIcon(outline_icon("check"))
         self.confirm.setEnabled(False)
         self.buttons.button(QDialogButtonBox.Cancel).setText("Hủy")
+        self.buttons.button(QDialogButtonBox.Cancel).setIcon(outline_icon("close"))
         refresh = QPushButton("Làm mới danh sách")
+        refresh.setIcon(outline_icon("refresh"))
         refresh.clicked.connect(self.refresh_requested)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)

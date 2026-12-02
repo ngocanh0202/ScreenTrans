@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QFrame, 
                                QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
 from app import models as store
+from app.gui.icons import outline_icon
 from app.gui.overlay import FONT
 from app.model_catalog import ModelRow, catalog
 
@@ -63,14 +64,19 @@ class ModelsDialog(QDialog):
         self.progress = QProgressBar()
         self.progress.setVisible(False)
         self.get_button = QPushButton("Tải về")
+        self.get_button.setIcon(outline_icon("download"))
         self.get_button.clicked.connect(self.download_selected)
         self.use_button = QPushButton("Dùng model này")
+        self.use_button.setIcon(outline_icon("check"))
         self.use_button.clicked.connect(self.use_selected)
         self.delete_button = QPushButton("Xóa")
+        self.delete_button.setIcon(outline_icon("delete"))
         self.delete_button.clicked.connect(self.delete_selected)
         self.import_button = QPushButton("Thêm từ thư mục…")
+        self.import_button.setIcon(outline_icon("folder"))
         self.import_button.clicked.connect(self.import_folder)
         close = QPushButton("Đóng")
+        close.setIcon(outline_icon("close"))
         close.clicked.connect(self.accept)
         tools = QHBoxLayout()
         for b in (self.get_button, self.use_button, self.delete_button, self.import_button):
@@ -101,6 +107,7 @@ class ModelsDialog(QDialog):
         self.hy_mt_status.setTextFormat(Qt.PlainText)
         self.hy_mt_status.setWordWrap(True)
         self.hy_mt_download = QPushButton("Tải Hy-MT2-1.8B")
+        self.hy_mt_download.setIcon(outline_icon("download"))
         self.hy_mt_download.clicked.connect(on_download)
         for widget in (title, details, self.hy_mt_status, self.hy_mt_download):
             layout.addWidget(widget)
@@ -135,14 +142,16 @@ class ModelsDialog(QDialog):
 
     # ---- private model list (docs/superpowers/specs/2026-11-25-private-model-list-design.md) -----------
     def _private_row(self, layout: QVBoxLayout, repo: str) -> None:
-        title = QLabel("🔒 Model riêng tư")
+        title = QLabel("Model riêng tư")
         title.setStyleSheet("font-weight: 700;")
         self.repo_edit = QLineEdit(repo or "anhbui02/screentrans-models-private")
         self.token_edit = QLineEdit()
         self.token_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.token_save = QPushButton("Lưu token")
+        self.token_save.setIcon(outline_icon("check"))
         self.token_save.clicked.connect(self.save_token)
         self.token_delete = QPushButton("Xóa token")
+        self.token_delete.setIcon(outline_icon("delete"))
         self.token_delete.clicked.connect(self.delete_token)
         self._hint = QLabel()
         self._hint.setWordWrap(True)
@@ -188,11 +197,11 @@ class ModelsDialog(QDialog):
         self.refresh()
 
     def _private_manifest(self, token: str, repo: str) -> list[dict]:
-        """The private list with labels marked 🔒 (raises ModelDownloadError); [] without a token."""
+        """The private list, marked by a lock icon in the table (raises ModelDownloadError); [] without a token."""
         if not token or not repo:
             return []
         rows = self._fetch(store.private_manifest_url(repo), token=token)
-        return [{**m, "label": "🔒 " + (m.get("label") or m["id"])} for m in rows]
+        return [{**m, "label": m.get("label") or m["id"]} for m in rows]
 
     # ---- data ------------------------------------------------------------------------------------
     def refresh(self) -> None:
@@ -240,9 +249,14 @@ class ModelsDialog(QDialog):
         for r in self.rows:
             i = self.table.rowCount()
             self.table.insertRow(i)
-            name = r.label + ("  ✓ đang dùng" if r.active else "")
+            name = r.label + (" · đang dùng" if r.active else "")
             for col, text in enumerate([name, STATUS[r.status], r.version or "", _mb(r.download)]):
-                self.table.setItem(i, col, QTableWidgetItem(text))
+                item = QTableWidgetItem(text)
+                if col == 0 and r.id in self._private_ids:
+                    item.setIcon(outline_icon("lock"))
+                elif col == 0 and r.active:
+                    item.setIcon(outline_icon("check"))
+                self.table.setItem(i, col, item)
             if r.id == selected:
                 self.table.selectRow(i)
         self._update_buttons()
@@ -255,6 +269,7 @@ class ModelsDialog(QDialog):
         r = self.selected()
         idle = self._busy is None
         self.get_button.setText("Cập nhật" if r and r.status == "update" else "Tải về")
+        self.get_button.setIcon(outline_icon("update" if r and r.status == "update" else "download"))
         self.get_button.setEnabled(idle and r is not None and r.status in ("missing", "update"))
         self.use_button.setEnabled(idle and r is not None and not r.active)
         self.delete_button.setEnabled(idle and r is not None and r.deletable and not r.active)

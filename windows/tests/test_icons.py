@@ -2,32 +2,73 @@ import ast
 import hashlib
 import json
 from pathlib import Path
+import re
 import xml.etree.ElementTree as ET
 
 import pytest
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QPushButton
 
 from app.gui import icons
+from app.gui.icons import outline_icon
+from app.gui.main_window import MainWindow, MainWindowState
+from app.gui.settings_dialog import SettingsDialog, SettingsValues
 
 
 EXPECTED_SHAPES = {
     # SHA-256 of visible SVG shapes in Google's Material Icons Outlined 24px assets.
-    "power": "9883b67eb7274b60bbe2a0ce70ea5703585088890faa4dc3e0d20666bf57a6fa",
-    "tools": "2c590c2d62c4a9e51dacd0867dbbfa5c6b2196e962e79c84c2ebcf2766e81a64",
-    "key": "2e5590df889def5499abc30965441d92031df36663c3aed2e6126bbe9cac0731",
-    "data": "533383c1847c57b029fd348348e1094c136325ed13b4c5b212dd830f39f77006",
-    "model": "a10e7308ec19acce5cc4b67b9aeb37fa587ac63e9b0bd55049cf99a94e7f22eb",
-    "terms": "93dc18f30c9d12b3b4873c666bad1e619630135e1ea6504ded980cc2f30dc851",
-    "screen": "717b5db96aa2e3a996f759a54a90c64e5f792212dc74fc58aba2475dc090c5e3",
+    "add": "2e2b2cd80f3746142e599828e3bde3095a4ecdc5e1b883fd131350f88c1f2cb1",
     "analysis": "e1efaf9a7f3dd9be26812854814b9fe0cf5f3f4eda40dec04cf7021b487b2026",
-    "region": "7e281db35b7091fb700900c2764d661f153e06071e4bebed8fd70e25f5677478",
-    "edit": "8398ea21561735391e17c9933ca82b1982fa8c1a8708068b59d41cee283f69e0",
-    "ocr": "ca4738c226552b6e933ff5e700351008ee6ec7f73773a8f729c1bc86fbaf8c4b",
-    "settings": "a1fcd497958ec3ddc71913fc2252a110fcd2b7380611fb5bca4f8b9486d7ebe2",
-    "translate": "9684b9f7f86e45ed604962ff3c34107b898165ddee1d3ee874485498b53a6904",
+    "analytics": "1e227f9e60ea1b0c2b68616a256234a41fbc8b318d6e46162c1274e07425aaf1",
+    "arrow_back": "c584f2ccdafc6f8c9d3b5f2ba0881575c38eea604f0bcb16f53ecb5988521eee",
+    "backup": "61079d499c7285542c6ce8e141e9000acadf97ad2eb423e5f17aa6301957225a",
+    "block": "3242427a9246c5be5987a7f1ab97ed82965c0f486647db2a1976a71ae58abca3",
+    "camera": "1c1a6f8f699342889174935009463ce9c85ffe36c26b299f235f27f81a74e2c3",
     "capture": "0e7087397589e1a4b52028e02c33febf8eb7f55bec671c843ca91f032db086b6",
+    "check": "72e6ac810d7cd1e4609662e091a9e91021ddb21ca474029b43d9458646c896a7",
+    "close": "40dec79f9698d45d4225e599d70a96b6e0f1abc7dece70d8763c5abcc5d1d982",
+    "copy": "187d780c60bc851e830b52d1ad7663ca92d35756ab86bdbffa83ce6399176133",
+    "data": "533383c1847c57b029fd348348e1094c136325ed13b4c5b212dd830f39f77006",
+    "delete": "ec00a25ebbc4dc6272231c80889cadad3dd0ec6f25db4cc29cbd14ee83746736",
+    "download": "8e4777ee66ad8b54def0085c086769bab40e75bc750db8e4f11bade37edae4fc",
+    "edit": "8398ea21561735391e17c9933ca82b1982fa8c1a8708068b59d41cee283f69e0",
+    "edit_note": "f2848d9d2f37e16425df478d320e98b4dc1e0362b71dfea0d65bb6383ec69bf9",
+    "folder": "b4e72e477ab36c8e257c865277b1045ce8845a2458809cabcc64b6e04a8c5659",
+    "game": "c21b0662f621d916f30ff0ae57f3e50329fee71c783c4002fbebf02009935802",
+    "key": "2e5590df889def5499abc30965441d92031df36663c3aed2e6126bbe9cac0731",
     "live": "2a00e32a6a37c860685cfe55773d4082628df69f0a814db8f2a0a8852174769d",
+    "lock": "dfc7227bcc8625fa5ce38d5fd40cc7b54d49d926e10d5255c8e0384ccb7ad6fc",
+    "model": "a10e7308ec19acce5cc4b67b9aeb37fa587ac63e9b0bd55049cf99a94e7f22eb",
+    "notes": "1e5ef18f4bed8581788640ce87f847119caf49522514ac2f8ffd5520ec409b68",
+    "ocr": "ca4738c226552b6e933ff5e700351008ee6ec7f73773a8f729c1bc86fbaf8c4b",
+    "play": "d8993d4c32fb8bf59fd309e8b805521614f2eb51b7a2f55c12016eb28b4d37ca",
+    "power": "9883b67eb7274b60bbe2a0ce70ea5703585088890faa4dc3e0d20666bf57a6fa",
+    "refresh": "77e6f808e28841bcd3672826f82bcc514f50a4790ccc2ab65c62c1641263e97b",
+    "region": "7e281db35b7091fb700900c2764d661f153e06071e4bebed8fd70e25f5677478",
+    "remove": "c97f09bba25b270f550f83a29968ccb4b9a26e4b72f262031782de50da6f8dc5",
+    "restore": "b57597d1abe28dbbd90702026d8369a28bd247b0a310555c15ddbc0b2938fc3f",
+    "save": "4bb26225d3c932477908acc99d7a003d96f4fc780a8ab23c856ab573df955288",
+    "screen": "717b5db96aa2e3a996f759a54a90c64e5f792212dc74fc58aba2475dc090c5e3",
+    "settings": "a1fcd497958ec3ddc71913fc2252a110fcd2b7380611fb5bca4f8b9486d7ebe2",
+    "share": "6b9a571e941a60fb3c14f0967b666a726754c4f8545e49c5200042c55fce1214",
+    "speed": "aea8af8cc638d60dc4a2cd6a273ab81b9be7942a5eefcc7f237dde12b044f1a9",
+    "stop": "a185cf52fb3d6abbaf230a198e98029e15c65f54294f89ca4be1ded44f85198b",
+    "terms": "93dc18f30c9d12b3b4873c666bad1e619630135e1ea6504ded980cc2f30dc851",
+    "tools": "2c590c2d62c4a9e51dacd0867dbbfa5c6b2196e962e79c84c2ebcf2766e81a64",
+    "translate": "9684b9f7f86e45ed604962ff3c34107b898165ddee1d3ee874485498b53a6904",
+    "update": "0b62228c95a2170bf646e817bdfe8fd313699133a021f0c06ecee5e092975301",
+    "upload": "002874c6e43c56912d16abd441c31cae6a8193677705cfa014c06dc4a4fc33a7",
 }
 SHAPE_TAGS = {"path", "rect", "polygon", "circle", "ellipse", "line", "polyline"}
+ROOT = Path(__file__).resolve().parents[2]
+EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿⬀-⯿️]")
+STATE = MainWindowState(
+    status="Sẵn sàng", game="Reverse: 1999", model="vinai-en2vi", engine="Gemini",
+    live_running=True, live_scope="region", text_scale=1.0, opacity=0.9,
+    ocr="windows", ocr_scale=1.0, region_hotkey="Ctrl+Alt+T",
+    fullscreen_hotkey="Ctrl+Alt+F", live_hotkey="Ctrl+Alt+L", edit_hotkey="Ctrl+Alt+E",
+)
+OCR_OPTIONS = [("windows", "Windows OCR", True)]
 
 
 def shape_digest(path):
@@ -43,6 +84,10 @@ def shape_digest(path):
     return hashlib.sha256(payload).hexdigest()
 
 
+def _image(icon: QIcon):
+    return icon.pixmap(24, 24).toImage()
+
+
 def test_svg_assets_match_material_outlined_sources():
     for name, expected in EXPECTED_SHAPES.items():
         asset = icons.ASSETS / f"{name}.svg"
@@ -54,12 +99,12 @@ def test_svg_assets_match_material_outlined_sources():
 
 
 def test_validate_icons_renders_every_asset(qapp):
-    assert icons.validate_icons() == len(EXPECTED_SHAPES) == 15
+    assert icons.validate_icons() == len(EXPECTED_SHAPES)
 
 
 def test_validate_icons_rejects_a_missing_asset(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(icons, "ASSETS", tmp_path)
-    with pytest.raises(RuntimeError, match=r"power\.svg"):
+    with pytest.raises(RuntimeError, match=r"add\.svg"):
         icons.validate_icons()
 
 
@@ -95,7 +140,7 @@ def test_every_literal_icon_reference_is_registered_and_every_asset_is_covered(q
     assert set(names) == set(EXPECTED_SHAPES)
     assert set(names) == {path.stem for path in icons.ASSETS.glob("*.svg")}
     assert references <= set(names), f"Unregistered icon references: {sorted(references - set(names))}"
-    assert icons.validate_icons() == len(names) == 15
+    assert icons.validate_icons() == len(names)
 
 
 def test_self_test_validates_and_reports_icons(qapp, monkeypatch, capsys):
@@ -104,4 +149,55 @@ def test_self_test_validates_and_reports_icons(qapp, monkeypatch, capsys):
 
     monkeypatch.setattr(windows_ocr, "language_available", lambda lang: True)
     assert main(["--self-test"]) == 0
-    assert "icons: 15" in capsys.readouterr().out
+    assert f"icons: {len(EXPECTED_SHAPES)}" in capsys.readouterr().out
+
+
+def test_main_window_buttons_all_have_icons(qtbot):
+    window = MainWindow(QIcon(), OCR_OPTIONS)
+    qtbot.addWidget(window)
+    window.render(STATE)
+    for button in (window.region_button, window.fullscreen_button, window.live_button,
+                   window.scope_region_button, window.scope_screen_button,
+                   window.select_region_button, window.source_button, window.translate_button,
+                   window.terms_button, window.edit_button, window.analysis_button,
+                   window.model_button, window.engine_button, window.data_button,
+                   window.settings_button, window.quit_button, window.analysis_notice,
+                   window.scale_stepper.up, window.scale_stepper.down,
+                   window.opacity_stepper.up, window.opacity_stepper.down):
+        assert not button.icon().isNull(), button.text()
+
+
+def test_live_button_switches_between_play_and_stop(qtbot):
+    window = MainWindow(QIcon(), OCR_OPTIONS)
+    qtbot.addWidget(window)
+    window.render(STATE)
+    assert _image(window.live_button.icon()) == _image(outline_icon("stop"))
+    window.render(MainWindowState(**{**STATE.__dict__, "live_running": False}))
+    assert _image(window.live_button.icon()) == _image(outline_icon("live"))
+
+
+def test_button_labels_have_no_emoji_or_glyph_icons(qtbot):
+    window = MainWindow(QIcon(), OCR_OPTIONS)
+    qtbot.addWidget(window)
+    window.render(STATE)
+    values = SettingsValues(1.0, "opus-mt-en-vi", one_shot_provider="hy-mt", live_provider="google")
+    dialog = SettingsDialog(values)
+    qtbot.addWidget(dialog)
+    for widget in (window, dialog):
+        for button in widget.findChildren(QPushButton):
+            assert not EMOJI.search(button.text()), f"emoji in button text: {button.text()!r}"
+
+
+def test_android_drawables_referenced_from_kotlin_exist():
+    kotlin = ROOT / "android" / "app" / "src" / "main" / "kotlin"
+    drawables = ROOT / "android" / "app" / "src" / "main" / "res" / "drawable"
+    used = set()
+    for source in kotlin.rglob("*.kt"):
+        used.update(re.findall(r"R\.drawable\.(ic_outline_[a-z0-9_]+)", source.read_text(encoding="utf-8")))
+    missing = sorted(name for name in used if not (drawables / f"{name}.xml").is_file())
+    assert not missing, f"missing Android drawables: {missing}"
+
+
+def test_pyinstaller_spec_packages_the_gui_assets():
+    spec = (ROOT / "windows" / "screentrans.spec").read_text(encoding="utf-8")
+    assert '"gui" / "assets"' in spec and '"app/gui/assets"' in spec

@@ -3,7 +3,7 @@
 Sections, most used first: Dịch (one-shot + Live, with the Live region right there), Hiển thị (text size,
 background darkness), Nhận diện chữ (OCR engine and how hard it looks at small text), Công cụ.
 
-The app has one window: settings, terms, models and corrections open as pages inside it (← Quay lại), never as
+The app has one window: settings, terms, models and corrections open as pages inside it (Quay lại), never as
 windows stacked on top of each other (push_page).
 """
 from typing import Callable
@@ -54,7 +54,7 @@ class MainWindowState:
 
 
 class _Stepper(QWidget):
-    """[−] value [+] over a fixed list of (value, label); emits the neighbouring value, never past the ends."""
+    """[giảm] value [tăng] over a fixed list of (value, label); emits the neighbouring value, never past the ends."""
 
     def __init__(self, options: list[tuple[float, str]], emit, parent=None):
         super().__init__(parent)
@@ -64,8 +64,12 @@ class _Stepper(QWidget):
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
-        self.down = QPushButton("−")
-        self.up = QPushButton("+")
+        self.down = QPushButton()
+        self.down.setIcon(outline_icon("remove"))
+        self.down.setAccessibleName("Giảm")
+        self.up = QPushButton()
+        self.up.setIcon(outline_icon("add"))
+        self.up.setAccessibleName("Tăng")
         self.label = QLabel()
         self.label.setAlignment(Qt.AlignCenter)
         self.label.setObjectName("value")
@@ -161,7 +165,7 @@ class MainWindow(QMainWindow):
         # ---- header: what the app is doing, for which game -------------------------------------------
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
-        title = QLabel("🌐  ScreenTrans")
+        title = QLabel("ScreenTrans")
         title.setObjectName("title")
         self.version_label = QLabel(BUILD_VERSION)
         self.version_label.setObjectName("muted")
@@ -178,6 +182,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(header)
         layout.addWidget(self.status_label)
         self.analysis_notice = self._action("", self.open_analysis.emit, "primary")
+        self.analysis_notice.setIcon(outline_icon("analysis"))
         self.analysis_notice.setMinimumHeight(40)
         self.analysis_notice.hide()  # an auto-analysis result waits for review
         layout.addWidget(self.analysis_notice)
@@ -190,13 +195,13 @@ class MainWindow(QMainWindow):
         self.source_button.clicked.connect(self.select_source.emit)
         capture.addWidget(self.source_button)
         self.source_button.hide()
-        self.scope_region_button = self._segment("▭  Vùng", lambda: self.live_scope_changed.emit("region"), outline_icon("region"))
-        self.scope_screen_button = self._segment("⛶  Cả màn hình", lambda: self.live_scope_changed.emit("screen"), outline_icon("screen"))
+        self.scope_region_button = self._segment("Vùng", lambda: self.live_scope_changed.emit("region"), outline_icon("region"))
+        self.scope_screen_button = self._segment("Cả màn hình", lambda: self.live_scope_changed.emit("screen"), outline_icon("screen"))
         group = QButtonGroup(self)
         group.setExclusive(True)
         group.addButton(self.scope_region_button)
         group.addButton(self.scope_screen_button)
-        self.select_region_button = QPushButton("✎  Chọn vùng Live…")
+        self.select_region_button = QPushButton("Chọn vùng Live…")
         self.select_region_button.setIcon(outline_icon("region"))
         self.select_region_button.setProperty("segment", True)
         self.select_region_button.setMinimumHeight(34)
@@ -372,15 +377,15 @@ class MainWindow(QMainWindow):
             self.region_button.setVisible(not state.capture_enabled)
             self.fullscreen_button.setVisible(not state.capture_enabled)
             whole = {"window": "Toàn cửa sổ", "monitor": "Toàn màn hình"}.get(state.capture_kind, "Dịch toàn bộ")
-            self.scope_screen_button.setText(whole if state.capture_enabled else "⛶  Cả màn hình")
-            self.scope_region_button.setText("Dịch vùng" if state.capture_enabled else "▭  Vùng")
-            self.select_region_button.setText("Chọn vùng dịch…" if state.capture_enabled else "✎  Chọn vùng Live…")
-            self.region_button.setText(f"▶  Dịch vùng\n{state.region_hotkey}")
-            self.fullscreen_button.setText(f"⛶  Toàn màn hình\n{state.fullscreen_hotkey}")
+            self.scope_screen_button.setText(whole if state.capture_enabled else "Cả màn hình")
+            self.scope_region_button.setText("Dịch vùng" if state.capture_enabled else "Vùng")
+            self.select_region_button.setText("Chọn vùng dịch…" if state.capture_enabled else "Chọn vùng Live…")
+            self.region_button.setText(f"Dịch vùng\n{state.region_hotkey}")
+            self.fullscreen_button.setText(f"Toàn màn hình\n{state.fullscreen_hotkey}")
             live_action = "Dừng Live" if state.live_running else "Bật Live"
-            live_icon = "■" if state.live_running else "∞"
             live_scope = (whole if state.capture_enabled else "Cả màn hình") if state.live_scope == "screen" else "Vùng"
-            self.live_button.setText(f"{live_icon}  {live_action} · {live_scope}\n{state.live_hotkey}")
+            self.live_button.setText(f"{live_action} · {live_scope}\n{state.live_hotkey}")
+            self.live_button.setIcon(outline_icon("stop" if state.live_running else "live"))
             self.live_button.setProperty("running", state.live_running)
             self.scope_region_button.setChecked(state.live_scope != "screen")
             self.scope_screen_button.setChecked(state.live_scope == "screen")
@@ -454,7 +459,8 @@ class MainWindow(QMainWindow):
         box.setContentsMargins(12, 10, 12, 10)
         box.setSpacing(8)
         header = QHBoxLayout()
-        back = QPushButton("←  Quay lại")
+        back = QPushButton("Quay lại")
+        back.setIcon(outline_icon("arrow_back"))
         back.setObjectName("back")
         back.clicked.connect(page.reject)
         heading = QLabel(title)

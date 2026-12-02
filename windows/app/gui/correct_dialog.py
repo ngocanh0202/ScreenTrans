@@ -10,6 +10,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
+from app.gui.icons import outline_icon
 from app.gui.overlay import FONT
 from app.gui.word_picker import WordPicker
 from app.pipeline import Segment
@@ -76,9 +77,11 @@ class CorrectDialog(QDialog):
         self.selected_label = QLabel("Chọn chữ ở câu gốc (bấm, Shift+bấm hoặc kéo) để thêm thuật ngữ.")
         self.selected_label.setObjectName("muted")
         self.keep_button = QPushButton("Giữ nguyên")
+        self.keep_button.setIcon(outline_icon("block"))
         self.target = QLineEdit()
         self.target.setPlaceholderText("Bản dịch cố định")
         self.fixed_button = QPushButton("Dịch cố định")
+        self.fixed_button.setIcon(outline_icon("edit"))
         self.keep_button.clicked.connect(lambda: self._add_picked(None))
         self.fixed_button.clicked.connect(lambda: self._add_picked(self.target.text().strip() or ""))
         self.target.installEventFilter(self)  # Enter adds the term; it must not press "Save" and close the window
@@ -99,11 +102,14 @@ class CorrectDialog(QDialog):
         from app.text.terms import suggest_names
 
         for name in suggest_names([s.source for s in self._segments], common, set(known)):
-            item = QListWidgetItem(f"{name}  +")
+            item = QListWidgetItem(name)
+            item.setIcon(outline_icon("add"))
             item.setData(ROLE, name)
             self.suggestions.addItem(item)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Save).setIcon(outline_icon("check"))
+        buttons.button(QDialogButtonBox.Cancel).setIcon(outline_icon("close"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
@@ -151,7 +157,8 @@ class CorrectDialog(QDialog):
         self._terms = [t for t in self._terms if t[0].lower() != source.lower()] + [(source, target)]
         self.term_list.clear()
         for src, dst in self._terms:
-            item = QListWidgetItem(f"{src} (giữ nguyên)  ✕" if dst is None else f"{src} → {dst}  ✕")
+            item = QListWidgetItem(f"{src} (giữ nguyên)" if dst is None else f"{src} → {dst}")
+            item.setIcon(outline_icon("close"))
             item.setData(ROLE, src)
             self.term_list.addItem(item)
 

@@ -266,7 +266,7 @@ class TrayApp(QObject):
         menu.addAction(f"Sửa bản dịch gần nhất ({display_combo(hk.edit_last)})", self.edit_last)
         menu.addAction("Thuật ngữ của game…", self.edit_terms)
         menu.addAction("Phân tích game…", lambda: self.open_analysis())
-        self.analysis_action = menu.addAction("🔍 Có kết quả phân tích mới — bấm để xem", lambda: self.open_analysis())
+        self.analysis_action = menu.addAction("Có kết quả phân tích mới — bấm để xem", lambda: self.open_analysis())
         self.analysis_action.setVisible(False)
         self.game_action = menu.addAction("Game: —")
         self.game_action.setEnabled(False)
@@ -522,11 +522,11 @@ class TrayApp(QObject):
         if s.phase == "idle":
             text = "Kiểm tra cập nhật"
         elif s.phase == "available":
-            text = f"⬆  Có bản mới {s.info.version} — Tải cập nhật"
+            text = f"Có bản mới {s.info.version} — Tải cập nhật"
         elif s.phase == "downloading":
             text = f"Đang tải cập nhật… {s.percent}%"
         else:
-            text = f"⬆  Cập nhật & khởi động lại ({s.info.version})"
+            text = f"Cập nhật & khởi động lại ({s.info.version})"
         return text, s.phase != "downloading"
 
     def _clear_settings_update(self, dialog) -> None:
@@ -594,7 +594,7 @@ class TrayApp(QObject):
         self._manual_checking = False
 
     def _start_download(self, info) -> None:
-        """"Cập nhật ngay" in the dialog, or the ⬆ button while an update is available."""
+        """"Cập nhật ngay" in the dialog, or the update button while an update is available."""
         if self._update.phase != "available" or self._update.info is None:
             return  # already downloading / downloaded: never two downloads into the same file
         self._update.on_progress(0, 0)
@@ -758,7 +758,7 @@ class TrayApp(QObject):
             self._fill_model_menu()
             self.refresh_window()
 
-        self._present(dialog, "models", "🧠  Quản lý model ngoại tuyến", on_close=closed)
+        self._present(dialog, "models", "Quản lý model ngoại tuyến", on_close=closed)
 
     def _current(self) -> bool:
         """Only the active worker may change app state; a retired one (model switch) is ignored."""
@@ -1601,7 +1601,7 @@ class TrayApp(QObject):
         self._settings_update_dialog = dialog
         if hasattr(dialog, "set_update"):
             dialog.set_update(*self._update_button_state())
-        self._present(dialog, "settings", "⚙  Cài đặt", lambda: self._apply_settings(dialog.values(), p0, llm, keys),
+        self._present(dialog, "settings", "Cài đặt", lambda: self._apply_settings(dialog.values(), p0, llm, keys),
                       on_close=lambda: self._clear_settings_update(dialog))
 
     def _auto_every(self, game_id: str) -> int:
@@ -1727,7 +1727,7 @@ class TrayApp(QObject):
         return out
 
     def open_analysis(self) -> None:
-        """🔍 Phân tích game: a page of the main window for the game it shows."""
+        """Phân tích game: a page of the main window for the game it shows."""
         from app.analysis import session
         from app.analysis.analyser import estimate, pick_retranslate
         from app.secrets import KeyStore
@@ -1768,7 +1768,7 @@ class TrayApp(QObject):
                 st.analysed_until = max(st.analysed_until, pending.analysed_until)
                 save_state(data_dir, p.id, st)
 
-        self._present(page, "analysis", f"🔍  Phân tích game — {p.name or p.id}", on_close=closed)
+        self._present(page, "analysis", f"Phân tích game — {p.name or p.id}", on_close=closed)
 
     def _apply_analysis(self, p: Profile, proposal, choice) -> dict:
         from app.analysis import session
@@ -1853,7 +1853,7 @@ class TrayApp(QObject):
         if p.id == game_id:  # the worker reloads the speaker list now ("applied at once")
             self._worker_game = None
             self._send_set_game(p)
-        self._show_analysis_notice("🔍 Có kết quả phân tích mới — bấm để xem")
+        self._show_analysis_notice("Có kết quả phân tích mới — bấm để xem")
 
     def _send_set_game(self, p: Profile) -> None:
         if self.worker is None or self._worker_game == p.id:
@@ -1917,7 +1917,7 @@ class TrayApp(QObject):
             return
         p_now = self._live_profile() if live_on else self._profile()
         dialog = self._dialog_factory(segments, known=self._known_terms(p_now.id))
-        self._present(dialog, "correct", "✏  Sửa bản dịch", lambda: self._apply_corrections(dialog, live_on))
+        self._present(dialog, "correct", "Sửa bản dịch", lambda: self._apply_corrections(dialog, live_on))
 
     def _apply_corrections(self, dialog, live_on: bool) -> None:
         fixes, terms = dialog.corrections(), dialog.parsed_terms()
@@ -1976,7 +1976,7 @@ class TrayApp(QObject):
         dialog = self._terms_factory(rows, p.name or p.id, speakers=speakers,
                                      auto_count=len(AutoOverrides.load(self._data_dir(), p.id)))
         before = list(rows)
-        self._present(dialog, "terms", f"📖  Thuật ngữ — {p.name or p.id}",
+        self._present(dialog, "terms", f"Thuật ngữ — {p.name or p.id}",
                       lambda: self._save_term_rows(dialog, p, path, before))
 
     def _save_term_rows(self, dialog, p: Profile, path: Path, before: list | None = None) -> None:

@@ -150,8 +150,10 @@ def test_private_rows_marked_and_downloaded_with_token(qtbot, tmp_path):
     downloads = []
     d = _private_dialog(qtbot, tmp_path, _Tokens("hf_read"), downloads=downloads)
     labels = [d.table.item(i, 0).text() for i in range(d.table.rowCount())]
-    assert "🔒 Reverse1999 v2.3 (riêng tư)" in labels
-    d.table.selectRow(labels.index("🔒 Reverse1999 v2.3 (riêng tư)"))
+    row = [r.id for r in d.rows].index("screentrans-reverse1999-v2-3")
+    assert labels[row] == "Reverse1999 v2.3 (riêng tư)"
+    assert not d.table.item(row, 0).icon().isNull()  # private rows carry a lock icon, not an emoji
+    d.table.selectRow(row)
     d.download_selected()
     qtbot.waitUntil(lambda: bool(downloads), timeout=3000)
     assert downloads == [("screentrans-reverse1999-v2-3", PRIVATE_URL, "hf_read")]
@@ -184,9 +186,9 @@ def test_token_saved_encrypted_and_never_shown(qtbot, tmp_path):
     d.token_save.click()
     assert tokens.values["hf"] == "hf_new" and d.token_edit.text() == ""
     assert "đã lưu" in d.token_edit.placeholderText()
-    assert any("🔒" in r.label for r in d.rows)  # the private list appears at once
+    assert "screentrans-reverse1999-v2-3" in d._private_ids  # the private list appears at once
     d.token_delete.click()
-    assert tokens.values["hf"] == "" and not any("🔒" in r.label for r in d.rows)
+    assert tokens.values["hf"] == "" and "screentrans-reverse1999-v2-3" not in d._private_ids
 
 
 def test_no_token_no_private_request(qtbot, tmp_path):
@@ -203,7 +205,7 @@ def test_lists_load_in_the_background(qtbot, tmp_path):
     d = _private_dialog(qtbot, tmp_path, _Tokens("hf_read"), background=True, gate=gate)
     assert "Đang đọc" in d.note.text()  # the constructor returned while the lists are still loading
     gate.set()
-    qtbot.waitUntil(lambda: any("🔒" in r.label for r in d.rows), timeout=5000)
+    qtbot.waitUntil(lambda: "screentrans-reverse1999-v2-3" in d._private_ids, timeout=5000)
 
 
 def test_download_uses_the_repo_the_list_came_from(qtbot, tmp_path):

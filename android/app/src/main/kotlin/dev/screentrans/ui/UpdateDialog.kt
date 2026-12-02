@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import dev.screentrans.R
 
 /** Prompt to download a newer stable version. */
 @SuppressLint("ViewConstructor")
@@ -27,7 +28,7 @@ class UpdateDialog(
 
         // Title
         addView(TextView(context).apply {
-            text = "⬆  Có bản cập nhật mới"
+            text = "Có bản cập nhật mới"
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(ScreenTheme.text)
@@ -72,6 +73,8 @@ class UpdateDialog(
             textSize = 14f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(ScreenTheme.onPrimary)
+            setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_download)?.apply { setTint(ScreenTheme.onPrimary) }, null, null, null)
+            compoundDrawablePadding = context.dp(4)
             setBackgroundColor(accent)
             layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
                 rightMargin = context.dp(8)
@@ -83,6 +86,8 @@ class UpdateDialog(
             isAllCaps = false
             textSize = 14f
             setTextColor(ScreenTheme.muted)
+            setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_close)?.apply { setTint(ScreenTheme.muted) }, null, null, null)
+            compoundDrawablePadding = context.dp(4)
             setBackgroundColor(Color.TRANSPARENT)
             layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
                 leftMargin = context.dp(8)

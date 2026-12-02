@@ -2,6 +2,12 @@
 
 ## Chưa phát hành
 
+## v0.6.4
+
+- **Nhãn không còn icon (Android)**: tiêu đề, card và nhãn trên màn hình chính / Cài đặt chỉ còn chữ; icon chỉ nằm trên nút và ô chức năng.
+- **Icon nút khớp chức năng (Windows + Android)**: mọi nút dùng Material Icons Outlined đúng hành vi — quay lại, chụp nguồn, chọn vùng, Live/dừng, sao chép, sửa, xoá, lưu, tải model, sao lưu/khôi phục/chia sẻ dữ liệu, cập nhật, tăng/giảm… Windows bỏ emoji và ký tự giữ chỗ khỏi chữ nút; hàng model riêng tư hiển thị icon khoá thay vì chữ khoá trong tên.
+- **Kiểm thử icon**: Windows đối chiếu hình dạng và render toàn bộ SVG đóng gói, kiểm tra icon trên các nút màn hình chính và tham chiếu drawable Android.
+
 ## v0.6.3
 
 - **Outline icon rõ nghĩa trên Windows + Android**: thay toàn bộ hình vuông/chữ nhật giữ chỗ bằng Material Icons Outlined cho nhãn và nút trên màn hình chính, Cài đặt; giữ kích thước và màu theo theme. Bản Windows đóng gói đủ SVG và tự kiểm tra render khi chạy packaged self-test.

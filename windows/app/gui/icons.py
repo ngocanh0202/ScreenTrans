@@ -5,8 +5,17 @@ from PySide6.QtGui import QIcon
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 ICON_NAMES = (
-    "power", "tools", "key", "data", "model", "terms", "screen", "analysis",
-    "region", "edit", "ocr", "settings", "translate", "capture", "live",
+    "add", "analysis", "analytics", "arrow_back",
+    "backup", "block", "camera", "capture",
+    "check", "close", "copy", "data",
+    "delete", "download", "edit", "edit_note",
+    "folder", "game", "key", "live",
+    "lock", "model", "notes", "ocr",
+    "play", "power", "refresh", "region",
+    "remove", "restore", "save", "screen",
+    "settings", "share", "speed", "stop",
+    "terms", "tools", "translate", "update",
+    "upload",
 )
 
 
