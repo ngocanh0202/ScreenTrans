@@ -56,7 +56,7 @@ class UpdateDialog(QDialog):
         row = QHBoxLayout()
         row.setSpacing(10)
         self.update_button = QPushButton("Cập nhật ngay")
-        self.update_button.setIcon(outline_icon("download"))
+        self.update_button.setIcon(outline_icon("download", on_primary=True))
         self.update_button.setMinimumHeight(36)
         self.update_button.setDefault(True)
         self.update_button.setProperty("role", "primary")

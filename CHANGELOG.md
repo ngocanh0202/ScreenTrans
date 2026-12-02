@@ -2,6 +2,8 @@
 
 ## Chưa phát hành
 
+- **Icon nút trên nền nhấn / khi được chọn**: icon chuyển sang **màu tối giống màu chữ** trên nền cam, không còn icon cam trùng màu nền (Android: nút chọn phạm vi Live, kiểu hiển thị, bộ OCR) hay icon sáng khó đọc (Windows: nút hành động chính, nút phạm vi đang chọn, nút Lưu / Cập nhật ngay). Bỏ chọn trả lại màu icon ban đầu.
+
 ## v0.6.4
 
 - **Nhãn không còn icon (Android)**: tiêu đề, card và nhãn trên màn hình chính / Cài đặt chỉ còn chữ; icon chỉ nằm trên nút và ô chức năng.

@@ -67,6 +67,11 @@ internal fun Button.markDashboardChoice(selected: Boolean) {
     if (isSelected == selected) return
     isSelected = selected
     paintDashboardButton(if (selected) ScreenTheme.primary else ScreenTheme.elevated)
+    // The glyph follows the label: dark on the accent fill, accent-coloured again when idle.
+    // mutate() keeps the tint local to this button (drawables share their constant state).
+    val icon = compoundDrawables[0]?.mutate() ?: return
+    icon.setTint(if (selected) ScreenTheme.onPrimary else ScreenTheme.primary)
+    setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
 }
 
 internal fun LinearLayout.addDashboardCard(title: String): LinearLayout = LinearLayout(context).also { card ->
