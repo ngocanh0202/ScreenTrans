@@ -12,6 +12,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import dev.screentrans.R
 import dev.screentrans.core.ui.TermList
 import dev.screentrans.core.ui.WordSelection
 import screentrans.text.Kind
@@ -53,7 +54,7 @@ class CorrectView(
         }
     }
     private val selectedLabel = TextView(context).apply { setTextColor(ScreenTheme.muted); textSize = 13f }
-    private val keep = button("Giữ nguyên") { addPicked(null) }
+    private val keep = button("Giữ nguyên", R.drawable.ic_outline_block) { addPicked(null) }
     private val target = EditText(context).apply {
         hint = "Bản dịch cố định"
         setHintTextColor(ScreenTheme.muted)
@@ -62,7 +63,7 @@ class CorrectView(
         imeOptions = EditorInfo.IME_ACTION_DONE
         setOnEditorActionListener { _, _, _ -> addPicked(text.toString()); true }  // Enter adds, never saves
     }
-    private val fixed = button("Dịch cố định") { addPicked(target.text.toString()) }
+    private val fixed = button("Dịch cố định", R.drawable.ic_outline_edit) { addPicked(target.text.toString()) }
     private val termChips = FlowLayout(context)
     private val suggestionChips = FlowLayout(context)
 
@@ -98,14 +99,14 @@ class CorrectView(
             list.addView(suggestionChips)
             suggested.forEach { name ->
                 lateinit var c: TextView
-                c = chip("$name  +", chipIdle) { terms.add(name, null); suggestionChips.removeView(c); refreshTerms() }
+                c = chip(name, chipIdle, R.drawable.ic_outline_plus, iconAtEnd = false) { terms.add(name, null); suggestionChips.removeView(c); refreshTerms() }
                 suggestionChips.addView(c)
             }
         }
         addView(ScrollView(context).apply { addView(list) }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         val buttons = LinearLayout(context).apply { orientation = HORIZONTAL }
-        buttons.addView(button("Hủy") { onCancel() })
-        buttons.addView(button("Lưu") { onDone(fixes(), terms.items) })
+        buttons.addView(button("Hủy", R.drawable.ic_outline_close) { onCancel() })
+        buttons.addView(button("Lưu", R.drawable.ic_outline_check) { onDone(fixes(), terms.items) })
         addView(buttons)
         refreshSelection()
     }
@@ -136,18 +137,24 @@ class CorrectView(
     private fun refreshTerms() {
         termChips.removeAllViews()
         terms.items.forEach { (src, dst) ->
-            termChips.addView(chip(if (dst == null) "$src (giữ nguyên)  ✕" else "$src → $dst  ✕", chipIdle) {
+            termChips.addView(chip(if (dst == null) "$src (giữ nguyên)" else "$src → $dst", chipIdle, R.drawable.ic_outline_close) {
                 terms.remove(src)
                 refreshTerms()
             })
         }
     }
 
-    private fun chip(label: String, color: Int, action: () -> Unit) = TextView(context).apply {
+    private fun chip(label: String, color: Int, icon: Int? = null, iconAtEnd: Boolean = true, action: () -> Unit) = TextView(context).apply {
         text = label
         textSize = 14f
         setTextColor(ScreenTheme.textOn(color))
         setPadding(context.dp(7), context.dp(5), context.dp(7), context.dp(5))
+        if (icon != null) {
+            val drawable = context.getDrawable(icon)?.apply { setTint(ScreenTheme.textOn(color)) }
+            if (iconAtEnd) setCompoundDrawablesWithIntrinsicBounds(null, null, drawable, null)
+            else setCompoundDrawablesWithIntrinsicBounds(drawable, null, null, null)
+            compoundDrawablePadding = context.dp(4)
+        }
         background = GradientDrawable().apply { setColor(color); cornerRadius = context.dp(6).toFloat() }
         setOnClickListener { action() }
     }
@@ -156,11 +163,15 @@ class CorrectView(
         text = t; textSize = 12f; setTextColor(ScreenTheme.muted); setPadding(0, context.dp(8), 0, context.dp(4))
     }
 
-    private fun button(label: String, action: () -> Unit) = Button(context).apply {
+    private fun button(label: String, icon: Int? = null, action: () -> Unit) = Button(context).apply {
         text = label
         isAllCaps = false
         setTextColor(ScreenTheme.text)
         setBackgroundColor(Color.TRANSPARENT)
+        if (icon != null) {
+            setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(icon)?.apply { setTint(ScreenTheme.text) }, null, null, null)
+            compoundDrawablePadding = context.dp(4)
+        }
         setOnClickListener { action() }
     }
 

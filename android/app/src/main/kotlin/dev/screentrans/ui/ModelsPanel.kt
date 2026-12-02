@@ -12,6 +12,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import dev.screentrans.R
 import dev.screentrans.core.model.ModelRow
 
 /**
@@ -48,15 +49,15 @@ class ModelsPanel(
         background = ScreenTheme.panel(context)
         val pad = context.dp(12)
         setPadding(pad, pad, pad, pad)
-        addView(TextView(context).apply { text = "🧠  Model dịch trên máy"; textSize = 16f; setTextColor(ScreenTheme.text) })
+        addView(TextView(context).apply { text = "Model dịch trên máy"; textSize = 16f; setTextColor(ScreenTheme.text) })
         addView(note)
-        addView(TextView(context).apply { text = "🔒 Model riêng tư"; textSize = 13f; setTextColor(ScreenTheme.text) })
+        addView(TextView(context).apply { text = "Model riêng tư"; textSize = 13f; setTextColor(ScreenTheme.text) })
         addView(repoField)
         addView(LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(tokenField, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            addView(action("Lưu token", true) {
+            addView(action("Lưu token", true, R.drawable.ic_outline_check) {
                 val token = tokenField.text.toString().filterNot { it.isWhitespace() }
                 tokenField.setText("")
                 onSaveToken(repoField.text.toString().trim(), token)
@@ -71,6 +72,8 @@ class ModelsPanel(
         addView(ScrollView(context).apply { addView(list) }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(Button(context).apply {
             text = "Đóng"; isAllCaps = false; setTextColor(ScreenTheme.text); setBackgroundColor(Color.TRANSPARENT)
+            setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_close), null, null, null)
+            compoundDrawablePadding = context.dp(4)
             setOnClickListener { onClose() }
         })
     }
@@ -82,6 +85,8 @@ class ModelsPanel(
         deleteToken.textSize = 13f
         deleteToken.setTextColor(ScreenTheme.onPrimary)
         deleteToken.setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
+        deleteToken.setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_delete)?.apply { setTint(ScreenTheme.onPrimary) }, null, null, null)
+        deleteToken.compoundDrawablePadding = context.dp(4)
         deleteToken.background = GradientDrawable().apply { setColor(accent); cornerRadius = context.dp(7).toFloat() }
         deleteToken.isEnabled = tokenSaved
         deleteToken.alpha = if (tokenSaved) 1f else 0.4f
@@ -104,7 +109,7 @@ class ModelsPanel(
                 background = GradientDrawable().apply { setColor(idle); cornerRadius = context.dp(9).toFloat() }
                 setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
                 addView(TextView(context).apply {
-                    text = r.label + if (r.active) "  ✓ đang dùng" else ""
+                    text = r.label + if (r.active) " · đang dùng" else ""
                     textSize = 14f; setTextColor(ScreenTheme.text); typeface = if (r.active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 })
                 addView(TextView(context).apply {
@@ -116,10 +121,11 @@ class ModelsPanel(
                     gravity = Gravity.END
                     val free = busy == null
                     if (r.status == "missing" || r.status == "update") {
-                        addView(action(if (r.status == "update") "Cập nhật" else "Tải về", free) { onDownload(r) })
+                        val icon = if (r.status == "update") R.drawable.ic_outline_update else R.drawable.ic_outline_download
+                        addView(action(if (r.status == "update") "Cập nhật" else "Tải về", free, icon) { onDownload(r) })
                     }
-                    if (!r.active) addView(action("Dùng", free) { onUse(r) })
-                    if (r.deletable && !r.active) addView(action("Xóa", free) { onDelete(r) })
+                    if (!r.active) addView(action("Dùng", free, R.drawable.ic_outline_check) { onUse(r) })
+                    if (r.deletable && !r.active) addView(action("Xóa", free, R.drawable.ic_outline_delete) { onDelete(r) })
                 })
             }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { setMargins(0, context.dp(4), 0, context.dp(4)) })
         }
@@ -135,11 +141,15 @@ class ModelsPanel(
         textSize = 13f
     }
 
-    private fun action(label: String, enabled: Boolean, run: () -> Unit) = TextView(context).apply {
+    private fun action(label: String, enabled: Boolean, icon: Int? = null, run: () -> Unit) = TextView(context).apply {
         text = label
         textSize = 13f
         setTextColor(ScreenTheme.onPrimary)
         setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
+        if (icon != null) {
+            setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(icon)?.apply { setTint(ScreenTheme.onPrimary) }, null, null, null)
+            compoundDrawablePadding = context.dp(4)
+        }
         background = GradientDrawable().apply { setColor(accent); cornerRadius = context.dp(7).toFloat() }
         isEnabled = enabled
         alpha = if (enabled) 1f else 0.4f

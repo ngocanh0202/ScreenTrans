@@ -180,9 +180,9 @@ class Controller(
                 }
             },
             extras = listOf(
-                PanelTile("✍", "Sửa bản dịch", ::editLast),
-                PanelTile("⚙", "Cài đặt", ::showSettings),
-                PanelTile("✖", "Tắt", ::quit),
+                PanelTile(R.drawable.ic_outline_edit_note, "Sửa bản dịch", ::editLast),
+                PanelTile(R.drawable.ic_outline_settings, "Cài đặt", ::showSettings),
+                PanelTile(R.drawable.ic_outline_power, "Tắt", ::quit),
             ),
             onClose = ::closeMenu,
         )
@@ -261,14 +261,14 @@ class Controller(
         }
     }
 
-    /** ⚙ Cài đặt: style, text size, long translations, and the tools. */
+    /** Settings: style, text size, long translations, and the tools. */
     private fun showSettings() {
         closeMenu()
         val panel = screens.settingsPanel(listOf(
-            PanelTile("⊘", "Vùng bỏ qua", ::chooseIgnore),
-            PanelTile("🎮", "Game: ${repo.label(gameId())}", ::showGameMenu),
-            PanelTile("📷", "Kiểm tra chụp", ::probeCapture),
-            PanelTile("📄", "Nhật ký Live", ::saveLiveLog),
+            PanelTile(R.drawable.ic_outline_block, "Vùng bỏ qua", ::chooseIgnore),
+            PanelTile(R.drawable.ic_outline_game, "Game: ${repo.label(gameId())}", ::showGameMenu),
+            PanelTile(R.drawable.ic_outline_camera, "Kiểm tra chụp", ::probeCapture),
+            PanelTile(R.drawable.ic_outline_notes, "Nhật ký Live", ::saveLiveLog),
         ), onClose = ::closeMenu)
         // a fixed width: measured "unspecified" the rows were narrow, laid out on screen they stretched past the edge
         val w = minOf(context.dp(460), (capturer.width * 0.9f).toInt())
@@ -284,7 +284,7 @@ class Controller(
         syncLivePause()
     }
 
-    /** ⏻ Tắt in the floating panel: stop ScreenTrans (the bubble, Live and the capture). */
+    /** "Tắt" in the floating panel: stop ScreenTrans (the bubble, Live and the capture). */
     private fun quit() {
         closeMenu()
         CaptureService.stop(context)

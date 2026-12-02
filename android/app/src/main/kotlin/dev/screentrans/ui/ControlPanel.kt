@@ -7,19 +7,21 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import dev.screentrans.R
 import dev.screentrans.core.ui.PanelAction
 import dev.screentrans.core.ui.PanelState
 import dev.screentrans.core.ui.TranslateMode
 
 /** One extra tile: icon, label, action. */
-data class PanelTile(val icon: String, val label: String, val action: () -> Unit)
+data class PanelTile(val icon: Int, val label: String, val action: () -> Unit)
 
 /**
  * The bubble's panel as a grid of tiles:
- *   [① Dịch 1 lần | ∞ Tự động]   [▭ Vùng | ⛶ Toàn màn hình]   [✎ Chọn vùng | ▶ main button]
- * and a last row of [extras] (✍ Sửa bản dịch, ⚙ Cài đặt). Touching outside closes it.
+ *   [Dịch 1 lần | Tự động]   [Vùng | Toàn màn hình]   [Chọn vùng | main button]
+ * and a last row of [extras] (Sửa bản dịch, Cài đặt). Touching outside closes it.
  * Rules (what is enabled, what the main tile does) live in [PanelState].
  */
 @SuppressLint("ViewConstructor")
@@ -37,12 +39,12 @@ class ControlPanel(
     private val green = ScreenTheme.success
     private val red = ScreenTheme.error
     private val idle = ScreenTheme.elevated
-    private val modeOnce = tile("①", "Dịch 1 lần") { onMode(TranslateMode.ONCE) }
-    private val modeLive = tile("∞", "Tự động") { onMode(TranslateMode.LIVE) }
-    private val scopeRegion = tile("▭", "Vùng") { onScope(false) }
-    private val scopeScreen = tile("⛶", "Toàn màn hình") { onScope(true) }
-    private val chooseRegion = tile("✎", "Chọn vùng") { onChooseRegion() }
-    private val primary = tile("▶", "") { onPrimary(state.primary.first) }
+    private val modeOnce = tile(R.drawable.ic_outline_one, "Dịch 1 lần") { onMode(TranslateMode.ONCE) }
+    private val modeLive = tile(R.drawable.ic_outline_auto, "Tự động") { onMode(TranslateMode.LIVE) }
+    private val scopeRegion = tile(R.drawable.ic_outline_region, "Vùng") { onScope(false) }
+    private val scopeScreen = tile(R.drawable.ic_outline_screen, "Toàn màn hình") { onScope(true) }
+    private val chooseRegion = tile(R.drawable.ic_outline_crop, "Chọn vùng") { onChooseRegion() }
+    private val primary = tile(R.drawable.ic_outline_translate, "") { onPrimary(state.primary.first) }
 
     init {
         orientation = VERTICAL
@@ -52,7 +54,7 @@ class ControlPanel(
         addView(row(listOf(modeOnce, modeLive)))
         addView(row(listOf(scopeRegion, scopeScreen)))
         addView(row(listOf(chooseRegion, primary)))
-        // last row: the two other things people need while playing (all the rest is in ⚙ Cài đặt)
+        // last row: the two other things people need while playing (all the rest is in Settings)
         addView(row(extras.map { t -> tile(t.icon, t.label, small = true) { onClose(); t.action() }.also { paint(it, idle, true) } }))
         render(state)
     }
@@ -68,7 +70,13 @@ class ControlPanel(
         chooseRegion.isEnabled = s.chooseRegionEnabled
         chooseRegion.alpha = if (s.chooseRegionEnabled) 1f else 0.3f
         val (action, label) = s.primary
-        (primary.getChildAt(0) as TextView).text = if (action == PanelAction.STOP_LIVE) "■" else "▶"
+        (primary.getChildAt(0) as ImageView).setImageResource(
+            when (action) {
+                PanelAction.STOP_LIVE -> R.drawable.ic_outline_stop
+                PanelAction.START_LIVE -> R.drawable.ic_outline_live
+                else -> R.drawable.ic_outline_translate
+            },
+        )
         (primary.getChildAt(1) as TextView).text = label
         paint(primary, when (action) {
             PanelAction.START_LIVE -> green
@@ -84,7 +92,7 @@ class ControlPanel(
     }
 
     /** A square-ish tile: a big icon above a short label. */
-    private fun tile(icon: String, label: String, small: Boolean = false, action: () -> Unit) = LinearLayout(context).apply {
+    private fun tile(icon: Int, label: String, small: Boolean = false, action: () -> Unit) = LinearLayout(context).apply {
         orientation = VERTICAL
         gravity = Gravity.CENTER
         val size = context.dp(if (small) 74 else 96)
@@ -92,12 +100,11 @@ class ControlPanel(
         minimumHeight = context.dp(if (small) 64 else 76)
         setPadding(context.dp(4), context.dp(6), context.dp(4), context.dp(6))
         background = GradientDrawable().apply { cornerRadius = context.dp(12).toFloat() }
-        addView(TextView(context).apply {
-            text = icon
-            gravity = Gravity.CENTER
-            textSize = if (small) 18f else 24f
-            setTextColor(ScreenTheme.text)
-        })
+        addView(ImageView(context).apply {
+            setImageResource(icon)
+            setColorFilter(ScreenTheme.text)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+        }, LinearLayout.LayoutParams(context.dp(if (small) 20 else 24), context.dp(if (small) 20 else 24)))
         addView(TextView(context).apply {
             text = label
             gravity = Gravity.CENTER
@@ -110,6 +117,7 @@ class ControlPanel(
 
     private fun paint(tile: LinearLayout, color: Int, strong: Boolean) {
         (tile.background as GradientDrawable).setColor(color)
+        (tile.getChildAt(0) as ImageView).setColorFilter(if (strong) ScreenTheme.textOn(color) else ScreenTheme.muted)
         (tile.getChildAt(1) as TextView).apply {
             setTextColor(if (strong) ScreenTheme.textOn(color) else ScreenTheme.muted)
             typeface = if (strong) Typeface.DEFAULT_BOLD else Typeface.DEFAULT

@@ -11,6 +11,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import dev.screentrans.R
 import screentrans.text.TermEdit
 
 /**
@@ -38,7 +39,7 @@ class TermsPanel(
         background = ScreenTheme.panel(context)
         val pad = context.dp(12)
         setPadding(pad, pad, pad, pad)
-        addView(TextView(context).apply { text = "📖  Thuật ngữ — $game"; textSize = 16f; setTextColor(ScreenTheme.text) })
+        addView(TextView(context).apply { text = "Thuật ngữ — $game"; textSize = 16f; setTextColor(ScreenTheme.text) })
         addView(TextView(context).apply {
             text = "Từ gốc tiếng Anh và cách dịch. Để trống \"dịch thành\" = giữ nguyên (tên riêng). Áp dụng ngay khi lưu."
             textSize = 12f; setTextColor(ScreenTheme.muted); setPadding(0, context.dp(4), 0, context.dp(6))
@@ -48,10 +49,10 @@ class TermsPanel(
         addView(ScrollView(context).apply { addView(list) }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(LinearLayout(context).apply {
             orientation = HORIZONTAL
-            addView(button("+ Thêm") { addRow(TermEdit.Row("", null)).source.requestFocus() })
+            addView(button("Thêm", R.drawable.ic_outline_plus) { addRow(TermEdit.Row("", null)).source.requestFocus() })
             addView(android.view.View(context), LayoutParams(0, 0, 1f))
-            addView(button("Hủy") { onClose() })
-            addView(button("Lưu") { onSave(TermEdit.clean(current())) })
+            addView(button("Hủy", R.drawable.ic_outline_close) { onClose() })
+            addView(button("Lưu", R.drawable.ic_outline_check) { onSave(TermEdit.clean(current())) })
         })
     }
 
@@ -66,9 +67,7 @@ class TermsPanel(
         }
         val rv = RowViews(view, source, target, r.caseSensitive)
         view.addView(TextView(context).apply {
-            text = "✕"
-            textSize = 16f
-            setTextColor(ScreenTheme.text)
+            setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_close)?.apply { setTint(ScreenTheme.text) }, null, null, null)
             gravity = Gravity.CENTER
             background = GradientDrawable().apply { setColor(idle); cornerRadius = context.dp(6).toFloat() }
             setOnClickListener { list.removeView(view); rowViews.remove(rv) }
@@ -90,11 +89,15 @@ class TermsPanel(
         setText(value)
     }
 
-    private fun button(label: String, action: () -> Unit) = Button(context).apply {
+    private fun button(label: String, icon: Int? = null, action: () -> Unit) = Button(context).apply {
         text = label
         isAllCaps = false
         setTextColor(ScreenTheme.text)
         setBackgroundColor(Color.TRANSPARENT)
+        if (icon != null) {
+            setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(icon)?.apply { setTint(ScreenTheme.text) }, null, null, null)
+            compoundDrawablePadding = context.dp(4)
+        }
         setOnClickListener { action() }
     }
 }

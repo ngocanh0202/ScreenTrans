@@ -20,6 +20,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import dev.screentrans.R
 import dev.screentrans.core.Layout
 import screentrans.text.Kind
 import screentrans.text.Segment
@@ -42,12 +43,16 @@ class ResultCard(
         isAllCaps = false
         setTextColor(ScreenTheme.text)
         setBackgroundColor(ScreenTheme.elevated)
+        setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_copy), null, null, null)
+        compoundDrawablePadding = context.dp(4)
     }
     private val edit = Button(context).apply {
         text = "Sửa"
         isAllCaps = false
         setTextColor(ScreenTheme.text)
         setBackgroundColor(ScreenTheme.elevated)
+        setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_edit), null, null, null)
+        compoundDrawablePadding = context.dp(4)
         visibility = GONE
     }
     private var translations: List<String> = emptyList()

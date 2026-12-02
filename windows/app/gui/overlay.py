@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QTextDocumen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from app.config import Overlay as OverlayCfg
+from app.gui.icons import outline_icon
 from app.gui.theme import COLORS
 from app.gui.win32 import exclude_from_capture
 from app.pipeline import Segment
@@ -85,6 +86,7 @@ class ResultOverlay(QWidget):
         self.label.setFont(font)
         self.label.setStyleSheet(f"color: {COLORS['text_primary']};")
         self.copy_button = QPushButton("Copy")
+        self.copy_button.setIcon(outline_icon("copy"))
         self.copy_button.setFont(QFont(FONT, 9))
         self.copy_button.setCursor(Qt.PointingHandCursor)
         self.copy_button.setStyleSheet(
@@ -94,6 +96,7 @@ class ResultOverlay(QWidget):
             f"QPushButton:disabled {{ background: {COLORS['bg_surface']}; color: {COLORS['text_secondary']}; }}")
         self.copy_button.clicked.connect(self._copy)
         self.edit_button = QPushButton("Sửa")
+        self.edit_button.setIcon(outline_icon("edit"))
         self.edit_button.setFont(QFont(FONT, 9))
         self.edit_button.setCursor(Qt.PointingHandCursor)
         self.edit_button.setStyleSheet(self.copy_button.styleSheet())

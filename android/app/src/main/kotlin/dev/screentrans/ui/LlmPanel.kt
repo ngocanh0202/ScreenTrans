@@ -60,10 +60,10 @@ class LlmPanel(
     private val idle = ScreenTheme.elevated
     private var engine = ""
     private var deleteKey = false
-    private val provider = context.dashboardButton("") { chooseProvider() }
+    private val provider = context.dashboardButton("", icon = context.getDrawable(R.drawable.ic_outline_translate)?.apply { setTint(ScreenTheme.primary) }) { chooseProvider() }
     private val key = field("Dán key / token vào đây",  // no keyboard suggestions / learning of the key
         InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
-    private val deleteButton = context.dashboardButton("Xóa khóa") { deleteKey = true; key.setText(""); show() }
+    private val deleteButton = context.dashboardButton("Xóa khóa", icon = context.getDrawable(R.drawable.ic_outline_delete)?.apply { setTint(ScreenTheme.text) }) { deleteKey = true; key.setText(""); show() }
     private val model = field("Tên model", InputType.TYPE_CLASS_TEXT)
     private val liveModel = field("Để trống: dùng model ở trên", InputType.TYPE_CLASS_TEXT)
     private val modelChips = FlowLayout(context)  // the provider's usual models: tap to fill (any name can be typed)
@@ -88,10 +88,10 @@ class LlmPanel(
         val pad = context.dp(12)
         setPadding(pad, pad, pad, pad)
         val body = LinearLayout(context).apply { orientation = VERTICAL }
-        body.addView(context.dashboardLabel("Bộ dịch", 22f, bold = true, icon = context.getDrawable(R.drawable.ic_outline_translate)?.apply { setTint(ScreenTheme.primary) }))
+        body.addView(context.dashboardLabel("Bộ dịch", 22f, bold = true))
         body.addDashboardItem(context.dashboardLabel(v.game, 13f, ScreenTheme.muted), 4)
-        body.addDashboardCard("Bộ dịch đang dùng", context.getDrawable(R.drawable.ic_outline_translate)?.apply { setTint(ScreenTheme.primary) }).addDashboardItem(provider)
-        localCard = body.addDashboardCard("Mô hình ngoại tuyến", context.getDrawable(R.drawable.ic_outline_model)?.apply { setTint(ScreenTheme.primary) })
+        body.addDashboardCard("Bộ dịch đang dùng").addDashboardItem(provider)
+        localCard = body.addDashboardCard("Mô hình ngoại tuyến")
         localCard.addDashboardItem(localChips)
         localCard.addDashboardItem(context.dashboardButton("Quản lý model", icon = context.getDrawable(R.drawable.ic_outline_model)?.apply { setTint(ScreenTheme.primary) }, action = onMoreModels))
         remoteCard = body.addDashboardCard("Cấu hình trực tuyến")
@@ -126,8 +126,9 @@ class LlmPanel(
         row("Ghi chú game cho LLM", notes)
         addView(ScrollView(context).apply { addView(body) }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addDashboardItem(context.dashboardRow(
-            context.dashboardButton("Hủy", action = onClose),
-            context.dashboardButton("Lưu", ScreenTheme.primary) { onSave(edit()) },
+            context.dashboardButton("Hủy", icon = context.getDrawable(R.drawable.ic_outline_close)?.apply { setTint(ScreenTheme.text) }, action = onClose),
+            context.dashboardButton("Lưu", ScreenTheme.primary,
+                icon = context.getDrawable(R.drawable.ic_outline_check)?.apply { setTint(ScreenTheme.textOn(ScreenTheme.primary)) }) { onSave(edit()) },
         ))
         pick(v.engine.takeIf { it in NAMES } ?: "local")
     }

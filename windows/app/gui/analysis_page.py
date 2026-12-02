@@ -1,4 +1,4 @@
-"""🔍 Phân tích game: estimate, run on click (background thread), review with checkboxes, apply
+"""Phân tích game: estimate, run on click (background thread), review with checkboxes, apply
 (docs/superpowers/specs/2026-11-25-game-context-analyser-design.md). Shown as a page of the main window."""
 import threading
 from typing import Callable
@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabe
 
 from app.analysis.analyser import LineStat, Proposal
 from app.analysis.apply import Choice
+from app.gui.icons import outline_icon
 
 FEW_LINES = 50
 
@@ -52,9 +53,11 @@ class AnalysisPage(QDialog):
         self.privacy.setWordWrap(True)
         self.status = QLabel()
         self.status.setWordWrap(True)
-        self.run_button = QPushButton("🔍  Phân tích")
+        self.run_button = QPushButton("Phân tích")
+        self.run_button.setIcon(outline_icon("analysis"))
         self.run_button.clicked.connect(self.start)
         self.stop_button = QPushButton("Dừng")
+        self.stop_button.setIcon(outline_icon("stop"))
         self.stop_button.clicked.connect(self._stop.set)
         self.stop_button.setEnabled(False)
         self.notes_edit = QPlainTextEdit()
@@ -64,9 +67,11 @@ class AnalysisPage(QDialog):
         self.retranslations_list = QListWidget()
         self.retranslations_list.setWordWrap(True)
         self.apply_button = QPushButton("Áp dụng đã chọn")
+        self.apply_button.setIcon(outline_icon("check"))
         self.apply_button.clicked.connect(self._apply)
         self.apply_button.setEnabled(False)
         skip = QPushButton("Bỏ qua")
+        skip.setIcon(outline_icon("close"))
         skip.clicked.connect(self.reject)
 
         top = QHBoxLayout()
@@ -105,8 +110,9 @@ class AnalysisPage(QDialog):
         row = QHBoxLayout()
         row.addWidget(QLabel(title))
         row.addStretch(1)
-        for label, state in (("Chọn tất cả", Qt.Checked), ("Bỏ chọn", Qt.Unchecked)):
+        for label, state, icon in (("Chọn tất cả", Qt.Checked, "check"), ("Bỏ chọn", Qt.Unchecked, "close")):
             b = QPushButton(label)
+            b.setIcon(outline_icon(icon))
             b.clicked.connect(lambda _=False, s=state: [target.item(i).setCheckState(s) for i in range(target.count())])
             row.addWidget(b)
         return row

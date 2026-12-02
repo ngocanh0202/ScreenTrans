@@ -4,6 +4,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel,
                                QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
+from app.gui.icons import outline_icon
 from app.gui.overlay import FONT
 from app.text.term_edit import Row, clean
 
@@ -27,14 +28,18 @@ class TermsDialog(QDialog):
         for source, target, cs in rows:
             self._append(source, target or "", cs)
         add = QPushButton("Thêm")
+        add.setIcon(outline_icon("add"))
         add.clicked.connect(self.add_row)
         remove = QPushButton("Xóa dòng đã chọn")
+        remove.setIcon(outline_icon("delete"))
         remove.clicked.connect(self.remove_selected)
         tools = QHBoxLayout()
         tools.addWidget(add)
         tools.addWidget(remove)
         tools.addStretch(1)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Save).setIcon(outline_icon("check"))
+        buttons.button(QDialogButtonBox.Cancel).setIcon(outline_icon("close"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
@@ -53,8 +58,10 @@ class TermsDialog(QDialog):
             self.speaker_list.setMaximumHeight(90)
             layout.addWidget(self.speaker_list)
             drop = QPushButton("Xóa người nói đã chọn")
+            drop.setIcon(outline_icon("delete"))
             drop.clicked.connect(self.remove_speaker)
             self.clear_auto_button = QPushButton(f"Xóa câu dịch tự động ({auto_count})")
+            self.clear_auto_button.setIcon(outline_icon("delete"))
             self.clear_auto_button.setEnabled(auto_count > 0)
             self.clear_auto_button.clicked.connect(self._mark_clear_auto)
             extra = QHBoxLayout()

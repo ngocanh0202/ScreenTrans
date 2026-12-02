@@ -129,8 +129,8 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             onTranslation = ::showLlm,
             onModels = ::showModels,
             tools = tools + listOf(
-                PanelTile("📖", "Thuật ngữ", ::showTerms),
-                PanelTile("📊", "Dữ liệu", ::showData),
+                PanelTile(R.drawable.ic_outline_terms, "Thuật ngữ", ::showTerms),
+                PanelTile(R.drawable.ic_outline_data, "Dữ liệu", ::showData),
             ),
             updateTiles = updateTiles(),
             onClose = onClose,
@@ -196,7 +196,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private fun updateTiles(): List<PanelTile> {
         val info = UpdateCenter.flow.info
         val label = if (info != null) "Cập nhật ${info.version}" else "Cập nhật"
-        return listOf(PanelTile("⬆", label, ::showUpdate))
+        return listOf(PanelTile(R.drawable.ic_outline_update, label, ::showUpdate))
     }
 
     /** Shows the confirmation dialog first; after confirming, presents the download/install panel. */
