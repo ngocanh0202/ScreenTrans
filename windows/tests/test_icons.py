@@ -6,7 +6,8 @@ import re
 import xml.etree.ElementTree as ET
 
 import pytest
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import QSize
+from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import QPushButton
 
 from app.gui import icons
@@ -186,6 +187,67 @@ def test_button_labels_have_no_emoji_or_glyph_icons(qtbot):
     for widget in (window, dialog):
         for button in widget.findChildren(QPushButton):
             assert not EMOJI.search(button.text()), f"emoji in button text: {button.text()!r}"
+
+
+def _dominant_opaque_colour(image):
+    counts = {}
+    for y in range(image.height()):
+        for x in range(image.width()):
+            colour = image.pixelColor(x, y)
+            if colour.alpha() > 200:
+                counts[colour.name()] = counts.get(colour.name(), 0) + 1
+    return max(counts, key=counts.get) if counts else None
+
+
+def _dark_pixels(widget) -> int:
+    image = widget.grab().toImage()
+    return sum(1 for y in range(image.height()) for x in range(image.width())
+               if image.pixelColor(x, y).name() == "#121212")
+
+
+def test_primary_action_buttons_use_a_dark_icon(qtbot):
+    """The accent fill is bright: a light icon would wash out, so it matches the dark label."""
+    window = MainWindow(QIcon(), OCR_OPTIONS)
+    qtbot.addWidget(window)
+    window.render(STATE)
+    for button in (window.region_button, window.translate_button, window.analysis_notice):
+        assert _dominant_opaque_colour(_image(button.icon())) == "#121212", button.text()
+    dialog = SettingsDialog(SettingsValues(1.0, "opus-mt-en-vi"))
+    qtbot.addWidget(dialog)
+    save = next(b for b in dialog.findChildren(QPushButton) if b.property("role") == "primary")
+    assert _dominant_opaque_colour(_image(save.icon())) == "#121212"
+
+
+def test_segment_icons_have_a_dark_checked_state_and_a_light_idle_state(qtbot):
+    """A checked segment paints the accent fill: Qt then asks for the QIcon.On glyph."""
+    window = MainWindow(QIcon(), OCR_OPTIONS)
+    qtbot.addWidget(window)
+    window.render(STATE)
+    for button in (window.scope_region_button, window.scope_screen_button):
+        size = button.iconSize().width()
+        checked = button.icon().pixmap(size, size, QIcon.Mode.Normal, QIcon.State.On).toImage()
+        idle = button.icon().pixmap(size, size, QIcon.Mode.Normal, QIcon.State.Off).toImage()
+        assert _dominant_opaque_colour(checked) == "#121212", button.text()
+        assert _dominant_opaque_colour(idle) == "#e0e0e0", button.text()
+
+
+def test_qt_renders_the_on_state_icon_of_a_checked_button(qtbot):
+    """The mechanism the dark glyphs rely on: checked -> QIcon.On (stylesheet fill included)."""
+    button = QPushButton("Vùng")
+    qtbot.addWidget(button)
+    button.setCheckable(True)
+    button.setIconSize(QSize(24, 24))
+    light, dark = QPixmap(24, 24), QPixmap(24, 24)
+    light.fill(QColor("#E0E0E0"))
+    dark.fill(QColor("#121212"))
+    icon = QIcon(light)
+    icon.addPixmap(dark, QIcon.Mode.Normal, QIcon.State.On)
+    button.setIcon(icon)
+    button.setStyleSheet("QPushButton{background:#2C2C2C;} QPushButton:checked{background:#FF9800;}")
+    button.setChecked(True)
+    button.show()
+    qtbot.waitUntil(button.isVisible)
+    assert _dark_pixels(button) == 24 * 24
 
 
 def test_android_drawables_referenced_from_kotlin_exist():

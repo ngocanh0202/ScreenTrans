@@ -313,7 +313,7 @@ class SettingsDialog(QDialog):
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Save).setText("Lưu")
-        buttons.button(QDialogButtonBox.Save).setIcon(outline_icon("check"))
+        buttons.button(QDialogButtonBox.Save).setIcon(outline_icon("check", on_primary=True))
         buttons.button(QDialogButtonBox.Save).setProperty("role", "primary")
         buttons.button(QDialogButtonBox.Cancel).setText("Hủy")
         buttons.button(QDialogButtonBox.Cancel).setIcon(outline_icon("close"))
