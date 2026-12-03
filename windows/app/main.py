@@ -157,7 +157,6 @@ class TrayApp(QObject):
         self._loading: tuple[int, int] | None = None  # worker loading: (done, total) bytes, (0, 0) busy, None idle
         self._prepare_jobs: dict[int, tuple] = {}     # unfinished prepare job -> (mode, set_game id, provider)
         self._prepared: set[tuple] = set()            # those keys the current worker has loaded
-        self._prepare_error: str | None = None        # last prepare failed: shown with "Thử lại", blocks nothing
         self._actual_ocr = ""
         self._actual_provider = ""
         self._preparing = set()
@@ -670,7 +669,7 @@ class TrayApp(QObject):
             self._retired.append((self._thread, self.worker))
         self.ready, self.error = False, None
         # the retired worker's prepares never report back; the new one has loaded nothing yet
-        self._loading, self._prepare_jobs, self._prepared, self._prepare_error = None, {}, set(), None
+        self._loading, self._prepare_jobs, self._prepared = None, {}, set()
         self.status_action.setText(LOADING)
         self.retry_action.setVisible(False)
         self.refresh_window()
@@ -681,9 +680,9 @@ class TrayApp(QObject):
             return factory.build_pipeline(cfg, None, glossaries, progress, lazy=self.selected_capture is not None)
 
         self._thread, self.worker = self._worker_factory(pipeline_factory, connect=self._connect)
-        self._restart_live()  # jobs of the retired worker never come back: restart on the new one, same game
-        if self.selected_capture is not None and self._selected_live:  # e.g. "Thử lại": load Live's translator again
-            self._send_prepare("live")
+        self._restart_live()  # jobs of the retired worker never come back: restart on the new one (prepares Live)
+        if self.selected_capture is not None and self.selected_capture.source is not None:
+            self._send_prepare("live" if self._selected_live else "one_shot")  # e.g. "Thử lại": load it again
 
     def _send_prepare(self, mode: str) -> None:
         """Have the worker load the mode's translator and OCR now (Live / Dịch pressed, or a source chosen)."""
@@ -858,8 +857,24 @@ class TrayApp(QObject):
     def _on_progress(self, done: int, total: int) -> None:
         if not self._current():
             return
+        if total > 0 and done >= total:  # the download is over
+            if self._prepare_jobs or not self.ready:  # the model now loads into memory: busy, no known progress
+                self._loading = (0, 0)
+                self.status_action.setText(loading.MODEL)
+                self.refresh_window()
+            else:  # a download inside a translation (e.g. an online provider's local fallback): nothing else follows
+                self._end_download()
+            return
         self._loading = (done, total)
         self.status_action.setText(loading.download_text(done, total))
+        self.refresh_window()
+
+    def _end_download(self) -> None:
+        """A download outside any prepare is over: drop the bar so capture messages show again."""
+        if self._loading is None or self._prepare_jobs or not self.ready:
+            return
+        self._loading = None
+        self.status_action.setText(self._ready_status())
         self.refresh_window()
 
     @Slot(str)
@@ -882,19 +897,18 @@ class TrayApp(QObject):
     def _end_loading(self) -> None:
         """A prepare succeeded: hide the bar, drop an earlier prepare error, show the usual ready line."""
         self._loading = None
-        self._prepare_error = None
         self.retry_action.setVisible(self.error is not None)
         self.status_action.setText(self._ready_status())
         self.refresh_window()
 
     def _on_prepare_failed(self, why: str) -> None:
         """Shown with "Thử lại", but one-shot still runs: only a pipeline-build error (self.error) blocks it."""
-        self._prepare_error = why
         self._loading = None
         self._capture_message = ""
         self.status_action.setText(f"Lỗi: {why[:80]}")
         self.retry_action.setVisible(True)
-        self.notify(why)
+        if why != self.error:  # a broken pipeline fails every queued prepare too: _on_failed told the user already
+            self.notify(why)
         self.refresh_window()
 
     @Slot(int, object)
@@ -941,10 +955,9 @@ class TrayApp(QObject):
         if not self._current():
             return
         if job_id in self._prepare_jobs:  # loaded: its empty result is not a "no text found"
-            key = self._prepare_jobs.pop(job_id)
-            if key[1] is not None:  # a context the worker really has (its set_game did not fail)
-                self._prepared.add(key)
+            self._prepared.add(self._prepare_jobs.pop(job_id))
             return
+        self._end_download()  # a download this job started (e.g. a local fallback) is over with it
         if self._selected_accepts(job_id):
             self._finish_selected(segments)
             return
@@ -978,6 +991,7 @@ class TrayApp(QObject):
             del self._prepare_jobs[job_id]
             self._on_prepare_failed(why)
             return
+        self._end_download()
         if self._selected_accepts(job_id):
             self._close_overlays()
             if why != SUPERSEDED:
@@ -1047,9 +1061,14 @@ class TrayApp(QObject):
         self._capture_message = ""
         if self._selected_live:
             self._start_selected_live()
-        if self.selected_capture.source is not None:  # load now, before the first Live / Dịch press
-            self._send_prepare("live" if self._selected_live else "one_shot")
+        # Load now, before the first Live / Dịch press. Decided once the commit is over: a Live press with no
+        # source yet turns Live on in the commit's done callback, right after this signal, and must load only Live.
+        QTimer.singleShot(0, self._prepare_selected_source)
         self.refresh_window()
+
+    def _prepare_selected_source(self) -> None:
+        if self.selected_capture is not None and self.selected_capture.source is not None:
+            self._send_prepare("live" if self._selected_live else "one_shot")
 
     def _selected_geometry_changed(self) -> None:
         source = self.selected_capture
@@ -1314,6 +1333,8 @@ class TrayApp(QObject):
     def _restart_live(self) -> None:
         """Restart for settings/model changes without moving Live to whichever game is now in front."""
         if self.selected_capture is not None and self._selected_live:
+            if self.selected_capture.source is not None:  # e.g. another Live provider: load it with its stages
+                self._send_prepare("live")
             self._start_selected_live()
         elif self.live is not None and self.live.running:
             self.start_live(game_id=self._live_game)

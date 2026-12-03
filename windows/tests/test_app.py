@@ -561,6 +561,7 @@ def _committed_source(qtbot, tmp_path):
     selected = replace(candidate, source_id=backend.open(candidate.source_id))
     status, frame = backend.read(selected.source_id)
     app.selected_capture._commit(selected, status, frame, "whole", None, None)
+    qtbot.waitUntil(lambda: any(j.mode == "prepare" for j in factory.workers[0].jobs))  # sent once the commit is over
     return app, factory
 
 
@@ -657,6 +658,114 @@ def test_choosing_a_source_prepares_one_shot(qtbot, tmp_path):
     app, factory = _committed_source(qtbot, tmp_path)
     assert any(j.mode == "prepare" and j.payload == {"mode": "one_shot"} for j in factory.workers[0].jobs)
     app.selected_capture.shutdown()
+
+
+def test_live_pressed_with_no_source_prepares_only_live(qtbot, tmp_path):
+    app, backend, source = _selected_monitor_live(qtbot, tmp_path)
+    qtbot.wait(20)  # anything deferred past the source commit has run
+    prepares = [j.payload["mode"] for j in app.worker.all_jobs if j.mode == "prepare"]
+    assert prepares == ["live"]  # never a one-shot load (e.g. CT2) ahead of an online Live
+    app.stop_live()
+    source.shutdown()
+
+
+def test_a_download_outside_prepare_ends_the_loading_bar(qtbot, tmp_path):
+    app, backend, source = _selected_monitor_live(qtbot, tmp_path)
+    app.show_window()
+    worker = app.worker
+    for job in [j for j in worker.jobs if j.mode == "prepare"]:
+        worker.job_done.emit(job.id, [])
+    # an online provider falling back to the local model downloads it inside a translation job
+    worker.progress.emit(120_000_000, 300_000_000)
+    assert app.window.loading_bar.isVisible()
+    worker.progress.emit(300_000_000, 300_000_000)
+    assert not app.window.loading_bar.isVisible()
+    app._capture_status("Không có bản dịch.")
+    assert app.window.status_label.text() == "Không có bản dịch."
+    app.stop_live()
+    source.shutdown()
+
+
+def test_a_translation_job_that_ends_mid_download_ends_the_loading_bar(qtbot, tmp_path):
+    app, factory = _committed_source(qtbot, tmp_path)
+    app.show_window()
+    worker = factory.workers[0]
+    first = next(j for j in worker.jobs if j.mode == "prepare")
+    worker.job_done.emit(first.id, [])
+    app._read_selected_once()
+    qtbot.waitUntil(lambda: any(j.mode in ("region", "fullscreen") for j in worker.jobs))
+    job = next(j for j in worker.jobs if j.mode in ("region", "fullscreen"))
+    worker.progress.emit(120_000_000, 300_000_000)
+    assert app.window.loading_bar.isVisible()
+    worker.job_failed.emit(job.id, "mạng lỗi")
+    assert not app.window.loading_bar.isVisible()
+    app.selected_capture.shutdown()
+
+
+def test_a_finished_download_inside_prepare_shows_the_model_stage(qtbot, tmp_path):
+    from app import loading
+
+    app, factory = _committed_source(qtbot, tmp_path)
+    app.show_window()
+    worker = factory.workers[0]
+    worker.progress.emit(300_000_000, 300_000_000)
+    assert app.window.status_label.text() == loading.MODEL  # CT2 now loads into memory
+    assert app.window.loading_bar.isVisible() and app.window.loading_bar.maximum() == 0
+    app.selected_capture.shutdown()
+
+
+def test_retry_after_a_failed_one_shot_prepare_prepares_again(qtbot, tmp_path):
+    app, factory = _committed_source(qtbot, tmp_path)
+    first = next(j for j in factory.workers[0].jobs if j.mode == "prepare")
+    factory.workers[0].job_failed.emit(first.id, "mạng lỗi")
+    app.restart_worker()
+    assert [j.payload for j in factory.workers[1].jobs if j.mode == "prepare"] == [{"mode": "one_shot"}]
+    app.selected_capture.shutdown()
+
+
+def test_a_broken_pipeline_is_announced_once(qtbot, tmp_path):
+    app, factory = _committed_source(qtbot, tmp_path)
+    worker = factory.workers[0]
+    told = []
+    app.notify = told.append
+    first = next(j for j in worker.jobs if j.mode == "prepare")
+    worker.failed.emit("không dựng được pipeline")
+    worker.job_failed.emit(first.id, "không dựng được pipeline")
+    assert told == ["không dựng được pipeline"]
+    app.selected_capture.shutdown()
+
+
+def test_changing_live_provider_while_live_runs_prepares_live_again(qtbot, tmp_path):
+    from app.translate.providers import supports
+
+    app, backend, source = _selected_monitor_live(qtbot, tmp_path)
+    worker = app.worker
+    for job in [j for j in worker.jobs if j.mode == "prepare"]:
+        worker.job_done.emit(job.id, [])
+    before = [j.id for j in worker.jobs if j.mode == "prepare"]
+    options, _, live = app._home_translation_options(app._window_profile())
+    option = next(o for o in options if o[0] not in ("local", live[0]) and supports(o[0], "live"))
+    app._select_home_translation("live", option[0], option[2])
+    again = [j for j in worker.jobs if j.mode == "prepare" and j.id not in before]
+    assert [j.payload for j in again] == [{"mode": "live"}]
+    app.stop_live()
+    source.shutdown()
+
+
+def test_paused_then_blocked_shows_the_blocked_guidance_on_the_same_live(qtbot, tmp_path):
+    app, backend, source = _selected_monitor_live(qtbot, tmp_path)
+    original = app.live
+    backend.frame_state = "paused"
+    source._poll_frame()
+    qtbot.waitUntil(lambda: source.status == "paused")
+    assert "Live sẽ tiếp tục" in app._capture_message
+    source.can_read = lambda _: False
+    source._poll_frame()
+    assert source.status == "blocked"
+    assert "chọn cửa sổ" in app._capture_message
+    assert app.live is original
+    app.stop_live()
+    source.shutdown()
 
 
 def test_full_source_batches_overlay_positions_and_skips_the_covered_text(qtbot, tmp_path):

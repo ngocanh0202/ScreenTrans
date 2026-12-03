@@ -551,13 +551,16 @@ class SelectedCapture(QObject):
         self.tasks.submit(work, loaded)
 
     def _receive(self, status, frame) -> None:
-        """Keep the last good frame through transient states; only a new geometry, a first frame
-        or a switch between readable and unreadable states is worth telling listeners about."""
-        previous, was_readable = self.frame, self.status in READABLE
+        """Keep the last good frame through transient states; only a new geometry, a first frame, a switch
+        between readable and unreadable states or another unreadable state (its message differs) is worth
+        telling listeners about. Live restarts only when its frame key changes, never on a status alone."""
+        previous, previous_status = self.frame, self.status
         if frame is not None or status == "expired":
             self.frame = frame
         self.status = status
-        changed = ((status in READABLE) != was_readable or (previous is None) != (self.frame is None)
+        changed = ((status in READABLE) != (previous_status in READABLE)
+                   or (status not in READABLE and status != previous_status)
+                   or (previous is None) != (self.frame is None)
                    or (frame is not None and frame.geometry_revision != previous.geometry_revision))
         if frame is not None:
             self._fresh_after = 0.0
