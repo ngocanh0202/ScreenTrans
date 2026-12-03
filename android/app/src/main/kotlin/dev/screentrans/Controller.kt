@@ -428,7 +428,7 @@ class Controller(
             engine.submit(EngineJob(regionJob, fullScreen = false, image = frame, regions = px))
             when (val s = engine.state.value) {
                 is EngineState.Failed -> showCard(px.first(), s.message, true)
-                EngineState.Loading -> showCard(px.first(), "Đang tải model…")
+                is EngineState.Loading -> showCard(px.first(), s.stage)
                 EngineState.Ready -> {
                     val id = regionJob
                     delay(300)
@@ -467,11 +467,32 @@ class Controller(
     }
 
 
+    private var loadingJob: kotlinx.coroutines.Job? = null
+
+    /** While the engine loads, a card names the stage; it goes away once the engine is Ready (or Failed). */
+    private fun showLoadingStages() {
+        loadingJob?.cancel()
+        if (engine.state.value !is EngineState.Loading) return
+        loadingJob = scope.launch {
+            var shown: String? = null
+            engine.state.collect { s ->
+                if (s is EngineState.Loading) {
+                    if (s.stage != shown) { shown = s.stage; showCard(null, s.stage) }
+                } else {
+                    if (shown != null) closeCards()
+                    if (s is EngineState.Failed) showCard(null, s.message, true)
+                    loadingJob?.cancel()
+                }
+            }
+        }
+    }
+
     private fun startLive() {
         closeResults()
         capturer.resize()
         val p = profile()
         useGame(p)
+        showLoadingStages()
         liveGame = p.id
         val params = LiveParams(intervalMs = p.intervalMs, settleMs = p.settleMs,
             changeThreshold = p.changeThreshold.toFloat(), partialIntervalMs = 500)

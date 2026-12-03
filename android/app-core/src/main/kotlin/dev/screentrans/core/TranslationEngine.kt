@@ -65,7 +65,7 @@ data class EngineJob<I>(
 )
 
 sealed interface EngineState {
-    data object Loading : EngineState
+    data class Loading(val stage: String) : EngineState
     data object Ready : EngineState
     data class Failed(val message: String) : EngineState
 }
@@ -93,7 +93,7 @@ class TranslationEngine<I>(
     /** Live OCR runs here: a slow (remote) translation on [dispatcher] never stops Live from reading the screen. */
     private val ocrDispatcher: CoroutineDispatcher = dispatcher,
 ) {
-    private val _state = MutableStateFlow<EngineState>(EngineState.Loading)
+    private val _state = MutableStateFlow<EngineState>(EngineState.Loading(LoadingText.MODEL))
     val state: StateFlow<EngineState> = _state
     private val _events = MutableSharedFlow<EngineEvent>(extraBufferCapacity = 256)
     val events: SharedFlow<EngineEvent> = _events
@@ -109,8 +109,10 @@ class TranslationEngine<I>(
     fun start() {
         scope.launch(dispatcher) {
             try {
+                _state.value = EngineState.Loading(LoadingText.MODEL)
                 val b = factory()
                 b.llm?.notify = { _events.tryEmit(EngineEvent.Notice(it)) }
+                _state.value = EngineState.Loading(LoadingText.OCR)
                 b.warmUp()
                 activeModelId = b.pipeline.activeModelId
                 bundle = b
@@ -132,8 +134,13 @@ class TranslationEngine<I>(
     fun reload() {
         scope.launch(dispatcher) {
             val old = bundle  // null: the first load failed, this is a new try
+            if (old == null) _state.value = EngineState.Loading(LoadingText.MODEL)
             val b = try {
-                factory().also { it.llm?.notify = { m -> _events.tryEmit(EngineEvent.Notice(m)) }; it.warmUp() }
+                factory().also {
+                    it.llm?.notify = { m -> _events.tryEmit(EngineEvent.Notice(m)) }
+                    if (old == null) _state.value = EngineState.Loading(LoadingText.OCR)
+                    it.warmUp()
+                }
             } catch (e: Throwable) {
                 _events.tryEmit(EngineEvent.Notice("Không nạp được model: ${e.message ?: e.javaClass.simpleName}"))
                 return@launch

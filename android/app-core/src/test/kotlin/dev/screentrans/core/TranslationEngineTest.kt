@@ -349,4 +349,30 @@ class TranslationEngineTest {
         assertTrue(events.filterIsInstance<EngineEvent.Notice>().any { "model files missing" in it.message })
         assertEquals(listOf(1), closed)
     }
+
+    @Test
+    fun `start reports model then ocr stage then ready`() = runTest {
+        val seen = mutableListOf<EngineState>()
+        lateinit var engine: TranslationEngine<String>
+        val atFactory = mutableListOf<EngineState>()
+        val atWarmUp = mutableListOf<EngineState>()
+        engine = TranslationEngine({
+            atFactory.add(engine.state.value)
+            val b = bundle()
+            EngineBundle(b.ocr, b.pipeline, warmUp = { atWarmUp.add(engine.state.value) })
+        }, this, StandardTestDispatcher(testScheduler))
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { engine.state.collect { seen.add(it) } }
+        engine.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf<EngineState>(EngineState.Loading(LoadingText.MODEL)), atFactory)
+        assertEquals(listOf<EngineState>(EngineState.Loading(LoadingText.OCR)), atWarmUp)
+        assertEquals(
+            listOf(EngineState.Loading(LoadingText.MODEL), EngineState.Loading(LoadingText.OCR), EngineState.Ready), seen,
+        )
+    }
+
+    @Test
+    fun `download text matches windows`() {
+        assertEquals("Đang tải model dịch… 120/300 MB", LoadingText.download(120_400_000, 300_000_000))
+    }
 }
