@@ -301,6 +301,7 @@ class FakeCaptureBackend:
         self.closed = []
         self.frame_state = "ready"
         self.revision = 1
+        self.snapshots = 0
 
     def list_sources(self):
         return self.sources
@@ -308,11 +309,20 @@ class FakeCaptureBackend:
     def open(self, token):
         return f"session-{token}"
 
-    def read(self, source_id, *, wait=0):
+    def read(self, source_id, *, wait=0, after=0.0):
         from app.wgc_capture import CaptureFrame
 
         if self.frame_state != "ready":
             return self.frame_state, None
+        return self._ready(source_id)
+
+    def snapshot(self, source_id):
+        self.snapshots += 1
+        return self._ready(source_id)
+
+    def _ready(self, source_id):
+        from app.wgc_capture import CaptureFrame
+
         target = next(s for s in self.sources if source_id.endswith(s.source_id))
         bounds = target.bounds
         return "ready", CaptureFrame(source_id, self.revision, bounds, 1, Image.new("RGB", bounds[2:], "red"))
@@ -373,14 +383,74 @@ def test_selected_monitor_live_survives_cancel_then_pauses_and_resumes(qtbot, tm
     assert app.live.regions == [(60, 40, 200, 150)] and not old_captures
     backend.frame_state = "paused"
     source._poll_frame()
-    qtbot.waitUntil(lambda: not app.live.running)
-    assert app._selected_live
+    qtbot.waitUntil(lambda: source.status == "paused")
+    assert app.live is original and app._selected_live
     backend.frame_state = "ready"
     source._poll_frame()
-    qtbot.waitUntil(lambda: app.live.running)
+    qtbot.waitUntil(lambda: source.status == "ready")
+    assert app.live is original and app.live.running
     assert app.live.regions == [(60, 40, 200, 150)]
     app.stop_live()
     assert not app._selected_live
+    source.shutdown()
+
+
+def _selected_monitor_live(qtbot, tmp_path):
+    from app.gui.source_picker import SourcePicker
+
+    backend = FakeCaptureBackend()
+    app, factory, _, _, _ = _app(qtbot, tmp_path=tmp_path, capture_backend=backend)
+    source = app.selected_capture
+    app._live_timer_enabled = False
+    factory.workers[0].ready.emit()
+    app.set_window_scope("screen")
+    app.toggle_live()
+    qtbot.waitUntil(lambda: isinstance(source.dialog, SourcePicker) and source.dialog.sources.count() == 2)
+    source.dialog.sources.setCurrentRow(1)
+    source.dialog.accept()
+    qtbot.waitUntil(lambda: app.live is not None and app.live.running)
+    return app, backend, source
+
+
+def test_waiting_status_never_restarts_live(qtbot, tmp_path):
+    app, backend, source = _selected_monitor_live(qtbot, tmp_path)
+    original = app.live
+    backend.frame_state = "waiting"
+    source._poll_frame()
+    qtbot.waitUntil(lambda: source.status == "waiting")
+    assert app.live is original and app.live.running and source.frame is not None
+    backend.frame_state = "ready"
+    source._poll_frame()
+    qtbot.waitUntil(lambda: source.status == "ready")
+    assert app.live is original and app.live.running and source.frame is not None
+    source.shutdown()
+
+
+def test_minimized_source_pauses_the_same_live_and_resumes_it(qtbot, tmp_path):
+    app, backend, source = _selected_monitor_live(qtbot, tmp_path)
+    original = app.live
+    backend.frame_state = "paused"
+    source._poll_frame()
+    qtbot.waitUntil(lambda: source.status == "paused")
+    assert app.live is original and app.live._frame_provider() is None
+    backend.frame_state = "ready"
+    source._poll_frame()
+    qtbot.waitUntil(lambda: app.live._frame_provider() is not None)
+    assert app.live is original
+    source.shutdown()
+
+
+def test_unblocked_still_screen_reads_a_snapshot(qtbot, tmp_path):
+    app, backend, source = _selected_monitor_live(qtbot, tmp_path)
+    original = app.live
+    backend.frame_state = "waiting"
+    source.can_read = lambda s: False
+    source._poll_frame()
+    assert source.status == "blocked" and app.live is original and app.live._frame_provider() is None
+    source.can_read = lambda s: True
+    source._poll_frame()
+    qtbot.waitUntil(lambda: backend.snapshots == 1 and source.status == "ready")
+    assert source._poll.isActive() and app.live is original and app.live._frame_provider() is not None
     source.shutdown()
 
 
