@@ -310,7 +310,7 @@ class SelectedCapture(QObject):
         self.revision = 0
         self.dialog = None
         self._loading = False
-        self._reading = False
+        self._reading = 0          # capture reads in flight (poll and read_once share it)
         self._once_request = 0
         self.can_read = lambda source: True
         self._fresh_after = 0.0
@@ -502,10 +502,10 @@ class SelectedCapture(QObject):
         if not self.can_read(source):
             done(None, RuntimeError("Windows không loại được giao diện ScreenTrans khỏi ảnh. Hãy đóng bằng X hoặc chọn một cửa sổ làm nguồn."))
             return
-        if self.status == "blocked":
-            self._poll.start()
+        self._reading += 1
 
         def loaded(result, error):
+            self._reading -= 1
             if request == self._once_request and self.source == source and self.revision == revision:
                 if result:
                     self._receive(*result)
@@ -529,14 +529,15 @@ class SelectedCapture(QObject):
             return
         source = self.source
         if not self.can_read(source):
-            self.require_fresh_frame()
-            self._poll.stop()
+            # Keep ticking (cheap, reads nothing) so Live resumes on its own once unblocked.
+            if not self._fresh_after:
+                self.require_fresh_frame()
             self._receive("blocked", None)
             return
-        self._reading = True
+        self._reading += 1
 
         def loaded(result, error):
-            self._reading = False
+            self._reading -= 1
             if self.source == source:
                 self._receive(*result) if result else self._receive("paused", None)
 
@@ -547,8 +548,6 @@ class SelectedCapture(QObject):
             work = lambda: snapshot(source.source_id)
         else:
             work = lambda: self._read(source.source_id, 0.0, after)
-        if after and not self._poll.isActive():
-            self._poll.start()
         self.tasks.submit(work, loaded)
 
     def _receive(self, status, frame) -> None:
