@@ -2,6 +2,10 @@
 
 ## Chưa phát hành
 
+## v0.7.0
+
+- **Live dịch ngay (Windows)**: bật Live hoặc tự động dịch là chạy ngay, không còn phải chờ hay thao tác thêm mới bắt đầu dịch. Game đứng yên vẫn giữ khung hình cuối để dịch; nguồn bị che/thu nhỏ tạm thời thì Live tự chạy lại khi đọc được trở lại.
+- **Hiện tiến trình tải (Windows + Android)**: bấm Live hoặc Dịch sẽ nạp sẵn model dịch (kể cả Hy-MT, Firefox) và OCR, hiển thị từng bước "Đang tải model dịch… x/y MB", "Đang nạp model dịch…", "Đang khởi động OCR…" rồi "Sẵn sàng". Nạp lỗi thì báo lỗi kèm nút **Thử lại**, không chặn dịch. Android hiện cùng các bước khi Live, dịch toàn màn hình và dịch vùng; nạp lại lỗi không còn treo ở "đang tải".
 - **Icon nút trên nền nhấn / khi được chọn**: icon chuyển sang **màu tối giống màu chữ** trên nền cam, không còn icon cam trùng màu nền (Android: nút chọn phạm vi Live, kiểu hiển thị, bộ OCR) hay icon sáng khó đọc (Windows: nút hành động chính, nút phạm vi đang chọn, nút Lưu / Cập nhật ngay). Bỏ chọn trả lại màu icon ban đầu.
 
 ## v0.6.4
