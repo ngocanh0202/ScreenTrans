@@ -142,7 +142,13 @@ class TranslationEngine<I>(
                     it.warmUp()
                 }
             } catch (e: Throwable) {
-                _events.tryEmit(EngineEvent.Notice("Không nạp được model: ${e.message ?: e.javaClass.simpleName}"))
+                val why = e.message ?: e.javaClass.simpleName
+                _events.tryEmit(EngineEvent.Notice("Không nạp được model: $why"))
+                if (old == null) {  // no model at all: back to Failed, queued jobs fail as before
+                    _state.value = EngineState.Failed(why)
+                    process()
+                    scope.launch(ocrDispatcher) { processOcr() }
+                }
                 return@launch
             }
             bundle = b

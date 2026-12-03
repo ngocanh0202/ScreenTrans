@@ -84,6 +84,21 @@ class TranslationEngineTest {
     }
 
     @Test
+    fun `a failed retry after a failed start is Failed again and jobs fail`() = runTest {
+        val engine = TranslationEngine<String>({ error("no model here") }, this, StandardTestDispatcher(testScheduler))
+        val events = mutableListOf<EngineEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { engine.events.collect { events.add(it) } }
+        engine.start()
+        testScheduler.advanceUntilIdle()
+        engine.reload()
+        testScheduler.advanceUntilIdle()
+        assertIs<EngineState.Failed>(engine.state.value)
+        engine.submit(EngineJob(7, false, "x"))
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(7), events.filterIsInstance<EngineEvent.JobFailed>().map { it.jobId })
+    }
+
+    @Test
     fun `factory failure fails the engine and later jobs`() = runTest {
         val engine = TranslationEngine<String>({ error("no model here") }, this, StandardTestDispatcher(testScheduler))
         val events = mutableListOf<EngineEvent>()
