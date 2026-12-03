@@ -199,9 +199,8 @@ class Session:
             state, geometry = self.desktop.geometry(self.target)
             width, height = frame.width, frame.height
             if state == "ready" and geometry[2:] == (width, height):
-                now = monotonic()
-                if self._frame is not None and self._frame[0] == geometry and now - self._frame[1] < 0.12:
-                    return
+                # WGC only delivers a frame when the screen changes, so the last
+                # frame of a burst must never be dropped: nothing would replace it.
                 frame_data = frame.frame_buffer.tobytes(order="C")
                 if len(frame_data) == width * height * 4:
                     with self._changed:
