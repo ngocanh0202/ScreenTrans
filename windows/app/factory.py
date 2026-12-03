@@ -47,6 +47,7 @@ class LazyCt2:
     """The Windows GUI can use another provider before its default offline model is downloaded."""
 
     legacy_cache_namespace = True
+    lazy = True  # the worker's start() leaves it unloaded: a `prepare` job loads it with visible steps
 
     def __init__(self, config, model_dir, progress):
         from app.models import installed
@@ -60,10 +61,14 @@ class LazyCt2:
         items = installed(Path(config.paths.data_dir)).get(self.model_id, [])
         self.model_version = Path(path).name if path else max(items, default="pending")
 
-    def translate(self, texts: list[str]) -> list[str]:
+    def warm_up(self) -> None:
+        """Download (reporting `progress`) and load the model now; a second call does nothing."""
         if self._translator is None:
             resolved = resolve_model_dir(self.config, self.model_dir, self.progress)
             self._translator = Ct2Translator(resolved, beam_size=self.config.translator.beam_size,
                                              intra_threads=self.config.translator.intra_threads)
             self.model_version = Path(resolved).name
+
+    def translate(self, texts: list[str]) -> list[str]:
+        self.warm_up()
         return self._translator.translate(texts)
