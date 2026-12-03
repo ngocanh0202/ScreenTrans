@@ -349,3 +349,14 @@ def test_a_wide_page_stays_inside_the_fixed_window(qtbot):
     assert window.size() == before
     page.reject()
     assert window.size() == before
+
+
+def test_loading_bar_shows_progress_and_hides_when_idle(qtbot):
+    window = _window(qtbot, replace(BASE, loading=(50, 100)))
+    window.show()
+    assert window.loading_bar.isVisible()
+    assert window.loading_bar.value() == 50 and window.loading_bar.maximum() == 100
+    window.render(replace(BASE, loading=(0, 0)))
+    assert window.loading_bar.isVisible() and window.loading_bar.maximum() == 0
+    window.render(BASE)
+    assert not window.loading_bar.isVisible()

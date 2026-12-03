@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QFont, QGuiApplication, QIcon
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QMainWindow, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
+                               QLabel, QLineEdit, QMainWindow, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
                                QVBoxLayout, QWidget)
 
 from app.gui.icons import outline_icon
@@ -51,6 +51,7 @@ class MainWindowState:
     translation_options: tuple[tuple[str, str, str, str], ...] = ()
     one_shot_choice: tuple[str, str] = ("local", "")
     live_choice: tuple[str, str] = ("local", "")
+    loading: tuple[int, int] | None = None  # (done, total) MB; (0, 0) busy, progress unknown; None: idle
 
 
 class _Stepper(QWidget):
@@ -181,6 +182,11 @@ class MainWindow(QMainWindow):
         self.game_label.setWordWrap(True)
         layout.addLayout(header)
         layout.addWidget(self.status_label)
+        self.loading_bar = QProgressBar()  # model download, model load, OCR start: right under the status line
+        self.loading_bar.setTextVisible(False)
+        self.loading_bar.setFixedHeight(6)
+        self.loading_bar.hide()
+        layout.addWidget(self.loading_bar)
         self.analysis_notice = self._action("", self.open_analysis.emit, "primary")
         self.analysis_notice.setIcon(outline_icon("analysis", on_primary=True))
         self.analysis_notice.setMinimumHeight(40)
@@ -371,6 +377,11 @@ class MainWindow(QMainWindow):
             if state.capture_enabled:
                 self._render_translation_models()
             self.status_label.setText(state.status)
+            if state.loading is not None:
+                done, total = state.loading
+                self.loading_bar.setRange(0, max(total, 0))  # 0..0: Qt's busy indicator
+                self.loading_bar.setValue(min(max(done, 0), total) if total > 0 else 0)
+            self.loading_bar.setVisible(state.loading is not None)
             self.game_label.setText(state.capture_label if state.capture_enabled else f"Game: {state.game or '—'}")
             self.source_button.setVisible(state.capture_enabled)
             self.translate_button.setVisible(state.capture_enabled)
