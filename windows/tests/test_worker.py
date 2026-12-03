@@ -41,6 +41,8 @@ class Recorder:
         w.job_started.connect(lambda i: self.events.append(("started", i)))
         w.notice.connect(lambda msg: self.events.append(("notice", msg)))
         w.ocr_done.connect(lambda i, per: self.events.append(("ocr_done", i, per)))
+        w.stage.connect(lambda text: self.events.append(("stage", text)))
+        w.prepared.connect(lambda mode: self.events.append(("prepared", mode)))
 
     def of(self, kind):
         return [e for e in self.events if e[0] == kind]
@@ -50,9 +52,9 @@ class Recorder:
 def run_worker(qtbot):
     threads = []
 
-    def make(**kw):
+    def make(factory=None, **kw):
         rec = Recorder()
-        thread, w = start_worker(_factory(**kw), connect=rec.attach)
+        thread, w = start_worker(factory or _factory(**kw), connect=rec.attach)
         threads.append(thread)
         return w, rec
 
@@ -507,3 +509,115 @@ def test_set_game_loads_auto_overrides_and_speakers(qtbot, run_worker, tmp_path)
     assert "Chào cậu." in [s.translation for s in segs]
     assert "Druvis III" in w._pipeline.known_speakers()
     assert w._pipeline.encounters is not None and w._pipeline.encounters.read("g.exe")
+
+
+class _WarmTranslator(FakeTranslator):
+    lazy = True  # like factory.LazyCt2: the worker's start() must not load it
+
+    def __init__(self, fail=None):
+        super().__init__(lambda s: "VI " + s)
+        self.warmed = 0
+        self.fail = fail
+
+    def warm_up(self):
+        if self.fail:
+            raise self.fail
+        self.warmed += 1
+
+
+class _ThreadOcr(FakeOcr):
+    def __init__(self):
+        super().__init__([])
+        self.threads = []
+
+    def recognize(self, img):
+        import threading
+
+        self.threads.append(threading.current_thread().name)
+        return super().recognize(img)
+
+
+def _warm_factory(translator, ocr):
+    return lambda progress: Pipeline(ocr, translator, Glossary([]), TranslationCache(100, None))
+
+
+@pytest.mark.parametrize("with_context", [True, False])  # no mode context: warm the active translator
+def test_prepare_loads_the_mode_translator_and_ocr_with_stages(qtbot, run_worker, tmp_path, with_context):
+    from app import loading
+
+    fake, ocr = _WarmTranslator(), _ThreadOcr()
+    w, rec = run_worker(factory=_warm_factory(fake, ocr))
+    qtbot.waitUntil(lambda: w.is_ready, timeout=5000)
+    assert fake.warmed == 0  # a lazy model waits for prepare
+    if with_context:
+        w.submit(Job(1, "set_game", None, (0, 0), payload={"data_dir": str(tmp_path),
+                                                         "providers": {"live": "local"}}))
+    w.submit(Job(2, "prepare", None, (0, 0), payload={"mode": "live"}))
+    qtbot.waitUntil(lambda: ("prepared", "live") in rec.events, timeout=5000)
+    assert [e[1] for e in rec.of("stage")] == [loading.MODEL, loading.OCR, loading.READY]
+    assert fake.warmed == 1
+    assert ocr.threads == ["live-ocr"]  # Live's own OCR instance is used only on its own thread
+    assert any(e[1] == 2 for e in rec.of("done"))
+
+
+def test_prepare_one_shot_warms_the_worker_ocr(qtbot, run_worker):
+    fake, ocr = _WarmTranslator(), _ThreadOcr()
+    w, rec = run_worker(factory=_warm_factory(fake, ocr))
+    w.submit(Job(1, "prepare", None, (0, 0), payload={"mode": "one_shot"}))
+    w.submit(Job(2, "prepare", None, (0, 0), payload={"mode": "one_shot"}))  # control jobs: never superseded
+    qtbot.waitUntil(lambda: len(rec.of("prepared")) == 2, timeout=5000)
+    assert fake.warmed == 2 and len(ocr.threads) == 2 and "live-ocr" not in ocr.threads
+    assert not rec.of("job_failed")
+
+
+def test_prepare_failure_is_a_job_failure(qtbot, run_worker):
+    from app import loading
+
+    w, rec = run_worker(factory=_warm_factory(_WarmTranslator(fail=RuntimeError("no disk")), _ThreadOcr()))
+    w.submit(Job(1, "prepare", None, (0, 0), payload={"mode": "live"}))
+    qtbot.waitUntil(lambda: bool(rec.of("job_failed")), timeout=5000)
+    assert rec.of("job_failed") == [("job_failed", 1, "no disk")]
+    assert loading.READY not in [e[1] for e in rec.of("stage")] and not rec.of("prepared")
+
+
+def test_prepare_with_an_online_provider_downloads_nothing(qtbot, run_worker, monkeypatch, tmp_path):
+    from app import factory
+    from app.config import Config
+    from app.secrets import KeyStore
+    from app.translate import remote
+
+    resolved = []
+    monkeypatch.setattr(factory, "resolve_model_dir", lambda *a: resolved.append(1) or tmp_path)
+    monkeypatch.setattr(factory, "Ct2Translator", lambda *a, **k: FakeTranslator(lambda s: s))
+    monkeypatch.setattr(remote, "make_client", lambda engine, key, model="", url="", **kw: FakeLlm(model))
+    KeyStore(tmp_path).set("gemini", "AIza-1")
+    cfg = Config()
+    cfg.paths.data_dir = str(tmp_path)
+    w, rec = run_worker(factory=_warm_factory(factory.LazyCt2(cfg, None, None), _ThreadOcr()))
+    w.submit(Job(1, "set_game", None, (0, 0), payload={
+        "game": "g", "data_dir": str(tmp_path), "providers": {"live": "gemini"},
+        "llm": {"model": "m1", "url": "", "daily_limit": 50000, "data_dir": str(tmp_path)}}))
+    w.submit(Job(2, "prepare", None, (0, 0), payload={"mode": "live"}))
+    qtbot.waitUntil(lambda: ("prepared", "live") in rec.events, timeout=5000)
+    assert resolved == []  # neither start() nor prepare loads the local model for an online provider
+
+
+def test_lazy_ct2_warm_up_downloads_once(monkeypatch, tmp_path):
+    from app import factory
+    from app.config import Config
+
+    calls = []
+    monkeypatch.setattr(factory, "resolve_model_dir", lambda *a: calls.append(1) or tmp_path)
+    monkeypatch.setattr(factory, "Ct2Translator", lambda *a, **k: object())
+    cfg = Config()
+    cfg.paths.data_dir = str(tmp_path)
+    t = factory.LazyCt2(cfg, None, None)
+    t.warm_up()
+    t.warm_up()
+    assert calls == [1]
+
+
+def test_download_text():
+    from app import loading
+
+    assert loading.download_text(120_400_000, 300_000_000) == "Đang tải model dịch… 120/300 MB"

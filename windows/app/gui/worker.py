@@ -17,18 +17,21 @@ PipelineFactory = Callable[[Callable[[int, int], None]], Pipeline]
 @dataclass
 class Job:
     id: int
-    mode: Literal["region", "fullscreen", "live_ocr", "live_translate", "correct", "set_game"]
+    mode: Literal["region", "fullscreen", "live_ocr", "live_translate", "correct", "set_game", "prepare"]
     image: Image.Image | None
     origin: tuple[int, int]  # physical top-left of the image on the virtual screen
     images: list | None = None       # live_ocr: one image per watched region
     paragraphs: list | None = None   # live_translate: list of paragraphs per region
     payload: dict | None = None      # correct: {"corrections": [[src, machine, fixed]], "terms": [[src, target|None]]}
                                      # set_game: {"game": id, "glossaries": [paths], "overrides": {src: fixed}}
+                                     # prepare: {"mode": "live" | "one_shot"}
     desktop: bool = False
     live_active: Callable[[], bool] | None = None
 
 
-CONTROL = ("correct", "set_game")  # never superseded, run before anything else
+CONTROL = ("correct", "set_game", "prepare")  # never superseded, run before anything else
+LIVE_OCR_WARM_UP_S = 10.0  # prepare waits this long for the Live OCR thread to warm its engine
+_BLANK = Image.new("RGB", (32, 32), "white")
 
 
 def _recognize(ocr, image, desktop: bool):
@@ -53,6 +56,8 @@ class TranslationWorker(QObject):
     notice = Signal(str)             # something the user should know (an OCR engine could not load)
     ocr_used = Signal(int, str)
     provider_used = Signal(int, str)
+    stage = Signal(str)              # prepare: app.loading.MODEL, then OCR, then READY
+    prepared = Signal(str)           # prepare: the mode ("live" | "one_shot") is ready
     _wake = Signal()
 
     def __init__(self, factory: PipelineFactory):
@@ -73,6 +78,7 @@ class TranslationWorker(QObject):
         # from reading the screen. One waiting slot, like the other Live jobs.
         self._ocr_cv = threading.Condition()
         self._ocr_slot: Job | None = None
+        self._ocr_warm: list[tuple[threading.Event, list]] = []  # prepare("live"): warm-ups for the OCR thread
         self._live_ocr = None
         self._ocr_scale: float | None = None  # set_ocr_scale before the pipeline exists: applied in start()
         threading.Thread(target=self._ocr_loop, name="live-ocr", daemon=True).start()
@@ -82,7 +88,7 @@ class TranslationWorker(QObject):
         try:
             pipeline = self._factory(self.progress.emit)
             warm_up = getattr(pipeline.translator, "warm_up", None)
-            if callable(warm_up):
+            if callable(warm_up) and not getattr(pipeline.translator, "lazy", False):  # lazy: loaded by prepare
                 warm_up()
         except Exception as e:  # any load failure is shown to the user, the app keeps running
             self.error = str(e) or type(e).__name__
@@ -210,11 +216,18 @@ class TranslationWorker(QObject):
         while True:
             with self._ocr_cv:
                 self._ocr_cv.wait_for(lambda: self._closed.is_set() or (
-                    self._ocr_slot is not None and (self.is_ready or self.error is not None)))
+                    (self._ocr_slot is not None or self._ocr_warm) and (self.is_ready or self.error is not None)))
+                warm, self._ocr_warm = self._ocr_warm, []
                 if self._closed.is_set():
                     self._live_ocr = None
+                    for done, _ in warm:
+                        done.set()
                     return
-                job, self._ocr_slot = self._ocr_slot, None
+                if not warm:
+                    job, self._ocr_slot = self._ocr_slot, None
+            if warm:  # a waiting live_ocr job stays in its slot for the next turn
+                self._warm_live_ocr(warm)
+                continue
             if self.error is not None:
                 self.job_failed.emit(job.id, self.error)
                 continue
@@ -229,6 +242,49 @@ class TranslationWorker(QObject):
                 self.job_failed.emit(job.id, str(e) or type(e).__name__)
                 continue
             self.ocr_done.emit(job.id, per_region)
+
+    def _warm_live_ocr(self, warm: list) -> None:
+        """On the Live OCR thread: start its own engine with a blank image, then wake each waiting prepare."""
+        try:
+            self._live_ocr.recognize(_BLANK)
+            error = None
+        except Exception as e:
+            traceback.print_exc()
+            error = e
+        for done, result in warm:
+            result.append(error)
+            done.set()
+
+    def _prepare_live_ocr(self) -> None:
+        """Worker thread: ask the Live OCR thread to warm its engine (never used from here) and wait a while."""
+        done, result = threading.Event(), []
+        with self._ocr_cv:
+            if self._closed.is_set():
+                return
+            self._ocr_warm.append((done, result))
+            self._ocr_cv.notify_all()
+        done.wait(LIVE_OCR_WARM_UP_S)  # still busy after that: it warms soon anyway, do not hold Live back
+        if result and result[0] is not None:
+            raise result[0]
+
+    def _prepare(self, job: Job) -> None:
+        """Load the mode's translator and OCR now, telling the user each step."""
+        from app import loading
+
+        mode = (job.payload or {}).get("mode", "live")
+        self.stage.emit(loading.MODEL)
+        self._select_mode_translator(mode)  # no mode context: keeps (and warms) the active translator
+        warm_up = getattr(self._pipeline.translator, "warm_up", None)  # an online client has none: no download
+        if callable(warm_up):
+            warm_up()
+        self.stage.emit(loading.OCR)
+        if mode == "live":
+            self._prepare_live_ocr()
+        else:
+            self._recognize_once(_BLANK)
+        self.stage.emit(loading.READY)
+        self.prepared.emit(mode)
+        self.job_done.emit(job.id, [])
 
     def _use_ocr(self, name: str) -> None:
         """The game's OCR engine for one-shot translations; falls back to the default if it cannot load."""
@@ -322,6 +378,9 @@ class TranslationWorker(QObject):
                 for src, target in job.payload.get("terms", []):
                     self._pipeline.glossary.add_entry(src, target)
                 self.job_done.emit(job.id, [])
+                return
+            if job.mode == "prepare":
+                self._prepare(job)
                 return
             if job.mode == "set_game":
                 from pathlib import Path
