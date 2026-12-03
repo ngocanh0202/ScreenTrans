@@ -155,7 +155,9 @@ class TrayApp(QObject):
         self._selected_overlays = {}
         self._capture_message = ""
         self._loading: tuple[int, int] | None = None  # worker loading: (done, total) bytes, (0, 0) busy, None idle
-        self._prepare_jobs: set[int] = set()          # prepare jobs sent to the current worker, not finished yet
+        self._prepare_jobs: dict[int, tuple] = {}     # unfinished prepare job -> (mode, set_game id, provider)
+        self._prepared: set[tuple] = set()            # those keys the current worker has loaded
+        self._prepare_error: str | None = None        # last prepare failed: shown with "Thử lại", blocks nothing
         self._actual_ocr = ""
         self._actual_provider = ""
         self._preparing = set()
@@ -667,7 +669,8 @@ class TrayApp(QObject):
             # keep the old worker alive until its thread ends; its signals are ignored (see _current)
             self._retired.append((self._thread, self.worker))
         self.ready, self.error = False, None
-        self._loading, self._prepare_jobs = None, set()  # the retired worker's prepares never report back
+        # the retired worker's prepares never report back; the new one has loaded nothing yet
+        self._loading, self._prepare_jobs, self._prepared, self._prepare_error = None, {}, set(), None
         self.status_action.setText(LOADING)
         self.retry_action.setVisible(False)
         self.refresh_window()
@@ -686,10 +689,21 @@ class TrayApp(QObject):
         """Have the worker load the mode's translator and OCR now (Live / Dịch pressed, or a source chosen)."""
         if self.worker is None:
             return
-        self._send_set_game(self._profile())  # first: the worker picks the mode's translator from this context
+        profile = self._profile()
+        self._send_set_game(profile)  # first: the worker picks the mode's translator from this context
+        # any game / provider / model change sends set_game again (new id): then the mode loads again
+        key = (mode, self._set_game_job, self._available_provider(profile, mode))
+        if key in self._prepared or key in self._prepare_jobs.values():
+            return  # already loaded (or loading) for this context: no flashing stages, no extra OCR call
         job_id = next(self._ids)
-        self._prepare_jobs.add(job_id)
+        self._prepare_jobs[job_id] = key
         self.worker.submit(Job(job_id, "prepare", None, (0, 0), payload={"mode": mode}))
+
+    def _ready_status(self) -> str:
+        """What the status line says when nothing is loading."""
+        if self.error is not None:
+            return f"Lỗi: {self.error[:80]}"
+        return f"Sẵn sàng: {self.config.translator.model}"
 
     def _connect(self, worker) -> None:
         # Connected before the worker thread starts, to bound methods of this UI-thread object.
@@ -853,15 +867,35 @@ class TrayApp(QObject):
         """A prepare step: loading the model, starting OCR (busy, no known progress), then ready."""
         if not self._current():
             return
-        self._loading = None if text == loading.READY else (0, 0)
+        if text == loading.READY:
+            self._end_loading()
+            return
+        self._loading = (0, 0)
         self.status_action.setText(text)
         self.refresh_window()
 
     @Slot(str)
     def _on_prepared(self, mode: str) -> None:
-        if self._current() and self._loading is not None:
-            self._loading = None
-            self.refresh_window()
+        if self._current():
+            self._end_loading()
+
+    def _end_loading(self) -> None:
+        """A prepare succeeded: hide the bar, drop an earlier prepare error, show the usual ready line."""
+        self._loading = None
+        self._prepare_error = None
+        self.retry_action.setVisible(self.error is not None)
+        self.status_action.setText(self._ready_status())
+        self.refresh_window()
+
+    def _on_prepare_failed(self, why: str) -> None:
+        """Shown with "Thử lại", but one-shot still runs: only a pipeline-build error (self.error) blocks it."""
+        self._prepare_error = why
+        self._loading = None
+        self._capture_message = ""
+        self.status_action.setText(f"Lỗi: {why[:80]}")
+        self.retry_action.setVisible(True)
+        self.notify(why)
+        self.refresh_window()
 
     @Slot(int, object)
     def _on_segment(self, job_id: int, segment) -> None:
@@ -907,7 +941,9 @@ class TrayApp(QObject):
         if not self._current():
             return
         if job_id in self._prepare_jobs:  # loaded: its empty result is not a "no text found"
-            self._prepare_jobs.discard(job_id)
+            key = self._prepare_jobs.pop(job_id)
+            if key[1] is not None:  # a context the worker really has (its set_game did not fail)
+                self._prepared.add(key)
             return
         if self._selected_accepts(job_id):
             self._finish_selected(segments)
@@ -939,9 +975,8 @@ class TrayApp(QObject):
         if not self._current():
             return
         if job_id in self._prepare_jobs:  # the model / OCR did not load: show it on the status line, offer "Thử lại"
-            self._prepare_jobs.discard(job_id)
-            self._capture_message = ""
-            self._on_failed(why)  # sets self.error, hides the loading bar
+            del self._prepare_jobs[job_id]
+            self._on_prepare_failed(why)
             return
         if self._selected_accepts(job_id):
             self._close_overlays()
