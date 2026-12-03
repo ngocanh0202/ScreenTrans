@@ -1,5 +1,6 @@
 """Background translation: one worker thread owns the only Pipeline (Phase 1 single-thread contract)."""
 import threading
+import time
 import traceback
 from dataclasses import dataclass
 from typing import Callable, Literal
@@ -263,7 +264,9 @@ class TranslationWorker(QObject):
                 return
             self._ocr_warm.append((done, result))
             self._ocr_cv.notify_all()
-        done.wait(LIVE_OCR_WARM_UP_S)  # still busy after that: it warms soon anyway, do not hold Live back
+        deadline = time.monotonic() + LIVE_OCR_WARM_UP_S  # still busy after that: it warms soon anyway
+        while not done.wait(0.1) and not self._closed.is_set() and time.monotonic() < deadline:
+            pass
         if result and result[0] is not None:
             raise result[0]
 
