@@ -19,6 +19,8 @@ class FakeWorker(QObject):
     ocr_done = Signal(int, object)
     partial = Signal(int, object)
     notice = Signal(str)
+    stage = Signal(str)
+    prepared = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -546,6 +548,75 @@ def test_capture_scope_matrix(qtbot, tmp_path):
         assert not desktop_reads
         app.stop_live()
         app.selected_capture.shutdown()
+
+
+def _committed_source(qtbot, tmp_path):
+    from dataclasses import replace
+
+    backend = FakeCaptureBackend()
+    app, factory, _, _, _ = _app(qtbot, tmp_path=tmp_path, capture_backend=backend)
+    app._live_timer_enabled = False
+    factory.workers[0].ready.emit()
+    candidate = backend.sources[1]
+    selected = replace(candidate, source_id=backend.open(candidate.source_id))
+    status, frame = backend.read(selected.source_id)
+    app.selected_capture._commit(selected, status, frame, "whole", None, None)
+    return app, factory
+
+
+def test_live_press_prepares_and_shows_stages_until_ready(qtbot, tmp_path):
+    app, factory = _committed_source(qtbot, tmp_path)
+    app.show_window()
+    app.toggle_live()
+    worker = factory.workers[0]
+    assert any(j.mode == "prepare" and j.payload == {"mode": "live"} for j in worker.jobs)
+    modes = [j.mode for j in worker.all_jobs]
+    last_prepare = len(modes) - 1 - modes[::-1].index("prepare")
+    assert "set_game" in modes[:last_prepare]  # the mode context reaches the worker first
+    worker.progress.emit(120_400_000, 300_000_000)
+    assert app.window.status_label.text() == "Đang tải model dịch… 120/300 MB"
+    assert app.window.loading_bar.isVisible() and app.window.loading_bar.value() == 120
+    worker.stage.emit("Đang khởi động OCR…")
+    assert app.window.status_label.text() == "Đang khởi động OCR…"
+    assert app.window.loading_bar.maximum() == 0                     # busy, no total
+    worker.stage.emit("Sẵn sàng")
+    assert not app.window.loading_bar.isVisible()
+    job = next(j for j in worker.jobs if j.mode == "prepare" and j.payload == {"mode": "live"})
+    worker.job_done.emit(job.id, [])
+    assert app._selected_live and app.live is not None and app.live.running
+    app.stop_live()
+    app.selected_capture.shutdown()
+
+
+def test_a_failed_prepare_shows_the_error_and_retry(qtbot, tmp_path):
+    app, factory = _committed_source(qtbot, tmp_path)
+    app.show_window()
+    app.toggle_live()
+    worker = factory.workers[0]
+    job = next(j for j in worker.jobs if j.mode == "prepare" and j.payload == {"mode": "live"})
+    worker.stage.emit("Đang nạp model dịch…")
+    assert app.window.loading_bar.isVisible()
+    worker.job_failed.emit(job.id, "mạng lỗi")
+    assert "mạng lỗi" in app.window.status_label.text() and app.retry_action.isVisible()
+    assert app.error == "mạng lỗi" and not app.window.loading_bar.isVisible()
+    app.stop_live()
+    app.selected_capture.shutdown()
+
+
+def test_one_shot_prepare_done_is_not_a_no_text_result(qtbot, tmp_path):
+    app, factory = _committed_source(qtbot, tmp_path)
+    app._read_selected_once()
+    worker = factory.workers[0]
+    job = next(j for j in worker.jobs if j.mode == "prepare" and j.payload == {"mode": "one_shot"})
+    worker.job_done.emit(job.id, [])
+    assert "Không tìm thấy chữ" not in app.window.status_label.text()
+    app.selected_capture.shutdown()
+
+
+def test_choosing_a_source_prepares_one_shot(qtbot, tmp_path):
+    app, factory = _committed_source(qtbot, tmp_path)
+    assert any(j.mode == "prepare" and j.payload == {"mode": "one_shot"} for j in factory.workers[0].jobs)
+    app.selected_capture.shutdown()
 
 
 def test_full_source_batches_overlay_positions_and_skips_the_covered_text(qtbot, tmp_path):

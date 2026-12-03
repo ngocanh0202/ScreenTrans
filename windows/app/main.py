@@ -16,7 +16,7 @@ from PySide6.QtCore import QObject, QProcess, QRect, Qt, QTimer, QUrl, Signal, S
 from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
-from app import factory
+from app import factory, loading
 from app.capture import capture_region
 from app.config import Config, load_config
 from app.glossary import COMMON_GLOSSARY, Glossary, games_dir
@@ -154,6 +154,8 @@ class TrayApp(QObject):
         self._selected_ticket = None
         self._selected_overlays = {}
         self._capture_message = ""
+        self._loading: tuple[int, int] | None = None  # worker loading: (done, total) bytes, (0, 0) busy, None idle
+        self._prepare_jobs: set[int] = set()          # prepare jobs sent to the current worker, not finished yet
         self._actual_ocr = ""
         self._actual_provider = ""
         self._preparing = set()
@@ -347,8 +349,12 @@ class TrayApp(QObject):
         hk = self.config.hotkeys
         options, once, live = self._home_translation_options(p) if selected is not None else ((), ("local", ""), ("local", ""))
         engine = NAMES.get(p.engine, p.engine) if p.engine != "local" else "Máy"  # the model has its own tile
+        bar = None
+        if self._loading is not None:  # bytes -> whole MB for the bar; (0, 0) stays busy
+            bar = (round(self._loading[0] / 1e6), round(self._loading[1] / 1e6))
+        status = self.status_action.text() if bar is not None else self._capture_message or self.status_action.text()
         return MainWindowState(
-            status=self._capture_message or self.status_action.text(), game=p.name or p.id,
+            status=status, game=p.name or p.id, loading=bar,
             model=self.config.translator.model, engine=name(once[0]) if selected is not None else engine,
             live_running=live_running, live_engine=name(live[0]), actual_provider=self._actual_provider,
             live_scope=("screen" if selected.scope == "whole" else "region") if selected is not None else p.scope,
@@ -661,6 +667,7 @@ class TrayApp(QObject):
             # keep the old worker alive until its thread ends; its signals are ignored (see _current)
             self._retired.append((self._thread, self.worker))
         self.ready, self.error = False, None
+        self._loading, self._prepare_jobs = None, set()  # the retired worker's prepares never report back
         self.status_action.setText(LOADING)
         self.retry_action.setVisible(False)
         self.refresh_window()
@@ -672,12 +679,25 @@ class TrayApp(QObject):
 
         self._thread, self.worker = self._worker_factory(pipeline_factory, connect=self._connect)
         self._restart_live()  # jobs of the retired worker never come back: restart on the new one, same game
+        if self.selected_capture is not None and self._selected_live:  # e.g. "Thử lại": load Live's translator again
+            self._send_prepare("live")
+
+    def _send_prepare(self, mode: str) -> None:
+        """Have the worker load the mode's translator and OCR now (Live / Dịch pressed, or a source chosen)."""
+        if self.worker is None:
+            return
+        self._send_set_game(self._profile())  # first: the worker picks the mode's translator from this context
+        job_id = next(self._ids)
+        self._prepare_jobs.add(job_id)
+        self.worker.submit(Job(job_id, "prepare", None, (0, 0), payload={"mode": mode}))
 
     def _connect(self, worker) -> None:
         # Connected before the worker thread starts, to bound methods of this UI-thread object.
         worker.ready.connect(self._on_ready)
         worker.failed.connect(self._on_failed)
         worker.progress.connect(self._on_progress)
+        worker.stage.connect(self._on_stage)
+        worker.prepared.connect(self._on_prepared)
         worker.segment.connect(self._on_segment)
         worker.job_done.connect(self._on_job_done)
         worker.job_failed.connect(self._on_job_failed)
@@ -805,6 +825,7 @@ class TrayApp(QObject):
         if not self._current():
             return
         self.ready = True
+        self._loading = None  # an eager pipeline downloads before ready: the download is over
         self.status_action.setText(f"Sẵn sàng: {self.config.translator.model}")
         self.refresh_window()
 
@@ -813,6 +834,7 @@ class TrayApp(QObject):
         if not self._current():
             return
         self.error = message
+        self._loading = None
         self.status_action.setText(f"Lỗi: {message[:80]}")
         self.retry_action.setVisible(True)
         self.notify(message)
@@ -822,8 +844,24 @@ class TrayApp(QObject):
     def _on_progress(self, done: int, total: int) -> None:
         if not self._current():
             return
-        self.status_action.setText(f"{LOADING} {done / 1e6:.0f}/{total / 1e6:.0f} MB")
+        self._loading = (done, total)
+        self.status_action.setText(loading.download_text(done, total))
         self.refresh_window()
+
+    @Slot(str)
+    def _on_stage(self, text: str) -> None:
+        """A prepare step: loading the model, starting OCR (busy, no known progress), then ready."""
+        if not self._current():
+            return
+        self._loading = None if text == loading.READY else (0, 0)
+        self.status_action.setText(text)
+        self.refresh_window()
+
+    @Slot(str)
+    def _on_prepared(self, mode: str) -> None:
+        if self._current() and self._loading is not None:
+            self._loading = None
+            self.refresh_window()
 
     @Slot(int, object)
     def _on_segment(self, job_id: int, segment) -> None:
@@ -868,6 +906,9 @@ class TrayApp(QObject):
     def _on_job_done(self, job_id: int, segments) -> None:
         if not self._current():
             return
+        if job_id in self._prepare_jobs:  # loaded: its empty result is not a "no text found"
+            self._prepare_jobs.discard(job_id)
+            return
         if self._selected_accepts(job_id):
             self._finish_selected(segments)
             return
@@ -896,6 +937,11 @@ class TrayApp(QObject):
     @Slot(int, str)
     def _on_job_failed(self, job_id: int, why: str) -> None:
         if not self._current():
+            return
+        if job_id in self._prepare_jobs:  # the model / OCR did not load: show it on the status line, offer "Thử lại"
+            self._prepare_jobs.discard(job_id)
+            self._capture_message = ""
+            self._on_failed(why)  # sets self.error, hides the loading bar
             return
         if self._selected_accepts(job_id):
             self._close_overlays()
@@ -966,6 +1012,8 @@ class TrayApp(QObject):
         self._capture_message = ""
         if self._selected_live:
             self._start_selected_live()
+        if self.selected_capture.source is not None:  # load now, before the first Live / Dịch press
+            self._send_prepare("live" if self._selected_live else "one_shot")
         self.refresh_window()
 
     def _selected_geometry_changed(self) -> None:
@@ -1004,6 +1052,7 @@ class TrayApp(QObject):
         if capture.source is not None and not capture.can_read(capture.source):
             capture.require_fresh_frame()
         self._close_overlays()
+        self._send_prepare("one_shot")  # a control job: loads before this frame's translation runs
         self._capture_status("Đang chụp nguồn…")
         self.selected_capture.read_once(self._submit_selected_frame)
 
@@ -1075,6 +1124,7 @@ class TrayApp(QObject):
 
     def _enable_selected_live(self) -> None:
         self._selected_live = True
+        self._send_prepare("live")  # Live's jobs wait in the worker and run once this has loaded
         if self.selected_capture.status == "blocked":
             self.selected_capture.read_once(lambda frame, error: self._start_selected_live() if frame else None)
             return
