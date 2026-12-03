@@ -287,6 +287,9 @@ def _style_dialog(dialog: QDialog) -> None:
     """)
 
 
+READABLE = ("ready", "waiting")
+
+
 class SelectedCapture(QObject):
     """Keep a committed capture intact while the user previews a replacement."""
 
@@ -538,12 +541,25 @@ class SelectedCapture(QObject):
                 self._receive(*result) if result else self._receive("paused", None)
 
         after = self._fresh_after
-        self.tasks.submit(lambda: self._read(source.source_id, 0.0, after), loaded)
+        snapshot = getattr(self.backend, "snapshot", None)
+        if after and snapshot:
+            # A still screen never sends a frame newer than the block: take one now.
+            work = lambda: snapshot(source.source_id)
+        else:
+            work = lambda: self._read(source.source_id, 0.0, after)
+        if after and not self._poll.isActive():
+            self._poll.start()
+        self.tasks.submit(work, loaded)
 
     def _receive(self, status, frame) -> None:
-        changed = status != self.status or (frame and (
-            self.frame is None or frame.geometry_revision != self.frame.geometry_revision))
-        self.frame, self.status = frame, status
+        """Keep the last good frame through transient states; only a new geometry, a first frame
+        or a switch between readable and unreadable states is worth telling listeners about."""
+        previous, was_readable = self.frame, self.status in READABLE
+        if frame is not None or status == "expired":
+            self.frame = frame
+        self.status = status
+        changed = ((status in READABLE) != was_readable or (previous is None) != (self.frame is None)
+                   or (frame is not None and frame.geometry_revision != previous.geometry_revision))
         if frame is not None:
             self._fresh_after = 0.0
         if status == "expired":

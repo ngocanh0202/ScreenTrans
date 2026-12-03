@@ -28,7 +28,7 @@ from app.gui.main_window import MainWindow, MainWindowState
 from app.gui.overlay import ResultOverlay, physical_to_logical, screen_for_physical, source_is_covered
 from app.gui.theme import COLORS, MENU_STYLE
 from app.gui.selector import RegionSelector
-from app.gui.source_picker import SelectedCapture
+from app.gui.source_picker import READABLE, SelectedCapture
 from app.gui.win32 import cursor_pos_physical, monitor_rect_at
 from app.gui.worker import SUPERSEDED, Job, start_worker
 from app.live.controller import LiveController
@@ -149,6 +149,7 @@ class TrayApp(QObject):
             capture_backend = WindowsCaptureBackend(self._helpers)
         self.selected_capture = SelectedCapture(capture_backend, self) if capture_backend is not None else None
         self._selected_live = False
+        self._live_key: tuple[str, int, int] | None = None
         self._selected_one_shot = None
         self._selected_ticket = None
         self._selected_overlays = {}
@@ -970,7 +971,8 @@ class TrayApp(QObject):
     def _selected_geometry_changed(self) -> None:
         source = self.selected_capture
         self._close_overlays()
-        if self._selected_live:
+        if self._selected_live and (self.live is None or not self.live.running
+                                    or self._live_key != self._selected_live_key()):
             self._start_selected_live()
         reason = {
             "expired": "Nguồn đã đóng hoặc mất kết nối. Hãy chọn lại nguồn.",
@@ -1078,10 +1080,17 @@ class TrayApp(QObject):
             return
         self._start_selected_live()
 
+    def _selected_live_key(self) -> tuple[str, int, int] | None:
+        """What a running selected Live is bound to; status flips alone never change it."""
+        source = self.selected_capture
+        frame = source.frame
+        return (frame.source_id, frame.geometry_revision, source.revision) if frame is not None else None
+
     def _start_selected_live(self) -> None:
         source = self.selected_capture
         if self.live is not None:
             self.live.stop()
+        self._live_key = self._selected_live_key()
         if source.frame is None or (source.scope == "region" and not source.regions):
             self.live_action.setChecked(self._selected_live)
             self.refresh_window()
@@ -1106,7 +1115,8 @@ class TrayApp(QObject):
         rel = [(r.left, r.top, r.right - r.left, r.bottom - r.top) for r in source.regions]
         ignore = [(r.left, r.top, r.right - r.left, r.bottom - r.top) for r in source.ignore]
         self.live.start_relative(rel if source.scope == "region" else [(0.0, 0.0, 1.0, 1.0)],
-                                 lambda: source.frame.bounds if source.frame else None, ignore)
+                                 lambda: source.frame.bounds if source.frame and source.status in READABLE else None,
+                                 ignore)
         self._live_game = profile.id
         self._send_set_game(profile)
         self.live_action.setChecked(True)
