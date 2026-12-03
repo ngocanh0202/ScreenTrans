@@ -560,6 +560,28 @@ def test_prepare_loads_the_mode_translator_and_ocr_with_stages(qtbot, run_worker
     assert any(e[1] == 2 for e in rec.of("done"))
 
 
+def test_prepare_stops_waiting_for_a_busy_live_ocr_on_shutdown():
+    import threading
+
+    release = threading.Event()
+
+    class StuckOcr(FakeOcr):
+        def recognize(self, img):
+            release.wait(10)
+            return []
+
+    w = TranslationWorker(_warm_factory(_WarmTranslator(), StuckOcr([])))
+    w.start()
+    waiter = threading.Thread(target=w._prepare_live_ocr)
+    waiter.start()
+    time.sleep(0.2)  # the OCR thread is now stuck warming
+    w.shutdown()
+    waiter.join(2)
+    stopped = not waiter.is_alive()
+    release.set()
+    assert stopped
+
+
 def test_prepare_one_shot_warms_the_worker_ocr(qtbot, run_worker):
     fake, ocr = _WarmTranslator(), _ThreadOcr()
     w, rec = run_worker(factory=_warm_factory(fake, ocr))
@@ -600,6 +622,41 @@ def test_prepare_with_an_online_provider_downloads_nothing(qtbot, run_worker, mo
     w.submit(Job(2, "prepare", None, (0, 0), payload={"mode": "live"}))
     qtbot.waitUntil(lambda: ("prepared", "live") in rec.events, timeout=5000)
     assert resolved == []  # neither start() nor prepare loads the local model for an online provider
+
+
+@pytest.mark.parametrize("provider", ["hy-mt", "firefox"])
+def test_prepare_starts_an_on_device_helper_before_ready(qtbot, run_worker, monkeypatch, tmp_path, provider):
+    from types import SimpleNamespace
+
+    from app import loading
+    from app.translate import providers
+    from app.translate.firefox import FirefoxTranslate
+    from app.translate.hy_mt import HyMtTranslate
+
+    def helper_started():  # on the worker thread; stage events reach rec later, queued to this thread
+        rec.events.append(("helper",))
+
+    if provider == "hy-mt":
+        tr = HyMtTranslate.__new__(HyMtTranslate)
+        tr._start = helper_started
+    else:
+        tr = FirefoxTranslate.__new__(FirefoxTranslate)
+        tr._process = None
+
+        def translate(texts):
+            helper_started()
+            tr._process = SimpleNamespace(poll=lambda: None)
+            return ["Xin chào."]
+
+        tr.translate = translate
+    monkeypatch.setattr(providers, "construct", lambda name, *_: tr if name == provider else None)
+    w, rec = run_worker(factory=_warm_factory(_WarmTranslator(), _ThreadOcr()))
+    w.submit(Job(1, "set_game", None, (0, 0), payload={"data_dir": str(tmp_path),
+                                                     "providers": {"live": provider}}))
+    w.submit(Job(2, "prepare", None, (0, 0), payload={"mode": "live"}))
+    qtbot.waitUntil(lambda: ("prepared", "live") in rec.events, timeout=5000)
+    assert rec.of("helper") == [("helper",)]
+    assert rec.events.index(("helper",)) < rec.events.index(("stage", loading.READY))
 
 
 def test_lazy_ct2_warm_up_downloads_once(monkeypatch, tmp_path):

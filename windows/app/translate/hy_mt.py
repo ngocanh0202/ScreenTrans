@@ -63,6 +63,16 @@ class HyMtTranslate:
         self.close()
         raise ProviderError("Không nạp được Hy-MT2-1.8B. Hãy thử lại hoặc kiểm tra mô hình đã cài.")
 
+    def warm_up(self) -> None:
+        """Start the helper and load the model now, as the first translation would; a second call does nothing."""
+        try:
+            self._start()
+        except ProviderError:
+            raise
+        except (OSError, RuntimeError):
+            self.close()
+            raise ProviderError("Không nạp được Hy-MT2-1.8B. Hãy thử lại hoặc kiểm tra mô hình đã cài.") from None
+
     def translate(self, texts: list[str]) -> list[str]:
         if not any(text.strip() for text in texts):
             return [""] * len(texts)

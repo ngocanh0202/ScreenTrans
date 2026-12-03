@@ -51,6 +51,11 @@ class FirefoxTranslate:
                          name="bergamot-stdout", daemon=True).start()
         return True
 
+    def warm_up(self) -> None:
+        """Start the worker and load the model now with one short sentence; a second call does nothing."""
+        if self._process is None or self._process.poll() is not None:
+            self.translate(["Hello."])
+
     def translate(self, texts: list[str]) -> list[str]:
         if not any(text.strip() for text in texts):
             return [""] * len(texts)

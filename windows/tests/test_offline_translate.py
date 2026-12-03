@@ -81,6 +81,65 @@ def test_hy_mt_uses_local_chat_and_preserves_empty_inputs(monkeypatch):
     assert len(prompts) == 2 and prompts[0].endswith("\n\nHello")
 
 
+class _Helpers:
+    def __init__(self, fail=None):
+        self.started = []
+        self.fail = fail
+
+    def start(self, args, **kw):
+        from types import SimpleNamespace
+
+        if self.fail:
+            raise self.fail
+        self.started.append(args)
+        return SimpleNamespace(poll=lambda: None)
+
+    def stop(self, process, deadline):
+        pass
+
+
+def _hy_mt(helpers):
+    from pathlib import Path
+
+    translator = HyMtTranslate.__new__(HyMtTranslate)
+    translator._model, translator._server = Path("model.gguf"), Path("bin/llama-server.exe")
+    translator._helpers, translator._process = helpers, None
+    translator._request = lambda route, body=None, timeout=1.0: {"status": "ok"}
+    return translator
+
+
+def test_hy_mt_warm_up_starts_the_helper_once():
+    helpers = _Helpers()
+    translator = _hy_mt(helpers)
+    translator.warm_up()
+    translator.warm_up()
+    assert len(helpers.started) == 1
+
+
+def test_hy_mt_warm_up_failure_is_a_provider_error():
+    translator = _hy_mt(_Helpers(fail=OSError("no exe")))
+    with pytest.raises(ProviderError, match="Không nạp được"):
+        translator.warm_up()
+
+
+def test_firefox_warm_up_loads_with_one_sentence_once():
+    from types import SimpleNamespace
+
+    fx = FirefoxTranslate.__new__(FirefoxTranslate)
+    fx._process = None
+    calls = []
+
+    def translate(texts):
+        calls.append(texts)
+        fx._process = SimpleNamespace(poll=lambda: None)
+        return ["Xin chào."]
+
+    fx.translate = translate
+    fx.warm_up()
+    fx.warm_up()
+    assert calls == [["Hello."]]
+
+
 @pytest.mark.local
 @pytest.mark.parametrize("engine", ("firefox", "hy-mt"))
 def test_prepared_runtime_translates_english_to_vietnamese(engine):
