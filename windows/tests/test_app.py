@@ -454,6 +454,38 @@ def test_unblocked_still_screen_reads_a_snapshot(qtbot, tmp_path):
     source.shutdown()
 
 
+def test_live_recovers_from_block_on_its_own_with_one_snapshot(qtbot, tmp_path):
+    app, backend, source = _selected_monitor_live(qtbot, tmp_path)
+    original = app.live
+    backend.frame_state = "waiting"
+    source.can_read = lambda s: False
+    qtbot.waitUntil(lambda: source.status == "blocked")
+    assert source._poll.isActive() and app.live._frame_provider() is None
+    qtbot.wait(800)
+    assert backend.snapshots == 0
+    source.can_read = lambda s: True
+    source.read_once(lambda frame, error: None)
+    source._poll.timeout.emit()
+    qtbot.waitUntil(lambda: backend.snapshots == 1 and source.status in ("ready", "waiting"))
+    qtbot.waitUntil(lambda: app.live._frame_provider() is not None)
+    qtbot.wait(800)
+    assert backend.snapshots == 1 and app.live is original and app.live.running
+    source.shutdown()
+
+
+def test_blocked_source_recovers_by_timer_alone(qtbot, tmp_path):
+    app, backend, source = _selected_monitor_live(qtbot, tmp_path)
+    original = app.live
+    backend.frame_state = "waiting"
+    source.can_read = lambda s: False
+    qtbot.waitUntil(lambda: source.status == "blocked")
+    source.can_read = lambda s: True
+    qtbot.waitUntil(lambda: backend.snapshots == 1 and app.live._frame_provider() is not None)
+    qtbot.wait(800)
+    assert backend.snapshots == 1 and app.live is original and app.live.running
+    source.shutdown()
+
+
 def test_tray_hide_reopen_and_exit_repeatedly(qtbot, monkeypatch, tmp_path):
     import app.main as main
     from time import monotonic
