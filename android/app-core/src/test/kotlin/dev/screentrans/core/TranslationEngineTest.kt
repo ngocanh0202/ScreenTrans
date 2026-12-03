@@ -366,6 +366,27 @@ class TranslationEngineTest {
     }
 
     @Test
+    fun `a retry that loads after a failed start runs the live ocr queued while it loaded`() = runTest {
+        var calls = 0
+        lateinit var engine: TranslationEngine<String>
+        engine = TranslationEngine({
+            if (++calls == 1) error("no network")
+            // Live keeps reading the screen while the retry loads: its OCR job waits for the model
+            engine.submit(EngineJob(5, fullScreen = false, image = "img", liveOcr = true))
+            bundle()
+        }, this, StandardTestDispatcher(testScheduler), ocrDispatcher = UnconfinedTestDispatcher(testScheduler))
+        val events = mutableListOf<EngineEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { engine.events.collect { events.add(it) } }
+        engine.start()
+        testScheduler.advanceUntilIdle()
+        assertIs<EngineState.Failed>(engine.state.value)
+        engine.reload()
+        testScheduler.advanceUntilIdle()
+        assertEquals(EngineState.Ready, engine.state.value)
+        assertEquals(listOf(5), events.filterIsInstance<EngineEvent.OcrDone>().map { it.jobId })
+    }
+
+    @Test
     fun `start reports model then ocr stage then ready`() = runTest {
         val seen = mutableListOf<EngineState>()
         lateinit var engine: TranslationEngine<String>

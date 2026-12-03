@@ -161,6 +161,8 @@ class TranslationEngine<I>(
                 old.close()
             }
             process()
+            // no model before: Live OCR queued while this loaded found none and waits; run it now (as start() does)
+            if (old == null) scope.launch(ocrDispatcher) { processOcr() }
         }
     }
 

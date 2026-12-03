@@ -430,7 +430,7 @@ class Controller(
             engine.submit(EngineJob(regionJob, fullScreen = false, image = frame, regions = px))
             when (val s = engine.state.value) {
                 is EngineState.Failed -> showCard(px.first(), s.message, true)
-                is EngineState.Loading -> showCard(px.first(), s.stage)
+                is EngineState.Loading -> showLoadingStages(px.first())  // follows MODEL → OCR like Live / full screen
                 EngineState.Ready -> {
                     val id = regionJob
                     delay(300)
@@ -471,8 +471,11 @@ class Controller(
 
     private var loadingJob: kotlinx.coroutines.Job? = null
 
-    /** While the engine loads, a card names the stage; it goes away once the engine is Ready (or Failed). */
-    private fun showLoadingStages() {
+    /**
+     * While the engine loads, a card names the stage (at [region], or centred); it goes away once the engine is
+     * Ready (or Failed).
+     */
+    private fun showLoadingStages(region: IntArray? = null) {
         loadingJob?.cancel()
         closeLoadingCard()
         if (engine.state.value !is EngineState.Loading) return
@@ -482,12 +485,15 @@ class Controller(
                 if (s is EngineState.Loading) {
                     if (s.stage != shown) {
                         shown = s.stage
-                        showCard(null, s.stage)
+                        showCard(region, s.stage)
                         loadingCard = cards.lastOrNull()
                     }
                 } else {
                     closeLoadingCard()
-                    if (shown != null && s is EngineState.Failed) showCard(null, s.message, true)
+                    if (shown != null && s is EngineState.Failed) {
+                        layer?.finish()  // a full-screen layer already shown stays empty: end it, as the immediate-Failed path does
+                        showCard(region, s.message, true)
+                    }
                     loadingJob?.cancel()
                 }
             }
