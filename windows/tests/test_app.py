@@ -598,8 +598,48 @@ def test_a_failed_prepare_shows_the_error_and_retry(qtbot, tmp_path):
     assert app.window.loading_bar.isVisible()
     worker.job_failed.emit(job.id, "mạng lỗi")
     assert "mạng lỗi" in app.window.status_label.text() and app.retry_action.isVisible()
-    assert app.error == "mạng lỗi" and not app.window.loading_bar.isVisible()
+    assert not app.window.loading_bar.isVisible()
     app.stop_live()
+    app.selected_capture.shutdown()
+
+
+def test_a_later_successful_prepare_clears_the_prepare_error_and_one_shot_runs(qtbot, tmp_path):
+    app, factory = _committed_source(qtbot, tmp_path)
+    app.show_window()
+    worker = factory.workers[0]
+    first = next(j for j in worker.jobs if j.mode == "prepare")
+    worker.job_failed.emit(first.id, "mạng lỗi")
+    assert "mạng lỗi" in app.window.status_label.text() and app.retry_action.isVisible()
+    assert app.error is None  # a failed prepare is not a broken pipeline: nothing is blocked
+    app._read_selected_once()
+    again = [j for j in worker.jobs if j.mode == "prepare" and j.id != first.id]
+    assert len(again) == 1 and again[0].payload == {"mode": "one_shot"}
+    worker.stage.emit("Đang nạp model dịch…")
+    worker.stage.emit("Sẵn sàng")
+    worker.prepared.emit("one_shot")
+    worker.job_done.emit(again[0].id, [])
+    assert not app.retry_action.isVisible() and "mạng lỗi" not in app.status_action.text()
+    qtbot.waitUntil(lambda: any(j.mode in ("region", "fullscreen") for j in worker.jobs))
+    app.selected_capture.shutdown()
+
+
+def test_a_second_translate_press_sends_no_prepare(qtbot, tmp_path):
+    app, factory = _committed_source(qtbot, tmp_path)
+    worker = factory.workers[0]
+    first = next(j for j in worker.jobs if j.mode == "prepare")
+    worker.job_done.emit(first.id, [])
+    app._read_selected_once()
+    app._read_selected_once()
+    assert [j.id for j in worker.jobs if j.mode == "prepare"] == [first.id]
+    app.selected_capture.shutdown()
+
+
+def test_ready_stage_restores_the_ready_line_with_the_model(qtbot, tmp_path):
+    app, factory = _committed_source(qtbot, tmp_path)
+    worker = factory.workers[0]
+    worker.stage.emit("Đang nạp model dịch…")
+    worker.stage.emit("Sẵn sàng")
+    assert app.status_action.text() == f"Sẵn sàng: {app.config.translator.model}"
     app.selected_capture.shutdown()
 
 
