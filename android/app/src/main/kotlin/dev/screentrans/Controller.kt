@@ -291,6 +291,8 @@ class Controller(
     }
 
     private fun stopLive() {
+        loadingJob?.cancel()
+        closeLoadingCard()
         live.stop()
         bubble.live = false
         onLiveChanged(false)
@@ -472,19 +474,31 @@ class Controller(
     /** While the engine loads, a card names the stage; it goes away once the engine is Ready (or Failed). */
     private fun showLoadingStages() {
         loadingJob?.cancel()
+        closeLoadingCard()
         if (engine.state.value !is EngineState.Loading) return
         loadingJob = scope.launch {
             var shown: String? = null
             engine.state.collect { s ->
                 if (s is EngineState.Loading) {
-                    if (s.stage != shown) { shown = s.stage; showCard(null, s.stage) }
+                    if (s.stage != shown) {
+                        shown = s.stage
+                        showCard(null, s.stage)
+                        loadingCard = cards.lastOrNull()
+                    }
                 } else {
-                    if (shown != null) closeCards()
-                    if (s is EngineState.Failed) showCard(null, s.message, true)
+                    closeLoadingCard()
+                    if (shown != null && s is EngineState.Failed) showCard(null, s.message, true)
                     loadingJob?.cancel()
                 }
             }
         }
+    }
+
+    private var loadingCard: ResultCard? = null
+
+    private fun closeLoadingCard() {
+        loadingCard?.let { overlays.remove(it); cards.remove(it); syncLivePause() }
+        loadingCard = null
     }
 
     private fun startLive() {
@@ -679,6 +693,7 @@ class Controller(
             layer = l
             syncLivePause()
             (engine.state.value as? EngineState.Failed)?.let { l.finish(); showCard(null, it.message, true) }
+            showLoadingStages()
             engine.submit(EngineJob(fullJob, fullScreen = true, image = frame))
         }
     }
