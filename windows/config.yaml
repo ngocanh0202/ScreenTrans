@@ -5,7 +5,7 @@ hotkeys:
   edit_last: "ctrl+alt+e"     # sửa bản dịch gần nhất
 ocr:
   engine: windows          # windows (rapid: deferred, too slow in Phase 0)
-  upscale: 1.0             # phóng ảnh trước OCR: 1 (nhanh) | 1.5 | 2 (chữ nhỏ đọc tốt hơn, chậm hơn 2-3 lần)
+  upscale: 0.0             # 0: tự động trên Windows OCR. Mức cố định: 1 | 1.5 | 2
 translator:
   model: opus-mt-en-vi    # opus-mt-en-vi | screentrans-en-vi (theo manifest; vinai-en2vi đã bỏ 2026-11-24)
   model_dir: null          # thư mục model local; null = tải theo manifest

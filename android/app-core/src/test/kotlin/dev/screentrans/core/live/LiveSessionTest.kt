@@ -23,6 +23,9 @@ class LiveSessionTest {
         val angles = LinkedHashMap<String, Float>()
         val boxes = LinkedHashMap<String, FloatArray>()
         var draws = 0
+        var newBlockStyle = false
+        override fun hasNewBlockStyle(region: Int, key: String, box: FloatArray, kind: Kind, lineHeight: Float, angle: Float) =
+            newBlockStyle
         override fun setBlock(region: Int, key: String, text: String, box: FloatArray, kind: Kind, lineHeight: Float, angle: Float) {
             draws++
             blocks["$region:$key"] = text
@@ -96,6 +99,24 @@ class LiveSessionTest {
         s.debugExpectOcr(100, final = true)
         s.onOcrDone(100, listOf(emptyList()))
         assertTrue(h.blocks.isEmpty())
+    }
+
+    @Test
+    fun `unchanged translation redraws when the host has new colors`() {
+        val h = Host()
+        val s = session(h)
+        val paragraphs = listOf(listOf(para("Hello.")))
+        s.onFrame(0, 0f)
+        s.onOcrDone(h.ocr.last().first, paragraphs)
+        translate(s, h.translate.last())
+        assertEquals(1, h.draws)
+
+        h.newBlockStyle = true
+        s.debugExpectOcr(99, final = true)
+        s.onOcrDone(99, paragraphs)
+
+        assertEquals(2, h.draws)
+        assertEquals(1, h.translate.size)
     }
 
     @Test

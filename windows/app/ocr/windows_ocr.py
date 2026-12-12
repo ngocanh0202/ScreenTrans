@@ -56,9 +56,10 @@ def screen_lines_from_words(text: str, words: list[dict], scale: float) -> list[
 
 MAX_DIMENSION = 10000  # Windows.Media.Ocr.OcrEngine.MaxImageDimension
 # "Độ nhận diện chữ": Windows OCR has no sensitivity / confidence setting of its own; what helps small text is
-# enlarging the image first (docs/superpowers/reports/2026-11-25-ocr-upscale.md). Normal-size text reads as well
-# or worse when enlarged, and 2-3x slower, so 1x stays the default.
-OCR_SCALES = [(1.0, "Thường — nhanh"), (1.5, "Chữ nhỏ (phóng ×1.5)"), (2.0, "Chữ rất nhỏ (phóng ×2)")]
+# enlarging the image first. The measured adaptive setting retries only small detected lines.
+OCR_SCALES = [(0.0, "Tự động (Windows OCR)"), (1.0, "Thường (×1)"),
+              (1.5, "Chữ nhỏ (×1,5)"), (2.0, "Chữ rất nhỏ (×2)")]
+AUTO_SMALL_LINE_PX = 16
 
 
 def ocr_scale(img_w: int, img_h: int, upscale: float, min_height: int) -> float:
@@ -84,14 +85,26 @@ class WindowsOcr:
         return self._recognize(img, desktop=True)
 
     def _recognize(self, img: Image.Image, desktop: bool) -> list[Line]:
-        import winocr
-
         img = _to_rgb(img)
-        scale = ocr_scale(img.width, img.height, self.upscale, self.min_height)
+        upscale = self.upscale
+        scale = ocr_scale(*img.size, upscale, self.min_height)
         if desktop:
             scale = min(scale, MAX_DIMENSION / max(img.size))
+        lines = self._read(img, desktop, scale)
+        if upscale == 0 and lines and median(line.height for line in lines) < AUTO_SMALL_LINE_PX:
+            retry_scale = ocr_scale(*img.size, 2, self.min_height)
+            if retry_scale > scale:
+                try:
+                    return self._read(img, desktop, retry_scale, Image.Resampling.BICUBIC) or lines
+                except (OSError, RuntimeError, OcrUnavailable):
+                    return lines
+        return lines
+
+    def _read(self, img, desktop, scale, resample=Image.Resampling.LANCZOS) -> list[Line]:
+        import winocr
+
         if scale != 1.0:
-            img = img.resize((max(1, round(img.width * scale)), max(1, round(img.height * scale))), Image.LANCZOS)
+            img = img.resize((max(1, round(img.width * scale)), max(1, round(img.height * scale))), resample)
         try:
             result = winocr.recognize_pil_sync(img, self.lang)
         except Exception as e:

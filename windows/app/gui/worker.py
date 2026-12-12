@@ -197,7 +197,7 @@ class TranslationWorker(QObject):
     def set_ocr_scale(self, scale: float) -> None:
         """Thread-safe ("Độ nhận diện chữ"): each Windows OCR reads its `upscale` once per image."""
         self._ocr_scale = float(scale)
-        for ocr in (getattr(self, "_fast_ocr", None), self._live_ocr):
+        for ocr in (getattr(self, "_fast_ocr", None), self._live_ocr, getattr(self._pipeline, "ocr", None)):
             if ocr is not None and hasattr(ocr, "upscale"):
                 ocr.upscale = self._ocr_scale
 
@@ -303,6 +303,8 @@ class TranslationWorker(QObject):
             except Exception as error:
                 self._ocr_failed(error)
         self._pipeline.ocr = self._engines[name] or self._fast_ocr
+        if hasattr(self._pipeline.ocr, "upscale"):
+            self._pipeline.ocr.upscale = getattr(self._fast_ocr, "upscale", 1.0)
 
     def _ocr_failed(self, error: Exception) -> None:
         from app.ocr import engines

@@ -9,17 +9,19 @@ from app.gui.theme import COLORS
 from app.gui.translation_layout import LayoutBlock, block_rect, place_blocks, preferred_size, text_rotation
 from app.gui.win32 import exclude_from_capture
 from app.pipeline import Segment
+from app.live.style import sample_image_style
 
 
 class FullscreenOverlay(QWidget):
     edit_requested = Signal()
 
     def __init__(self, cfg: OverlayCfg, screen_geometry: QRect, dpr: float,
-                 capture_bounds: tuple[int, int, int, int] | None = None, covered=()):
+                 capture_bounds: tuple[int, int, int, int] | None = None, covered=(), *, style_image=None):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.cfg = cfg
         self.screen_geometry = screen_geometry
         self.dpr = dpr
+        self._style_image = style_image
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setGeometry(screen_geometry)
         self._viewport, self._covered = capture_viewport(screen_geometry, dpr, capture_bounds, covered)
@@ -46,9 +48,12 @@ class FullscreenOverlay(QWidget):
         pivot -= self.screen_geometry.topLeft()
         is_name = seg.kind == "name"
         size = preferred_size(seg.line_height or seg.box[3] - seg.box[1], self.dpr, self.cfg.text_scale)
+        colors = (sample_image_style(self._style_image, seg.box, seg.line_height, seg.angle)
+                  if self._style_image is not None else None)
+        fg = QColor(*colors.text) if colors else QColor(COLORS["warning"] if is_name else COLORS["text_primary"])
+        bg = QColor(*colors.bg) if colors else (None if is_name else background(self.cfg.opacity))
         return LayoutBlock(source, seg.source if is_name else seg.translation or "", size, seg.kind,
-                           QColor(COLORS["warning"] if is_name else COLORS["text_primary"]),
-                           None if is_name else background(self.cfg.opacity), seg.angle,
+                           fg, bg, seg.angle,
                            text_rotation(pivot, seg.angle))
 
     def add_segment(self, seg: Segment, origin: tuple[int, int]) -> None:
@@ -122,6 +127,7 @@ class FullscreenOverlay(QWidget):
             super().keyPressEvent(event)
 
     def closeEvent(self, event):
+        self._style_image = None
         self._scroll_timer.stop()
         if self.detail is not None:
             self.detail.close()

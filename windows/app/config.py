@@ -26,7 +26,7 @@ class Hotkeys:
 @dataclass
 class Ocr:
     engine: str = "windows"
-    upscale: float = 1.0      # enlarge the image before Windows OCR (1 | 1.5 | 2): small text reads better
+    upscale: float = 0.0      # 0 = adaptive Windows OCR, otherwise a fixed multiplier
 
 
 @dataclass

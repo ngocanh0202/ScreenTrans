@@ -2,10 +2,25 @@ package dev.screentrans.engine
 
 import android.graphics.Bitmap
 import screentrans.text.Line
+import kotlin.math.roundToInt
 
 /** Common OCR engine interface — both ML Kit and PaddleOCR implement this. */
 interface IOcrEngine : AutoCloseable {
     fun recognize(bitmap: Bitmap): List<Line>
+}
+
+internal fun recognizeScaled(ocr: IOcrEngine, bitmap: Bitmap, scale: Float): List<Line> {
+    if (scale != 1.5f && scale != 2f) return ocr.recognize(bitmap)
+    val scaled = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).roundToInt(),
+        (bitmap.height * scale).roundToInt(), true)
+    return try {
+        ocr.recognize(scaled).map {
+            it.copy(left = it.left / scale, top = it.top / scale,
+                width = it.width / scale, height = it.height / scale)
+        }
+    } finally {
+        if (scaled !== bitmap) scaled.recycle()
+    }
 }
 
 

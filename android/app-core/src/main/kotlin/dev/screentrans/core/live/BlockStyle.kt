@@ -2,7 +2,6 @@ package dev.screentrans.core.live
 
 import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
  * Live "giống game" colours — port of windows/app/live/style.py; rules in shared/fixtures/live_style/README.md.
@@ -13,7 +12,7 @@ data class BlockStyle(val textR: Int, val textG: Int, val textB: Int, val bgR: I
 
     companion object {
         private const val BORDER = 2
-        private const val BORDER_STD_MAX = 24.0
+        private const val MIN_BACKGROUND_SHARE = 0.25
         private const val TEXT_SHARE = 0.15
         private const val MIN_CONTRAST = 3.0
         private const val FONT_PER_LINE = 0.8f
@@ -50,27 +49,65 @@ data class BlockStyle(val textR: Int, val textG: Int, val textB: Int, val bgR: I
 
         private fun rgb(c: Int) = doubleArrayOf(((c shr 16) and 0xFF).toDouble(), ((c shr 8) and 0xFF).toDouble(), (c and 0xFF).toDouble())
 
-        /** [argb]: w x h pixels of one text block (its OCR box). Null → use the readable style. */
-        fun sample(argb: IntArray, w: Int, h: Int): BlockStyle? {
-            if (w < 2 * BORDER + 2 || h < 2 * BORDER + 2 || argb.size < w * h) return null
-            val ring = ArrayList<DoubleArray>()
-            val inner = ArrayList<DoubleArray>()
-            for (y in 0 until h) for (x in 0 until w) {
-                val px = rgb(argb[y * w + x])
-                if (y < BORDER || y >= h - BORDER || x < BORDER || x >= w - BORDER) ring.add(px) else inner.add(px)
+        /** Sample the background around the OCR box and the glyph colors inside it. */
+        fun sample(argb: IntArray, w: Int, h: Int, box: IntArray? = null, lineHeight: Float = 0f): BlockStyle? {
+            if (w <= 0 || h <= 0 || argb.size < w * h) return null
+            var left = maxOf(0, box?.get(0) ?: 0)
+            var top = maxOf(0, box?.get(1) ?: 0)
+            var right = minOf(w, box?.get(2) ?: w)
+            var bottom = minOf(h, box?.get(3) ?: h)
+            if (right <= left || bottom <= top) return null
+            val margin = (0.35 * (if (lineHeight > 0) lineHeight.toDouble() else (bottom - top).toDouble()))
+                .roundToInt().coerceIn(3, 12)
+            val x0 = maxOf(0, left - margin)
+            val y0 = maxOf(0, top - margin)
+            val x1 = minOf(w, right + margin)
+            val y1 = minOf(h, bottom + margin)
+            if (x0 == left && y0 == top && x1 == right && y1 == bottom) {
+                left += BORDER
+                top += BORDER
+                right -= BORDER
+                bottom -= BORDER
+                if (right <= left || bottom <= top) return null
             }
-            val luma = ring.map { 0.299 * it[0] + 0.587 * it[1] + 0.114 * it[2] }
-            val mean = luma.average()
-            val std = sqrt(luma.sumOf { (it - mean) * (it - mean) } / luma.size)
-            if (std > BORDER_STD_MAX) return null
-            val bg = DoubleArray(3) { c -> median(DoubleArray(ring.size) { ring[it][c] }) }
+            val counts = IntArray(4096)
+            val ring = ArrayList<Int>()
+            val inner = ArrayList<Int>()
+            for (y in y0 until y1) for (x in x0 until x1) {
+                val pixel = argb[y * w + x]
+                if (x in left until right && y in top until bottom) {
+                    inner.add(pixel)
+                } else {
+                    ring.add(pixel)
+                    counts[colorBin(pixel)]++
+                }
+            }
+            val dominant = counts.indices.maxBy { counts[it] }
+            if (counts[dominant] < ring.size * MIN_BACKGROUND_SHARE) return null
+            val bg = medianColor(ring.filter { colorBin(it) == dominant })
             val k = maxOf(1, (inner.size * TEXT_SHARE).toInt())
-            val far = inner.sortedBy { p -> (0..2).sumOf { (p[it] - bg[it]) * (p[it] - bg[it]) } }.takeLast(k)
-            val text = DoubleArray(3) { c -> median(DoubleArray(far.size) { far[it][c] }) }
-            if (contrast(text, bg) < MIN_CONTRAST) return null
-            val t = text.map { it.roundToInt() }
+            val far = inner.map { pixel ->
+                val p = rgb(pixel)
+                pixel to (0..2).sumOf { (p[it] - bg[it]) * (p[it] - bg[it]) }
+            }.sortedBy { it.second }.takeLast(k).map { it.first }
             val b = bg.map { it.roundToInt() }
+            var t = medianColor(far).map { it.roundToInt() }
+            val roundedBg = b.map { it.toDouble() }.toDoubleArray()
+            if (contrast(t.map { it.toDouble() }.toDoubleArray(), roundedBg) < MIN_CONTRAST) {
+                val black = doubleArrayOf(0.0, 0.0, 0.0)
+                val white = doubleArrayOf(255.0, 255.0, 255.0)
+                t = List(3) { if (contrast(black, roundedBg) >= contrast(white, roundedBg)) 0 else 255 }
+            }
             return BlockStyle(t[0], t[1], t[2], b[0], b[1], b[2])
         }
+
+        private fun colorBin(pixel: Int) =
+            ((pixel shr 12) and 0xF00) or ((pixel shr 8) and 0xF0) or ((pixel shr 4) and 0xF)
+
+        private fun medianColor(pixels: List<Int>) =
+            DoubleArray(3) { c ->
+                val shift = 16 - 8 * c
+                median(DoubleArray(pixels.size) { ((pixels[it] shr shift) and 0xFF).toDouble() })
+            }
     }
 }

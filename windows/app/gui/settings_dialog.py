@@ -28,6 +28,9 @@ ENGINES = [("local", "Model trên máy"), ("gemini", "Gemini"), ("openai", "Open
 DAILY_LIMIT = 50000
 
 
+OVERLAY_STYLES = [("classic", "Dễ đọc"), ("match", "Giống game")]
+
+
 @dataclass
 class SettingsValues:
     text_scale: float
@@ -55,6 +58,7 @@ class SettingsValues:
     delete_google_key: bool = False
     provider_states: dict[str, str] = field(default_factory=dict)
     hy_mt_installed: bool = False
+    style: str | None = None
 
 
 def nearest(options: list[tuple[float, str]], value: float) -> int:
@@ -100,6 +104,10 @@ class SettingsDialog(QDialog):
         self.scale.setCurrentIndex(nearest(SCALES, values.text_scale))
         self.scale.setToolTip("100% lấy cỡ chữ tiếng Anh gốc. Cỡ lớn hơn vẫn được căn vừa màn hình.")
 
+        self.style_combo = QComboBox()
+        for value, label in OVERLAY_STYLES:
+            self.style_combo.addItem(label, value)
+        self.style_combo.setCurrentIndex(max(0, self.style_combo.findData(values.style or "match")))
         self.long_text_mode = QComboBox()
         for mode, label in LONG_TEXT_MODES:
             self.long_text_mode.addItem(label, mode)
@@ -115,8 +123,7 @@ class SettingsDialog(QDialog):
         for v, label in OCR_SCALES:
             self.ocr_scale.addItem(label, v)
         self.ocr_scale.setCurrentIndex(nearest(OCR_SCALES, values.ocr_scale))
-        self.ocr_scale.setToolTip("Windows OCR không có mức nhạy riêng. Phóng ảnh giúp đọc chữ nhỏ (cửa sổ game nhỏ, "
-                                  "chữ mảnh) nhưng chậm hơn 2–3 lần; chữ cỡ thường để mức Thường là tốt nhất.")
+        self.ocr_scale.setToolTip("Tự động chỉ đọc lại chữ nhỏ trên Windows OCR. PP-OCR dùng ×1 ở mức Tự động.")
 
         self.ocr = QComboBox()
         notes = []
@@ -204,6 +211,7 @@ class SettingsDialog(QDialog):
 
         display = card("Hiển thị")
         row(display, "Cỡ chữ bản dịch", self.scale)
+        row(display, "Kiểu bản dịch", self.style_combo)
         row(display, "Bản dịch dài", self.long_text_mode)
         row(display, "Độ tối nền", self.opacity)
         display.addWidget(self.floating_button_cb)
@@ -211,7 +219,7 @@ class SettingsDialog(QDialog):
         ocr = card(f"Nhận diện chữ (OCR){suffix}")
         row(ocr, "Bộ OCR", self.ocr)
         ocr.addWidget(self.ocr_note)
-        row(ocr, "Độ nhận diện chữ (Windows OCR)", self.ocr_scale)
+        row(ocr, "Độ nhận diện chữ", self.ocr_scale)
 
         tr = card(f"Bộ dịch{suffix}")
         model_card = tr if self.once_provider is None else card("Mô hình ngoại tuyến")
@@ -357,6 +365,7 @@ class SettingsDialog(QDialog):
             auto_every=int(self.auto_every.value()),
             floating_button=self.floating_button_cb.isChecked(),
             long_text_mode=str(self.long_text_mode.currentData()),
+            style=self.style_combo.currentData(),
             one_shot_provider=self.once_provider.currentData() if self.once_provider is not None else None,
             live_provider=self.live_provider.currentData() if self.live_provider is not None else None,
             google_key=self.google_key.text().strip() if self.google_key is not None else "",

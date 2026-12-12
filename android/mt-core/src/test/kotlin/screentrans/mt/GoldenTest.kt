@@ -12,7 +12,13 @@ class GoldenTest {
     private val modelDir = File(System.getProperty("mt.modelDir") ?: "")
     private val goldenFile = File(System.getProperty("mt.golden") ?: "")
 
-    private data class Golden(val text: String, val srcIds: IntArray, val outIds: IntArray, val outText: String)
+    private data class Golden(
+        val text: String,
+        val srcIds: IntArray,
+        val outIds: IntArray,
+        val outText: String,
+        val beamIds: IntArray?,
+    )
 
     private fun golden(): List<Golden> {
         assumeTrue(goldenFile.isFile && File(modelDir, "decoder_model_merged.onnx").isFile, "model/golden not exported; skipping")
@@ -23,6 +29,7 @@ class GoldenTest {
                 o["src_ids"].asJsonArray.map { it.asInt }.toIntArray(),
                 o["out_ids"].asJsonArray.map { it.asInt }.toIntArray(),
                 o["out_text"].asString,
+                o.getAsJsonArray("beam_ids")?.map { it.asInt }?.toIntArray(),
             )
         }
     }
@@ -87,6 +94,20 @@ class GoldenTest {
     }
 
     @Test
+    fun `beam decode matches python`() {
+        val items = golden()
+        OrtSeq2Seq(modelDir).use { model ->
+            for (item in items) {
+                val expected = checkNotNull(item.beamIds) {
+                    "Regenerate the model fixture with python -m models.onnx_ref golden"
+                }
+                val actual = beamDecode(model, item.srcIds, model.startId, model.eosId, model.padId)
+                assertContentEquals(expected, actual, "beam decode differs for '${item.text}'")
+            }
+        }
+    }
+
+    @Test
     fun `decode text matches python`() {
         val items = golden()
         val vocab = MarianVocab(File(modelDir, "vocab.json").readText())
@@ -97,7 +118,7 @@ class GoldenTest {
     fun `translator end to end`() {
         val items = golden()
         Translator(modelDir).use { tr ->
-            assertEquals(norm(items[0].outText), norm(tr.translate(items[0].text)))
+            assertEquals(norm(items[0].outText), norm(tr.translate(items[0].text, beamSize = 1)))
         }
     }
 
@@ -107,6 +128,36 @@ class GoldenTest {
         Translator(modelDir).use { tr ->
             for (g in items) assertEquals(g.srcIds.size, tr.countTokens(g.text), g.text)
         }
+    }
+
+    @Test
+    fun `beam finds a better sequence and closes shared states`() {
+        var opened = 0
+        var closed = 0
+        fun state(): DecoderState {
+            opened++
+            return object : DecoderState {
+                private var active = true
+                override fun close() {
+                    check(active)
+                    active = false
+                    closed++
+                }
+            }
+        }
+        val model = object : Seq2SeqModel {
+            override fun start(srcIds: IntArray) = state()
+            override fun step(state: DecoderState, lastToken: Int): Pair<FloatArray, DecoderState> {
+                val logits = when (lastToken) {
+                    3 -> floatArrayOf(-8f, 2f, 1.9f, 10f, Float.NaN)
+                    1 -> floatArrayOf(0f, 0f, 0f, 10f, Float.NaN)
+                    else -> floatArrayOf(9f, 0f, 0f, 10f, Float.NaN)
+                }
+                return logits to state()
+            }
+        }
+        assertContentEquals(intArrayOf(2, 0), beamDecode(model, intArrayOf(0), 3, 0, 3, beamSize = 2, maxLen = 2))
+        assertEquals(opened, closed)
     }
 
     @Test

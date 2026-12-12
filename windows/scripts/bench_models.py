@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT / "windows" / "scripts"))
 
 from compare_engines import SAMPLES, logged_sentences  # noqa: E402
 
-BEAMS = (1, 2, 4)
+BEAMS = (1, 2, 3, 4)
 THREADS = (1, 2, 4)
 
 
@@ -76,10 +76,15 @@ def write_html(path: Path, sentences: list[str], results: dict) -> None:
             parts.append(f"<tr><td>{row['beam']}</td><td>{row['threads']}</td><td>{row['ms_sentence']:.0f}</td>"
                          f"<td>{row['ms_batch']:.0f}</td></tr>")
         parts.append("</table>")
+        if "chrf" in r:
+            parts.append("<p>" + " · ".join(f"beam {b}: chrF {score:.2f}" for b, score in r["chrf"].items()) + "</p>")
         beams = sorted(r["outputs"])
-        parts.append("<table><tr><th>Câu gốc</th>" + "".join(f"<th>beam {b}</th>" for b in beams) + "</tr>")
+        references = r.get("references")
+        ref_head = "<th>Bản tham chiếu</th>" if references else ""
+        parts.append("<table><tr><th>Câu gốc</th>" + ref_head + "".join(f"<th>beam {b}</th>" for b in beams) + "</tr>")
         for i, s in enumerate(sentences):
-            parts.append(f"<tr><td class=src>{html.escape(s)}</td>"
+            ref = f"<td>{html.escape(references[i])}</td>" if references else ""
+            parts.append(f"<tr><td class=src>{html.escape(s)}</td>" + ref
                          + "".join(f"<td>{html.escape(r['outputs'][b][i])}</td>" for b in beams) + "</tr>")
         parts.append("</table>")
     path.write_text("".join(parts), encoding="utf-8")
@@ -88,21 +93,41 @@ def write_html(path: Path, sentences: list[str], results: dict) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", type=Path, action="append", help="a CTranslate2 model folder (repeatable)")
-    ap.add_argument("--sentences", type=Path, help="extra sentences, one per line")
+    inputs = ap.add_mutually_exclusive_group()
+    inputs.add_argument("--sentences", type=Path, help="extra sentences, one per line")
+    inputs.add_argument("--references", type=Path, help="JSON array of source/reference pairs for chrF (requires sacrebleu)")
     ap.add_argument("--limit", type=int, default=30)
+    ap.add_argument("--threads", type=int, nargs="+", default=THREADS)
     ap.add_argument("--out", type=Path, default=ROOT / "windows" / "out" / "bench_models.html")
     args = ap.parse_args(argv)
-    sentences = logged_sentences()
+    references = None
+    if args.references:
+        from sacrebleu.metrics import CHRF
+
+        pairs = json.loads(args.references.read_text(encoding="utf-8"))[:args.limit]
+        if not pairs:
+            ap.error("--references must contain at least one source/reference pair")
+        sentences = [pair["source"] for pair in pairs]
+        references = [pair["reference"] for pair in pairs]
+    else:
+        sentences = logged_sentences()
     if args.sentences:
         sentences += [l.strip() for l in args.sentences.read_text(encoding="utf-8").splitlines() if l.strip()]
-    sentences = list(dict.fromkeys(sentences + SAMPLES))[: args.limit]
+    if references is None:
+        sentences = list(dict.fromkeys(sentences + SAMPLES))[: args.limit]
     models = args.model or default_models()
     if not models:
         print("No CTranslate2 model found: pass --model <folder>.")
         return 1
     results = {}
     for m in models:
-        results[f"{m.parent.name}/{m.name}" if m.parent.name != "out" else m.name] = bench(m, sentences)
+        result = bench(m, sentences, threads=args.threads)
+        if references is not None:
+            metric = CHRF()
+            result["references"] = references
+            result["chrf"] = {beam: metric.corpus_score(outputs, [references]).score
+                              for beam, outputs in result["outputs"].items()}
+        results[f"{m.parent.name}/{m.name}" if m.parent.name != "out" else m.name] = result
     args.out.parent.mkdir(parents=True, exist_ok=True)
     write_html(args.out, sentences, results)
     args.out.with_suffix(".json").write_text(json.dumps({"sentences": sentences, "results": results},

@@ -1,5 +1,6 @@
 """PP-OCRv6 Small on CPU for one-shot translations."""
 import math
+from dataclasses import replace
 from pathlib import Path
 
 from PIL import Image
@@ -41,6 +42,7 @@ def lines_from_rapid(result, *, join_rows: bool = True) -> list[Line]:
 
 
 class RapidOcr:
+    upscale = 1.0
     def __init__(self):
         import rapidocr
 
@@ -68,7 +70,14 @@ class RapidOcr:
         return self._recognize(img, join_rows=False)
 
     def _recognize(self, img: Image.Image, *, join_rows: bool) -> list[Line]:
+        scale = max(1.0, self.upscale)
+        if scale != 1.0:
+            img = img.resize((round(img.width * scale), round(img.height * scale)), Image.Resampling.BICUBIC)
         output = self._engine(img.convert("RGB"))
         if output.boxes is None or output.txts is None or output.scores is None:
             return []
-        return lines_from_rapid(zip(output.boxes, output.txts, output.scores), join_rows=join_rows)
+        lines = lines_from_rapid(zip(output.boxes, output.txts, output.scores), join_rows=join_rows)
+        if scale != 1.0:
+            return [replace(line, left=line.left / scale, top=line.top / scale,
+                            width=line.width / scale, height=line.height / scale) for line in lines]
+        return lines

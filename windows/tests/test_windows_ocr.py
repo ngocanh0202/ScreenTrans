@@ -114,3 +114,33 @@ def test_upscaled_boxes_come_back_in_source_pixels(monkeypatch):
     lines = WindowsOcr(upscale=2.0).recognize(Image.new("RGB", (300, 100)))
     assert seen["size"] == (600, 200)
     assert (lines[0].left, lines[0].top, lines[0].width, lines[0].height) == (10, 20, 30, 10)
+
+
+@pytest.mark.parametrize("height, calls", [(10, [300, 600]), (18, [300]), (None, [300])])
+def test_auto_retries_detected_small_lines_only(monkeypatch, height, calls):
+    widths = []
+
+    def recognize(img, lang):
+        widths.append(img.width)
+        scale = img.width // 300
+        return {"lines": [] if height is None else [{"text": "Hi", "words": [
+            {"bounding_rect": {"x": 20 * scale, "y": 30 * scale, "width": 40 * scale, "height": height * scale}}
+        ]}]}
+
+    monkeypatch.setitem(sys.modules, "winocr", types.SimpleNamespace(recognize_pil_sync=recognize))
+    lines = WindowsOcr(upscale=0).recognize(Image.new("RGB", (300, 100)))
+    assert widths == calls
+    assert [line.height for line in lines] == ([] if height is None else [height])
+
+
+def test_auto_keeps_first_read_if_the_larger_image_fails(monkeypatch):
+    def recognize(img, lang):
+        if img.width > 300:
+            raise OSError("OCR could not read the enlarged image")
+        return {"lines": [{"text": "Hi", "words": [
+            {"bounding_rect": {"x": 20, "y": 30, "width": 40, "height": 10}}
+        ]}]}
+
+    monkeypatch.setitem(sys.modules, "winocr", types.SimpleNamespace(recognize_pil_sync=recognize))
+    monkeypatch.setattr("app.ocr.windows_ocr.language_available", lambda lang: True)
+    assert WindowsOcr(upscale=0).recognize(Image.new("RGB", (300, 100)))[0].text == "Hi"

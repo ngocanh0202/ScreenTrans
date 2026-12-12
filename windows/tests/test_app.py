@@ -356,6 +356,12 @@ def test_selected_window_is_cropped_and_not_replaced_by_foreground(qtbot, tmp_pa
     fg.game = game(exe="different.exe")
     app._check_foreground()
     assert source.source.label == "Window A"
+    ticket = app._selected_ticket
+    backend.frame_state = "waiting"
+    source._poll_frame()
+    qtbot.waitUntil(lambda: source.status == "waiting")
+    assert app._selected_ticket is ticket
+    backend.frame_state = "ready"
     backend.revision += 1
     source._poll_frame()
     qtbot.waitUntil(lambda: app._selected_ticket is None)
@@ -1051,19 +1057,35 @@ def test_edit_last_saves_overrides_terms_and_tells_the_worker(qtbot, tmp_path):
     assert opened[0] == set() and "Arcanist" in opened[-1]
 
 
-def test_live_always_uses_the_readable_style(qtbot, tmp_path):
-    """"Giống game" was removed: Live draws white text on a dark background, even for an old profile."""
+@pytest.mark.parametrize("style", ["match", "classic"])
+def test_live_uses_the_profile_style(qtbot, tmp_path, style):
     from app.profiles import ProfileStore
 
     _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
     store = ProfileStore(tmp_path / "profiles")
     p = store.get("game.exe")
-    p.style = "match"
+    p.style = style
     store.save(p)
     app, _, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
-    assert not any(a.text() == "Kiểu bản dịch" for a in app._menu.actions())
     hotkeys.triggered.emit("toggle_live")
-    assert app.live.style == "classic"
+    assert app.live.style == style
+
+
+def test_changing_style_keeps_default_monitor_live(qtbot, tmp_path):
+    from app.profiles import DEFAULT_ID, ProfileStore
+
+    _saved(tmp_path, exe=DEFAULT_ID, scope="screen", style="classic")
+    app, _, hotkeys, _, _, _ = _live_app(qtbot, tmp_path)
+    hotkeys.triggered.emit("toggle_live")
+    original_regions = app.live.regions
+    assert original_regions
+
+    app._monitor_at = lambda *_: (1920, 0, 1920, 1080)
+    app.set_style("match")
+
+    assert app.live.running and app.live.regions == original_regions
+    assert app.live.style == "match"
+    assert ProfileStore(tmp_path / "profiles").get(DEFAULT_ID).style == "match"
 
 
 def test_i3_switching_model_restarts_live_so_no_job_stays_stuck(qtbot, tmp_path):
@@ -1124,7 +1146,7 @@ def test_settings_window_applies_and_remembers(qtbot, tmp_path):
     assert (saved["opacity"], saved["ocr_scale"]) == (1.0, 2.0) and "long_text" not in saved
     assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["model"] == "vinai-en2vi"
     assert len(factory.workers) == 2 and app.config.translator.model == "vinai-en2vi"  # model switched
-    assert app.live.running and app.live.style == "classic"
+    assert app.live.running and app.live.style == "match"
     assert ProfileStore(tmp_path / "profiles").get("game.exe").ocr == "rapid"
     sets = [j for j in factory.workers[-1].all_jobs if j.mode == "set_game"]
     assert sets and sets[-1].payload["ocr"] == "rapid"
@@ -1477,7 +1499,18 @@ def test_saved_display_settings_are_applied_at_start(qtbot, tmp_path):
     assert (app.config.overlay.opacity, app.config.ocr.upscale) == (0.8, 1.5)
     (tmp_path / "settings.json").write_text(json.dumps({"opacity": 7, "ocr_scale": "x"}), encoding="utf-8")
     app2, *_ = _live_app(qtbot, tmp_path, game())
-    assert (app2.config.overlay.opacity, app2.config.ocr.upscale) == (0.94, 1.0)  # junk: the defaults
+    assert (app2.config.overlay.opacity, app2.config.ocr.upscale) == (0.94, 0.0)  # junk: the defaults
+
+
+def test_legacy_ocr_default_migrates_but_explicit_normal_scale_survives(qtbot, tmp_path):
+    settings = tmp_path / "settings.json"
+    settings.write_text('{"ocr_scale": 1.0}', encoding="utf-8")
+    app, *_ = _live_app(qtbot, tmp_path, game())
+    assert app.config.ocr.upscale == 0.0
+    app.set_ocr_scale(1.0)
+
+    restarted, *_ = _live_app(qtbot, tmp_path, game())
+    assert restarted.config.ocr.upscale == 1.0
 
 
 def test_quick_ocr_updates_profile_and_worker(qtbot, tmp_path, monkeypatch):

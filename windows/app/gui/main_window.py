@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCo
 from app.gui.icons import outline_icon
 from app.build_info import BUILD_VERSION
 from app.gui.overlay import FONT
-from app.gui.settings_dialog import OPACITIES, SCALES, nearest
+from app.gui.settings_dialog import OPACITIES, OVERLAY_STYLES, SCALES, nearest
 from app.gui.theme import COLORS
 from app.gui.win32 import exclude_from_capture
 from app.ocr.windows_ocr import OCR_SCALES
@@ -51,6 +51,7 @@ class MainWindowState:
     translation_options: tuple[tuple[str, str, str, str], ...] = ()
     one_shot_choice: tuple[str, str] = ("local", "")
     live_choice: tuple[str, str] = ("local", "")
+    style: str = "match"
     loading: tuple[int, int] | None = None  # (done, total) MB; (0, 0) busy, progress unknown; None: idle
 
 
@@ -129,6 +130,7 @@ class MainWindow(QMainWindow):
     quit_requested = Signal()
     scale_changed = Signal(float)
     opacity_changed = Signal(float)
+    style_changed = Signal(str)
     ocr_changed = Signal(str)
     ocr_scale_changed = Signal(float)
     live_scope_changed = Signal(str)
@@ -300,7 +302,12 @@ class MainWindow(QMainWindow):
         display = self._card(layout, "Hiển thị", "100% theo cỡ chữ gốc. Chọn cách xử lý bản dịch dài trong Cài đặt.")
         self.scale_stepper = _Stepper(SCALES, self.scale_changed.emit)
         self.opacity_stepper = _Stepper(OPACITIES, self.opacity_changed.emit)
-        display.addLayout(self._rows([("Cỡ chữ", self.scale_stepper), ("Độ tối nền", self.opacity_stepper)]))
+        self.style_combo = QComboBox()
+        for value, label in OVERLAY_STYLES:
+            self.style_combo.addItem(label, value)
+        self.style_combo.activated.connect(lambda index: self.style_changed.emit(self.style_combo.itemData(index)))
+        display.addLayout(self._rows([("Kiểu bản dịch", self.style_combo), ("Cỡ chữ", self.scale_stepper),
+                                      ("Độ tối nền", self.opacity_stepper)]))
 
         layout.addStretch(1)
         footer = QHBoxLayout()
@@ -404,6 +411,7 @@ class MainWindow(QMainWindow):
             self.select_region_button.setEnabled(state.capture_enabled or state.live_scope != "screen")
             self.scale_stepper.set_value(state.text_scale)
             self.opacity_stepper.set_value(state.opacity)
+            self.style_combo.setCurrentIndex(max(0, self.style_combo.findData(state.style)))
             self.ocr_combo.setCurrentIndex(max(0, self.ocr_combo.findData(state.ocr)))
             self.actual_ocr_label.setText(f"Dịch một lần đã dùng {state.actual_ocr}" if state.actual_ocr else "")
             self.actual_ocr_label.setVisible(bool(state.actual_ocr))

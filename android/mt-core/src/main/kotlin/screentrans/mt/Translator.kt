@@ -3,7 +3,7 @@ package screentrans.mt
 import ai.onnxruntime.OrtSession
 import java.io.File
 
-/** EN -> VI translator: SentencePiece -> ONNX Marian (greedy) -> detokenize. */
+/** EN -> VI translator: SentencePiece -> ONNX Marian -> detokenize. */
 class Translator(
     modelDir: File,
     threads: Int = 2,
@@ -13,10 +13,10 @@ class Translator(
     private val vocab = MarianVocab(File(modelDir, "vocab.json").readText())
     private val model = OrtSeq2Seq(modelDir, threads, configure)
 
-    fun translate(text: String, maxLen: Int = 256): String {
+    fun translate(text: String, maxLen: Int = 256, beamSize: Int = MARIAN_BEAM_SIZE): String {
         blankOrNull(text)?.let { return it }
         val src = vocab.ids(sp.encode(text))
-        return vocab.decode(greedyDecode(model, src, model.startId, model.eosId, model.padId, maxLen))
+        return vocab.decode(beamDecode(model, src, model.startId, model.eosId, model.padId, beamSize, maxLen))
     }
 
     /** Source tokens the model would see (incl. </s>, capped at MarianVocab.MAX_SRC). */

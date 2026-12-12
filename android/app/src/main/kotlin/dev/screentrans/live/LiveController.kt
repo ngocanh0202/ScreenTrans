@@ -67,7 +67,9 @@ class LiveController(
     private var style = "match"
     private val frames = HashMap<Int, Bitmap>()      // OCR job -> the frame it reads (to sample colours)
     private var lastOcrFrame: Bitmap? = null
-    private val styles = HashMap<String, BlockStyle?>()  // block -> sampled colours (null: readable style)
+    private val styles = HashMap<String, BlockStyle>()
+    private val drawnStyles = HashMap<String, BlockStyle>()
+    private val regionStyles = HashMap<Int, BlockStyle>()
     private val cellStyles = HashMap<String, BlockStyle>()  // region cell + kind -> its remembered "match" colours
     private val cellFonts = HashMap<String, Float>()  // region cell + kind -> its remembered font size (px)
     private var blackTicks = 0
@@ -167,7 +169,9 @@ class LiveController(
         layer = null
         frames.clear()
         styles.clear()
+        drawnStyles.clear()
         cellStyles.clear()
+        regionStyles.clear()
         cellFonts.clear()
         lastOcrFrame = null
         if (capturing) hideOthers(false)
@@ -294,14 +298,9 @@ class LiveController(
 
     override fun setBlock(region: Int, key: String, text: String, box: FloatArray, kind: Kind, lineHeight: Float, angle: Float) {
         val k = "$region:$key"
-        // one style and one size per cell of the region and kind (BlockStyle.styleCell): the dialogue box keeps them
-        val r = regions.getOrNull(region)
-        val cell = "$region:" + if (r == null) "" else
-            BlockStyle.styleCell(box[0] - r[0], box[1] - r[1], r[2] - r[0], r[3] - r[1], kind.name.lowercase())
-        val colors = if (style != "match") null else styles[k] ?: run {
-            (cellStyles[cell] ?: sampleStyle(screentrans.text.Deskew.bounds(box, angle))?.also { cellStyles[cell] = it })
-                ?.also { styles[k] = it }  // a failed sample (fading in) is tried again on the next draw
-        }
+        val cell = styleCell(region, box, kind)
+        val colors = blockStyle(region, k, cell, box, lineHeight, angle)
+        if (colors == null) drawnStyles.remove(k) else drawnStyles[k] = colors
         // the OCR line height depends on the letters ("Thy" vs "ace"): a change under 30 % keeps the cell's size
         val read = BlockStyle.fontPxFor(lineHeight)
         val old = cellFonts[cell]
@@ -310,20 +309,32 @@ class LiveController(
         layer?.set(k, text, box, kind, fontPx, colors, angle)  // whole text, never cut
     }
 
-    /** Colours of the source text block, from the frame its OCR read (null: readable white on dark). */
-    private fun sampleStyle(box: FloatArray): BlockStyle? {
-        val f = lastOcrFrame ?: return null
-        val l = box[0].toInt().coerceIn(0, f.width - 1)
-        val t = box[1].toInt().coerceIn(0, f.height - 1)
-        val w = (box[2].toInt() - l).coerceIn(1, f.width - l)
-        val h = (box[3].toInt() - t).coerceIn(1, f.height - t)
-        val px = IntArray(w * h)
-        f.getPixels(px, 0, w, l, t, w, h)
-        return BlockStyle.sample(px, w, h)
+    override fun hasNewBlockStyle(region: Int, key: String, box: FloatArray, kind: Kind, lineHeight: Float, angle: Float): Boolean {
+        if (style != "match") return false
+        val k = "$region:$key"
+        return blockStyle(region, k, styleCell(region, box, kind), box, lineHeight, angle) != drawnStyles[k]
+    }
+
+    private fun styleCell(region: Int, box: FloatArray, kind: Kind): String {
+        val r = regions.getOrNull(region)
+        return "$region:" + if (r == null) "" else
+            BlockStyle.styleCell(box[0] - r[0], box[1] - r[1], r[2] - r[0], r[3] - r[1], kind.name.lowercase())
+    }
+
+    private fun blockStyle(region: Int, key: String, cell: String, box: FloatArray, lineHeight: Float, angle: Float): BlockStyle? {
+        if (style != "match") return null
+        return styles[key] ?: run {
+            val sampled = cellStyles[cell] ?: lastOcrFrame?.sampleStyle(box, lineHeight, angle)?.also {
+                cellStyles[cell] = it
+                regionStyles[region] = it
+            }
+            sampled?.also { styles[key] = it } ?: regionStyles[region]
+        }
     }
 
     override fun removeBlock(region: Int, key: String) {
         styles.remove("$region:$key")
+        drawnStyles.remove("$region:$key")
         layer?.remove("$region:$key")
     }
 

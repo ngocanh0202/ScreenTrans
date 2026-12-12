@@ -688,13 +688,15 @@ class Controller(
 
     // ---- full screen ----------------------------------------------------------------------------
     private fun translateFullScreen() {
-        useGame(profile())
+        val profile = profile()
+        useGame(profile)
         scope.launch {
             val cap = captureWithoutOverlays() ?: return@launch showCard(null, "Không chụp được màn hình.", true)
             val frame = cap.frame
             fullJob = nextId++
             if (cap.looksBlack) maybeBlocked.add(fullJob)
-            val l = FullScreenLayer(context, onBlockTapped = ::showDetail, onClose = ::closeResults)
+            val l = FullScreenLayer(context, onBlockTapped = ::showDetail, onClose = ::closeResults,
+                styleFrame = frame.takeIf { profile.style == "match" })
             overlays.add(l, overlays.params(MATCH_PARENT, MATCH_PARENT))
             layer = l
             syncLivePause()

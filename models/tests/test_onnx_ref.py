@@ -11,6 +11,30 @@ ONNX_DIR = Path(__file__).parents[1] / "out" / "opus-mt-en-vi-onnx"
 pytestmark = pytest.mark.local
 
 
+def test_beam_keeps_the_second_token_when_its_continuation_scores_better():
+    import numpy as np
+
+    from models.onnx_ref import OnnxMarian
+
+    class ToyMarian(OnnxMarian):
+        start_id, eos_id, pad_id = 3, 0, 3
+
+        def __init__(self):
+            pass
+
+        def _encode(self, src_ids):
+            return None, None, {}
+
+        def _step(self, mask, encoded, past, use_cache, last):
+            return np.array({
+                3: [-8, 2, 1.9, 10],
+                1: [0, 0, 0, 10],
+                2: [9, 0, 0, 10],
+            }[last]), {}
+
+    assert ToyMarian().beam([0], beam_size=2, max_len=2) == [2, 0]
+
+
 @pytest.fixture(scope="module")
 def tok():
     from transformers import MarianTokenizer

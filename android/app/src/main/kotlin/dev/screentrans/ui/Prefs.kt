@@ -90,6 +90,10 @@ class Prefs(context: Context) {
         get() = sp.getString("ocr_engine", "paddle") ?: "paddle"
         set(v) = sp.edit().putString("ocr_engine", v).apply()
 
+    var ocrScale: Float
+        get() = sp.getFloat("ocr_scale", 1f)
+        set(v) = sp.edit().putFloat("ocr_scale", v).apply()
+
     fun lastReleaseCheck(version: String): Long =
         if (sp.getString("release_check_version", null) == version) sp.getLong("release_check_time", 0L) else 0L
 

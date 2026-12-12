@@ -1,4 +1,5 @@
 import time
+from threading import Event
 
 import pytest
 from PIL import Image
@@ -176,13 +177,25 @@ def test_hy_mt_live_runs_one_sentence_at_a_time_and_ends_when_live_stops(qtbot, 
 
 
 def test_live_jobs_never_supersede_user_jobs(qtbot, run_worker):
-    w, rec = run_worker(delay=0.3)
+    allow_translation = Event()
+
+    def translate(text):
+        assert allow_translation.wait(10)
+        return "VI " + text
+
+    def factory(_progress):
+        return Pipeline(FakeOcr(LINES), FakeTranslator(translate), Glossary([]), TranslationCache(100, None))
+
+    w, rec = run_worker(factory=factory)
     qtbot.waitUntil(lambda: w.is_ready, timeout=5000)
     w.submit(Job(1, "region", IMG, (0, 0)))
-    qtbot.waitUntil(lambda: ("started", 1) in rec.events, timeout=5000)  # job 1 is now running
-    w.submit(Job(2, "region", IMG, (0, 0)))       # waits
-    w.submit(Job(3, "live_ocr", None, (0, 0), images=[IMG]))
-    w.submit(Job(4, "live_ocr", None, (0, 0), images=[IMG]))  # supersedes 3 only
+    try:
+        qtbot.waitUntil(lambda: ("started", 1) in rec.events, timeout=5000)
+        w.submit(Job(2, "region", IMG, (0, 0)))
+        w.submit(Job(3, "live_ocr", None, (0, 0), images=[IMG]))
+        w.submit(Job(4, "live_ocr", None, (0, 0), images=[IMG]))
+    finally:
+        allow_translation.set()
     qtbot.waitUntil(lambda: len(rec.of("done")) == 2, timeout=10000)
     assert [e[1] for e in rec.of("job_failed")] == [3]
     assert sorted(e[1] for e in rec.of("done")) == [1, 2]

@@ -58,3 +58,17 @@ def test_ppocr_v6_converts_structured_results_to_screen_coordinates():
 
     engine._engine = lambda pixels: SimpleNamespace(boxes=None, txts=None, scores=None)
     assert engine.recognize(image) == []
+
+
+def test_ppocr_fixed_scale_restores_source_coordinates():
+    engine = RapidOcr.__new__(RapidOcr)
+    engine.upscale = 1.5
+
+    def recognize(image):
+        assert image.size == (450, 150)
+        return SimpleNamespace(boxes=[[[15, 30], [75, 30], [75, 60], [15, 60]]],
+                               txts=("Hello",), scores=(0.99,))
+
+    engine._engine = recognize
+    (line,) = engine.recognize_screen(Image.new("RGB", (300, 100)))
+    assert (line.left, line.top, line.right, line.bottom) == (10, 20, 50, 40)
