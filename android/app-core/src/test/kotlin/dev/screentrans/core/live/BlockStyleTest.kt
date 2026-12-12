@@ -23,7 +23,8 @@ class BlockStyleTest {
             val w = root["width"].asInt
             val h = root["height"].asInt
             val px = root["pixels"].asJsonArray.flatMap { row -> row.asJsonArray.map { (0xFF000000.toInt() or it.asString.toInt(16)) } }.toIntArray()
-            val got = BlockStyle.sample(px, w, h)
+            val box = root["box"]?.asJsonArray?.map { it.asInt }?.toIntArray()
+            val got = BlockStyle.sample(px, w, h, box, root["line_height"]?.asFloat ?: 0f)
             val exp = root["expected"]
             if (exp.isJsonNull) assertNull(got)
             else {

@@ -2,6 +2,12 @@
 
 ## Chưa phát hành
 
+## v0.8.0
+
+- **Giống game trên Windows và Android.** Live và lớp phủ dịch toàn màn hình lấy màu chữ và nền của game. Live cập nhật màu khi lượt OCR sau lấy được mẫu, kể cả khi câu dịch đứng yên.
+- **Độ nhận diện chữ.** Windows OCR tự đọc lại khi phát hiện chữ nhỏ. Cả hai nền tảng có mức phóng cố định ×1, ×1,5 và ×2. PP-OCR giữ lượt đọc gốc khi chọn Tự động trên Windows.
+- **Dịch Marian trên Android.** Android dùng beam 2 như Windows, đã đối chiếu token với Python trên cùng model ONNX.
+
 ## v0.7.0
 
 - **Live dịch ngay (Windows)**: bật Live hoặc tự động dịch là chạy ngay, không còn phải chờ hay thao tác thêm mới bắt đầu dịch. Game đứng yên vẫn giữ khung hình cuối để dịch; nguồn bị che/thu nhỏ tạm thời thì Live tự chạy lại khi đọc được trở lại.

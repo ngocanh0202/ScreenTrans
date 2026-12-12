@@ -281,9 +281,10 @@ class Pipeline:
             for p in paragraphs:
                 box = (p.left, p.top, p.right, p.bottom)
                 if p.kind == "name":
-                    out.append(Segment("name", p.text, None, box, p.angle))
+                    out.append(Segment("name", p.text, None, box, p.angle, p.line_height))
                 else:
-                    out.append(Segment("text", p.text, " ".join(done.get(s, "…") for s in p.sentences), box, p.angle))
+                    out.append(Segment("text", p.text, " ".join(done.get(s, "…") for s in p.sentences),
+                                       box, p.angle, p.line_height))
             return out
 
         if not order:

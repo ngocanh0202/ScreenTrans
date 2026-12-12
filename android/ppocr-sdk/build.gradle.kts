@@ -27,6 +27,9 @@ android {
             jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
         }
     }
+    sourceSets.named("androidTest") {
+        assets.srcDir("../app/src/main/assets/ocr_models")
+    }
 }
 
 dependencies {
@@ -35,4 +38,6 @@ dependencies {
     implementation("org.opencv:opencv:4.10.0")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }

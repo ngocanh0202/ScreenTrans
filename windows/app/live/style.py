@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 
 BORDER = 2
-BORDER_STD_MAX = 24.0   # a busier border is a picture behind the text: no reliable background colour
+MIN_BACKGROUND_SHARE = 0.25
 TEXT_SHARE = 0.15       # the 15% inner pixels farthest from the background are the glyphs
 MIN_CONTRAST = 3.0      # WCAG contrast ratio; below it the sampled colours are hard to read
 FONT_PER_LINE = 0.8     # font size (px) for an OCR line box height (px)
@@ -30,27 +30,56 @@ def contrast(a, b) -> float:
     return (la + 0.05) / (lb + 0.05)
 
 
-def sample_style(block: np.ndarray) -> BlockStyle | None:
-    """`block`: H x W x 3 RGB pixels of one text block (its OCR box). None -> use the readable style."""
-    h, w = block.shape[:2]
-    if h < 2 * BORDER + 2 or w < 2 * BORDER + 2:
+def sample_style(frame: np.ndarray, box=None, line_height: float = 0) -> BlockStyle | None:
+    """Sample the background outside the text box and the glyph colors inside it."""
+    height, width = frame.shape[:2]
+    left, top, right, bottom = map(int, box if box is not None else (0, 0, width, height))
+    left, top = max(0, left), max(0, top)
+    right, bottom = min(width, right), min(height, bottom)
+    if right <= left or bottom <= top:
         return None
-    px = block.astype(np.float32)
-    ring = np.concatenate([px[:BORDER].reshape(-1, 3), px[-BORDER:].reshape(-1, 3),
-                           px[BORDER:-BORDER, :BORDER].reshape(-1, 3), px[BORDER:-BORDER, -BORDER:].reshape(-1, 3)])
-    luma = ring @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
-    if float(luma.std()) > BORDER_STD_MAX:
+    margin = min(12, max(3, int(0.35 * (line_height or bottom - top) + 0.5)))
+    x0, y0 = max(0, left - margin), max(0, top - margin)
+    x1, y1 = min(width, right + margin), min(height, bottom + margin)
+    block = frame[top:bottom, left:right]
+    if (x0, y0, x1, y1) == (left, top, right, bottom):
+        if min(block.shape[:2]) <= 2 * BORDER:
+            return None
+        ring = np.concatenate((block[:BORDER].reshape(-1, 3), block[-BORDER:].reshape(-1, 3),
+                               block[BORDER:-BORDER, :BORDER].reshape(-1, 3),
+                               block[BORDER:-BORDER, -BORDER:].reshape(-1, 3)))
+        block = block[BORDER:-BORDER, BORDER:-BORDER]
+    else:
+        ring = np.concatenate((frame[y0:top, x0:x1].reshape(-1, 3), frame[bottom:y1, x0:x1].reshape(-1, 3),
+                               frame[top:bottom, x0:left].reshape(-1, 3), frame[top:bottom, right:x1].reshape(-1, 3)))
+    bins = (ring.astype(np.int32) // 16) @ np.array([256, 16, 1], dtype=np.int32)
+    counts = np.bincount(bins)
+    dominant = counts.argmax()
+    if counts[dominant] < len(ring) * MIN_BACKGROUND_SHARE:
         return None
-    bg = np.median(ring, axis=0)
-    inner = px[BORDER:-BORDER, BORDER:-BORDER].reshape(-1, 3)
-    dist = np.linalg.norm(inner - bg, axis=1)
+    bg = np.median(ring[bins == dominant], axis=0)
+    inner = block.reshape(-1, 3)
+    distance = np.sum((inner - bg) ** 2, axis=1)
     k = max(1, int(len(inner) * TEXT_SHARE))
-    text = np.median(inner[np.argsort(dist)[-k:]], axis=0)
-    t = tuple(int(round(v)) for v in text)
-    b = tuple(int(round(v)) for v in bg)
+    text = np.median(inner[np.argsort(distance, kind="stable")[-k:]], axis=0)
+    t = tuple(int(v + 0.5) for v in text)
+    b = tuple(int(v + 0.5) for v in bg)
     if contrast(t, b) < MIN_CONTRAST:
-        return None
+        t = max(((0, 0, 0), (255, 255, 255)), key=lambda color: contrast(color, b))
     return BlockStyle(t, b)
+
+
+def sample_image_style(image, box, line_height: float = 0, angle: float = 0) -> BlockStyle | None:
+    """Read only the part of the image needed for a projected OCR block."""
+    from app.ocr.deskew import bounds
+
+    left, top, right, bottom = map(int, bounds(box, angle))
+    x, y = max(0, left - 12), max(0, top - 12)
+    end_x, end_y = min(image.width, right + 12), min(image.height, bottom + 12)
+    if end_x <= x or end_y <= y:
+        return None
+    crop = image.crop((x, y, end_x, end_y))
+    return sample_style(np.asarray(crop.convert("RGB")), (left - x, top - y, right - x, bottom - y), line_height)
 
 
 def font_px_for(line_height: float) -> float | None:

@@ -80,7 +80,8 @@ object AppEngine {
         // remote LLM engines per game (Phase 5): keys from the Android Keystore, context / usage under filesDir/llm
         val llm = dev.screentrans.core.llm.LlmEngines(File(context.filesDir, "llm"), KeyVault(context), translator, modelId)
         return EngineBundle(
-            ocr = ocr::recognize, pipeline = pipeline, warmUp = { mt.translate("Hello.") },
+            ocr = { bitmap -> recognizeScaled(ocr, bitmap, prefs.ocrScale) },
+            pipeline = pipeline, warmUp = { mt.translate("Hello.") },
             close = { ocr.close(); mt.close() },  // ONNX sessions + ML Kit are native memory
             llm = llm,
             notice = ocrNotice,

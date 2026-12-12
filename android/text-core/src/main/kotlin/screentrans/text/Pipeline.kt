@@ -106,6 +106,7 @@ data class Segment(
     val bottom: Float,
     /** Tilted text: the box is in the frame rotated by -angle ([Deskew]). */
     val angle: Float = 0f,
+    val lineHeight: Float = 0f,
 )
 
 /** Training data: every freshly translated sentence (never cache hits or the user's own fixes). */
@@ -245,8 +246,8 @@ class Pipeline(
     }
 
     private fun segment(p: Paragraph, translated: Map<String, String>) =
-        if (p.kind == Kind.NAME) Segment(Kind.NAME, p.text, null, p.left, p.top, p.right, p.bottom, p.angle)
-        else Segment(Kind.TEXT, p.text, p.sentences.joinToString(" ") { translated.getValue(it) }, p.left, p.top, p.right, p.bottom, p.angle)
+        if (p.kind == Kind.NAME) Segment(Kind.NAME, p.text, null, p.left, p.top, p.right, p.bottom, p.angle, p.lineHeight)
+        else Segment(Kind.TEXT, p.text, p.sentences.joinToString(" ") { translated.getValue(it) }, p.left, p.top, p.right, p.bottom, p.angle, p.lineHeight)
 
     /** One translator batch for every sentence (region mode). */
     fun translateParagraphs(paragraphs: List<Paragraph>): List<Segment> {
@@ -263,8 +264,8 @@ class Pipeline(
         observe(textSentences)
         val done = HashMap<String, String>()
         fun snapshot() = paragraphs.map { p ->
-            if (p.kind == Kind.NAME) Segment(Kind.NAME, p.text, null, p.left, p.top, p.right, p.bottom, p.angle)
-            else Segment(Kind.TEXT, p.text, p.sentences.joinToString(" ") { done[it] ?: "…" }, p.left, p.top, p.right, p.bottom, p.angle)
+            if (p.kind == Kind.NAME) Segment(Kind.NAME, p.text, null, p.left, p.top, p.right, p.bottom, p.angle, p.lineHeight)
+            else Segment(Kind.TEXT, p.text, p.sentences.joinToString(" ") { done[it] ?: "…" }, p.left, p.top, p.right, p.bottom, p.angle, p.lineHeight)
         }
         val order = textSentences.distinct()
         if (order.isEmpty()) {

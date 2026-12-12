@@ -85,6 +85,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             readable = p.style == "classic", textScale = prefs.textScale,
             growLong = prefs.longText != "shrink", game = repo.label(p.id),
             ocrEngine = prefs.ocrEngine, translation = translationName(p.engine), screenScope = p.scope == "screen",
+            ocrScale = prefs.ocrScale,
         )
     }
 
@@ -125,6 +126,13 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             onOcrEngine = { engine ->
                 setOcr(engine)
                 panel.render(values())
+            },
+            onOcrScale = { scale ->
+                if (prefs.ocrScale != scale) {
+                    prefs.ocrScale = scale
+                    host.changed(SettingsChange.OCR)
+                    panel.render(values())
+                }
             },
             onTranslation = ::showLlm,
             onModels = ::showModels,

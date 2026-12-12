@@ -51,7 +51,8 @@ def test_connection_headings_are_not_selectable_and_online_models_show_sample_re
     assert "42 ms" in dlg.model_test_output.text() and "Bản tham chiếu" in dlg.model_test_output.text()
 
 
-V = SettingsValues(text_scale=1.0, model="vinai-en2vi", hotkeys={"Dịch vùng": "Ctrl+Alt+T"}, ocr="windows")
+V = SettingsValues(text_scale=1.0, model="vinai-en2vi", hotkeys={"Dịch vùng": "Ctrl+Alt+T"}, ocr="windows",
+                   style="classic")
 
 
 def test_dialog_shows_and_returns_the_values(qtbot):
@@ -64,10 +65,12 @@ def test_dialog_shows_and_returns_the_values(qtbot):
     d.long_text_mode.setCurrentIndex(d.long_text_mode.findData("shrink"))
     d.model.setCurrentIndex(d.model.findData("opus-mt-en-vi"))
     d.ocr.setCurrentIndex(d.ocr.findData("rapid"))
+    d.style_combo.setCurrentIndex(d.style_combo.findData("match"))
     got = d.values()
     assert (got.text_scale, got.opacity, got.ocr_scale, got.model) == (1.25, 1.0, 2.0, "opus-mt-en-vi")
     assert got.ocr == "rapid"
     assert got.long_text_mode == "shrink"
+    assert got.style == "match"
 
 
 def test_only_engines_of_this_platform_are_listed(qtbot):

@@ -16,6 +16,7 @@ data class SettingsValues(
     val ocrEngine: String = "paddle",
     val translation: String = "",
     val screenScope: Boolean = false,
+    val ocrScale: Float = 1f,
 )
 
 @SuppressLint("ViewConstructor")
@@ -26,6 +27,7 @@ class SettingsPanel(
     onScale: (up: Boolean) -> Unit,
     onGrowLong: (Boolean) -> Unit,
     onOcrEngine: (engine: String) -> Unit,
+    onOcrScale: (Float) -> Unit,
     onTranslation: () -> Unit,
     onModels: () -> Unit,
     tools: List<PanelTile>,
@@ -39,6 +41,18 @@ class SettingsPanel(
     private val paddle = context.dashboardButton(OCR_OPTIONS.getValue("paddle"), icon = context.getDrawable(R.drawable.ic_outline_ocr)?.apply { setTint(ScreenTheme.primary) }) { onOcrEngine("paddle") }
     private val mlkit = context.dashboardButton(OCR_OPTIONS.getValue("mlkit"), icon = context.getDrawable(R.drawable.ic_outline_ocr)?.apply { setTint(ScreenTheme.primary) }) { onOcrEngine("mlkit") }
     private val scale = context.dashboardLabel("", 15f, bold = true).apply { gravity = android.view.Gravity.CENTER }
+    private val ocrScaleId = android.view.View.generateViewId()
+    private val ocrScales = linkedMapOf(1f to "Thường (×1)", 1.5f to "Chữ nhỏ (×1,5)", 2f to "Chữ rất nhỏ (×2)")
+    private val ocrScale = context.dashboardButton("") {
+        android.widget.PopupMenu(context, findViewById(ocrScaleId)).apply {
+            ocrScales.values.forEachIndexed { index, label -> menu.add(0, index, index, label) }
+            setOnMenuItemClickListener { item ->
+                onOcrScale(ocrScales.keys.elementAt(item.itemId))
+                true
+            }
+            show()
+        }
+    }.apply { id = ocrScaleId }
     private val translation = context.dashboardButton("", icon = context.getDrawable(R.drawable.ic_outline_translate)?.apply { setTint(ScreenTheme.primary) }) { open(onTranslation) }
     private val profile = context.dashboardLabel("", 13f, ScreenTheme.muted)
 
@@ -91,6 +105,8 @@ class SettingsPanel(
         body.addDashboardCard("Nhận diện chữ (OCR)").apply {
             addDashboardItem(paddle)
             addDashboardItem(mlkit)
+            addDashboardItem(context.dashboardLabel("Độ nhận diện chữ", 13f))
+            addDashboardItem(ocrScale)
         }
         if (tools.isNotEmpty() || updateTiles.isNotEmpty()) {
             val card = body.addDashboardCard("Công cụ")
@@ -117,6 +133,7 @@ class SettingsPanel(
         scale.text = "${(values.textScale * 100).toInt()}%"
         paddle.markDashboardChoice(values.ocrEngine == "paddle")
         mlkit.markDashboardChoice(values.ocrEngine != "paddle")
+        ocrScale.text = ocrScales[values.ocrScale] ?: ocrScales.getValue(1f)
     }
 
     private fun open(action: () -> Unit) {

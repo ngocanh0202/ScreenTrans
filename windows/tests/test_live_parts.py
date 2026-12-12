@@ -30,6 +30,12 @@ def test_iter_sentences_with_no_text_yields_once():
     assert list(p.iter_sentences([])) == [[]]
 
 
+def test_iter_sentences_keeps_source_line_height():
+    p = Pipeline(FakeOcr([]), FakeTranslator(str.upper), Glossary([]), TranslationCache(10, None))
+    paragraph = Paragraph("text", "One. Two.", ["One.", "Two."], 0, 0, 100, 36, line_height=16)
+    assert [step[0].line_height for step in p.iter_sentences([paragraph])] == [16, 16]
+
+
 def test_live_regions_round_trip(tmp_path):
     assert load_live_regions(tmp_path) == []
     save_live_regions(tmp_path, [(10, 20, 300, 80), (-1920, 0, 100, 50)])

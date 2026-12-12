@@ -16,7 +16,7 @@ from app.live.filter import worth_translating
 from app.live.machine import Action, LiveMachine, LiveParams
 from app.live.mask import ignore_mask
 from app.live.sentences import SentenceGate, ocr_key
-from app.live.style import BlockStyle, font_px_for, sample_style, steady_box, steady_font, style_cell
+from app.live.style import BlockStyle, font_px_for, sample_image_style, steady_box, steady_font, style_cell
 from app.live.thumb import diff, gray_thumb
 from app.profiles import Rel, to_px
 from app.text.postprocess import Paragraph
@@ -34,8 +34,7 @@ class _BlockState:
     sentences: list[str] = field(default_factory=list)   # sentences at the last OCR (SentenceGate "previous")
     done: int = 0                                         # leading sentences that are finished
     shown: dict[int, tuple[str, str]] = field(default_factory=dict)  # index -> (source, translation)
-    drawn: str = ""
-    drawn_box: tuple = ()
+    drawn: tuple = ()
     font_px: float | None = None        # the source text's size (always used)
     colors: BlockStyle | None = None    # sampled colours ("match" style), None = white on dark
     sampled: bool = False
@@ -344,20 +343,13 @@ class LiveController(QObject):
             if known is not None:
                 st.colors, st.sampled = known, True
                 return
-            from app.ocr.deskew import bounds
-
-            l, t, r, b = bounds((p.left, p.top, p.right, p.bottom), getattr(p, "angle", 0.0))
-            l, t = max(0, int(l)), max(0, int(t))
-            r, b = min(image.width, int(r)), min(image.height, int(b))
-            if r - l < 6 or b - t < 6:
-                return
-            crop = image.crop((l, t, r, b)).convert("RGB")
-            import numpy as np
-
-            st.colors = sample_style(np.asarray(crop))
-            if st.colors is not None:  # a failed sample (fading in, picture behind) is tried again next read
+            st.colors = sample_image_style(image, (p.left, p.top, p.right, p.bottom), p.line_height, p.angle)
+            if st.colors is not None:
                 st.sampled = True
                 self._cell_styles[cell] = st.colors
+            else:
+                st.colors = next((color for (region, _), color in reversed(self._cell_styles.items())
+                                  if region == i), None)
 
     def _update_block(self, i: int, key: str, p: Paragraph, final: bool, carry: dict | None = None) -> list:
         st = self._blocks.setdefault((i, key), _BlockState())
@@ -391,9 +383,10 @@ class LiveController(QObject):
             text = st.sentences[0] if st.sentences else ""
         else:
             text = " ".join(st.shown[k][1] for k in range(st.done) if k in st.shown)
-        if text == st.drawn and st.box == st.drawn_box:
+        rendered = (text, st.box, st.kind, st.font_px, st.colors, st.angle)
+        if rendered == st.drawn:
             return
-        st.drawn, st.drawn_box = text, st.box
+        st.drawn = rendered
         if text:
             x, y = self.regions[i][0], self.regions[i][1]
             self._overlays[i].set_block(key, text, st.box, (x, y), st.kind, font_px=st.font_px, colors=st.colors,

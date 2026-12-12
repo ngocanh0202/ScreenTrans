@@ -54,7 +54,6 @@ MODELS = ["vinai-en2vi", "opus-mt-en-vi"]
 HOTKEYS = [("translate_region", "translate_region"), ("translate_fullscreen", "translate_fullscreen"),
            ("toggle_live", "toggle_live"), ("edit_last", "edit_last")]
 LIVE_SCOPES = [("screen", "Toàn màn hình"), ("region", "Vùng")]
-LIVE_STYLE = "classic"  # the only translation look: white text on a dark background ("Dễ đọc")
 TRANSLATING_DELAY_MS = 300
 CAPTURE_DELAY_MS = 80  # let the selector shade disappear from the screen before capturing
 QUIT_WAIT_MS = 3000
@@ -192,6 +191,7 @@ class TrayApp(QObject):
             pass
         self._game = None            # last game window seen in the foreground (GameWindow)
         self._live_game: str | None = None
+        self._live_monitor: tuple[int, int, int, int] | None = None
         self._worker_game: str | None = None  # profile whose glossary/overrides the worker uses
         self._select_ctx = None
         self._last_segments: list = []   # last one-shot result, for "edit the last translation"
@@ -314,6 +314,7 @@ class TrayApp(QObject):
         self.window.live_scope_changed.connect(self.set_window_scope)
         self.window.scale_changed.connect(self.set_text_scale)
         self.window.opacity_changed.connect(self.set_opacity)
+        self.window.style_changed.connect(self.set_style)
         self.window.ocr_changed.connect(self.set_ocr)
         self.window.ocr_scale_changed.connect(self.set_ocr_scale)
         self.window.visibilityChanged.connect(self._on_window_visibility_changed)
@@ -359,6 +360,7 @@ class TrayApp(QObject):
             model=self.config.translator.model, engine=name(once[0]) if selected is not None else engine,
             live_running=live_running, live_engine=name(live[0]), actual_provider=self._actual_provider,
             live_scope=("screen" if selected.scope == "whole" else "region") if selected is not None else p.scope,
+            style=self._window_profile().style,
             text_scale=self.config.overlay.text_scale,
             opacity=self.config.overlay.opacity, ocr=p.ocr if p.ocr != "auto" else "windows",
             ocr_scale=self.config.ocr.upscale,
@@ -1038,6 +1040,7 @@ class TrayApp(QObject):
         """Results from the previous press must not grab input or end up in the next capture."""
         self._region_job = self._fullscreen_job = None
         self._selected_one_shot = self._selected_ticket = None
+        self._selected_style_image = None
         for overlay in self._selected_overlays.values():
             overlay.close()
         self._selected_overlays.clear()
@@ -1131,6 +1134,7 @@ class TrayApp(QObject):
                                 self._available_provider(profile, "one_shot"), self.config.translator.model, capture.revision,
                                 frame.geometry_revision, "translating")
         self._selected_one_shot, self._selected_ticket = session, session.issue(job.id)
+        self._selected_style_image = image if profile.style == "match" else None
         self._fullscreen_origin = origin
         self._last_segments = []
         self._send_set_game(profile)
@@ -1157,6 +1161,7 @@ class TrayApp(QObject):
         self._last_segments = list(segments)
         frame = self.selected_capture.frame
         left, top = self._fullscreen_origin
+        style_image, self._selected_style_image = self._selected_style_image, None
         layouts = {}
         for segment in segments:
             if not segment.translation and segment.kind != "name":
@@ -1169,7 +1174,7 @@ class TrayApp(QObject):
             if screen is not None:
                 layouts.setdefault(screen, []).append(segment)
         for screen, blocks in layouts.items():
-            overlay = self._new_translation_overlay(screen, frame.bounds, frame.covered)
+            overlay = self._new_translation_overlay(screen, frame.bounds, frame.covered, style_image=style_image)
             self._selected_overlays[screen] = overlay
             overlay.set_segments(blocks, self._fullscreen_origin)
             overlay.finish()
@@ -1214,7 +1219,7 @@ class TrayApp(QObject):
             next_id=lambda: next(self._ids), notify=self.notify, overlay_factory=self._live_overlay,
             scope="screen" if source.scope == "whole" else "region", area_min_interval_ms=lc.area_min_interval_ms,
             area_max_blocks=lc.area_max_blocks, use_timer=self._live_timer_enabled, on_screen=self._on_screen,
-            style=LIVE_STYLE, desktop=source.scope == "whole",
+            style=profile.style, desktop=source.scope == "whole",
         )
         rel = [(r.left, r.top, r.right - r.left, r.bottom - r.top) for r in source.regions]
         ignore = [(r.left, r.top, r.right - r.left, r.bottom - r.top) for r in source.ignore]
@@ -1273,9 +1278,9 @@ class TrayApp(QObject):
         region = physical_to_logical(self._region_rect, screen.geometry(), screen.devicePixelRatio())
         self.region_overlay.present(region, screen.geometry())
 
-    def _new_translation_overlay(self, screen, capture_bounds=None, covered=()) -> FullscreenOverlay:
+    def _new_translation_overlay(self, screen, capture_bounds=None, covered=(), *, style_image=None) -> FullscreenOverlay:
         result = FullscreenOverlay(self.config.overlay, QRect(screen.geometry()), screen.devicePixelRatio(),
-                                   capture_bounds, covered)
+                                   capture_bounds, covered, style_image=style_image)
         result.edit_requested.connect(self.edit_last)
         return result
 
@@ -1287,7 +1292,8 @@ class TrayApp(QObject):
         mon = self._monitor_at(*self._cursor())
         image = self._capture(*mon)
         screen = screen_for_physical(mon[0] + mon[2] // 2, mon[1] + mon[3] // 2)
-        self.fullscreen_overlay = self._new_translation_overlay(screen)
+        style_image = image if self._profile().style == "match" else None
+        self.fullscreen_overlay = self._new_translation_overlay(screen, style_image=style_image)
         self.fullscreen_overlay.present()
         self._last_segments = []
         self._send_set_game(self._profile())
@@ -1485,7 +1491,13 @@ class TrayApp(QObject):
             return
         self.stop_live()
         exe = (gw.exe if gw is not None else None) if game_id is None else game_id
-        fixed = None if exe is not None else self._monitor_at(*self._cursor())
+        if exe == DEFAULT_ID:
+            exe = None
+        if exe is not None:
+            self._live_monitor = None
+        elif game_id is None or self._live_monitor is None:
+            self._live_monitor = self._monitor_at(*self._cursor())
+        fixed = self._live_monitor
 
         def frame():
             if exe is None:
@@ -1506,7 +1518,7 @@ class TrayApp(QObject):
             next_id=lambda: next(self._ids), notify=self.notify, overlay_factory=self._live_overlay,
             scope=p.scope, area_min_interval_ms=lc.area_min_interval_ms,
             area_max_blocks=lc.area_max_blocks, use_timer=self._live_timer_enabled, on_screen=self._on_screen,
-            style=LIVE_STYLE)
+            style=p.style)
         rel = p.regions if p.scope == "region" else [(0.0, 0.0, 1.0, 1.0)]
         self.live.start_relative(rel, frame, p.ignore)
         self._live_game = p.id
@@ -1520,8 +1532,17 @@ class TrayApp(QObject):
         values = load_settings(self._data_dir())
         values.pop("long_text", None)  # removed option
         values.update({"text_scale": self.config.overlay.text_scale, "opacity": self.config.overlay.opacity,
-                       "ocr_scale": self.config.ocr.upscale, "model": self.config.translator.model})
+                       "ocr_scale": self.config.ocr.upscale, "ocr_scale_version": 1, "model": self.config.translator.model})
         save_settings(self._data_dir(), values)
+
+    def set_style(self, style: str) -> None:
+        profile = self._window_profile()
+        if style in ("classic", "match") and style != profile.style:
+            profile.style = style
+            self.profiles.save(profile)
+            self._close_overlays()
+            self._restart_live()
+            self.refresh_window()
 
     def set_text_scale(self, value: float) -> None:
         if value not in [scale for scale, _ in SCALES]:
@@ -1580,8 +1601,9 @@ class TrayApp(QObject):
         mode = s.get("long_text_mode")
         if isinstance(mode, str) and mode in dict(LONG_TEXT_MODES):
             o.long_text = mode
-        if isinstance(s.get("ocr_scale"), (int, float)) and 1 <= s["ocr_scale"] <= 3:
-            self.config.ocr.upscale = float(s["ocr_scale"])
+        scale = s.get("ocr_scale")
+        if type(scale) in (int, float) and (scale == 0 or 1 <= scale <= 3):
+            self.config.ocr.upscale = 0.0 if scale == 1 and not s.get("ocr_scale_version") else float(scale)
         if isinstance(s.get("model"), str) and s["model"] in self._model_ids():
             self.config.translator.model = s["model"]
 
@@ -1704,7 +1726,7 @@ class TrayApp(QObject):
                                opacity=self.config.overlay.opacity, ocr_scale=self.config.ocr.upscale,
                                auto_every=self._auto_every(p0.id),
                                floating_button=getattr(self.config, "floating_button", True),
-                               long_text_mode=self.config.overlay.long_text,
+                               long_text_mode=self.config.overlay.long_text, style=p0.style,
                                one_shot_provider=p0.provider("one_shot") if self.selected_capture is not None else None,
                                live_provider=p0.provider("live") if self.selected_capture is not None else None,
                                provider_states=self._provider_states(keys) if self.selected_capture is not None else {},
@@ -1747,16 +1769,22 @@ class TrayApp(QObject):
                           or bool(v.delete_keys) or bool(v.google_key) or v.delete_google_key or new_llm != llm
                           or v.llm_notes != p.llm_notes)
         ocr_changed = v.ocr != (p.ocr if p.ocr != "auto" else "windows") or engine_changed
+        style_changed = v.style in ("classic", "match") and v.style != p.style
+        if style_changed:
+            p.style = v.style
         if ocr_changed:
             p.ocr, p.llm_notes = v.ocr, v.llm_notes
             if split:
                 p.one_shot_provider, p.live_provider = v.one_shot_provider, v.live_provider
             else:
                 p.engine = v.engine
+        if ocr_changed or style_changed:
             self.profiles.save(p)
+        if ocr_changed:
             self._worker_game = None  # send the game (with its OCR engine) to the worker again
-        if engine_changed:
+        if engine_changed or style_changed:
             self._close_overlays()
+        if engine_changed:
             self._actual_provider = ""
         self.config.overlay.text_scale, self.config.overlay.opacity = v.text_scale, v.opacity
         self.config.overlay.long_text = v.long_text_mode
@@ -1772,7 +1800,8 @@ class TrayApp(QObject):
             self._floating_button = None
         values = load_settings(self._data_dir())  # keep keys this page does not edit (e.g. private_models_repo)
         values.pop("long_text", None)
-        values.update({"text_scale": v.text_scale, "opacity": v.opacity, "ocr_scale": v.ocr_scale, "model": v.model,
+        values.update({"text_scale": v.text_scale, "opacity": v.opacity, "ocr_scale": v.ocr_scale,
+                       "ocr_scale_version": 1, "model": v.model,
                        "llm": new_llm, "floating_button": v.floating_button, "long_text_mode": v.long_text_mode})
         save_settings(self._data_dir(), values)
         if scale_changed:

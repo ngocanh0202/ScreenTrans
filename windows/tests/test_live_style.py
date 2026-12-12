@@ -20,7 +20,8 @@ def test_fixture_set_present():
 @pytest.mark.parametrize("path", FIXTURES, ids=lambda p: p.stem)
 def test_fixture(path):
     data = json.loads(path.read_text(encoding="utf-8"))
-    got = sample_style(pixels(data))
+    got = (sample_style(pixels(data), data["box"], data["line_height"])
+           if "box" in data else sample_style(pixels(data)))
     exp = data["expected"]
     if exp is None:
         assert got is None

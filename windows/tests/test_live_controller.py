@@ -284,12 +284,11 @@ def test_shown_segments_and_apply_correction():
 
 
 def _boxed(bg, fg):
-    """400x80 image: a 300x30 text box at (0, 0) with `fg` strokes on `bg`."""
+    """A 300×30 OCR box at the frame edge, with room below and right inside the dialogue panel."""
     img = Image.new("RGB", (400, 80), (90, 90, 90))
-    box = Image.new("RGB", (300, 30), bg)
+    img.paste(bg, (0, 0, 312, 42))
     for x in range(10, 290, 6):
-        box.paste(fg, (x, 8, x + 3, 22))
-    img.paste(box, (0, 0))
+        img.paste(fg, (x, 8, x + 3, 22))
     return img
 
 
@@ -675,6 +674,26 @@ def test_match_colours_stay_the_same_for_the_next_lines_of_the_dialogue_box():
     translate(c, translate_jobs(jobs)[-1])
     key = next(k for k, v in overlays[0].blocks.items() if "Goodbye" in v)
     assert overlays[0].styles[key][1] == colors_first
+
+
+def test_match_redraws_visible_translation_when_a_later_color_sample_succeeds():
+    busy = Image.new("RGB", BLACK.size)
+    for x in range(busy.width):
+        value = 16 * (x % 16)
+        busy.paste((value, value, value), (x, 0, x + 1, busy.height))
+    c, jobs, _, overlays = make([busy, _boxed((250, 250, 250), (20, 20, 20))])
+    paragraph = Paragraph("text", "Hello.", ["Hello."], 0, 0, 300, 30, line_height=30)
+    c.tick(0)
+    c.on_ocr_done(ocr_jobs(jobs)[-1].id, [[paragraph]])
+    translate(c, translate_jobs(jobs)[-1])
+    key = next(iter(overlays[0].blocks))
+    assert overlays[0].styles[key][1] is None
+
+    drive(c, 100, 2000)
+    c.on_ocr_done(ocr_jobs(jobs)[-1].id, [[paragraph]])
+
+    assert overlays[0].styles[key][1].bg == (250, 250, 250)
+    assert len(translate_jobs(jobs)) == 1
 
 
 def test_the_font_size_stays_the_same_for_the_next_lines_of_the_dialogue_box():

@@ -4,7 +4,9 @@ import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
+import dev.screentrans.live.sampleStyle
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -129,8 +131,9 @@ class FullScreenLayer(
     context: Context,
     private val onBlockTapped: (Segment) -> Unit,
     private val onClose: () -> Unit,
+    private var styleFrame: Bitmap? = null,
 ) : View(context) {
-    private class Block(val segment: Segment, val rect: RectF, val layout: StaticLayout?)
+    private class Block(val segment: Segment, val rect: RectF, val layout: StaticLayout?, val background: Int)
 
     private val blocks = mutableListOf<Block>()
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ScreenTheme.translucent(ScreenTheme.page, 217) }
@@ -146,14 +149,19 @@ class FullScreenLayer(
 
     fun add(seg: Segment) {
         val rect = RectF(seg.left, seg.top, seg.right, seg.bottom)
-        if (seg.kind == Kind.NAME) {
-            blocks.add(Block(seg, rect, null))
+        val colors = styleFrame?.sampleStyle(floatArrayOf(seg.left, seg.top, seg.right, seg.bottom),
+            seg.lineHeight, seg.angle)
+        val background = colors?.let { (it.bgArgb and 0xFFFFFF) or (204 shl 24) }
+            ?: ScreenTheme.translucent(ScreenTheme.page, 217)
+        if (seg.kind == Kind.NAME && colors == null) {
+            blocks.add(Block(seg, rect, null, background))
         } else {
-            val text = seg.translation ?: ""
+            val text = if (seg.kind == Kind.NAME) seg.source else seg.translation ?: ""
             val w = maxOf(1, (rect.width() - 2 * pad).toInt())
             val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = ScreenTheme.text
-                textSize = Layout.fitTextPx(text.length, rect.width().toInt(), rect.height().toInt(), basePx)
+                color = colors?.textArgb ?: ScreenTheme.text
+                val preferred = if (colors != null && seg.lineHeight > 0) seg.lineHeight * 0.8f else basePx
+                textSize = Layout.fitTextPx(text.length, rect.width().toInt(), rect.height().toInt(), preferred)
             }
             val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, w)
                 .setAlignment(TextLayout.Alignment.ALIGN_NORMAL)
@@ -161,12 +169,13 @@ class FullScreenLayer(
                 .setEllipsize(android.text.TextUtils.TruncateAt.END)
                 .build()
             rect.bottom = maxOf(rect.bottom, rect.top + layout.height + 2 * pad)
-            blocks.add(Block(seg, rect, layout))
+            blocks.add(Block(seg, rect, layout, background))
         }
         invalidate()
     }
 
     fun finish() {
+        styleFrame = null
         translating = false
         invalidate()
     }
@@ -181,6 +190,7 @@ class FullScreenLayer(
             if (b.layout == null) {
                 canvas.drawText(b.segment.source, b.rect.left, b.rect.bottom - namePaint.descent(), namePaint)
             } else {
+                bg.color = b.background
                 canvas.drawRoundRect(b.rect, pad, pad, bg)
                 canvas.translate(b.rect.left + pad, b.rect.top + pad)
                 b.layout.draw(canvas)
@@ -192,6 +202,7 @@ class FullScreenLayer(
             val label = "Đang dịch…"
             val w = chipPaint.measureText(label) + 2 * pad * 3
             val r = RectF(width - w - pad * 4, pad * 12, width - pad * 4, pad * 12 + chipPaint.textSize * 2)
+            bg.color = ScreenTheme.translucent(ScreenTheme.page, 217)
             canvas.drawRoundRect(r, pad * 2, pad * 2, bg)
             canvas.drawText(label, r.left + pad * 3, r.centerY() - (chipPaint.descent() + chipPaint.ascent()) / 2, chipPaint)
         }

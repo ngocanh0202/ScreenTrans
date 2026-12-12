@@ -30,3 +30,5 @@ windows/native/bergamot/node_modules/
 # CI build stamps (nightly auto-update)
 windows/app/_build.py
 android/app/src/main/assets/build_info.json
+
+/windows/tests/fixtures/capture_ocr_real/

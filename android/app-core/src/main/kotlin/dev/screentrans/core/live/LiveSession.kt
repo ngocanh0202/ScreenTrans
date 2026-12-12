@@ -13,6 +13,8 @@ interface LiveHost {
     fun requestTranslate(paragraphs: List<List<Paragraph>>, speaker: String?): Int
     /** Draw (or redraw in place) one text block's translation over it; [box] = l, t, r, b in frame pixels. */
     fun setBlock(region: Int, key: String, text: String, box: FloatArray, kind: Kind, lineHeight: Float, angle: Float)
+    /** A new frame may resolve a color sample for an otherwise unchanged block. */
+    fun hasNewBlockStyle(region: Int, key: String, box: FloatArray, kind: Kind, lineHeight: Float, angle: Float): Boolean = false
     fun removeBlock(region: Int, key: String)
 }
 
@@ -220,7 +222,8 @@ class LiveSession(
         val st = blocks[i to key] ?: return
         val text = if (st.kind == Kind.NAME) st.sentences.firstOrNull().orEmpty()
         else (0 until st.done).mapNotNull { st.shown[it]?.second }.joinToString(" ")
-        if (text == st.drawn && st.box.contentEquals(st.drawnBox)) return
+        if (text == st.drawn && st.box.contentEquals(st.drawnBox) &&
+            (text.isEmpty() || !host.hasNewBlockStyle(i, key, st.box, st.kind, st.lineHeight, st.angle))) return
         st.drawn = text
         st.drawnBox = st.box.copyOf()
         if (text.isEmpty()) host.removeBlock(i, key) else host.setBlock(i, key, text, st.box, st.kind, st.lineHeight, st.angle)

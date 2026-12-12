@@ -14,7 +14,10 @@
 
 package com.paddle.ocr.benchmark
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
+import android.os.SystemClock
 import android.os.Debug
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -28,6 +31,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -64,8 +68,13 @@ class OCRBenchmarkTest {
 
             runBlocking {
                 val batchSize = getInstrumentationArgument(ARG_REC_BATCH_SIZE)?.toIntOrNull() ?: 1
-                val config = PaddleOCRConfig(recBatchSize = batchSize)
-                ocr = PaddleOCR.create(context, config, EngineConfig())
+                val config = PaddleOCRConfig(detLimitSideLen = 1280, detLimitType = "max", recBatchSize = batchSize)
+                ocr = PaddleOCR.create(
+                    context, config, EngineConfig(numThreads = 4),
+                    detModelAssetPath = "det/inference.onnx",
+                    recModelAssetPath = "rec/inference.onnx",
+                    recConfigAssetPath = "rec/inference.yml",
+                )
             }
             println("[OCRBenchmark] Engine ready, coldLoadTimeMs=${ocr.coldLoadTimeMs}")
         }
@@ -88,6 +97,64 @@ class OCRBenchmarkTest {
     // ========================================================================
     // Accuracy
     // ========================================================================
+
+    @Test
+    fun gameDialogueAccuracy() = runBlocking {
+        val fixtureDir = File(outputDir, "fixtures")
+        val labels = fixtureDir.listFiles { file -> file.extension == "txt" }.orEmpty().sorted()
+        assumeTrue("Stage the benchmark PNG and TXT pairs in ${fixtureDir.absolutePath}", labels.isNotEmpty())
+        val rows = JSONArray()
+        val threshold = getInstrumentationArgument("smallLine")?.toFloatOrNull() ?: 20f
+        val confidence = getInstrumentationArgument("minConfidence")?.toFloatOrNull() ?: 0.5f
+        for (label in labels) {
+            val png = File(fixtureDir, label.nameWithoutExtension + ".png")
+            val image = checkNotNull(BitmapFactory.decodeFile(png.absolutePath)) { "Missing or invalid ${png.name}" }
+            try {
+                val expected = label.readText().trim()
+                val start = SystemClock.elapsedRealtimeNanos()
+                val base = ocr.recognize(image).results.filter { it.confidence >= confidence }
+                val baseMs = (SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0
+                val heights = base.map { result ->
+                    val points = result.box.points
+                    (points[2].y + points[3].y - points[0].y - points[1].y) / 2
+                }.sorted()
+                val median = if (heights.isEmpty()) Float.POSITIVE_INFINITY else
+                    (heights[(heights.size - 1) / 2] + heights[heights.size / 2]) / 2
+                val auto = if (median < threshold) {
+                    val scaled = Bitmap.createScaledBitmap(image, image.width * 2, image.height * 2, true)
+                    try {
+                        ocr.recognize(scaled).results.filter { it.confidence >= confidence }
+                    } finally {
+                        scaled.recycle()
+                    }
+                } else base
+                val autoMs = (SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0
+                val baseline = base.joinToString(" ") { it.text.trim() }
+                val adaptive = auto.joinToString(" ") { it.text.trim() }
+                rows.put(JSONObject().put("image", png.name).put("expected", expected)
+                    .put("baseline", baseline).put("auto", adaptive)
+                    .put("baselineErrors", editDistance(expected, baseline)).put("autoErrors", editDistance(expected, adaptive))
+                    .put("baselineMs", baseMs).put("autoMs", autoMs))
+            } finally {
+                image.recycle()
+            }
+        }
+        saveAndPrint("game_dialogue_accuracy.json", JSONObject().put("minConfidence", confidence)
+            .put("smallLine", threshold).put("rows", rows))
+    }
+
+    private fun editDistance(expected: String, actual: String): Int {
+        var previous = IntArray(actual.length + 1) { it }
+        for ((i, char) in expected.withIndex()) {
+            val row = IntArray(actual.length + 1)
+            row[0] = i + 1
+            for ((j, other) in actual.withIndex()) {
+                row[j + 1] = minOf(row[j] + 1, previous[j + 1] + 1, previous[j] + if (char == other) 0 else 1)
+            }
+            previous = row
+        }
+        return previous.last()
+    }
 
     @Test
     fun testOCRExportJSON() {
