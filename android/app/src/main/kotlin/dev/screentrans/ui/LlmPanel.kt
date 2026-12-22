@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
-import android.view.Gravity
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.PopupMenu
@@ -105,10 +104,9 @@ class LlmPanel(
             return r
         }
         row("Key / token", LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(key, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            addView(deleteButton)
+            orientation = VERTICAL  // the box has its own row, its button goes under it
+            addView(key)
+            addView(deleteButton, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         })
         row("Tên model", LinearLayout(context).apply {
             orientation = VERTICAL

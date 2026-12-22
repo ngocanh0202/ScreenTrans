@@ -60,18 +60,23 @@ class TermsPanel(
         val source = field("Từ gốc", r.source)
         val target = field("Dịch thành (trống = giữ nguyên)", r.target ?: "")
         val view = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(source, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            addView(target, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            orientation = VERTICAL  // each box has its own row, the remove button goes under them
+            setPadding(0, context.dp(4), 0, context.dp(8))
+            addView(source)
+            addView(target)
         }
         val rv = RowViews(view, source, target, r.caseSensitive)
         view.addView(TextView(context).apply {
+            text = "Xóa thuật ngữ"
+            textSize = 13f
+            setTextColor(ScreenTheme.text)
+            setPadding(context.dp(10), context.dp(6), context.dp(10), context.dp(6))
             setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_close)?.apply { setTint(ScreenTheme.text) }, null, null, null)
-            gravity = Gravity.CENTER
+            compoundDrawablePadding = context.dp(4)
+            centerIconAndText()
             background = GradientDrawable().apply { setColor(idle); cornerRadius = context.dp(6).toFloat() }
             setOnClickListener { list.removeView(view); rowViews.remove(rv) }
-        }, LayoutParams(context.dp(40), context.dp(40)))
+        }, LayoutParams(LayoutParams.WRAP_CONTENT, context.dp(40)).apply { gravity = Gravity.END })
         list.addView(view)
         rowViews.add(rv)
         return rv

@@ -144,14 +144,14 @@ class ModelsDialog(QDialog):
         self.token_delete.clicked.connect(self.delete_token)
         self._hint = QLabel()
         self._hint.setWordWrap(True)
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Kho:"))
-        row.addWidget(self.repo_edit, 1)
-        row.addWidget(self.token_edit, 1)
-        row.addWidget(self.token_save)
-        row.addWidget(self.token_delete)
+        buttons = QHBoxLayout()  # each box has its own row, the token buttons go under them
+        buttons.addWidget(self.token_save, 1)
+        buttons.addWidget(self.token_delete, 1)
         layout.addWidget(title)
-        layout.addLayout(row)
+        for caption, edit in (("Kho", self.repo_edit), ("Token Hugging Face", self.token_edit)):
+            layout.addWidget(QLabel(caption))
+            layout.addWidget(edit)
+        layout.addLayout(buttons)
         layout.addWidget(self._hint)
         self._show_token_state()
 

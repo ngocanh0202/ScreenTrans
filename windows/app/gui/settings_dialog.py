@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QLabel,
                                QLineEdit, QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
 
 from app.gui.icons import outline_icon
@@ -194,15 +194,6 @@ class SettingsDialog(QDialog):
             v.addWidget(lbl)
             v.addWidget(widget)
 
-        def pair(*widgets: QWidget) -> QWidget:
-            w = QWidget()
-            h = QHBoxLayout(w)
-            h.setContentsMargins(0, 0, 0, 0)
-            h.setSpacing(6)
-            for i, x in enumerate(widgets):
-                h.addWidget(x, 1 if i == 0 else 0)
-            return w
-
         display = card("Hiển thị")
         row(display, "Cỡ chữ bản dịch", self.scale)
         row(display, "Kiểu bản dịch", self.style_combo)
@@ -240,7 +231,8 @@ class SettingsDialog(QDialog):
         if self.once_provider is not None:
             self._llm_panel = llm.parentWidget()
             self.engine.hide()
-        row(llm, "Key / token", pair(self.key, self.delete_key))
+        row(llm, "Key / token", self.key)
+        llm.addWidget(self.delete_key)  # the box has its own row, its button goes under it
         row(llm, "Tên model", self.model_combo)
         self._live_model_field, self._server_url_field = QWidget(), QWidget()
         for container, label, field in ((self._live_model_field, "Model riêng cho Live", self.live_combo),

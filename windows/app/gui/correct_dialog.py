@@ -85,10 +85,12 @@ class CorrectDialog(QDialog):
         self.keep_button.clicked.connect(lambda: self._add_picked(None))
         self.fixed_button.clicked.connect(lambda: self._add_picked(self.target.text().strip() or ""))
         self.target.installEventFilter(self)  # Enter adds the term; it must not press "Save" and close the window
-        bar = QHBoxLayout()
-        bar.addWidget(self.keep_button)
-        bar.addWidget(self.target, 1)
-        bar.addWidget(self.fixed_button)
+        bar = QVBoxLayout()  # the box has its own row, its two buttons go under it
+        bar.addWidget(self.target)
+        bar_buttons = QHBoxLayout()
+        bar_buttons.addWidget(self.keep_button, 1)
+        bar_buttons.addWidget(self.fixed_button, 1)
+        bar.addLayout(bar_buttons)
         self._enable_bar(False)
 
         self.term_list = _chips()  # added terms; click one to remove it

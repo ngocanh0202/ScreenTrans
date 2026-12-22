@@ -97,11 +97,8 @@ class SourcePicker(QDialog):
         self.sources.itemActivated.connect(lambda _: self.accept())
         layout = QVBoxLayout(self)
         layout.addWidget(self.status)
-        toolbar = QHBoxLayout()
-        toolbar.addWidget(self.source_filter)
-        toolbar.addStretch()
-        toolbar.addWidget(refresh)
-        layout.addLayout(toolbar)
+        layout.addWidget(self.source_filter)  # the box has its own row; "Làm mới" sits with the dialog's buttons
+        self.buttons.addButton(refresh, QDialogButtonBox.ResetRole)
         columns = QHBoxLayout()
         columns.addWidget(self.sources, 1)
         preview = QVBoxLayout()

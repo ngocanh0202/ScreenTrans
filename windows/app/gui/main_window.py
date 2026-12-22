@@ -605,35 +605,27 @@ class MainWindow(QMainWindow):
         label.setObjectName("field")
         return label
 
-    def _rows(self, rows: list[tuple[str, QWidget]]) -> QGridLayout:
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(6)
-        grid.setColumnStretch(1, 1)
-        for i, (text, widget) in enumerate(rows):
-            grid.addWidget(self._label(text), i, 0)
-            grid.addWidget(widget, i, 1)
-        return grid
+    def _rows(self, rows: list[tuple[str, QWidget]]) -> QVBoxLayout:
+        """Each caption above its control: an input always has the full row (the user's rule for forms)."""
+        box = self._mode_grid()
+        for text, widget in rows:
+            self._mode_row(box, text, widget)
+        return box
 
     @staticmethod
-    def _mode_grid() -> QGridLayout:
-        """Captions in one column, choices in the next: both modes' boxes line up."""
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(3)
-        grid.setColumnStretch(1, 1)
-        return grid
+    def _mode_grid() -> QVBoxLayout:
+        box = QVBoxLayout()
+        box.setSpacing(3)
+        return box
 
-    def _mode_row(self, grid: QGridLayout, caption: str, combo: QWidget, *notes: QWidget) -> None:
-        """A caption and its box, then each note (warning, "Đang dùng: …") right under the box."""
-        row = grid.rowCount() if grid.count() else 0
-        if row:
-            grid.setRowMinimumHeight(row, 6)  # a gap between the two modes
-            row += 1
-        grid.addWidget(self._label(caption), row, 0)
-        grid.addWidget(combo, row, 1)
-        for offset, note in enumerate(notes, 1):
-            grid.addWidget(note, row + offset, 1)
+    def _mode_row(self, box: QVBoxLayout, caption: str, combo: QWidget, *notes: QWidget) -> None:
+        """A caption, its box on a full row under it, then each note (warning, "Đang dùng: …") under the box."""
+        if box.count():
+            box.addSpacing(8)  # a gap between two fields
+        box.addWidget(self._label(caption))
+        box.addWidget(combo)
+        for note in notes:
+            box.addWidget(note)
 
     @staticmethod
     def _pair(first: QWidget, second: QWidget) -> QHBoxLayout:

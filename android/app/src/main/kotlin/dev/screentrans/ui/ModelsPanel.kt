@@ -6,7 +6,6 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
-import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -47,7 +46,16 @@ class ModelsPanel(
         .apply { setText(repo.ifBlank { "anhbui02/screentrans-models-private" }) }
     val tokenField = textField("Dán token Hugging Face (chỉ đọc)",
         InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
-    private val deleteToken = TextView(context)
+    private val deleteToken = TextView(context).apply {
+        text = "Xóa token"
+        textSize = 13f
+        setTextColor(ScreenTheme.onPrimary)
+        setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
+        setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_delete)?.apply { setTint(ScreenTheme.onPrimary) }, null, null, null)
+        compoundDrawablePadding = context.dp(4)
+        centerIconAndText()
+        background = GradientDrawable().apply { setColor(ScreenTheme.primary); cornerRadius = context.dp(7).toFloat() }
+    }
 
     init {
         orientation = VERTICAL
@@ -58,16 +66,15 @@ class ModelsPanel(
         addView(note)
         addView(TextView(context).apply { text = "Model riêng tư"; textSize = 13f; setTextColor(ScreenTheme.text) })
         addView(repoField)
+        addView(tokenField)  // the box has its own row, its buttons go under it
         addView(LinearLayout(context).apply {
             orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(tokenField, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
             addView(action("Lưu token", true, R.drawable.ic_outline_check) {
                 val token = tokenField.text.toString().filterNot { it.isWhitespace() }
                 tokenField.setText("")
                 onSaveToken(repoField.text.toString().trim(), token)
-            })
-            addView(deleteToken)
+            }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = context.dp(6) })
+            addView(deleteToken, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         })
         addView(TextView(context).apply {
             text = "Tạo token fine-grained, chỉ đọc, chỉ cho kho riêng tư tại huggingface.co/settings/tokens. " +
@@ -87,13 +94,6 @@ class ModelsPanel(
     /** [tokenSaved]: a private-list token is stored (shown as such, never its value). */
     fun setTokenSaved(tokenSaved: Boolean) {
         tokenField.hint = if (tokenSaved) "•••• (đã lưu — nhập để thay)" else "Dán token Hugging Face (chỉ đọc)"
-        deleteToken.text = "Xóa"
-        deleteToken.textSize = 13f
-        deleteToken.setTextColor(ScreenTheme.onPrimary)
-        deleteToken.setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
-        deleteToken.setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_delete)?.apply { setTint(ScreenTheme.onPrimary) }, null, null, null)
-        deleteToken.compoundDrawablePadding = context.dp(4)
-        deleteToken.background = GradientDrawable().apply { setColor(accent); cornerRadius = context.dp(7).toFloat() }
         deleteToken.isEnabled = tokenSaved
         deleteToken.alpha = if (tokenSaved) 1f else 0.4f
         deleteToken.setOnClickListener { if (deleteToken.isEnabled) onDeleteToken() }

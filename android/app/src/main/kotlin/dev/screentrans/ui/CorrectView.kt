@@ -5,7 +5,6 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
-import android.view.Gravity
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
@@ -84,12 +83,11 @@ class CorrectView(
             list.addView(edits[s])
         }
         list.addView(selectedLabel)
+        list.addView(target)  // the box has its own row, its two buttons go under it
         list.addView(LinearLayout(context).apply {
             orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(keep)
-            addView(target, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            addView(fixed)
+            addView(keep, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            addView(fixed, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         })
         list.addView(caption("Thuật ngữ đã thêm (chạm để xóa):"))
         list.addView(termChips)
