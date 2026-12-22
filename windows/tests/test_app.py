@@ -1919,7 +1919,7 @@ def test_dev_build_never_starts_a_manual_update_check(qtbot, tmp_path, monkeypat
 
     app._on_update_clicked()
 
-    assert started == []
+    assert [t for t in started if t is not main_mod.cleanup_after_update] == []  # startup cleanup is no check
 
 
 def test_repeated_manual_clicks_share_the_in_flight_check(qtbot, tmp_path, monkeypatch):

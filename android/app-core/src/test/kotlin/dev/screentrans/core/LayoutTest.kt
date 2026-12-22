@@ -132,7 +132,7 @@ class BubbleClampTest {
         // 300 wide, icon 24 + gap 8 + text 100 = 132 of content: 84 on each side
         assertEquals(84, Layout.centeredSidePadding(width = 300, iconWidth = 24, gap = 8, textWidth = 100, minSide = 12))
         val side = Layout.centeredSidePadding(300, 24, 8, 100, 12)
-        assertEquals(300 - side - (side + 24 + 8 + 100), side)  // the same gap on the right
+        assertEquals(side, 300 - (side + 24 + 8 + 100))  // the same gap on the right of the label
     }
 
     @Test
