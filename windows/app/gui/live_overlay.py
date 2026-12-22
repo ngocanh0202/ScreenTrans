@@ -34,7 +34,8 @@ class AreaOverlay(QWidget):
 
     def set_block(self, key: str, text: str, box: tuple[float, float, float, float], origin: tuple[int, int],
                   kind: str = "text", font_px: float | None = None, colors: BlockStyle | None = None,
-                  angle: float = 0.0) -> None:
+                  angle: float = 0.0, line_height: float = 0.0, line_pitch: float = 0.0) -> None:
+        """`line_height` / `line_pitch`: the source rows (physical px), the translation is drawn on them."""
         source = physical_to_logical(block_rect(box, origin), self.screen_geometry, self.dpr)
         source.translate(-self.screen_geometry.topLeft())
         pivot = physical_to_logical((*origin, 0, 0), self.screen_geometry, self.dpr).topLeft()
@@ -46,7 +47,8 @@ class AreaOverlay(QWidget):
             fg = QColor(COLORS["warning"] if kind == "name" else COLORS["text_primary"])
             bg = background(self.cfg.opacity)
         previous = self.blocks.get(key)
-        block = LayoutBlock(source, text, size, kind, fg, bg, angle, text_rotation(pivot, angle))
+        block = LayoutBlock(source, text, size, kind, fg, bg, angle, text_rotation(pivot, angle),
+                            line_height=line_height / self.dpr, pitch=line_pitch / self.dpr)
         if previous is not None and previous.text == text:
             block.started = previous.started
         self.blocks[key] = block

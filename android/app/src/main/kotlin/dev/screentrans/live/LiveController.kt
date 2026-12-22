@@ -296,7 +296,8 @@ class LiveController(
         return id
     }
 
-    override fun setBlock(region: Int, key: String, text: String, box: FloatArray, kind: Kind, lineHeight: Float, angle: Float) {
+    override fun setBlock(region: Int, key: String, text: String, box: FloatArray, kind: Kind, lineHeight: Float, angle: Float,
+                          linePitch: Float) {
         val k = "$region:$key"
         val cell = styleCell(region, box, kind)
         val colors = blockStyle(region, k, cell, box, lineHeight, angle)
@@ -306,7 +307,9 @@ class LiveController(
         val old = cellFonts[cell]
         val fontPx = if (read == null) old else if (old != null && kotlin.math.abs(read - old) <= 0.30f * old) old else read
         if (fontPx != null) cellFonts[cell] = fontPx
-        layer?.set(k, text, box, kind, fontPx, colors, angle)  // whole text, never cut
+        // the drawn rows keep the steady font's line (OCR heights jitter), on the source's row distance
+        val rowHeight = fontPx?.let { it / BlockStyle.FONT_PER_LINE } ?: lineHeight
+        layer?.set(k, text, box, kind, fontPx, colors, angle, rowHeight, linePitch)  // whole text, never cut
     }
 
     override fun hasNewBlockStyle(region: Int, key: String, box: FloatArray, kind: Kind, lineHeight: Float, angle: Float): Boolean {

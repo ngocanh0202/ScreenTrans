@@ -88,6 +88,51 @@ object Layout {
         return hi
     }
 
+    private const val SHRINK_FLOOR = 0.8f  // a translation may shrink this far to keep the source's rows
+    private const val SINGLE_PITCH = 1.25f // row distance (x the line height) when the source is one row
+
+    /** Rows of a source block: its height holds lineHeight + (rows - 1) * pitch. */
+    fun sourceRows(height: Float, lineHeight: Float, pitch: Float): Int =
+        if (pitch <= 0f || lineHeight <= 0f) 1 else maxOf(1, Math.round((height - lineHeight) / pitch) + 1)
+
+    /** [px] font size, [width] wrap width, [lines] translation rows, [rows] source rows, [pitch] drawn row distance. */
+    data class LineFit(val px: Float, val width: Int, val lines: Int, val rows: Int, val pitch: Float)
+
+    /**
+     * Translation drawn on the source's own rows (port of windows/app/live/layout.py fit_lines, rules in
+     * shared/fixtures/live_layout/lines.json): the largest size down to 80% whose word wrap in the source width needs
+     * no more rows than the source; else the same in the widened width; else the source size with extra rows below.
+     */
+    fun fitLines(width: Int, height: Float, lineHeight: Float, pitch: Float, px: Float,
+                 lines: (Int, Float) -> Int, room: Int, minPx: Float): LineFit {
+        val rows = sourceRows(height, lineHeight, pitch)
+        val step = if (pitch > 0f && rows > 1) pitch else SINGLE_PITCH * lineHeight
+        val floor = maxOf(minPx, SHRINK_FLOOR * px)
+        val sizes = mutableListOf<Float>()
+        var size = px
+        while (size >= floor || sizes.isEmpty()) { sizes.add(size); size -= 1f }
+        for (s in sizes) {
+            val n = lines(width, s)
+            if (n <= rows) return LineFit(s, width, n, rows, step)
+        }
+        val cap = minOf(room, width + maxOf((WIDEN_SHARE * width).toInt(), (WIDEN_EMS * px).toInt()))
+        if (cap > width) {
+            for (s in sizes) {
+                if (lines(cap, s) <= rows) {
+                    var lo = width
+                    var hi = cap
+                    while (hi - lo > 1) {
+                        val mid = (lo + hi) / 2
+                        if (lines(mid, s) <= rows) hi = mid else lo = mid
+                    }
+                    return LineFit(s, hi, lines(hi, s), rows, step)
+                }
+            }
+        }
+        val wide = widen(width, { w -> lines(w, px) }, room, px)
+        return LineFit(px, wide, lines(wide, px), rows, step)
+    }
+
     /**
      * Boxes (l, t, r, b) moved down until none covers another, upper ones first; input order kept. A translation
      * taller than its source used to cover the next block's translation.

@@ -107,6 +107,8 @@ data class Segment(
     /** Tilted text: the box is in the frame rotated by -angle ([Deskew]). */
     val angle: Float = 0f,
     val lineHeight: Float = 0f,
+    /** Distance between the source rows (0: one row); the translation follows these rows. */
+    val linePitch: Float = 0f,
 )
 
 /** Training data: every freshly translated sentence (never cache hits or the user's own fixes). */
@@ -246,8 +248,8 @@ class Pipeline(
     }
 
     private fun segment(p: Paragraph, translated: Map<String, String>) =
-        if (p.kind == Kind.NAME) Segment(Kind.NAME, p.text, null, p.left, p.top, p.right, p.bottom, p.angle, p.lineHeight)
-        else Segment(Kind.TEXT, p.text, p.sentences.joinToString(" ") { translated.getValue(it) }, p.left, p.top, p.right, p.bottom, p.angle, p.lineHeight)
+        if (p.kind == Kind.NAME) Segment(Kind.NAME, p.text, null, p.left, p.top, p.right, p.bottom, p.angle, p.lineHeight, p.linePitch)
+        else Segment(Kind.TEXT, p.text, p.sentences.joinToString(" ") { translated.getValue(it) }, p.left, p.top, p.right, p.bottom, p.angle, p.lineHeight, p.linePitch)
 
     /** One translator batch for every sentence (region mode). */
     fun translateParagraphs(paragraphs: List<Paragraph>): List<Segment> {
@@ -264,8 +266,8 @@ class Pipeline(
         observe(textSentences)
         val done = HashMap<String, String>()
         fun snapshot() = paragraphs.map { p ->
-            if (p.kind == Kind.NAME) Segment(Kind.NAME, p.text, null, p.left, p.top, p.right, p.bottom, p.angle, p.lineHeight)
-            else Segment(Kind.TEXT, p.text, p.sentences.joinToString(" ") { done[it] ?: "…" }, p.left, p.top, p.right, p.bottom, p.angle, p.lineHeight)
+            if (p.kind == Kind.NAME) Segment(Kind.NAME, p.text, null, p.left, p.top, p.right, p.bottom, p.angle, p.lineHeight, p.linePitch)
+            else Segment(Kind.TEXT, p.text, p.sentences.joinToString(" ") { done[it] ?: "…" }, p.left, p.top, p.right, p.bottom, p.angle, p.lineHeight, p.linePitch)
         }
         val order = textSentences.distinct()
         if (order.isEmpty()) {

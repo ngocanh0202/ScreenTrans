@@ -2,6 +2,8 @@
 
 ## Chưa phát hành
 
+- **Bản dịch đè đúng lên chữ gốc (Windows + Android).** Live và dịch phủ toàn màn hình vẽ từng dòng tiếng Việt lên đúng dòng tiếng Anh tương ứng: cùng mép trái, cùng khoảng cách dòng của game. Câu dài hơn một chút thì thu nhỏ chữ tối đa 20% thay vì để một chữ rơi xuống dòng mới; chỉ khi vẫn không vừa mới nới khung hoặc thêm dòng bên dưới. Không còn cắt đôi một từ khi xuống dòng (Windows).
+
 ## v0.8.0
 
 - **Giống game trên Windows và Android.** Live và lớp phủ dịch toàn màn hình lấy màu chữ và nền của game. Live cập nhật màu khi lượt OCR sau lấy được mẫu, kể cả khi câu dịch đứng yên.

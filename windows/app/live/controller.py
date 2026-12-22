@@ -16,7 +16,7 @@ from app.live.filter import worth_translating
 from app.live.machine import Action, LiveMachine, LiveParams
 from app.live.mask import ignore_mask
 from app.live.sentences import SentenceGate, ocr_key
-from app.live.style import BlockStyle, font_px_for, sample_image_style, steady_box, steady_font, style_cell
+from app.live.style import FONT_PER_LINE, BlockStyle, font_px_for, sample_image_style, steady_box, steady_font, style_cell
 from app.live.thumb import diff, gray_thumb
 from app.profiles import Rel, to_px
 from app.text.postprocess import Paragraph
@@ -40,6 +40,7 @@ class _BlockState:
     sampled: bool = False
     stable_since: int = 0               # when its text last changed
     angle: float = 0.0                  # tilted text
+    pitch: float = 0.0                  # distance between the source rows (0: one row)
 
 
 class LiveController(QObject):
@@ -357,6 +358,7 @@ class LiveController(QObject):
         box = (p.left, p.top, p.right, p.bottom)
         st.box = box if self.desktop else steady_box(st.box, box)
         st.angle = getattr(p, "angle", 0.0)
+        st.pitch = steady_font(st.pitch or None, getattr(p, "line_pitch", 0.0) or None) or 0.0
         if p.kind == "name":
             st.sentences, st.done = [p.text], 1
             self._draw(i, key)
@@ -383,14 +385,15 @@ class LiveController(QObject):
             text = st.sentences[0] if st.sentences else ""
         else:
             text = " ".join(st.shown[k][1] for k in range(st.done) if k in st.shown)
-        rendered = (text, st.box, st.kind, st.font_px, st.colors, st.angle)
+        rendered = (text, st.box, st.kind, st.font_px, st.colors, st.angle, st.pitch)
         if rendered == st.drawn:
             return
         st.drawn = rendered
         if text:
             x, y = self.regions[i][0], self.regions[i][1]
+            line_height = st.font_px / FONT_PER_LINE if st.font_px else 0.0
             self._overlays[i].set_block(key, text, st.box, (x, y), st.kind, font_px=st.font_px, colors=st.colors,
-                                        angle=st.angle)
+                                        angle=st.angle, line_height=line_height, line_pitch=st.pitch)
         else:
             self._overlays[i].remove_block(key)
 

@@ -34,6 +34,7 @@ class Paragraph:
     bottom: float
     line_height: float = 0.0  # median height of the OCR lines (Live "giống game" font size)
     angle: float = 0.0        # tilted text: the box is in the frame rotated by -angle (ocr/deskew.py)
+    line_pitch: float = 0.0   # median distance between the tops of two source lines; 0 = one line (overlay rows)
 
 
 @dataclass
@@ -61,6 +62,21 @@ class _Group:
         hs = sorted(l.height for l in self.lines)
         n = len(hs)
         return (hs[n // 2] if n % 2 else (hs[n // 2 - 1] + hs[n // 2]) / 2) if n else 0.0
+
+    @property
+    def line_pitch(self) -> float:
+        return line_pitch(self.lines)
+
+
+def line_pitch(lines: list[Line]) -> float:
+    """Median distance between the tops of consecutive source rows (0 for one row): the translation is drawn on the
+    same rows, so it covers the English line by line."""
+    tops = sorted(l.top for l in lines)
+    if len(tops) < 2:
+        return 0.0
+    h = statistics.median(l.height for l in lines)
+    steps = [b - a for a, b in zip(tops, tops[1:]) if b - a >= 0.5 * h]
+    return float(statistics.median(steps)) if steps else 0.0
 
 
 def _has_letter(s: str) -> bool:
@@ -219,18 +235,21 @@ def _speaker_paragraphs(g: _Group, name: str, rest: str) -> list[Paragraph]:
     """A group split by a known speaker: the name over the start of its first line, the rest as text."""
     first = g.lines[0]
     if not rest:
-        return [Paragraph("name", name, [], g.left, g.top, g.right, g.bottom, g.line_height)]
+        return [Paragraph("name", name, [], g.left, g.top, g.right, g.bottom, g.line_height,
+                          line_pitch=g.line_pitch)]
     first_text = _clean(first.text)
     if len(g.lines) > 1 and len(first_text) <= len(name) + 1:  # the name is the whole first line
         nl, nr = first.left, first.right
         body = g.lines[1:]
         top = min(l.top for l in body)
     else:
+        body = g.lines
         nl = first.left
         nr = first.left + first.width * min(1.0, (len(name) + 1) / max(1, len(first_text)))
         top = g.top
     return [Paragraph("name", name, [], nl, first.top, nr, first.bottom, first.height),
-            Paragraph("text", rest, split_sentences(rest), g.left, top, g.right, g.bottom, g.line_height)]
+            Paragraph("text", rest, split_sentences(rest), g.left, top, g.right, g.bottom, g.line_height,
+                      line_pitch=line_pitch(body))]
 
 
 def _postprocess_frame(lines: list[Line], speakers: frozenset[str] = frozenset()) -> list[Paragraph]:
@@ -271,7 +290,9 @@ def _postprocess_frame(lines: list[Line], speakers: frozenset[str] = frozenset()
             out.extend(_speaker_paragraphs(g, *known))
             continue
         if _is_name(g, text, groups, h):
-            out.append(Paragraph("name", _name_text(text), [], g.left, g.top, g.right, g.bottom, g.line_height))
+            out.append(Paragraph("name", _name_text(text), [], g.left, g.top, g.right, g.bottom, g.line_height,
+                                 line_pitch=g.line_pitch))
         else:
-            out.append(Paragraph("text", text, split_sentences(text), g.left, g.top, g.right, g.bottom, g.line_height))
+            out.append(Paragraph("text", text, split_sentences(text), g.left, g.top, g.right, g.bottom, g.line_height,
+                                 line_pitch=g.line_pitch))
     return out

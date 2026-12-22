@@ -24,6 +24,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import dev.screentrans.R
 import dev.screentrans.core.Layout
+import dev.screentrans.core.live.BlockStyle
 import screentrans.text.Kind
 import screentrans.text.Segment
 
@@ -133,7 +134,8 @@ class FullScreenLayer(
     private val onClose: () -> Unit,
     private var styleFrame: Bitmap? = null,
 ) : View(context) {
-    private class Block(val segment: Segment, val rect: RectF, val layout: StaticLayout?, val background: Int)
+    private class Block(val segment: Segment, val rect: RectF, val layout: StaticLayout?, val background: Int,
+                        val rowText: dev.screentrans.live.RowText? = null)
 
     private val blocks = mutableListOf<Block>()
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ScreenTheme.translucent(ScreenTheme.page, 217) }
@@ -153,7 +155,13 @@ class FullScreenLayer(
             seg.lineHeight, seg.angle)
         val background = colors?.let { (it.bgArgb and 0xFFFFFF) or (204 shl 24) }
             ?: ScreenTheme.translucent(ScreenTheme.page, 217)
-        if (seg.kind == Kind.NAME && colors == null) {
+        val rows = if (seg.kind == Kind.TEXT) dev.screentrans.live.RowText.fit(seg.translation ?: "", rect,
+            seg.lineHeight, seg.linePitch, maxOf(Layout.MIN_TEXT_PX, seg.lineHeight * BlockStyle.FONT_PER_LINE),
+            Layout.MIN_TEXT_PX, (resources.displayMetrics.widthPixels - rect.left).toInt(),
+            colors?.textArgb ?: ScreenTheme.text) else null
+        if (rows != null) {  // drawn on the source's rows
+            blocks.add(Block(seg, RectF(rows.rect), null, background, rows))
+        } else if (seg.kind == Kind.NAME && colors == null) {
             blocks.add(Block(seg, rect, null, background))
         } else {
             val text = if (seg.kind == Kind.NAME) seg.source else seg.translation ?: ""
@@ -187,7 +195,11 @@ class FullScreenLayer(
         for (b in blocks) {
             canvas.save()
             if (b.segment.angle != 0f) canvas.rotate(b.segment.angle)  // tilted text: its frame turns around (0, 0)
-            if (b.layout == null) {
+            if (b.rowText != null) {
+                bg.color = b.background
+                canvas.drawRoundRect(b.rect, pad, pad, bg)
+                b.rowText.draw(canvas, b.rect)
+            } else if (b.layout == null) {
                 canvas.drawText(b.segment.source, b.rect.left, b.rect.bottom - namePaint.descent(), namePaint)
             } else {
                 bg.color = b.background
@@ -213,7 +225,7 @@ class FullScreenLayer(
         if (e.actionMasked != MotionEvent.ACTION_UP) return true
         val hit = blocks.lastOrNull { b ->
             val (x, y) = screentrans.text.Deskew.rotate(e.rawX, e.rawY, b.segment.angle)  // into the block's frame
-            b.layout != null && b.rect.contains(x, y)
+            (b.layout != null || b.rowText != null) && b.rect.contains(x, y)
         }
         if (hit == null) onClose() else onBlockTapped(hit.segment)
         return true

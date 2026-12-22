@@ -31,7 +31,7 @@ class FakeOverlay:
         self.closed = False
         self.draws = 0
 
-    def set_block(self, key, text, box, origin, kind="text", font_px=None, colors=None, angle=0.0):
+    def set_block(self, key, text, box, origin, kind="text", font_px=None, colors=None, angle=0.0, **rows):
         self.blocks[key] = text
         self.styles = getattr(self, "styles", {})
         self.styles[key] = (font_px, colors)
@@ -39,6 +39,8 @@ class FakeOverlay:
         self.angles[key] = angle
         self.boxes = getattr(self, "boxes", {})
         self.boxes[key] = box
+        self.rows = getattr(self, "rows", {})
+        self.rows[key] = rows
         self.draws += 1
 
     def remove_block(self, key):
@@ -301,6 +303,16 @@ def test_match_style_uses_the_source_font_size_and_colours():
     font_px, colors = overlays[0].styles[next(iter(overlays[0].blocks))]
     assert font_px == 24
     assert colors is not None and max(colors.text) < 40 and min(colors.bg) > 230
+
+
+def test_live_draws_on_the_source_rows():
+    c, jobs, _, overlays = make([_boxed((250, 250, 250), (20, 20, 20))])
+    c.tick(0)
+    p = Paragraph("text", "Hello there.", ["Hello there."], 0, 0, 300, 52, line_height=20, line_pitch=32)
+    c.on_ocr_done(ocr_jobs(jobs)[-1].id, [[p]])
+    translate(c, translate_jobs(jobs)[-1])
+    rows = overlays[0].rows[next(iter(overlays[0].blocks))]
+    assert rows == {"line_height": 20, "line_pitch": 32}
 
 
 def test_classic_style_keeps_the_font_size_but_not_the_colours():

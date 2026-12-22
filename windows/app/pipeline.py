@@ -21,6 +21,7 @@ class Segment:
     box: tuple[float, float, float, float]  # left, top, right, bottom
     angle: float = 0.0  # tilted text: the box is in the frame rotated by -angle (ocr/deskew.py)
     line_height: float = 0.0
+    line_pitch: float = 0.0  # distance between source rows (0: one row); the translation follows these rows
 
 
 @dataclass
@@ -253,8 +254,10 @@ class Pipeline:
     def _segment(p: Paragraph, translated: dict[str, str]) -> Segment:
         box = (p.left, p.top, p.right, p.bottom)
         if p.kind == "name":
-            return Segment("name", p.text, None, box, p.angle, p.line_height)
-        return Segment("text", p.text, " ".join(translated[s] for s in p.sentences), box, p.angle, p.line_height)
+            return Segment("name", p.text, None, box, p.angle, p.line_height,
+                           getattr(p, "line_pitch", 0.0))
+        return Segment("text", p.text, " ".join(translated[s] for s in p.sentences), box, p.angle, p.line_height,
+                           getattr(p, "line_pitch", 0.0))
 
     def translate_paragraphs(self, paragraphs: list[Paragraph]) -> list[Segment]:
         """One translator batch for every sentence (one-shot region mode)."""
@@ -281,10 +284,12 @@ class Pipeline:
             for p in paragraphs:
                 box = (p.left, p.top, p.right, p.bottom)
                 if p.kind == "name":
-                    out.append(Segment("name", p.text, None, box, p.angle, p.line_height))
+                    out.append(Segment("name", p.text, None, box, p.angle, p.line_height,
+                           getattr(p, "line_pitch", 0.0)))
                 else:
                     out.append(Segment("text", p.text, " ".join(done.get(s, "…") for s in p.sentences),
-                                       box, p.angle, p.line_height))
+                                       box, p.angle, p.line_height,
+                           getattr(p, "line_pitch", 0.0)))
             return out
 
         if not order:

@@ -1,16 +1,18 @@
 """Fit on-screen translation text while keeping the source box covered."""
+import math
 from dataclasses import dataclass, field
 from time import monotonic
 
-from PySide6.QtCore import QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QTransform
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QTextLayout, QTextOption, QTransform
 
 from app.gui.overlay import FONT
+from app.live.layout import fit_lines
 from app.live.style import font_px_for
 
 PAD = 4
 MIN_PX = 9
-WRAP = Qt.TextWordWrap | Qt.TextWrapAnywhere
+WRAP = Qt.TextWordWrap  # whole words (TextWrapAnywhere won over it and cut words in half)
 
 
 def font_at(size: int) -> QFont:
@@ -28,6 +30,29 @@ def block_rect(box: tuple[float, float, float, float], origin: tuple[int, int]) 
     left, top, right, bottom = box
     x0, y0 = round(origin[0] + left), round(origin[1] + top)
     return x0, y0, round(origin[0] + right) - x0, round(origin[1] + bottom) - y0
+
+
+def wrap_lines(text: str, px: int, width: int) -> list[str]:
+    """Word wrap of `text` in `width` px (a word longer than the row is the only thing cut)."""
+    layout = QTextLayout(text, font_at(px))
+    option = QTextOption()
+    option.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+    layout.setTextOption(option)
+    rows = []
+    layout.beginLayout()
+    while True:
+        line = layout.createLine()
+        if not line.isValid():
+            break
+        line.setLineWidth(max(1, width))
+        rows.append(text[line.textStart():line.textStart() + line.textLength()])
+    layout.endLayout()
+    return rows
+
+
+def margin_for(line_height: float) -> int:
+    """Background past the source text on every side, so the English glyph edges are covered."""
+    return max(2, min(PAD, round(0.15 * line_height)))
 
 
 def text_rotation(pivot, angle: float) -> QTransform:
@@ -59,6 +84,9 @@ class TextFit:
     text_height: int
     transform: QTransform
     padding: int
+    rows: tuple[str, ...] = ()           # drawn on the source's rows (empty: wrapped text in the box)
+    row_centers: tuple[float, ...] = ()  # vertical centre of each row
+    text_left: float = 0.0
 
     @property
     def bounds(self) -> QRect:
@@ -77,6 +105,13 @@ class TextFit:
             painter.fillRect(self.rect, background)
         painter.setPen(foreground)
         painter.setFont(font_at(self.font_px))
+        if self.rows:
+            metrics = QFontMetrics(font_at(self.font_px))
+            lift = (metrics.ascent() - metrics.descent()) / 2
+            for row, center in zip(self.rows, self.row_centers):
+                painter.drawText(QPointF(self.text_left, center + lift), row.rstrip())
+            painter.restore()
+            return
         inner = self.rect.adjusted(self.padding, self.padding, -self.padding, -self.padding)
         painter.setClipRect(inner, Qt.IntersectClip)
         if self.scroll:
@@ -99,6 +134,8 @@ class LayoutBlock:
     angle: float
     transform: QTransform
     started: float = field(default_factory=monotonic)
+    line_height: float = 0.0  # source row height and distance (logical px; 0 = unknown: the text fills the box)
+    pitch: float = 0.0
     fit: TextFit = field(init=False)
 
     @property
@@ -129,13 +166,14 @@ def place_blocks(blocks: list[LayoutBlock], screen: QRect, mode: str, covered: t
         else:
             obstacles = sources[:index] + sources[index + 1:] + placed + list(covered)
             block.fit = fit_translation(block.text, block.source, screen, block.preferred_px, mode,
-                                        block.transform, obstacles)
+                                        block.transform, obstacles, block.line_height, block.pitch)
         placed.append(block.fit.bounds)
     return any(block.fit.scroll for block in blocks)
 
 
 def fit_translation(text: str, source: QRect, screen: QRect, base_px: int, mode: str,
-                    transform: QTransform, obstacles: list[QRect]) -> TextFit:
+                    transform: QTransform, obstacles: list[QRect], line_height: float = 0.0,
+                    pitch: float = 0.0) -> TextFit:
     projected = _bounds(source, transform)
     if not screen.contains(projected):
         source = projected.intersected(screen)
@@ -148,6 +186,11 @@ def fit_translation(text: str, source: QRect, screen: QRect, base_px: int, mode:
     def allowed(area: QRect) -> bool:
         bounds = _bounds(area, transform)
         return screen.contains(bounds) and all(not bounds.intersects(obstacle) for obstacle in obstacles)
+
+    if 0 < line_height <= source.height() + 1 and text.strip():
+        fit = _fit_rows(text, source, screen, base_px, mode, transform, line_height, pitch, allowed)
+        if fit is not None:
+            return fit
 
     def measure(area: QRect, px: int) -> tuple[int, int]:
         metrics = QFontMetrics(font_at(px))
@@ -210,3 +253,27 @@ def fit_translation(text: str, source: QRect, screen: QRect, base_px: int, mode:
     size = min(base_px, MIN_PX)
     height, _ = measure(room, size)
     return placed(room, size, height)
+
+
+def _fit_rows(text: str, source: QRect, screen: QRect, base_px: int, mode: str, transform: QTransform,
+              line_height: float, pitch: float, allowed) -> TextFit | None:
+    """The translation on the source's own rows (shared rule `fit_lines`): left edge on the source's, row i centred
+    on source row i; extra rows continue below on the same pitch. None: no room, the caller's layout decides."""
+    room = screen.right() + 1 - source.left()
+    fit = fit_lines(source.width(), source.height(), line_height, pitch, base_px,
+                    lambda width, px: len(wrap_lines(text, int(px), width)), room, MIN_PX)
+    px = int(fit.px)
+    rows = tuple(wrap_lines(text, px, fit.width))
+    covered = max(source.height(), math.ceil((len(rows) - 1) * fit.pitch + line_height))
+    core = QRect(source.left(), source.top(), max(source.width(), fit.width), covered)
+    if core != source:
+        if mode == "shrink" and len(rows) > fit.rows:
+            return None
+        if not allowed(core):
+            return None
+    margin = margin_for(line_height)
+    rect = core.adjusted(-margin, -margin, margin, margin)
+    if transform.isIdentity():
+        rect = rect.intersected(screen)
+    centers = tuple(source.top() + line_height / 2 + i * fit.pitch for i in range(len(rows)))
+    return TextFit(rect, px, rect.height(), transform, 0, rows, centers, float(source.left()))

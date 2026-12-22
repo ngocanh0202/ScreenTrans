@@ -54,7 +54,8 @@ class FullscreenOverlay(QWidget):
         bg = QColor(*colors.bg) if colors else (None if is_name else background(self.cfg.opacity))
         return LayoutBlock(source, seg.source if is_name else seg.translation or "", size, seg.kind,
                            fg, bg, seg.angle,
-                           text_rotation(pivot, seg.angle))
+                           text_rotation(pivot, seg.angle),
+                           line_height=seg.line_height / self.dpr, pitch=seg.line_pitch / self.dpr)
 
     def add_segment(self, seg: Segment, origin: tuple[int, int]) -> None:
         self.segments.append(seg)

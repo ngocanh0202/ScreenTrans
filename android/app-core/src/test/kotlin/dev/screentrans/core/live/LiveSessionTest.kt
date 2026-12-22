@@ -26,7 +26,7 @@ class LiveSessionTest {
         var newBlockStyle = false
         override fun hasNewBlockStyle(region: Int, key: String, box: FloatArray, kind: Kind, lineHeight: Float, angle: Float) =
             newBlockStyle
-        override fun setBlock(region: Int, key: String, text: String, box: FloatArray, kind: Kind, lineHeight: Float, angle: Float) {
+        override fun setBlock(region: Int, key: String, text: String, box: FloatArray, kind: Kind, lineHeight: Float, angle: Float, linePitch: Float) {
             draws++
             blocks["$region:$key"] = text
             lineHeights["$region:$key"] = lineHeight
@@ -383,7 +383,7 @@ class LiveSessionTest {
             }
             return id
         }
-        override fun setBlock(region: Int, key: String, text: String, box: FloatArray, kind: Kind, lineHeight: Float, angle: Float) {
+        override fun setBlock(region: Int, key: String, text: String, box: FloatArray, kind: Kind, lineHeight: Float, angle: Float, linePitch: Float) {
             blocks["$region:$key"] = text
         }
         override fun removeBlock(region: Int, key: String) { blocks.remove("$region:$key") }

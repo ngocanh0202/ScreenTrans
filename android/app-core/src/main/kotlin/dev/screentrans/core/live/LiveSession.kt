@@ -12,7 +12,9 @@ interface LiveHost {
     /** [speaker]: the name line of the dialogue box (a remote LLM gets it), null when there is none. */
     fun requestTranslate(paragraphs: List<List<Paragraph>>, speaker: String?): Int
     /** Draw (or redraw in place) one text block's translation over it; [box] = l, t, r, b in frame pixels. */
-    fun setBlock(region: Int, key: String, text: String, box: FloatArray, kind: Kind, lineHeight: Float, angle: Float)
+    /** [linePitch]: distance between the source rows (0: one row), the translation is drawn on them. */
+    fun setBlock(region: Int, key: String, text: String, box: FloatArray, kind: Kind, lineHeight: Float, angle: Float,
+                 linePitch: Float = 0f)
     /** A new frame may resolve a color sample for an otherwise unchanged block. */
     fun hasNewBlockStyle(region: Int, key: String, box: FloatArray, kind: Kind, lineHeight: Float, angle: Float): Boolean = false
     fun removeBlock(region: Int, key: String)
@@ -44,6 +46,7 @@ class LiveSession(
         var drawn = ""
         var drawnBox = FloatArray(0)
         var lineHeight = 0f
+        var linePitch = 0f
         var stableSince = 0  // when its text last changed
         var angle = 0f       // tilted text
     }
@@ -194,6 +197,7 @@ class LiveSession(
         st.kind = p.kind
         // OCR line heights / boxes jitter between reads: translations jumped up and down and changed size
         if (p.lineHeight > 0) st.lineHeight = steadySize(st.lineHeight, p.lineHeight)
+        st.linePitch = if (p.linePitch > 0) steadySize(st.linePitch, p.linePitch) else 0f
         st.angle = p.angle
         st.box = steadyBox(st.box, floatArrayOf(p.left, p.top, p.right, p.bottom))
         if (p.kind == Kind.NAME) {
@@ -226,7 +230,7 @@ class LiveSession(
             (text.isEmpty() || !host.hasNewBlockStyle(i, key, st.box, st.kind, st.lineHeight, st.angle))) return
         st.drawn = text
         st.drawnBox = st.box.copyOf()
-        if (text.isEmpty()) host.removeBlock(i, key) else host.setBlock(i, key, text, st.box, st.kind, st.lineHeight, st.angle)
+        if (text.isEmpty()) host.removeBlock(i, key) else host.setBlock(i, key, text, st.box, st.kind, st.lineHeight, st.angle, st.linePitch)
         changedOverlay()
     }
 

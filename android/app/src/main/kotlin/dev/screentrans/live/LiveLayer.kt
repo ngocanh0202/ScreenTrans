@@ -25,6 +25,7 @@ class LiveAreaLayer(context: Context) : View(context) {
     private class Block(
         val kind: Kind, val text: String, val rect: RectF, val layout: StaticLayout?, val name: TextPaint?, val bg: Paint,
         val angle: Float = 0f,  // tilted text: drawn rotated by angle around the screen origin
+        val rowText: RowText? = null,  // drawn on the source's rows
     )
 
     private val blocks = LinkedHashMap<String, Block>()
@@ -41,10 +42,11 @@ class LiveAreaLayer(context: Context) : View(context) {
 
     /**
      * [box] = l, t, r, b in screen pixels; [fontPx] = the source text size (null: default size).
+     * [lineHeight] / [linePitch]: the source rows; known, the translation is drawn on them (RowText).
      * The whole translation is drawn: the box may run past the source text (moved up near the screen bottom).
      */
     fun set(key: String, text: String, box: FloatArray, kind: Kind, fontPx: Float? = null, style: BlockStyle? = null,
-            angle: Float = 0f) {
+            angle: Float = 0f, lineHeight: Float = 0f, linePitch: Float = 0f) {
         val rect = RectF(box[0], box[1], box[2], box[3])
         val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = style?.bgArgb ?: ScreenTheme.translucent(ScreenTheme.page, 204) }
         val fg = style?.textArgb ?: if (kind == Kind.NAME) ScreenTheme.warning else ScreenTheme.text
@@ -55,6 +57,14 @@ class LiveAreaLayer(context: Context) : View(context) {
         } else {
             val screen = realScreenSize()  // like the captured frames (with the navigation bar)
             val screenH = screen.y
+            val rows = RowText.fit(text, rect, lineHeight, linePitch, base, minPx, (screen.x - rect.left).toInt(), fg)
+            if (rows != null && (growLong || !rows.overflows)) {
+                val r = RectF(rows.rect)
+                if (angle == 0f) r.offsetTo(r.left, Layout.onScreenTop(r.top, r.height().toInt(), screenH))
+                blocks[key] = Block(kind, text, r, null, null, bg, angle, rows)
+                invalidate()
+                return
+            }
             if (angle == 0f) {  // a short source ("Hello" -> "Xin chào") must not drop its last word to a new line
                 val probe = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = base }
                 val lines = { bw: Int ->
@@ -105,7 +115,9 @@ class LiveAreaLayer(context: Context) : View(context) {
             if (b.angle != 0f) canvas.rotate(b.angle)  // the block is in a frame tilted around the screen origin
             canvas.drawRoundRect(rect, pad, pad, b.bg)
             val layout = b.layout
-            if (layout == null) {
+            if (b.rowText != null) {
+                b.rowText.draw(canvas, rect)
+            } else if (layout == null) {
                 b.name?.let { p -> canvas.drawText(b.text, rect.left + pad, rect.bottom - p.descent(), p) }
             } else {
                 canvas.translate(rect.left + pad, rect.top + pad)

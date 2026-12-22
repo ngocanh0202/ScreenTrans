@@ -16,3 +16,16 @@ một từ rộng hơn cả khung vẫn chiếm một dòng riêng.
 `rects`: các khung `[trái, trên, phải, dưới]` (phải / dưới không tính). Xét theo thứ tự `trên` rồi `trái`; khung đè lên
 một khung đã đặt (giao nhau thật, diện tích > 0) được đẩy xuống ngay dưới khung đó + `gap`, giữ nguyên chiều cao,
 lặp tới khi không còn đè. `expected`: các khung theo **đúng thứ tự đầu vào**.
+
+## `lines.json` — bản dịch nằm trên đúng các dòng gốc
+Đoạn gốc có `height` = `line_height` + (số dòng − 1) × `pitch` (`pitch` 0: một dòng). Số dòng gốc
+`rows = floor((height − line_height) / pitch + 0,5) + 1` (làm tròn nửa lên, giống Kotlin `Math.round`).
+- Khoảng cách dòng vẽ = `pitch`, hoặc `1,25 × line_height` với đoạn một dòng.
+- Cỡ chữ thử từ `px` giảm từng 1 tới `max(min_px, 0,8 × px)` (luôn thử ít nhất `px`). Lấy cỡ lớn nhất mà bọc theo
+  từ trong `width` cần ≤ `rows` dòng.
+- Không được: cùng các cỡ đó trong độ rộng nới tối đa `min(room, width + max(0,25 × width, 4 × px))`, lấy cỡ lớn
+  nhất được, rồi độ rộng **nhỏ nhất** cho ≤ `rows` dòng.
+- Vẫn không được: cỡ `px`, độ rộng theo luật `widen`, dòng thừa nối xuống dưới.
+
+`words` / `space` tính theo cỡ chữ (em): ở cỡ `px` một từ rộng `w × px`. `expected`: `px`, `width`, số dòng
+bản dịch `lines`, số dòng gốc `rows`, `pitch`.

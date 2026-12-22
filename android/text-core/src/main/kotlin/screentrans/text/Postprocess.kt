@@ -26,6 +26,8 @@ data class Paragraph(
     val lineHeight: Float = 0f,
     /** Tilted text: the box is in the frame rotated by -angle ([Deskew]). */
     val angle: Float = 0f,
+    /** Median distance between the tops of two source rows (0: one row): the translation is drawn on these rows. */
+    val linePitch: Float = 0f,
 )
 
 object Postprocess {
@@ -55,6 +57,16 @@ object Postprocess {
             val n = hs.size
             return if (n == 0) 0f else if (n % 2 == 1) hs[n / 2] else (hs[n / 2 - 1] + hs[n / 2]) / 2
         }
+        val linePitch: Float get() = linePitch(lines)
+    }
+
+    /** Median distance between the tops of consecutive source rows, 0 for one row (windows postprocess.line_pitch). */
+    fun linePitch(lines: List<Line>): Float {
+        if (lines.size < 2) return 0f
+        val tops = lines.map { it.top }.sorted()
+        val h = median(lines.map { it.height })
+        val steps = tops.zipWithNext { a, b -> b - a }.filter { it >= 0.5f * h }
+        return if (steps.isEmpty()) 0f else median(steps)
     }
 
     private fun tokens(s: String): List<String> = s.trim().split(WS).filter { it.isNotEmpty() }
@@ -181,8 +193,8 @@ object Postprocess {
 
         return groups.map { g ->
             val text = join(g.lines)
-            if (isName(g, text, groups, h)) Paragraph(Kind.NAME, nameText(text), emptyList(), g.left, g.top, g.right, g.bottom, g.lineHeight)
-            else Paragraph(Kind.TEXT, text, splitSentences(text), g.left, g.top, g.right, g.bottom, g.lineHeight)
+            if (isName(g, text, groups, h)) Paragraph(Kind.NAME, nameText(text), emptyList(), g.left, g.top, g.right, g.bottom, g.lineHeight, linePitch = g.linePitch)
+            else Paragraph(Kind.TEXT, text, splitSentences(text), g.left, g.top, g.right, g.bottom, g.lineHeight, linePitch = g.linePitch)
         }
     }
 }

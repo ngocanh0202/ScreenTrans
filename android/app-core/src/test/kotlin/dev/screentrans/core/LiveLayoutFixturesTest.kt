@@ -37,4 +37,30 @@ class LiveLayoutFixturesTest {
             assertEquals(exp, Layout.separate(rects, c["gap"].asFloat).map { it.toList() })
         }
     }
+
+    /** Greedy word wrap with word / space widths in font sizes ("em"): rows at [px] in [width]. */
+    private fun emLines(words: List<Double>, space: Double): (Int, Float) -> Int = { width, px ->
+        var n = 0
+        var cur = -1.0
+        for (w in words.map { it * px }) {
+            if (cur >= 0 && cur + space * px + w <= width) cur += space * px + w else { n++; cur = w }
+        }
+        n
+    }
+
+    @TestFactory
+    fun fitLines(): List<DynamicTest> = JsonParser.parseString(File(dir, "lines.json").readText()).asJsonArray.map { e ->
+        val c = e.asJsonObject
+        DynamicTest.dynamicTest(c["name"].asString) {
+            val lines = emLines(c["words"].asJsonArray.map { it.asDouble }, c["space"].asDouble)
+            val fit = Layout.fitLines(c["width"].asInt, c["height"].asFloat, c["line_height"].asFloat, c["pitch"].asFloat,
+                c["px"].asFloat, lines, c["room"].asInt, c["min_px"].asFloat)
+            val exp = c["expected"].asJsonObject
+            assertEquals(exp["px"].asFloat, fit.px)
+            assertEquals(exp["width"].asInt, fit.width)
+            assertEquals(exp["lines"].asInt, fit.lines)
+            assertEquals(exp["rows"].asInt, fit.rows)
+            assertEquals(exp["pitch"].asFloat, fit.pitch, 0.01f)
+        }
+    }
 }

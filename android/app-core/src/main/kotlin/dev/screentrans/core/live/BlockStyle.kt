@@ -15,7 +15,7 @@ data class BlockStyle(val textR: Int, val textG: Int, val textB: Int, val bgR: I
         private const val MIN_BACKGROUND_SHARE = 0.25
         private const val TEXT_SHARE = 0.15
         private const val MIN_CONTRAST = 3.0
-        private const val FONT_PER_LINE = 0.8f
+        const val FONT_PER_LINE = 0.8f
 
         const val STYLE_CELLS = 6
 

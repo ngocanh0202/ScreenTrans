@@ -78,3 +78,14 @@ def test_split_speaker():
     assert split_speaker("Sonettos are here.", known) is None
     assert split_speaker("Sonetto went home.", known) is None  # a lowercase word follows: part of the sentence
     assert split_speaker("Sonetto", frozenset()) is None
+
+
+def test_paragraph_keeps_the_source_line_pitch():
+    lines = [Line("We have to leave this place", 100, 200, 620, 22),
+             Line("before night falls, or they", 100, 232, 600, 22),
+             Line("will find us here.", 100, 264, 460, 22)]
+    (p,) = postprocess(lines)
+    assert p.line_pitch == 32
+    (single,) = postprocess(lines[:1])
+    assert single.line_pitch == 0
+
