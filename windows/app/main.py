@@ -162,7 +162,9 @@ class TrayApp(QObject):
         self._prepared: set[tuple] = set()            # those keys the current worker has loaded
         self._preparing = set()
         self._in_use = {mode: {"ocr": "", "translator": ""} for mode in MODES}  # worker `used`, per mode
-        self._fell_back: dict[tuple[str, str], tuple[str, str]] = {}  # (mode, "ocr"|"translator") -> (used, note)
+        # (mode, "ocr"|"translator") -> (wanted, used, reason) as the worker reported it
+        self._fell_back: dict[tuple[str, str], tuple[str, str, str]] = {}
+        self._in_use_game: str | None = None  # the game the in-use state is about
         self._downloads: dict[str, int] = {}  # "<provider>/<model>" -> percent
         self._download_failed: set[str] = set()
         self.download_progress.connect(self._on_download_progress)
@@ -393,8 +395,16 @@ class TrayApp(QObject):
         with the reason, while that choice is not on disk yet."""
         from app.translate import assets
 
+        from app.secrets import KeyStore
+        from app.translate.providers import ON_DEVICE
+
         provider, model = p.provider(mode), p.model_for(mode)
         data_dir = self._data_dir()
+        if provider not in ON_DEVICE:  # a cloud translator without key / server runs the local model
+            if provider == "kaggle" and not self._llm_settings()["kaggle_url"]:
+                return "local", "", "Chưa có địa chỉ server"
+            if not KeyStore(data_dir).get(provider):
+                return "local", "", "Chưa có khóa API"
         if provider == "hy-mt" and not assets.hy_mt_ready(data_dir):
             return "local", "", "Hy-MT chưa tải xong"
         if provider == "firefox" and assets.firefox_model(data_dir) is None:
@@ -432,13 +442,13 @@ class TrayApp(QObject):
                    OfflineProvider("firefox", NAMES["firefox"], assets.firefox_model(data_dir) is not None, 0)]
         online = [OnlineProvider(e, label, bool(keys.get(e)), e == "kaggle", bool(llm["kaggle_url"]))
                   for e, label in NAMES.items() if e not in ON_DEVICE]
-        choices = None
-        if self.selected_capture is not None:
+        has_source = self.selected_capture is not None and self.selected_capture.source is not None
+        choices = None  # spec decision 2: no source chosen, no game, nothing "in use"
+        if has_source:
             choices = {mode: (p.provider(mode), (p.model_for(mode) or default) if p.provider(mode) == "local" else "")
                        for mode in MODES}
         return {"offline": offline, "online": online, "downloading": dict(self._downloads),
-                "failed": set(self._download_failed), "choices": choices,
-                "has_source": self.selected_capture is not None and self.selected_capture.source is not None}
+                "failed": set(self._download_failed), "choices": choices, "has_source": has_source}
 
     def _games_using(self, model_id: str) -> list[str]:
         """The games whose one-shot or Live translator is this Marian model."""
@@ -453,17 +463,27 @@ class TrayApp(QObject):
 
         labels = {engine.name: engine.label for engine in engines.WINDOWS}
         ocr_lines, translator_lines = {}, {}
+        def applies(fallback, wanted: str, used: str) -> bool:
+            """A reported fallback is about the current choice and still what runs (not an older one)."""
+            return fallback is not None and fallback[0] == wanted and used in ("", fallback[1])
+
         for mode in MODES:
-            fallback = self._fell_back.get((mode, "ocr"))
-            ocr = self._in_use[mode]["ocr"] or (fallback[0] if fallback else labels.get(self._ocr_choice(p, mode),
-                                                                                        "Windows OCR"))
-            ocr_lines[mode] = f"{ocr} — {fallback[1]}" if fallback else ocr
+            wanted = labels.get(self._ocr_choice(p, mode), "Windows OCR")
+            used, fallback = self._in_use[mode]["ocr"], self._fell_back.get((mode, "ocr"))
+            if applies(fallback, wanted, used):
+                ocr_lines[mode] = f"{fallback[1]} — {fallback[0]}: {fallback[2]}"
+            else:
+                ocr_lines[mode] = used or wanted
             provider, model, reason = self._resolve(p, mode)
             chosen = (model or self.config.translator.model) if provider == "local" else NAMES.get(provider, provider)
-            fallback = self._fell_back.get((mode, "translator"))
-            translator = self._in_use[mode]["translator"] or (fallback[0] if fallback and not reason else chosen)
-            note = reason or (fallback[1] if fallback else "")
-            translator_lines[mode] = f"{translator} — {note}" if note else translator
+            wanted = NAMES.get(p.provider(mode), p.provider(mode))
+            used, fallback = self._in_use[mode]["translator"], self._fell_back.get((mode, "translator"))
+            if reason:  # resolved before running: the choice is not usable yet
+                translator_lines[mode] = f"{used or chosen} — {reason}"
+            elif applies(fallback, wanted, used):
+                translator_lines[mode] = f"{fallback[1]} — {fallback[0]}: {fallback[2]}"
+            else:
+                translator_lines[mode] = used or chosen
         return {"in_use_ocr": ocr_lines, "in_use_translator": translator_lines}
 
     def _available_provider(self, profile, mode: str) -> str:
@@ -773,6 +793,7 @@ class TrayApp(QObject):
         return f"Sẵn sàng: {self.config.translator.model}"
 
     def _connect(self, worker) -> None:
+        self._forget_in_use()  # a new worker: nothing has run on it yet
         # Connected before the worker thread starts, to bound methods of this UI-thread object.
         worker.ready.connect(self._on_ready)
         worker.failed.connect(self._on_failed)
@@ -1016,7 +1037,7 @@ class TrayApp(QObject):
     def _on_fallback(self, mode: str, wanted: str, used: str, reason: str) -> None:
         if self._current() and mode in MODES:
             kind = "ocr" if used == "Windows OCR" else "translator"
-            self._fell_back[(mode, kind)] = (used, f"{wanted}: {reason}")
+            self._fell_back[(mode, kind)] = (wanted, used, reason)
             self.refresh_window()
 
     @Slot(int, object)
@@ -1813,12 +1834,14 @@ class TrayApp(QObject):
 
         self._preparing.discard(provider)
         state = f"Lỗi tải mô hình: {error}" if error else self._provider_states(KeyStore(self._data_dir()))[provider]
-        installed = None
-        if provider == "hy-mt":
-            installed = assets.hy_mt_ready(self._data_dir())
+        installed = assets.hy_mt_ready(self._data_dir()) if provider == "hy-mt" else None
+        if not error:  # a mode that chose it (and ran the default meanwhile) switches now
             self._worker_game = None
-            if installed and self._selected_live and self._window_profile().provider("live") == "hy-mt":
+            p = self._window_profile()
+            if self._selected_live and p.provider("live") == provider:
                 self._restart_live()
+            else:
+                self._send_set_game(p)
         if self._provider_settings is not None:
             try:
                 self._provider_settings.set_provider_state(provider, state, hy_mt_installed=installed)
@@ -2138,9 +2161,16 @@ class TrayApp(QObject):
             self._send_set_game(p)
         self._show_analysis_notice("Có kết quả phân tích mới — bấm để xem")
 
+    def _forget_in_use(self) -> None:
+        self._in_use = {mode: {"ocr": "", "translator": ""} for mode in MODES}
+        self._fell_back.clear()
+
     def _send_set_game(self, p: Profile) -> None:
         if self.worker is None or self._worker_game == p.id:
             return
+        if self._in_use_game != p.id:  # another game: the last one's runs say nothing about it
+            self._forget_in_use()
+            self._in_use_game = p.id
         user = self._user_glossary(p.id)
         glossaries = ([str(user)] if user.exists() else []) + [str(g) for g in game_glossaries()] + [str(COMMON_GLOSSARY)]
         self._set_game_job = next(self._ids)

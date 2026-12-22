@@ -214,3 +214,22 @@ def test_local_translator_loads_the_model_it_is_given(monkeypatch, tmp_path):
     translator = factory.local_translator(cfg, "opus-mt-big", None)
     translator.warm_up()
     assert translator.model_id == "opus-mt-big" and asked == ["opus-mt-big"]
+
+
+def test_a_new_game_reports_a_fallback_again():
+    from app.gui.worker import TranslationWorker
+
+    w = TranslationWorker.__new__(TranslationWorker)
+    w._fell_back = set()
+    sent = []
+
+    class _Signal:
+        def emit(self, *args):
+            sent.append(args)
+
+    w.fallback = _Signal()
+    assert w._report_fallback("live", "Gemini", "opus-mt-en-vi", "timeout")
+    assert not w._report_fallback("live", "Gemini", "opus-mt-en-vi", "timeout")
+    w._forget_fallbacks()  # set_game: the user may have fixed it; say it again if it happens again
+    assert w._report_fallback("live", "Gemini", "opus-mt-en-vi", "timeout")
+    assert len(sent) == 2

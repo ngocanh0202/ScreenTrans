@@ -374,6 +374,10 @@ class TranslationWorker(QObject):
         if self._report_fallback(mode, label, WINDOWS_OCR, str(error) or type(error).__name__):
             self.notice.emit(f"{label} không dùng được ({error}); dùng Windows OCR.")
 
+    def _forget_fallbacks(self) -> None:
+        """A new game / new settings: the user may have fixed the cause, so a fallback is reported again."""
+        self._fell_back.clear()
+
     def _report_fallback(self, mode: str, wanted: str, got: str, reason: str) -> bool:
         key = (mode, wanted, got)
         if key in self._fell_back:
@@ -480,6 +484,7 @@ class TranslationWorker(QObject):
                 self._prepare(job)
                 return
             if job.mode == "set_game":
+                self._forget_fallbacks()
                 from pathlib import Path
 
                 from app.glossary import Glossary
