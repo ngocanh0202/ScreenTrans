@@ -13,7 +13,6 @@ data class SettingsValues(
     val textScale: Float,
     val growLong: Boolean,
     val game: String,
-    val ocrEngine: String = "paddle",
     val translation: String = "",
     val screenScope: Boolean = false,
     val ocrScale: Float = 1f,
@@ -26,7 +25,6 @@ class SettingsPanel(
     onReadable: (Boolean) -> Unit,
     onScale: (up: Boolean) -> Unit,
     onGrowLong: (Boolean) -> Unit,
-    onOcrEngine: (engine: String) -> Unit,
     onOcrScale: (Float) -> Unit,
     onTranslation: () -> Unit,
     onModels: () -> Unit,
@@ -38,8 +36,6 @@ class SettingsPanel(
     private val likeGame = context.dashboardButton("Giống game", icon = context.getDrawable(R.drawable.ic_outline_display)?.apply { setTint(ScreenTheme.primary) }) { onReadable(false) }
     private val grow = context.dashboardButton("Luôn trong màn hình", icon = context.getDrawable(R.drawable.ic_outline_screen)?.apply { setTint(ScreenTheme.primary) }) { onGrowLong(true) }
     private val shrink = context.dashboardButton("Thu nhỏ để vừa", icon = context.getDrawable(R.drawable.ic_outline_screen)?.apply { setTint(ScreenTheme.primary) }) { onGrowLong(false) }
-    private val paddle = context.dashboardButton(OCR_OPTIONS.getValue("paddle"), icon = context.getDrawable(R.drawable.ic_outline_ocr)?.apply { setTint(ScreenTheme.primary) }) { onOcrEngine("paddle") }
-    private val mlkit = context.dashboardButton(OCR_OPTIONS.getValue("mlkit"), icon = context.getDrawable(R.drawable.ic_outline_ocr)?.apply { setTint(ScreenTheme.primary) }) { onOcrEngine("mlkit") }
     private val scale = context.dashboardLabel("", 15f, bold = true).apply { gravity = android.view.Gravity.CENTER }
     private val ocrScaleId = android.view.View.generateViewId()
     private val ocrScales = linkedMapOf(1f to "Thường (×1)", 1.5f to "Chữ nhỏ (×1,5)", 2f to "Chữ rất nhỏ (×2)")
@@ -88,7 +84,7 @@ class SettingsPanel(
         body.addDashboardCard("Bộ dịch").apply {
             addDashboardItem(profile)
             addDashboardItem(translation)
-            addDashboardItem(context.dashboardButton("Quản lý model ngoại tuyến", icon = context.getDrawable(R.drawable.ic_outline_model)?.apply { setTint(ScreenTheme.primary) }) { open(onModels) })
+            addDashboardItem(context.dashboardButton("Quản lý model", icon = context.getDrawable(R.drawable.ic_outline_model)?.apply { setTint(ScreenTheme.primary) }) { open(onModels) })
         }
         body.addDashboardCard("Hiển thị").apply {
             addDashboardItem(context.dashboardLabel("Kiểu bản dịch", 13f))
@@ -103,8 +99,7 @@ class SettingsPanel(
             addDashboardItem(context.dashboardRow(grow, shrink))
         }
         body.addDashboardCard("Nhận diện chữ (OCR)").apply {
-            addDashboardItem(paddle)
-            addDashboardItem(mlkit)
+            // which OCR each mode uses is chosen per game on the home page (spec 2026-12-22, decision 4)
             addDashboardItem(context.dashboardLabel("Độ nhận diện chữ", 13f))
             addDashboardItem(ocrScale)
         }
@@ -131,8 +126,6 @@ class SettingsPanel(
         grow.markDashboardChoice(values.growLong)
         shrink.markDashboardChoice(!values.growLong)
         scale.text = "${(values.textScale * 100).toInt()}%"
-        paddle.markDashboardChoice(values.ocrEngine == "paddle")
-        mlkit.markDashboardChoice(values.ocrEngine != "paddle")
         ocrScale.text = ocrScales[values.ocrScale] ?: ocrScales.getValue(1f)
     }
 

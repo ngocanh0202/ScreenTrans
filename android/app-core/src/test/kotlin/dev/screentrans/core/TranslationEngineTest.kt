@@ -498,7 +498,7 @@ class TranslationEngineTest {
             testScheduler.advanceUntilIdle()
         }
         val fallbacks = events.filterIsInstance<EngineEvent.Fallback>()
-        assertEquals(listOf(EngineEvent.Fallback("live", "gone", "fake", "Chưa tải"),
+        assertEquals(listOf(EngineEvent.Fallback("live", "gone", "fake", "gone chưa tải xong"),
             EngineEvent.Fallback("one_shot", "PP-OCRv5", "ML Kit", "no OpenCV")), fallbacks)
         assertEquals(listOf("VI Kit line."), events.filterIsInstance<EngineEvent.Done>().single { it.jobId == 3 }.segments.map { it.translation })
     }

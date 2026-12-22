@@ -13,20 +13,25 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import dev.screentrans.R
+import dev.screentrans.core.model.CatalogItem
 import dev.screentrans.core.model.ModelRow
 
 /**
- * "🧠 Model" (Phase 5): the published models (Hugging Face) and the ones on the phone, one row each with
- * [Tải / Cập nhật] [Dùng] [Xóa]. The controller downloads and calls [render] with the new rows / progress.
- * Same as the Windows "Quản lý model" window. The 🔒 row: a read-only Hugging Face token for the private model list
+ * "Quản lý model": every translator of the phone in one list, Ngoại tuyến (the Marian models: published, private 🔒 and
+ * downloaded) then Trực tuyến (the LLM providers), a small status line under each name (spec 2026-12-22 §4), and
+ * the row's buttons: [Tải về / Cập nhật] [Cho Dịch một lần] [Cho Live] [Xóa], or [Cấu hình…] for an online one.
+ * The controller downloads and calls [render] with the new rows / progress, like the Windows "Quản lý model" page.
+ * The 🔒 part: a read-only Hugging Face token for the private model list
  * (docs/superpowers/specs/2026-11-25-private-model-list-design.md), never shown again once saved.
  */
 @SuppressLint("ViewConstructor")
 class ModelsPanel(
     context: Context,
     private val onDownload: (ModelRow) -> Unit,
-    private val onUse: (ModelRow) -> Unit,
+    /** Use the row for one mode ("one_shot" | "live") of the game being set. */
+    private val onUse: (CatalogItem, mode: String) -> Unit,
     private val onDelete: (ModelRow) -> Unit,
+    private val onConfigure: (provider: String) -> Unit,
     private val onClose: () -> Unit,
     repo: String = "",
     private val onSaveToken: (repo: String, token: String) -> Unit = { _, _ -> },
@@ -49,7 +54,7 @@ class ModelsPanel(
         background = ScreenTheme.panel(context)
         val pad = context.dp(12)
         setPadding(pad, pad, pad, pad)
-        addView(TextView(context).apply { text = "Model dịch trên máy"; textSize = 16f; setTextColor(ScreenTheme.text) })
+        addView(TextView(context).apply { text = "Quản lý model"; textSize = 16f; setTextColor(ScreenTheme.text) })
         addView(note)
         addView(TextView(context).apply { text = "Model riêng tư"; textSize = 13f; setTextColor(ScreenTheme.text) })
         addView(repoField)
@@ -93,45 +98,54 @@ class ModelsPanel(
         deleteToken.setOnClickListener { if (deleteToken.isEnabled) onDeleteToken() }
     }
 
-    /** [busy]: the model being downloaded (its buttons and the others are disabled), [message] under the title. */
-    fun render(rows: List<ModelRow>, busy: String?, message: String) {
+    /**
+     * [items]: the translator catalog (TranslatorCatalog.build, statuses with "Đang dùng cho …"), [rows]: the Marian
+     * models' rows by id, [busy]: the model being downloaded (every download / delete waits for it),
+     * [message] under the title.
+     */
+    fun render(items: List<CatalogItem>, rows: Map<String, ModelRow>, busy: String?, message: String) {
         note.text = message
         list.removeAllViews()
-        for (r in rows) {
-            val status = when (r.status) {
-                "installed" -> "Đã tải"
-                "bundled" -> "Có sẵn trong app"
-                "update" -> "Có bản mới (${mb(r.download)})"
-                else -> "Chưa tải (${mb(r.download)})"
+        val free = busy == null
+        for ((group, heading) in listOf("offline" to "Ngoại tuyến", "online" to "Trực tuyến")) {
+            val members = items.filter { it.group == group }
+            if (members.isEmpty()) continue
+            list.addView(TextView(context).apply {
+                text = heading; textSize = 13f; setTextColor(ScreenTheme.primary); typeface = Typeface.DEFAULT_BOLD
+                setPadding(0, context.dp(8), 0, context.dp(2))
+            })
+            for (item in members) {
+                val row = rows[item.model].takeIf { item.provider == "local" }
+                list.addView(LinearLayout(context).apply {
+                    orientation = VERTICAL
+                    background = GradientDrawable().apply { setColor(idle); cornerRadius = context.dp(9).toFloat() }
+                    setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
+                    addView(TextView(context).apply {
+                        text = item.label
+                        textSize = 14f; setTextColor(ScreenTheme.text)
+                        typeface = if (item.usedFor.isNotEmpty()) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    })
+                    addView(TextView(context).apply {
+                        text = item.status + (row?.version?.let { " · bản $it" } ?: "")
+                        textSize = 12f; setTextColor(ScreenTheme.muted)
+                    })
+                    addView(FlowLayout(context).apply {
+                        if (row != null && item.state in setOf("missing", "update", "failed")) {
+                            val update = item.state == "update"
+                            val label = when (item.state) { "update" -> "Cập nhật"; "failed" -> "Tải lại"; else -> "Tải về" }
+                            addView(action(label, free, if (update) R.drawable.ic_outline_update else R.drawable.ic_outline_download) { onDownload(row) })
+                        }
+                        if (item.group == "online") addView(action("Cấu hình…", true, R.drawable.ic_outline_settings) { onConfigure(item.provider) })
+                        // a missing model is downloaded first, a provider without key opens its page (the controller decides)
+                        for ((mode, label) in listOf("one_shot" to "Cho Dịch một lần", "live" to "Cho Live")) {
+                            if (mode !in item.usedFor) addView(action(label, free || item.group == "online", R.drawable.ic_outline_check) { onUse(item, mode) })
+                        }
+                        if (row != null && row.deletable && !row.active) addView(action("Xóa", free, R.drawable.ic_outline_delete) { onDelete(row) })
+                    })
+                }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { setMargins(0, context.dp(4), 0, context.dp(4)) })
             }
-            list.addView(LinearLayout(context).apply {
-                orientation = VERTICAL
-                background = GradientDrawable().apply { setColor(idle); cornerRadius = context.dp(9).toFloat() }
-                setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
-                addView(TextView(context).apply {
-                    text = r.label + if (r.active) " · đang dùng" else ""
-                    textSize = 14f; setTextColor(ScreenTheme.text); typeface = if (r.active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                })
-                addView(TextView(context).apply {
-                    text = status + (r.version?.let { " · bản $it" } ?: "")
-                    textSize = 12f; setTextColor(ScreenTheme.muted)
-                })
-                addView(LinearLayout(context).apply {
-                    orientation = HORIZONTAL
-                    gravity = Gravity.END
-                    val free = busy == null
-                    if (r.status == "missing" || r.status == "update") {
-                        val icon = if (r.status == "update") R.drawable.ic_outline_update else R.drawable.ic_outline_download
-                        addView(action(if (r.status == "update") "Cập nhật" else "Tải về", free, icon) { onDownload(r) })
-                    }
-                    if (!r.active) addView(action("Dùng", free, R.drawable.ic_outline_check) { onUse(r) })
-                    if (r.deletable && !r.active) addView(action("Xóa", free, R.drawable.ic_outline_delete) { onDelete(r) })
-                })
-            }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { setMargins(0, context.dp(4), 0, context.dp(4)) })
         }
     }
-
-    private fun mb(bytes: Long) = "${bytes / 1_000_000} MB"
 
     private fun textField(hint: String, type: Int) = EditText(context).apply {
         this.hint = hint

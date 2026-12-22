@@ -19,7 +19,7 @@ data class Profile(
     val scope: String = "region",
     /** Live colours: "match" (sampled from the game) or "classic" (white on dark); font size always matches. */
     val style: String = "match",
-    /** OCR engine for this game: "auto" = the platform default (Android: mlkit). */
+    /** OCR engine for this game: "auto" = the platform default (Android: the OCR saved in prefs, new phones PaddleOCR). */
     val ocr: String = "auto",
     val engine: String = "local",
     val llmNotes: String = "",  // about the game / characters, sent with LLM requests  // translation engine: local | gemini | openai | claude | kaggle

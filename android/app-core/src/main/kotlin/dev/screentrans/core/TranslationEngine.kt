@@ -311,7 +311,7 @@ class TranslationEngine<I>(
             if (tr == null && name != null) fallback(mode, name, default.second, why ?: "Không dùng được")
             val model = choice?.model.orEmpty()
             locals[mode] = if (model.isBlank() || model == default.second) default
-            else (b.localFor?.invoke(model) ?: default.also { fallback(mode, model, default.second, "Chưa tải") })
+            else (b.localFor?.invoke(model) ?: default.also { fallback(mode, model, default.second, "$model chưa tải xong") })
         }
         choices = c.modes
     }

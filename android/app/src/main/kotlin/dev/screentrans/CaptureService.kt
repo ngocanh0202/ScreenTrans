@@ -16,6 +16,7 @@ import android.os.IBinder
 import android.os.Looper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 
 internal enum class DashboardAction { REGION, ONCE, START_LIVE, STOP_LIVE }
 
@@ -100,6 +101,7 @@ class CaptureService : Service() {
         projection = null
         _running.value = false
         _liveRunning.value = false
+        _inUse.value = InUseState()  // the engine is gone: nothing is in use
         super.onDestroy()
     }
 
@@ -114,6 +116,25 @@ class CaptureService : Service() {
         val running: StateFlow<Boolean> = _running
         private val _liveRunning = MutableStateFlow(false)
         val liveRunning: StateFlow<Boolean> = _liveRunning
+        private val _inUse = MutableStateFlow(InUseState())
+        /** What each mode's last run really used, and why it fell back (the home page's "Đang dùng" lines). */
+        val inUse: StateFlow<InUseState> = _inUse
+
+        internal fun reportUsed(mode: String, ocr: String, translator: String) = _inUse.update { s ->
+            s.copy(used = s.used + listOfNotNull(
+                (mode to "translator") to translator,
+                ocr.takeIf { it.isNotEmpty() }?.let { (mode to "ocr") to it },  // a Live translation reads nothing
+            ))
+        }
+
+        internal fun reportFallback(mode: String, wanted: String, used: String, reason: String) =
+            _inUse.update { s -> s.copy(fellBack = s.fellBack + ((mode to wanted) to (used to reason))) }
+
+        /** [mode]'s choice of [kind] ("ocr" | "translator") changed: show the new choice until it runs. */
+        fun forgetUsed(mode: String, kind: String) = _inUse.update { s -> s.copy(used = s.used - (mode to kind)) }
+
+        /** Another game: its own choices until they run. Fallback reasons stay (the engine reports each once). */
+        internal fun forgetAllUsed() = _inUse.update { s -> s.copy(used = emptyMap()) }
 
         fun start(context: Context, resultCode: Int, data: Intent) {
             val i = Intent(context, CaptureService::class.java).putExtra(EXTRA_CODE, resultCode).putExtra(EXTRA_DATA, data)
@@ -141,3 +162,12 @@ class CaptureService : Service() {
         }
     }
 }
+
+/**
+ * [used]: (mode, "ocr" | "translator") → the engine's label of what ran; [fellBack]: (mode, wanted) → (used, reason),
+ * as the engine reported them (EngineEvent.Used / Fallback).
+ */
+data class InUseState(
+    val used: Map<Pair<String, String>, String> = emptyMap(),
+    val fellBack: Map<Pair<String, String>, Pair<String, String>> = emptyMap(),
+)

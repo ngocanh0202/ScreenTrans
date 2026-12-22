@@ -22,7 +22,6 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -30,8 +29,8 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import dev.screentrans.core.Step
 import dev.screentrans.core.nextStep
+import dev.screentrans.core.profile.Profile
 import dev.screentrans.core.profile.ProfileLogic
-import dev.screentrans.ui.OCR_OPTIONS
 import dev.screentrans.ui.Prefs
 import dev.screentrans.ui.ScreenTheme
 import dev.screentrans.ui.SettingsPanel
@@ -61,8 +60,11 @@ class MainActivity : Activity() {
     private lateinit var chooseRegion: Button
     private lateinit var oneShot: Button
     private lateinit var live: Button
-    private lateinit var model: Button
-    private lateinit var ocr: Button
+    // per mode (Profile.ONE_SHOT / LIVE): the choice buttons and the "Đang dùng: …" line under each
+    private val translatorButtons = HashMap<String, Button>()
+    private val translatorInUse = HashMap<String, TextView>()
+    private val ocrButtons = HashMap<String, Button>()
+    private val ocrInUse = HashMap<String, TextView>()
     private val pages = ArrayDeque<View>()
     private var unregisterPageBack: (() -> Unit)? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -82,8 +84,10 @@ class MainActivity : Activity() {
 
             override fun changed(change: SettingsChange) {
                 CaptureService.settingsChanged(change)
-                refresh()
+                this@MainActivity.refresh()
             }
+
+            override fun refresh() = this@MainActivity.refresh()
         })
     }
 
@@ -110,6 +114,8 @@ class MainActivity : Activity() {
         refresh()
         scope.launch { CaptureService.running.collect { refresh() } }
         scope.launch { CaptureService.liveRunning.collect { refresh() } }
+        scope.launch { CaptureService.inUse.collect { refresh() } }
+        screens.prefetchModels()  // the translator menus list the published models too
         UpdateCenter.maybeCheck(this, scope) {
             refresh()
             content.post { maybeAskUpdate() }
@@ -150,21 +156,30 @@ class MainActivity : Activity() {
             addDashboardItem(live)
         }
 
+        // spec 2026-12-22 §3: one row per mode, what really runs under each choice
         body.addDashboardCard("Bộ dịch").apply {
-            model = dashboardButton("", icon = outlineIcon(R.drawable.ic_outline_translate, ScreenTheme.primary)) { screens.showTranslationChoices(model) }
-            addDashboardItem(model)
+            for ((mode, title) in MODES) {
+                addDashboardItem(dashboardLabel(title, 13f))
+                val button = dashboardButton("", icon = outlineIcon(R.drawable.ic_outline_translate, ScreenTheme.primary)) {
+                    screens.showTranslatorChoices(translatorButtons.getValue(mode), mode)
+                }
+                translatorButtons[mode] = button
+                addDashboardItem(button, 3)
+                translatorInUse[mode] = dashboardLabel("", 12f, ScreenTheme.muted).also { addDashboardItem(it, 2) }
+            }
         }
 
         body.addDashboardCard("Nhận diện chữ (OCR)").apply {
-            ocr = dashboardButton("", icon = outlineIcon(R.drawable.ic_outline_ocr, ScreenTheme.primary)) {
-                PopupMenu(this@MainActivity, ocr).apply {
-                    OCR_OPTIONS.forEach { (key, label) ->
-                        menu.add(label).setOnMenuItemClickListener { screens.setOcr(key); true }
-                    }
-                    show()
+            addDashboardItem(dashboardLabel("Bỏ sót chữ nhỏ? Tăng “Độ nhận diện chữ” trong Cài đặt.", 12f, ScreenTheme.muted), 2)
+            for ((mode, title) in MODES) {
+                addDashboardItem(dashboardLabel(title, 13f))
+                val button = dashboardButton("", icon = outlineIcon(R.drawable.ic_outline_ocr, ScreenTheme.primary)) {
+                    screens.showOcrChoices(ocrButtons.getValue(mode), mode)
                 }
+                ocrButtons[mode] = button
+                addDashboardItem(button, 3)
+                ocrInUse[mode] = dashboardLabel("", 12f, ScreenTheme.muted).also { addDashboardItem(it, 2) }
             }
-            addDashboardItem(ocr)
         }
 
         body.addDashboardCard("Công cụ").apply {
@@ -341,10 +356,18 @@ class MainActivity : Activity() {
                 if (translatingLive) ScreenTheme.text else ScreenTheme.primary,
             ), null, null, null,
         )
-        model.text = values.translation
-        model.contentDescription = "Chọn model dịch. ${values.translation}"
-        ocr.text = OCR_OPTIONS[values.ocrEngine] ?: OCR_OPTIONS.getValue("paddle")
-        ocr.contentDescription = "Chọn bộ nhận diện chữ. ${ocr.text}"
+        for ((mode, title) in MODES) {
+            translatorButtons.getValue(mode).apply {
+                text = screens.translatorChoice(mode)
+                contentDescription = "Chọn bộ dịch cho $title. $text"
+            }
+            translatorInUse.getValue(mode).text = screens.translatorInUse(mode)
+            ocrButtons.getValue(mode).apply {
+                text = screens.ocrChoice(mode)
+                contentDescription = "Chọn bộ nhận diện chữ cho $title. $text"
+            }
+            ocrInUse.getValue(mode).text = screens.ocrInUse(mode)
+        }
         (pages.lastOrNull() as? SettingsPanel)?.render(values)
     }
 
@@ -387,5 +410,6 @@ class MainActivity : Activity() {
         const val REQ_NOTIFY = 1
         const val REQ_CAPTURE = 2
         const val IN_SETTINGS = "screen_settings"
+        val MODES = listOf(Profile.ONE_SHOT to "Dịch một lần", Profile.LIVE to "Live")
     }
 }

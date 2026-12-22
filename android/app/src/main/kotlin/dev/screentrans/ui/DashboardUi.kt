@@ -9,6 +9,7 @@ import android.graphics.drawable.RippleDrawable
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.Menu
@@ -27,6 +28,16 @@ internal fun Menu.addConnectionHeading(title: String) {
         setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
     add(highlighted).isEnabled = false
+}
+
+/** A menu row: "✓ " when [current], [label], then [status] smaller and muted ("Chưa tải · 300 MB"). */
+internal fun choiceText(label: String, status: String, current: Boolean = false): CharSequence {
+    val head = (if (current) "✓ " else "") + label
+    if (status.isEmpty()) return head
+    return SpannableString("$head · $status").apply {
+        setSpan(ForegroundColorSpan(ScreenTheme.muted), head.length, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        setSpan(RelativeSizeSpan(0.85f), head.length, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
 }
 
 internal fun Context.dashboardLabel(label: String, size: Float, color: Int = ScreenTheme.text, bold: Boolean = false) =

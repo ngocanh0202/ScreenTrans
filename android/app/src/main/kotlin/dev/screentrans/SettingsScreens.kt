@@ -11,23 +11,29 @@ import dev.screentrans.core.Layout
 import dev.screentrans.core.llm.DEFAULT_MODELS
 import dev.screentrans.core.llm.NAMES
 import dev.screentrans.core.llm.SUGGESTED_MODELS
+import dev.screentrans.core.model.CatalogItem
+import dev.screentrans.core.model.InUse
 import dev.screentrans.core.model.ManifestModel
 import dev.screentrans.core.model.ModelCatalog
 import dev.screentrans.core.model.ModelRow
 import dev.screentrans.core.model.ModelStore
-import dev.screentrans.core.ui.LlmPrefsLogic
+import dev.screentrans.core.model.OnlineProvider
+import dev.screentrans.core.model.TranslatorCatalog
+import dev.screentrans.core.profile.Profile
 import dev.screentrans.engine.AppEngine
 import dev.screentrans.engine.KeyVault
 import dev.screentrans.profile.ProfileRepo
 import dev.screentrans.ui.LlmPanel
 import dev.screentrans.ui.LlmValues
 import dev.screentrans.ui.ModelsPanel
+import dev.screentrans.ui.OCR_OPTIONS
 import dev.screentrans.ui.PanelTile
 import dev.screentrans.ui.Prefs
 import dev.screentrans.ui.SettingsPanel
 import dev.screentrans.ui.SettingsValues
 import dev.screentrans.ui.TermsPanel
 import dev.screentrans.ui.addConnectionHeading
+import dev.screentrans.ui.choiceText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -56,6 +62,9 @@ interface SettingsHost {
 
     /** A change was saved: apply it to the running engine / Live. */
     fun changed(change: SettingsChange)
+
+    /** Something this host shows changed without a setting (download progress): draw it again. */
+    fun refresh() {}
 }
 
 /**
@@ -75,6 +84,9 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private var modelsPanel: ModelsPanel? = null
     private var manifest: List<ManifestModel>? = null
     private var modelBusy: String? = null
+    private val downloading = HashMap<String, Int>()  // "local/<id>" → percent (TranslatorCatalog keys)
+    private val failedDownloads = HashSet<String>()
+    private var deleteArmed: String? = null           // a model other games use: the second "Xóa" deletes it
     private var privateIds: Set<String> = emptySet()
     private var dataPanel: dev.screentrans.ui.DataPanel? = null
 
@@ -84,7 +96,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         SettingsValues(
             readable = p.style == "classic", textScale = prefs.textScale,
             growLong = prefs.longText != "shrink", game = repo.label(p.id),
-            ocrEngine = prefs.ocrEngine, translation = translationName(p.providerFor(dev.screentrans.core.profile.Profile.ONE_SHOT)), screenScope = p.scope == "screen",
+            translation = translationName(p.providerFor(Profile.ONE_SHOT)), screenScope = p.scope == "screen",
             ocrScale = prefs.ocrScale,
         )
     }
@@ -97,10 +109,150 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         host.changed(SettingsChange.SCOPE)
     }
 
-    fun setOcr(engine: String) {
-        if (engine == prefs.ocrEngine) return
-        prefs.ocrEngine = engine
-        host.changed(SettingsChange.OCR)
+    // ---- per-mode OCR and translator (home page, spec 2026-12-22 §3) ------------------------------
+    /** "auto": the OCR saved before choices were per game (new phones: PaddleOCR). */
+    private fun ocrName(key: String): String = if (key == "paddle" || key == "mlkit") key else prefs.ocrEngine
+
+    /** The engine's label of an OCR (AppEngine.PADDLE / ML_KIT), shown with its full name. */
+    private fun ocrDisplay(label: String): String = when (label) {
+        AppEngine.PADDLE -> OCR_OPTIONS.getValue("paddle")
+        AppEngine.ML_KIT -> OCR_OPTIONS.getValue("mlkit")
+        else -> label
+    }
+
+    private fun ocrLabel(key: String): String =
+        if (key == "paddle" || key == "mlkit") OCR_OPTIONS.getValue(key) else "Tự động (${OCR_OPTIONS[prefs.ocrEngine] ?: prefs.ocrEngine})"
+
+    fun ocrChoice(mode: String): String = ocrLabel(profile().ocrFor(mode))
+
+    fun ocrInUse(mode: String): String {
+        val chosen = if (ocrName(profile().ocrFor(mode)) == "paddle") AppEngine.PADDLE else AppEngine.ML_KIT
+        val state = CaptureService.inUse.value
+        val used = state.used[mode to "ocr"] ?: return InUse.line(ocrDisplay(chosen), null)
+        return InUse.line(ocrDisplay(used), InUse.reason(chosen, used, fellBack(mode)))
+    }
+
+    fun showOcrChoices(anchor: View, mode: String) {
+        val current = profile().ocrFor(mode)
+        PopupMenu(context, anchor).apply {
+            for (key in listOf("auto", "paddle", "mlkit")) {
+                menu.add(choiceText(ocrLabel(key), "", key == current || (key == "auto" && current !in OCR_OPTIONS)))
+                    .setOnMenuItemClickListener { setOcr(mode, key); true }
+            }
+            show()
+        }
+    }
+
+    fun setOcr(mode: String, engine: String) {
+        val p = profile()
+        if (p.ocrFor(mode) == engine) return
+        repo.save(p.withChoice(mode, ocr = engine))
+        CaptureService.forgetUsed(mode, "ocr")
+        host.changed(SettingsChange.GAME)  // the engine reads with the game's choice (no reload)
+    }
+
+    private fun fellBack(mode: String): Map<String, Pair<String, String>> =
+        CaptureService.inUse.value.fellBack.filterKeys { it.first == mode }.mapKeys { it.key.second }
+
+    /** The on-device model the engine loads as everyone's default (a deleted download: the bundled one). */
+    private fun defaultModelId(): String =
+        prefs.modelId.takeIf { it == AppEngine.MODEL_ID || modelStore.dirFor(it) != null } ?: AppEngine.MODEL_ID
+
+    /** A cloud provider's model when the game names none: the app-wide one of that mode (spec decision 1). */
+    private fun globalModel(engine: String, mode: String): String =
+        (if (mode == Profile.LIVE) prefs.llmLiveModels[engine]?.takeIf { it.isNotBlank() } else null)
+            ?: prefs.llmModels[engine] ?: DEFAULT_MODELS[engine].orEmpty()
+
+    /** (provider, model) [mode] of [p] uses: the local model id resolved, a cloud model "" = the app-wide one. */
+    private fun choice(p: Profile, mode: String): Pair<String, String> {
+        val provider = p.providerFor(mode)
+        return provider to if (provider == "local") p.modelFor(mode).ifBlank { defaultModelId() } else p.modelFor(mode)
+    }
+
+    private fun onlineProviders(): List<OnlineProvider> = NAMES.map { (engine, name) ->
+        OnlineProvider(engine, name, keyVault.has(engine), needsUrl = engine == "kaggle", hasUrl = prefs.kaggleUrl.isNotBlank())
+    }
+
+    /** Every translator of the phone with its status; [withUse]: "Đang dùng cho …" of the game being set. */
+    private fun catalog(withUse: Boolean): List<CatalogItem> {
+        val p = profile()
+        val choices = if (withUse) mapOf(Profile.ONE_SHOT to choice(p, Profile.ONE_SHOT), Profile.LIVE to choice(p, Profile.LIVE)) else null
+        return TranslatorCatalog.build(modelRows(), emptyList(), onlineProviders(), downloading, failedDownloads, choices)
+    }
+
+    private fun windowsOnly(provider: String) = when (provider) {
+        "hy-mt" -> "Hy-MT"
+        "firefox" -> "Firefox Translations"
+        "google" -> "Google Dịch"
+        else -> provider
+    }
+
+    fun translatorChoice(mode: String): String {
+        val (provider, model) = choice(profile(), mode)
+        return when {
+            provider == "local" -> modelName(model)
+            provider in NAMES -> NAMES.getValue(provider) + model.ifBlank { globalModel(provider, mode) }.let { if (it.isBlank()) "" else " · $it" }
+            else -> windowsOnly(provider)
+        }
+    }
+
+    /** The engine's label of a translator (a model id or a provider name), as the home page names it. */
+    private fun translatorDisplay(label: String): String = if (label in NAMES.values) label else modelName(label)
+
+    fun translatorInUse(mode: String): String {
+        val (provider, model) = choice(profile(), mode)
+        val used = CaptureService.inUse.value.used[mode to "translator"]
+        if (provider !in Profile.ENGINES) {  // Windows-only: the engine runs the default model
+            return InUse.line(translatorDisplay(used ?: defaultModelId()), "Chỉ có trên Windows")
+        }
+        val chosen = if (provider == "local") model else NAMES.getValue(provider)
+        if (used != null) return InUse.line(translatorDisplay(used), InUse.reason(chosen, used, fellBack(mode)))
+        val item = catalog(withUse = false).firstOrNull { it.provider == provider && (provider != "local" || it.model == model) }
+            ?: CatalogItem("local", model, "offline", modelName(model), "missing", "")  // not in any list read yet
+        val (shown, reason) = InUse.resolve(item, chosen, defaultModelId())
+        return InUse.line(translatorDisplay(shown), reason)
+    }
+
+    /** The home page's translator menu for [mode]: every catalog item under its group heading, with its status. */
+    fun showTranslatorChoices(anchor: View, mode: String) {
+        val game = host.gameId()
+        val (provider, model) = choice(profile(game), mode)
+        val items = catalog(withUse = false)
+        val popup = PopupMenu(context, anchor)
+        popup.menu.addConnectionHeading("Ngoại tuyến")
+        items.filter { it.group == "offline" }.forEach { item ->
+            popup.menu.add(choiceText(item.label, item.status, provider == "local" && item.model == model))
+                .setOnMenuItemClickListener { chooseTranslator(game, mode, item, item.model); true }
+        }
+        popup.menu.addConnectionHeading("Trực tuyến")
+        items.filter { it.group == "online" }.forEach { item ->
+            val global = globalModel(item.provider, mode)
+            val current = model.ifBlank { global }
+            (listOf(global) + SUGGESTED_MODELS[item.provider].orEmpty()).distinct().forEach { m ->
+                val label = if (m.isBlank()) item.label else "${item.label} · $m"
+                popup.menu.add(choiceText(label, item.status, provider == item.provider && current == m))
+                    .setOnMenuItemClickListener { chooseTranslator(game, mode, item, m); true }
+            }
+        }
+        if (manifest == null) loadModelLists()  // the published models join the menu next time
+        popup.show()
+    }
+
+    /**
+     * [game]'s [mode] translates with [item] ([model]: a Marian id, or a cloud model). Saved at once; a model not on the
+     * phone is downloaded (the mode uses the default meanwhile), a provider without key / server opens its page.
+     */
+    private fun chooseTranslator(game: String, mode: String, item: CatalogItem, model: String) {
+        val stored = if (item.provider == "local") model.takeUnless { it == defaultModelId() }.orEmpty()
+            else model.takeUnless { it == globalModel(item.provider, mode) }.orEmpty()  // "" follows the app-wide one
+        repo.save(profile(game).withChoice(mode, provider = item.provider, model = stored))
+        CaptureService.forgetUsed(mode, "translator")
+        host.changed(SettingsChange.GAME)
+        when (item.state) {
+            "missing", "failed" -> modelRows().firstOrNull { it.id == item.model }?.let(::downloadModel)
+            "no_key", "no_url" -> showLlm(item.provider, model.ifBlank { null }, mode)
+        }
+        renderModels(null)
     }
 
     /** The ⚙ panel: style, text size, long translations, OCR, then [tools] (the host's) and this class's screens. */
@@ -121,10 +273,6 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             onGrowLong = { growLong ->
                 prefs.longText = if (growLong) "grow" else "shrink"
                 host.changed(SettingsChange.STYLE)
-                panel.render(values())
-            },
-            onOcrEngine = { engine ->
-                setOcr(engine)
                 panel.render(values())
             },
             onOcrScale = { scale ->
@@ -162,39 +310,6 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         val provider = NAMES[engine] ?: return "Ngoại tuyến · ${modelName(prefs.modelId)}"
         val model = prefs.llmModels[engine] ?: DEFAULT_MODELS[engine].orEmpty()
         return if (model.isEmpty()) provider else "$provider · $model"
-    }
-
-    fun showTranslationChoices(anchor: View) {
-        val p = profile()
-        val popup = PopupMenu(context, anchor)
-        popup.menu.addConnectionHeading("Ngoại tuyến")
-        localModels().forEach { (id, label) ->
-            popup.menu.add(label).setOnMenuItemClickListener {
-                val changedModel = prefs.modelId != id
-                prefs.modelId = id
-                repo.save(profile(p.id).withEngine("local"))
-                host.changed(if (changedModel) SettingsChange.MODEL else SettingsChange.GAME)
-                true
-            }
-        }
-        popup.menu.addConnectionHeading("Trực tuyến")
-        for ((engine, provider) in NAMES) {
-            val selected = prefs.llmModels[engine] ?: DEFAULT_MODELS[engine].orEmpty()
-            val choices = (listOf(selected) + SUGGESTED_MODELS[engine].orEmpty()).distinct()
-            choices.forEach { model ->
-                popup.menu.add(if (model.isBlank()) provider else "$provider · $model").setOnMenuItemClickListener {
-                    if (!keyVault.has(engine)) {
-                        showLlm(engine, model)
-                    } else {
-                        prefs.llmModels = LlmPrefsLogic.models(prefs.llmModels, engine, model)
-                        repo.save(profile(p.id).copy(engine = engine))
-                        host.changed(SettingsChange.GAME)
-                    }
-                    true
-                }
-            }
-        }
-        popup.show()
     }
 
     // ---- stable release update -----------------------------------------------------------------
@@ -377,7 +492,8 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     }
 
     /** 🌐 Dịch bằng: the game's engine (on-device or a remote LLM), key, model, limit, notes. */
-    fun showLlm(initialEngine: String? = null, initialModel: String? = null) {
+    /** [mode]: opened for one mode, saving sets only its translator; [choose] false (Cấu hình…): key / models only. */
+    fun showLlm(initialEngine: String? = null, initialModel: String? = null, mode: String? = null, choose: Boolean = true) {
         val p = profile()
         val values = LlmValues(
             game = repo.label(p.id), engine = initialEngine ?: p.engine,
@@ -399,7 +515,13 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             }
             if (e.engine == "kaggle") prefs.kaggleUrl = e.kaggleUrl
             prefs.dailyLimit = e.dailyLimit
-            repo.save(profile(p.id).withEngine(e.engine).copy(llmNotes = e.notes))  // the game the panel showed
+            // opened for one mode (its menu / Quản lý model): only that mode; from Cài đặt: the whole game
+            val saved = when {
+                !choose -> profile(p.id)
+                mode != null -> profile(p.id).withChoice(mode, provider = e.engine)
+                else -> profile(p.id).withEngine(e.engine)
+            }
+            repo.save(saved.copy(llmNotes = e.notes))  // the game the panel showed
             if (e.localModelId.isNotEmpty() && e.localModelId != prefs.modelId) {
                 prefs.modelId = e.localModelId
                 host.changed(SettingsChange.MODEL)  // reloads the model, then sends the game again
@@ -437,20 +559,24 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         return ModelCatalog.rows(manifest.orEmpty(), modelStore.installed(), mapOf(AppEngine.MODEL_ID to bundledVersion), prefs.modelId)
     }
 
-    private fun renderModels(message: String) {
-        modelsPanel?.render(modelRows(), modelBusy, message)
+    private var modelsMessage = ""
+
+    /** [message]: the note under the title (null keeps the last one). */
+    private fun renderModels(message: String?) {
+        if (message != null) modelsMessage = message
+        val rows = modelRows()
+        modelsPanel?.render(catalog(withUse = true), rows.associateBy { it.id }, modelBusy, modelsMessage)
     }
 
-    /** 🧠 Model: the published models (Hugging Face), the private list (🔒, with the user's read-only token) and the
-     * downloaded ones; download / use / delete. */
+    /** Quản lý model: every translator in one list (spec 2026-12-22 §4), for the game being set; the private list's
+     * token; download / use for a mode / configure / delete. */
     fun showModels() {
+        deleteArmed = null
         val panel = ModelsPanel(context,
-            onDownload = { r -> downloadModel(r, use = false) },
-            onUse = { r -> if (r.status == "missing") downloadModel(r, use = true) else useModel(r) },
-            onDelete = { r ->
-                modelStore.delete(r.id)
-                renderModels("Đã xóa ${r.label}.")
-            },
+            onDownload = ::downloadModel,
+            onUse = { item, mode -> chooseTranslator(host.gameId(), mode, item, if (item.provider == "local") item.model else "") },
+            onDelete = ::deleteModel,
+            onConfigure = { provider -> showLlm(provider, choose = false) },
             onClose = host::dismiss,
             repo = prefs.privateModelsRepo,
             onSaveToken = { repo, token ->
@@ -470,9 +596,36 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         loadModelLists()
     }
 
+    /** A model other games use is deleted on the second tap; they then use the default model (spec decision 2). */
+    private fun deleteModel(r: ModelRow) {
+        val users = repo.all().filter { p ->
+            listOf(Profile.ONE_SHOT, Profile.LIVE).any { m -> p.providerFor(m) == "local" && p.modelFor(m) == r.id }
+        }
+        if (users.isNotEmpty() && deleteArmed != r.id) {
+            deleteArmed = r.id
+            renderModels("${users.joinToString { repo.label(it.id) }} đang dùng ${r.label}: các game này sẽ dùng model mặc định. " +
+                "Nhấn Xóa lần nữa để xóa.")
+            return
+        }
+        deleteArmed = null
+        modelStore.delete(r.id)
+        host.changed(SettingsChange.GAME)  // a game using it falls back now
+        renderModels("Đã xóa ${r.label}.")
+        host.refresh()
+    }
+
+    /** The home page reads the published list too (its menu shows models not downloaded yet). */
+    fun prefetchModels() {
+        if (manifest == null) loadModelLists()
+    }
+
+    private var readingLists = false
+
     private fun loadModelLists() {
         modelsPanel?.setTokenSaved(keyVault.has(HF_TOKEN))
         renderModels("Đang đọc danh sách model…")
+        if (readingLists) return
+        readingLists = true
         scope.launch {
             val token = keyVault.key(HF_TOKEN).takeIf { it.isNotEmpty() }
             val repo = prefs.privateModelsRepo.trim()
@@ -486,15 +639,21 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             val notes = mutableListOf(if (publicList == null) "Không đọc được danh sách model trên mạng: chỉ hiện model trên máy."
                 else "Model tải về nằm trong bộ nhớ của app. Đang tải thì vẫn đóng bảng này được.")
             if (privateList == null) notes.add(PRIVATE_FAILED)  // never the token, never the server's text
+            readingLists = false
             renderModels(notes.joinToString("\n"))
+            host.refresh()
         }
     }
 
-    private fun downloadModel(r: ModelRow, use: Boolean) {
+    private fun downloadModel(r: ModelRow) {
         val m = manifest?.firstOrNull { it.id == r.id } ?: return
         if (modelBusy != null) return
+        val key = "local/${r.id}"
         modelBusy = r.id
+        downloading[key] = 0
+        failedDownloads.remove(key)
         renderModels("Đang tải ${r.label}…")
+        host.refresh()
         scope.launch {
             var shownAt = 0L
             val result = withContext(Dispatchers.IO) {
@@ -504,22 +663,29 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
                         val now = SystemClock.uptimeMillis()
                         if (now - shownAt > 300) {
                             shownAt = now
-                            scope.launch { renderModels("Đang tải ${r.label}: ${done * 100 / maxOf(total, 1L)}%") }
+                            val percent = (done * 100 / maxOf(total, 1L)).toInt()
+                            scope.launch {
+                                if (modelBusy == r.id) downloading[key] = percent
+                                renderModels("Đang tải ${r.label}: $percent%")
+                                host.refresh()
+                            }
                         }
                     }
                 }
             }
             modelBusy = null
+            downloading.remove(key)
             result.fold(
-                onSuccess = { if (use) useModel(r) else renderModels("Đã tải ${r.label}.") },
-                onFailure = { renderModels("Không tải được: ${it.message}") },
+                onSuccess = {
+                    host.changed(SettingsChange.GAME)  // a mode that chose it uses it now
+                    renderModels("Đã tải ${r.label}.")
+                },
+                onFailure = {
+                    failedDownloads.add(key)
+                    renderModels("Không tải được: ${it.message}")
+                },
             )
+            host.refresh()
         }
-    }
-
-    private fun useModel(r: ModelRow) {
-        prefs.modelId = r.id
-        host.changed(SettingsChange.MODEL)  // the old model keeps translating until the new one is loaded
-        renderModels("Đang chuyển sang ${r.label}…")
     }
 }

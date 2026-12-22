@@ -102,7 +102,7 @@ object AppEngine {
         val others = LinkedHashMap<String, Pair<Translator, SentenceTranslator>>(4, 0.75f, true)
         fun local(id: String): Pair<SentenceTranslator, String>? {
             others[id]?.let { return it.second to id }
-            val dir = store(context).dirFor(id) ?: return null
+            val dir = (if (id == MODEL_ID) ModelInstaller.install(context) else store(context).dirFor(id)) ?: return null
             val loaded = marian(dir)
             others[id] = loaded
             while (others.size > KEEP_MODELS) {  // the least recently chosen one: native memory back

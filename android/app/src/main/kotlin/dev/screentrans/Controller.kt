@@ -95,6 +95,7 @@ class Controller(
     private val repo = ProfileRepo(context)
     private val detector = GameDetector(context)
     private var engineGame: String? = null       // profile whose glossary / overrides the engine uses
+    private var inUseGame: String? = null        // the game the home page's "Đang dùng" lines are about
     private var liveGame: String? = null
     private var lastSegments: List<Segment> = emptyList()  // last one-shot result, for "Sửa"
     private var correctView: View? = null
@@ -372,6 +373,8 @@ class Controller(
     /** The engine translates with the game's glossary and the user's corrections for it. */
     private fun useGame(p: Profile) {
         if (engineGame == p.id) return
+        if (inUseGame != p.id) CaptureService.forgetAllUsed()  // the last game's runs say nothing about this one
+        inUseGame = p.id
         engineGame = p.id
         val assets = context.assets
         val shipped = assets.list("glossary/games").orEmpty().sorted().map { name ->
@@ -807,6 +810,14 @@ class Controller(
                 e.jobId == fullJob -> { fullJob = -1; layer?.finish(); showCard(null, e.why, true) }
             }
             is EngineEvent.Notice -> android.widget.Toast.makeText(context, e.message, android.widget.Toast.LENGTH_LONG).show()
+            is EngineEvent.Used -> CaptureService.reportUsed(e.mode, e.ocr, e.translator)
+            is EngineEvent.Fallback -> {
+                CaptureService.reportFallback(e.mode, e.wanted, e.used, e.reason)
+                // once per new reason (the engine dedupes); "Không bật được" already came as a Notice
+                if (!e.reason.startsWith("Không bật được")) android.widget.Toast.makeText(context,
+                    "${if (e.mode == Profile.LIVE) "Live" else "Dịch một lần"}: dùng ${e.used} thay ${e.wanted} — ${e.reason}",
+                    android.widget.Toast.LENGTH_LONG).show()
+            }
             else -> Unit  // live events: LiveController collects them
 
         }
