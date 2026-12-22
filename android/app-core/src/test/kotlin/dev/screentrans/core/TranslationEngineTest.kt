@@ -502,4 +502,31 @@ class TranslationEngineTest {
             EngineEvent.Fallback("one_shot", "PP-OCRv5", "ML Kit", "no OpenCV")), fallbacks)
         assertEquals(listOf("VI Kit line."), events.filterIsInstance<EngineEvent.Done>().single { it.jobId == 3 }.segments.map { it.translation })
     }
+
+    @Test
+    fun `a failing cloud translator is reported as a fallback`(@org.junit.jupiter.api.io.TempDir dir: java.io.File) = runTest {
+        val tr = SentenceTranslator { texts -> texts.map { "VI $it" } }
+        val down = object : dev.screentrans.core.llm.LlmClient {
+            override val name = "Gemini"
+            override val model = "m1"
+            override fun complete(system: String, user: String, timeoutMs: Int): String =
+                throw dev.screentrans.core.llm.RemoteError("network", "Gemini")
+        }
+        val engines = dev.screentrans.core.llm.LlmEngines(dir, { "AIza-1" }, tr, "fake", clientFactory = { _, _, _, _ -> down })
+        val bundle = EngineBundle(ocr = { _: String -> lines }, pipeline = Pipeline(tr, "fake", Glossary(emptyList()), TranslationCache(100)),
+            llm = engines, ocrFor = { _ -> OcrReader<String>("ML Kit", { lines }) })
+        val engine = TranslationEngine({ bundle }, this, StandardTestDispatcher(testScheduler))
+        val gemini = ModeChoice("mlkit", "gemini", "", dev.screentrans.core.llm.LlmSettings(model = "m1"))
+        val events = mutableListOf<EngineEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { engine.events.collect { events.add(it) } }
+        engine.start()
+        engine.submit(EngineJob<String>(1, fullScreen = false, image = null, control = EngineControl.SetGame(emptyList(), emptyMap(),
+            game = "g", engine = "gemini", llm = dev.screentrans.core.llm.LlmSettings(model = "m1"),
+            modes = mapOf("one_shot" to gemini, "live" to gemini))))
+        engine.submit(EngineJob(2, fullScreen = false, image = "img"))
+        testScheduler.advanceUntilIdle()
+        val fell = events.filterIsInstance<EngineEvent.Fallback>()
+        assertEquals(listOf("one_shot" to "Gemini" to "fake"), fell.map { it.mode to it.wanted to it.used })
+        assertEquals("fake", events.filterIsInstance<EngineEvent.Used>().last { it.mode == "one_shot" }.translator)
+    }
 }

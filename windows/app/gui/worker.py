@@ -398,6 +398,18 @@ class TranslationWorker(QObject):
 
         return actual_label(ocr)
 
+    def _report_translator(self, mode: str, provider: str | None) -> str:
+        """The label of what translated `mode`'s last batch: a cloud translator that failed (spec §5 "cloud lỗi →
+        model trên máy") used its local model, and that is reported as a fallback."""
+        label = self._translator_label(provider)
+        translator = self._pipeline.translator
+        why = getattr(translator, "fallback_reason", "")
+        if why:
+            local = getattr(getattr(translator, "local", None), "model_id", "") or label
+            self._report_fallback(mode, label, local, why)
+            return local
+        return label
+
     def _translator_label(self, provider: str | None) -> str:
         translator = self._pipeline.translator
         if any(translator is local for local in self._locals.values()):
@@ -541,7 +553,7 @@ class TranslationWorker(QObject):
                 if provider and any(last):
                     self.provider_used.emit(job.id, provider)
                 if any(last):
-                    self._report_used("live", translator=self._translator_label(provider))
+                    self._report_used("live", translator=self._report_translator("live", provider))
                 self.job_done.emit(job.id, last)
                 return
             lines = self._recognize_once(job.image, job.desktop)
@@ -571,7 +583,7 @@ class TranslationWorker(QObject):
             self.provider_used.emit(job.id, provider)
         if segments:
             self._report_used("one_shot", ocr=self._ocr_label(self._pipeline.ocr),
-                              translator=self._translator_label(provider))
+                              translator=self._report_translator("one_shot", provider))
         self.job_done.emit(job.id, segments)
 
     def _select_mode_translator(self, mode: str) -> str | None:

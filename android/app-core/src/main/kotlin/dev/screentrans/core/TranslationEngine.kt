@@ -294,11 +294,19 @@ class TranslationEngine<I>(
             if (ocr != null) usedOcr[mode] = ocr
             usedOcr[mode].orEmpty()
         }
-        _events.tryEmit(EngineEvent.Used(mode, label, translatorLabel(b, mode)))
+        var translator = translatorLabel(b, mode)
+        val why = remotes[mode]?.fallbackReason.orEmpty()
+        if (why.isNotEmpty()) {  // spec §5 "cloud lỗi → model trên máy": the batch used the on-device model
+            val local = (locals[mode] ?: defaultLocal(b)).second
+            fallback(mode, translator, local, why)
+            translator = local
+        }
+        _events.tryEmit(EngineEvent.Used(mode, label, translator))
     }
 
     /** Engine thread: each mode's remote engine and on-device model (once per distinct engine + settings). */
     private fun setModes(b: EngineBundle<I>, c: EngineControl.SetGame) {
+        synchronized(lock) { reported.clear() }  // new settings: a fallback that happens again is reported again
         val default = defaultLocal(b)
         val made = HashMap<Pair<String, dev.screentrans.core.llm.LlmSettings>, Pair<dev.screentrans.core.llm.LlmTranslator?, String?>>()
         for (mode in MODES) {

@@ -112,6 +112,11 @@ class LlmTranslator(
     private var failing = false
     private var limitDay = ""
 
+    /** Why the last batch used the on-device model ("": the server translated it); the engine reports it. */
+    @Volatile
+    var fallbackReason = ""
+        private set
+
     /** One overall deadline per call (socket timeouts are per step; DNS has none): a late call finishes here. */
     private val pool: ExecutorService = java.util.concurrent.ThreadPoolExecutor(
         0, 2, 60, TimeUnit.SECONDS, java.util.concurrent.SynchronousQueue(),
@@ -125,6 +130,7 @@ class LlmTranslator(
         blocked = false
         retryAt = 0
         failing = false
+        fallbackReason = ""
     }
 
     override fun setExamples(examples: List<Pair<String, String>>) {
@@ -142,6 +148,7 @@ class LlmTranslator(
         if (blocked || clock() < retryAt) return null
         val chars = texts.sumOf { it.length }
         if (!usage.allows(chars, dailyLimit)) {
+            fallbackReason = "đã tới giới hạn ký tự hôm nay"
             val today = usage.today()
             if (limitDay != today) {
                 limitDay = today
@@ -179,6 +186,7 @@ class LlmTranslator(
         }
         val out = LlmPrompt.parseReply(reply, texts.size) ?: return null  // this batch only
         failing = false
+        fallbackReason = ""
         val lines = texts.map { askedSpeaker to it }
         val saved = if (askedGame == game) {
             context = (context + lines).takeLast(LlmPrompt.CONTEXT_MAX)
@@ -191,6 +199,7 @@ class LlmTranslator(
     }
 
     private fun fail(e: RemoteError) {
+        fallbackReason = if (e.kind == "auth") "sai khóa API" else REASONS[e.kind] ?: e.kind
         if (e.kind == "auth") {
             blocked = true
             notify("${client.name}: sai key hoặc hết quyền — mở Cài đặt để sửa. Đang dùng model trên máy.")

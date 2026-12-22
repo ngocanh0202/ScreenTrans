@@ -233,3 +233,25 @@ def test_a_new_game_reports_a_fallback_again():
     w._forget_fallbacks()  # set_game: the user may have fixed it; say it again if it happens again
     assert w._report_fallback("live", "Gemini", "opus-mt-en-vi", "timeout")
     assert len(sent) == 2
+
+
+def test_a_failing_cloud_translator_is_reported_as_a_fallback(qtbot, run_worker, tmp_path, monkeypatch):
+    from app.secrets import KeyStore
+    from app.translate import remote
+
+    class Down:
+        name, model = "Gemini", "gemini-2.5-flash"
+
+        def complete(self, system, user, timeout_s):
+            raise remote.RemoteError("network", "Gemini")
+
+    KeyStore(tmp_path).set("gemini", "k")
+    monkeypatch.setattr(remote, "make_client", lambda *a, **kw: Down())
+    w, rec = run_worker()
+    w.submit(Job(1, "set_game", None, (0, 0), payload=_game(tmp_path, providers={"one_shot": "gemini",
+                                                                                  "live": "local"})))
+    w.submit(Job(2, "region", IMG, (0, 0)))
+    _wait(qtbot, rec, 2)
+    fell = [e[1:] for e in rec.of("fallback")]
+    assert len(fell) == 1 and fell[0][:3] == ("one_shot", "Gemini", "opus-mt-en-vi")
+    assert rec.of("used")[-1][1:] == ("one_shot", "Windows OCR", "opus-mt-en-vi")  # not "Gemini"

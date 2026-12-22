@@ -42,6 +42,7 @@ class LlmTranslator:
         self._retry_at = 0.0           # after a failure: local until then
         self._failing = False          # one notice per failure spell
         self._limit_day = ""           # one limit notice per day
+        self.fallback_reason = ""      # why the last batch used the local model ("": the server translated it)
         # one overall deadline per call (socket timeouts are per step; DNS has none): a late call finishes here
         self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix=f"llm-{engine}")
 
@@ -59,6 +60,7 @@ class LlmTranslator:
         self._game, self._notes, self._examples = game, notes or "", list(examples)
         self._context = self._contexts.load(game) if self._contexts is not None and game else []
         self._blocked, self._retry_at, self._failing = False, 0.0, False
+        self.fallback_reason = ""
 
     def set_examples(self, examples: list[tuple[str, str]]) -> None:
         self._examples = list(examples)
@@ -78,9 +80,10 @@ class LlmTranslator:
         if not texts:
             return []
         if self._blocked or self._clock() < self._retry_at:
-            return None
+            return None  # fallback_reason still says why
         chars = sum(len(t) for t in texts)
         if not self.usage.allows(chars, self.daily_limit):
+            self.fallback_reason = "đã tới giới hạn ký tự hôm nay"
             today = self.usage.today()
             if self._limit_day != today:
                 self._limit_day = today
@@ -109,6 +112,7 @@ class LlmTranslator:
         if out is None:
             return None  # this batch only: the next one tries the server again
         self._failing = False
+        self.fallback_reason = ""
         lines = [(speaker, t) for t in texts]
         if game == self._game:
             self._context = (self._context + lines)[-CONTEXT_MAX:]
@@ -121,6 +125,7 @@ class LlmTranslator:
 
     def _fail(self, e: RemoteError) -> None:
         name = self.client.name
+        self.fallback_reason = "sai khóa API" if e.kind == "auth" else REASONS.get(e.kind, e.kind)
         if e.kind == "auth":
             self._blocked = True
             self._notify(f"{name}: sai key hoặc hết quyền — mở Cài đặt để sửa. Đang dùng model trên máy.")
