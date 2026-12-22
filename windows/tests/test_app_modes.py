@@ -1,0 +1,115 @@
+"""TrayApp: one choice of OCR and translator per mode, saved in the game's profile, and the in-use line."""
+import json
+
+import pytest
+
+from test_app import FakeCaptureBackend, _app
+
+
+@pytest.fixture
+def app(qtbot, tmp_path, monkeypatch):
+    from app.ocr import engines
+
+    monkeypatch.setattr(engines, "available", lambda name: name in ("windows", "rapid"))
+    app, factory, _, _, _ = _app(qtbot, tmp_path=tmp_path, capture_backend=FakeCaptureBackend())
+    factory.workers[0].ready.emit()
+    yield app
+    app.selected_capture.shutdown()
+
+
+def _set_games(app):
+    return [job.payload for job in app.worker.all_jobs if job.mode == "set_game"]
+
+
+def _settings(tmp_path):
+    path = tmp_path / "settings.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def test_live_choice_does_not_change_one_shot(app, tmp_path):
+    from app.secrets import KeyStore
+
+    KeyStore(tmp_path).set("claude", "sk-1")
+    before = _settings(tmp_path)
+    app._select_home_translation("live", "claude", "")
+    app.select_ocr("live", "rapid")
+    p = app._window_profile()
+    assert (p.provider("one_shot"), p.provider("live")) == ("local", "claude")
+    assert (p.ocr_for("one_shot"), p.ocr_for("live")) == ("auto", "rapid")
+    assert _settings(tmp_path).get("model") == before.get("model") and _settings(tmp_path).get("llm") == before.get("llm")
+    payload = _set_games(app)[-1]
+    assert payload["providers"] == {"one_shot": "local", "live": "claude"}
+    assert payload["ocr_modes"] == {"one_shot": "auto", "live": "rapid"}
+    state = app._window_state()
+    assert (state.one_shot_ocr, state.live_ocr) == ("windows", "rapid")
+
+
+def test_choosing_a_missing_model_downloads_and_keeps_the_choice(app, monkeypatch):
+    monkeypatch.setattr(app, "_model_ready", lambda model_id: model_id == app.config.translator.model)
+    started = []
+    monkeypatch.setattr(app, "_download_translator", lambda provider, model: started.append((provider, model)))
+    other = next(m for m in ("vinai-en2vi", "opus-mt-en-vi") if m != app.config.translator.model)
+    app._select_home_translation("live", "local", other)
+    p = app._window_profile()
+    assert (p.provider("live"), p.model_for("live")) == ("local", other)
+    assert started == [("local", other)]
+    assert _set_games(app)[-1]["local_models"]["live"] == ""  # the default model while it downloads
+    assert "chưa tải xong" in app._window_state().in_use_translator["live"]
+
+
+def test_a_finished_download_switches_to_the_chosen_model(app, qtbot, monkeypatch):
+    ready = set()
+    monkeypatch.setattr(app, "_model_ready", lambda model_id: model_id == app.config.translator.model or model_id in ready)
+    other = next(m for m in ("vinai-en2vi", "opus-mt-en-vi") if m != app.config.translator.model)
+    monkeypatch.setattr(app, "_fetch", lambda provider, model, progress: (progress(40, 100), ready.add(model)))
+    app._select_home_translation("live", "local", other)
+    qtbot.waitUntil(lambda: _set_games(app)[-1]["local_models"]["live"] == other, timeout=5000)
+    item = next(i for i in app._window_state().catalog if i.provider == "local" and i.model == other)
+    assert "Đang dùng cho Live" in item.status
+
+
+def test_in_use_shows_fallback_reason(app):
+    worker = app.worker
+    worker.used.emit("live", "Windows OCR", "opus-mt-en-vi")
+    worker.fallback.emit("live", "RapidOCR · PP-OCRv6 Small", "Windows OCR", "no onnxruntime")
+    state = app._window_state()
+    assert state.in_use_ocr["live"].startswith("Windows OCR — ") and "no onnxruntime" in state.in_use_ocr["live"]
+    assert state.in_use_translator["live"] == "opus-mt-en-vi"
+    assert state.in_use_ocr["one_shot"] == "Windows OCR"  # nothing read yet: the choice
+
+
+def test_hy_mt_not_ready_is_shown_not_silent(app, monkeypatch):
+    from app.translate import assets
+
+    monkeypatch.setattr(assets, "hy_mt_ready", lambda data_dir: False)
+    monkeypatch.setattr(app, "_download_translator", lambda provider, model: None)
+    app._select_home_translation("live", "hy-mt", "")
+    assert _set_games(app)[-1]["providers"]["live"] == "local"
+    assert "Hy-MT chưa tải xong" in app._window_state().in_use_translator["live"]
+
+
+def test_cloud_without_key_opens_its_settings(app):
+    shown = []
+
+    class FakeSettings:
+        def __init__(self, values):
+            shown.append(values)
+
+        def exec(self):
+            return False
+
+    app._settings_factory = FakeSettings
+    app._select_home_translation("one_shot", "gemini", "")
+    assert app._window_profile().provider("one_shot") == "gemini"
+    assert [v.one_shot_provider for v in shown] == ["gemini"]
+
+
+def test_old_profile_keeps_its_engines(app, tmp_path):
+    p = app._window_profile()
+    path = tmp_path / "profiles" / f"{p.id}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"id": p.id, "name": "Mặc định", "engine": "claude"}), encoding="utf-8")
+    p = app._window_profile()
+    assert (p.provider("one_shot"), p.provider("live")) == ("claude", "claude")
+    item = next(i for i in app._window_state().catalog if i.provider == "claude")
+    assert "Đang dùng cho cả hai" in item.status

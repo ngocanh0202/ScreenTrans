@@ -51,6 +51,8 @@ from app.build_info import BUILD_SHA, BUILD_VERSION
 from app.update import UpdateError, UpdateState, check_for_update, download_update, prepare_apply, should_check
 
 MODELS = ["vinai-en2vi", "opus-mt-en-vi"]
+MODES = ("one_shot", "live")
+HY_MT_BYTES = 1_130_000_000  # model + runtime download, shown before it is fetched
 HOTKEYS = [("translate_region", "translate_region"), ("translate_fullscreen", "translate_fullscreen"),
            ("toggle_live", "toggle_live"), ("edit_last", "edit_last")]
 LIVE_SCOPES = [("screen", "Toàn màn hình"), ("region", "Vùng")]
@@ -115,6 +117,8 @@ class TrayApp(QObject):
     update_notice = Signal(str)
     manual_check_done = Signal()
     provider_prepared = Signal(str, str)
+    download_progress = Signal(str, int)  # "<provider>/<model>", percent
+    download_done = Signal(str, str)      # "<provider>/<model>", error ("" = ok)
 
     def __init__(
         self,
@@ -160,6 +164,12 @@ class TrayApp(QObject):
         self._actual_provider = ""
         self._preparing = set()
         self._hy_mt_download_error = ""
+        self._in_use = {mode: {"ocr": "", "translator": ""} for mode in MODES}  # worker `used`, per mode
+        self._fell_back: dict[tuple[str, str], tuple[str, str]] = {}  # (mode, "ocr"|"translator") -> (used, note)
+        self._downloads: dict[str, int] = {}  # "<provider>/<model>" -> percent
+        self._download_failed: set[str] = set()
+        self.download_progress.connect(self._on_download_progress)
+        self.download_done.connect(self._on_download_done)
         self._provider_settings = None
         self.provider_prepared.connect(self._on_provider_prepared)
         self._ids = itertools.count(1)
@@ -370,7 +380,85 @@ class TrayApp(QObject):
             capture_label=source.label if source else "Chưa chọn nguồn chụp",
             actual_ocr=self._actual_ocr,
             translation_options=options, one_shot_choice=once, live_choice=live,
+            catalog=tuple(self._catalog(p)),
+            one_shot_ocr=self._ocr_choice(p, "one_shot"), live_ocr=self._ocr_choice(p, "live"),
+            **self._in_use_lines(p),
         )
+
+    @staticmethod
+    def _ocr_choice(p: Profile, mode: str) -> str:
+        engine = p.ocr_for(mode)
+        return engine if engine not in ("auto", "", None) else "windows"
+
+    def _model_ready(self, model_id: str) -> bool:
+        """The app's default model is always usable (loaded, downloaded if needed, on Prepare); others once on disk."""
+        from app.models import installed
+
+        return model_id == self.config.translator.model or model_id in installed(self._data_dir())
+
+    def _resolve(self, p: Profile, mode: str) -> tuple[str, str, str]:
+        """(provider, model, reason) the worker uses for `mode`: the game's choice, or the local default model,
+        with the reason, while that choice is not on disk yet."""
+        from app.translate import assets
+
+        provider, model = p.provider(mode), p.model_for(mode)
+        data_dir = self._data_dir()
+        if provider == "hy-mt" and not assets.hy_mt_ready(data_dir):
+            return "local", "", "Hy-MT chưa tải xong"
+        if provider == "firefox" and assets.firefox_model(data_dir) is None:
+            return "local", "", "Firefox Translations chưa tải xong"
+        if provider == "local" and model and not self._model_ready(model):
+            return "local", "", f"{model} chưa tải xong"
+        return provider, model, ""
+
+    def _catalog(self, p: Profile) -> list:
+        """Every translator with its state, for the home selectors (and "Quản lý model")."""
+        from app.model_catalog import ModelRow, catalog
+        from app.models import installed
+        from app.secrets import KeyStore
+        from app.translate import assets
+        from app.translate.catalog import OfflineProvider, OnlineProvider, build_catalog
+        from app.translate.providers import NAMES, ON_DEVICE
+
+        data_dir = self._data_dir()
+        default = self.config.translator.model
+        rows = catalog(getattr(self, "_manifest", None) or [], installed(data_dir), {}, default)
+        known = {row.id for row in rows}
+        rows += [ModelRow(mid, mid, "missing", None, None, 0, False, mid == default)
+                 for mid in self._model_ids() if mid not in known]
+        keys = KeyStore(data_dir)._load()  # one decrypt for every provider
+        llm = self._llm_settings()
+        offline = [OfflineProvider("hy-mt", NAMES["hy-mt"], assets.hy_mt_ready(data_dir), HY_MT_BYTES),
+                   OfflineProvider("firefox", NAMES["firefox"], assets.firefox_model(data_dir) is not None, 0)]
+        online = [OnlineProvider(e, label, bool(keys.get(e)), e == "kaggle", bool(llm["kaggle_url"]))
+                  for e, label in NAMES.items() if e not in ON_DEVICE]
+        choices = None
+        if self.selected_capture is not None:
+            choices = {mode: (p.provider(mode), (p.model_for(mode) or default) if p.provider(mode) == "local" else "")
+                       for mode in MODES}
+        return build_catalog(model_rows=rows, offline=offline, online=online, downloading=dict(self._downloads),
+                             failed=set(self._download_failed), choices=choices)
+
+    def _in_use_lines(self, p: Profile) -> dict:
+        """What each mode really reads and translates with: the worker's last report, else the resolved choice;
+        " — <why>" while it uses a fallback."""
+        from app.ocr import engines
+        from app.translate.providers import NAMES
+
+        labels = {engine.name: engine.label for engine in engines.WINDOWS}
+        ocr_lines, translator_lines = {}, {}
+        for mode in MODES:
+            fallback = self._fell_back.get((mode, "ocr"))
+            ocr = self._in_use[mode]["ocr"] or (fallback[0] if fallback else labels.get(self._ocr_choice(p, mode),
+                                                                                        "Windows OCR"))
+            ocr_lines[mode] = f"{ocr} — {fallback[1]}" if fallback else ocr
+            provider, model, reason = self._resolve(p, mode)
+            chosen = (model or self.config.translator.model) if provider == "local" else NAMES.get(provider, provider)
+            fallback = self._fell_back.get((mode, "translator"))
+            translator = self._in_use[mode]["translator"] or (fallback[0] if fallback and not reason else chosen)
+            note = reason or (fallback[1] if fallback else "")
+            translator_lines[mode] = f"{translator} — {note}" if note else translator
+        return {"in_use_ocr": ocr_lines, "in_use_translator": translator_lines}
 
     def _home_translation_options(self, profile):
         from app.translate import assets
@@ -398,47 +486,42 @@ class TrayApp(QObject):
         return tuple(options), (once, defaults[once][0]), (live, defaults[live][1])
 
     def _available_provider(self, profile, mode: str) -> str:
-        from app.translate import assets
-
-        provider = profile.provider(mode)
-        return "local" if provider == "hy-mt" and not assets.hy_mt_ready(self._data_dir()) else provider
+        return self._resolve(profile, mode)[0]
 
     def _select_home_translation(self, mode: str, provider: str, model: str) -> None:
+        """The game's translator for one mode, saved in its profile (the other mode keeps its own). A model that is
+        not on disk starts downloading (the mode uses the default model meanwhile); a cloud translator without its
+        key or server opens its settings."""
+        from app.secrets import KeyStore
         from app.translate.providers import supports
-        from app.translate.remote import DEFAULT_MODELS
 
-        if self.selected_capture is None or mode not in ("one_shot", "live") or not supports(provider, mode):
+        if self.selected_capture is None or mode not in MODES or not supports(provider, mode):
+            return
+        if provider == "local" and model and model not in self._model_ids():
             return
         profile = self._window_profile()
-        options, once, live = self._home_translation_options(profile)
-        choice = (provider, model)
-        index = 2 if mode == "live" else 1
-        if choice == (live if mode == "live" else once) or not any(
-                (option[0], option[index]) == choice for option in options):
+        if (profile.provider(mode), profile.model_for(mode)) == (provider, model):
             return
-        if mode == "live":
-            profile.live_provider = provider
-        else:
-            profile.one_shot_provider = provider
+        profile = profile.with_choice(mode, provider=provider, model=model)
         self.profiles.save(profile)
-        settings = load_settings(self._data_dir())
-        if provider in DEFAULT_MODELS:
-            llm = self._llm_settings()
-            llm["live_models" if mode == "live" else "models"][provider] = model
-            settings["llm"] = llm
-        if provider == "local":
-            settings["model"] = model
-        save_settings(self._data_dir(), settings)
+        self._in_use[mode]["translator"] = ""
+        self._fell_back.pop((mode, "translator"), None)
+        if provider in ("hy-mt", "firefox") and self._resolve(profile, mode)[2]:
+            self._prepare_provider(provider)
+        elif provider == "local" and model and not self._model_ready(model):
+            self._download_translator("local", model)
         self._worker_game = None
         self._actual_provider = ""
         self._close_overlays()
-        if provider == "local" and model != self.config.translator.model:
-            self.switch_model(model)
-        elif self._selected_live:
+        if self._selected_live:
             self._restart_live()
         else:
             self._send_set_game(profile)
         self.refresh_window()
+        if provider in ("gemini", "openai", "claude", "kaggle", "google"):
+            missing_url = provider == "kaggle" and not self._llm_settings()["kaggle_url"]
+            if missing_url or not KeyStore(self._data_dir()).get(provider):
+                self.open_settings(use_live_profile=True, focus_mode=mode)
 
     def refresh_window(self) -> None:
         self.window.render(self._window_state())
@@ -724,6 +807,13 @@ class TrayApp(QObject):
         if hasattr(worker, "provider_used"):
             worker.helpers = self._helpers
             worker.provider_used.connect(self._on_provider_used)
+        if hasattr(worker, "used"):
+            worker.used.connect(self._on_used)
+            worker.fallback.connect(self._on_fallback)
+        if hasattr(worker, "local_factory"):
+            from app.factory import local_translator
+
+            worker.local_factory = lambda model_id: local_translator(self.config, model_id, worker.progress.emit)
 
     def switch_model(self, model_id: str) -> None:
         if model_id == self.config.translator.model and self.error is None:
@@ -940,6 +1030,19 @@ class TrayApp(QObject):
 
         if self._current() and (self._selected_accepts(job_id) or (self.live is not None and self.live.owns(job_id))):
             self._actual_provider = name(provider)
+            self.refresh_window()
+
+    @Slot(str, str, str)
+    def _on_used(self, mode: str, ocr: str, translator: str) -> None:
+        if self._current() and mode in MODES:
+            self._in_use[mode] = {"ocr": ocr, "translator": translator}
+            self.refresh_window()
+
+    @Slot(str, str, str, str)
+    def _on_fallback(self, mode: str, wanted: str, used: str, reason: str) -> None:
+        if self._current() and mode in MODES:
+            kind = "ocr" if used == "Windows OCR" else "translator"
+            self._fell_back[(mode, kind)] = (used, f"{wanted}: {reason}")
             self.refresh_window()
 
     @Slot(int, object)
@@ -1576,13 +1679,22 @@ class TrayApp(QObject):
             setter(self.config.ocr.upscale)
 
     def set_ocr(self, engine: str) -> None:
+        self.select_ocr("one_shot", engine)
+
+    def select_ocr(self, mode: str, engine: str) -> None:
+        """The game's OCR engine for one mode; the other mode keeps its own."""
         from app.ocr import engines
 
+        if mode not in MODES:
+            return
         if engine not in [e.name for e in engines.WINDOWS] or not engines.available(engine):
             engine = "windows"
-        p = self._window_profile()
-        p.ocr = p.one_shot_ocr = engine
+        p = self._window_profile().with_choice(mode, ocr=engine)
+        if mode == "one_shot":
+            p.ocr = engine  # read by older builds
         self.profiles.save(p)
+        self._in_use[mode]["ocr"] = ""
+        self._fell_back.pop((mode, "ocr"), None)
         self._worker_game = None
         if self.live is not None and self.live.running:
             self._restart_live()
@@ -1624,9 +1736,13 @@ class TrayApp(QObject):
     def _llm_payload(self, p: Profile, engine: str | None = None) -> dict:
         llm = self._llm_settings()
         engine = engine or p.engine
-        return {"model": llm["models"].get(engine, ""), "url": llm["kaggle_url"] if engine == "kaggle" else "",
+
+        def model(mode: str, saved: dict) -> str:  # the game's model for the mode, else the app-wide one
+            return (p.model_for(mode) if p.provider(mode) == engine else "") or saved.get(engine, "")
+
+        return {"model": model("one_shot", llm["models"]), "url": llm["kaggle_url"] if engine == "kaggle" else "",
                 "daily_limit": llm["daily_limit"], "data_dir": str(self._data_dir()), "notes": p.llm_notes,
-                "live_model": llm["live_models"].get(engine, "")}
+                "live_model": model("live", llm["live_models"])}
 
     def _provider_states(self, keys) -> dict[str, str]:
         from app.translate import assets
@@ -1661,17 +1777,65 @@ class TrayApp(QObject):
                     page.set_hy_mt_state(False, downloading=True)
         if self._provider_settings is not None:
             self._provider_settings.set_provider_state(provider, "Đang chuẩn bị…")
-        data_dir = self._data_dir()
+        self._download_translator(provider, "")
 
-        def install():
+    def _download_translator(self, provider: str, model: str) -> None:
+        """Download a Marian model ("local") or a provider's files on a thread; progress and the end come back as
+        signals (`download_progress`, `download_done`)."""
+        key = f"{provider}/{model if provider == 'local' else ''}"
+        if key in self._downloads or self._closing:
+            return
+        self._downloads[key] = 0
+        self._download_failed.discard(key)
+
+        def progress(done: int, total: int) -> None:
+            self.download_progress.emit(key, int(done * 100 / total) if total else 0)
+
+        def run() -> None:
             error = ""
             try:
-                assets.prepare(provider, data_dir)
-            except (OSError, ValueError, ImportError) as reason:
-                error = str(reason)
-            self.provider_prepared.emit(provider, error)
+                self._fetch(provider, model, progress)
+            except Exception as reason:  # network, disk, a missing package: shown, the app keeps running
+                error = str(reason) or type(reason).__name__
+            self.download_done.emit(key, error)
 
-        threading.Thread(target=install, name=f"prepare-{provider}", daemon=True).start()
+        threading.Thread(target=run, name=f"download-{key}", daemon=True).start()
+        self.refresh_window()
+
+    def _fetch(self, provider: str, model: str, progress) -> None:
+        from app.models import ensure_model
+        from app.translate import assets
+
+        if provider == "local":
+            ensure_model(model, self.config.models.manifest_url, self._data_dir(), progress=progress)
+        else:
+            assets.prepare(provider, self._data_dir(), progress)
+
+    @Slot(str, int)
+    def _on_download_progress(self, key: str, percent: int) -> None:
+        if key in self._downloads and self._downloads[key] != percent:
+            self._downloads[key] = percent
+            self.refresh_window()
+
+    @Slot(str, str)
+    def _on_download_done(self, key: str, error: str) -> None:
+        self._downloads.pop(key, None)
+        if error:
+            self._download_failed.add(key)
+        provider, model = key.split("/", 1)
+        if provider != "local":
+            self._on_provider_prepared(provider, error)  # its notice, pages, and Live restart for Hy-MT
+            return
+        self._fill_model_menu()
+        self.notify(f"Tải {model} lỗi: {error}" if error else f"Đã tải {model}.")
+        if not error:
+            self._worker_game = None
+            p = self._window_profile()
+            if self._selected_live and p.provider("live") == "local" and p.model_for("live") == model:
+                self._restart_live()
+            else:
+                self._send_set_game(p)
+        self.refresh_window()
 
     @Slot(str, str)
     def _on_provider_prepared(self, provider: str, error: str) -> None:
@@ -1701,7 +1865,7 @@ class TrayApp(QObject):
     def open_window_settings(self) -> None:
         self.open_settings(use_live_profile=True)
 
-    def open_settings(self, use_live_profile: bool = False) -> None:
+    def open_settings(self, use_live_profile: bool = False, focus_mode: str | None = None) -> None:
         from app.secrets import KeyStore
         from app.translate import assets
         from app.translate.remote import NAMES
@@ -1732,6 +1896,9 @@ class TrayApp(QObject):
                                provider_states=self._provider_states(keys) if self.selected_capture is not None else {},
                                hy_mt_installed=self.selected_capture is not None and assets.hy_mt_ready(self._data_dir()))
         dialog = self._settings_factory(shown)
+        mode_box = getattr(dialog, "provider_mode", None)
+        if focus_mode and mode_box is not None:  # a cloud translator chosen without its key: show its page
+            mode_box.setCurrentIndex(max(0, mode_box.findData(focus_mode)))
         if hasattr(dialog, "set_provider_state"):
             self._provider_settings = dialog
         if hasattr(dialog, "update_clicked"):
@@ -2008,10 +2175,13 @@ class TrayApp(QObject):
         self._set_game_job = next(self._ids)
         payload = {"game": p.id, "glossaries": glossaries, "overrides": dict(p.overrides), "ocr": p.ocr_for("one_shot"),
                    "engine": p.engine, "llm": self._llm_payload(p), "auto_overrides": self._auto_overrides(p.id),
-                   "data_dir": str(self._data_dir())}
+                   "data_dir": str(self._data_dir()), "ocr_modes": {mode: p.ocr_for(mode) for mode in MODES}}
         if self.selected_capture is not None:
-            choices = {mode: self._available_provider(p, mode) for mode in ("one_shot", "live")}
-            payload.update(providers=choices, provider_llm={e: self._llm_payload(p, e) for e in set(choices.values())})
+            resolved = {mode: self._resolve(p, mode) for mode in MODES}
+            choices = {mode: provider for mode, (provider, _, _) in resolved.items()}
+            payload.update(providers=choices, provider_llm={e: self._llm_payload(p, e) for e in set(choices.values())},
+                           local_models={mode: model if provider == "local" else ""
+                                         for mode, (provider, model, _) in resolved.items()})
         self.worker.submit(Job(self._set_game_job, "set_game", None, (0, 0), payload=payload))
         self._worker_game = p.id
 

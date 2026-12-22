@@ -21,6 +21,8 @@ class FakeWorker(QObject):
     notice = Signal(str)
     stage = Signal(str)
     prepared = Signal(str)
+    used = Signal(str, str, str)
+    fallback = Signal(str, str, str, str)
 
     def __init__(self):
         super().__init__()
@@ -811,7 +813,7 @@ def test_home_switches_offline_and_online_models_independently(qtbot, tmp_path, 
 
     installed = False
     monkeypatch.setattr(assets, "hy_mt_ready", lambda _: installed)
-    def prepare(provider, _):
+    def prepare(provider, _, progress=None):
         nonlocal installed
         assert provider == "hy-mt"
         installed = True
@@ -844,7 +846,8 @@ def test_home_switches_offline_and_online_models_independently(qtbot, tmp_path, 
     assert app._profile().provider("live") == "hy-mt"
     choose("gemini", "gemini-3.5-flash-lite")
     assert app._profile().provider("live") == "gemini"
-    assert load_settings(tmp_path)["llm"]["live_models"]["gemini"] == "gemini-3.5-flash-lite"
+    assert app._profile().model_for("live") == "gemini-3.5-flash-lite"  # the game's choice, not app-wide
+    assert "live_models" not in load_settings(tmp_path).get("llm", {})
     window.translation_mode.setCurrentIndex(window.translation_mode.findData("one_shot"))
     assert combo.currentData() == ("hy-mt", "") and window.isVisible()
     app.selected_capture.shutdown()

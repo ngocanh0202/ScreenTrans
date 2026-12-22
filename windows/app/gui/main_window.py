@@ -9,7 +9,7 @@ windows stacked on top of each other (push_page).
 from typing import Callable
 from string import Template
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QFont, QGuiApplication, QIcon
@@ -53,6 +53,11 @@ class MainWindowState:
     live_choice: tuple[str, str] = ("local", "")
     style: str = "match"
     loading: tuple[int, int] | None = None  # (done, total) MB; (0, 0) busy, progress unknown; None: idle
+    catalog: tuple = ()                    # translate.catalog.CatalogItem rows: offline then online, with status
+    one_shot_ocr: str = "windows"
+    live_ocr: str = "windows"
+    in_use_ocr: dict = field(default_factory=dict)         # mode -> OCR really used (" — <reason>" on a fallback)
+    in_use_translator: dict = field(default_factory=dict)  # mode -> translator really used (same)
 
 
 class _Stepper(QWidget):
