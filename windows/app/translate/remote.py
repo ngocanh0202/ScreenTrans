@@ -34,7 +34,7 @@ class RemoteError(Exception):
 
 
 class Client(Protocol):
-    """`schema` / `max_tokens` / `images`: the game-context analyser (defaults: the translation reply, unchanged)."""
+    """`schema` / `max_tokens` / `images`: a reply other than the translation one (defaults: the translation reply)."""
     name: str
     model: str
 
@@ -52,16 +52,6 @@ def _openai_content(user: str, images: list[bytes]):
         return user
     return [{"type": "text", "text": user}] + [
         {"type": "image_url", "image_url": {"url": "data:image/png;base64," + _b64(i)}} for i in images]
-
-
-def supports_analysis(client) -> bool:
-    """Every engine can run the analysis step (the old Custom server through its /complete endpoint)."""
-    return True
-
-
-def supports_images(client) -> bool:
-    """Screenshots can be sent (an old-style Custom server only takes text)."""
-    return not (isinstance(client, KaggleClient) and not client.openai)
 
 
 def _kind_for_status(status: int) -> Kind:
@@ -205,7 +195,7 @@ class KaggleClient(_HttpClient):
                 body["max_tokens"] = max_tokens
             data = self._post(f"{self.url}/chat/completions", self._auth(), body, timeout_s)
             return self._pick(data, "choices", 0, "message", "content")
-        if schema is not None:  # the analyser: plain text back from training/kaggle_serve.ipynb's /complete
+        if schema is not None:  # a free-form reply: plain text back from training/kaggle_serve.ipynb's /complete
             data = self._post(f"{self.url}/complete", {"Authorization": f"Bearer {self.key}"},
                               {"system": system, "prompt": user, "max_tokens": max_tokens or MAX_TOKENS}, timeout_s)
             return self._pick(data, "text")

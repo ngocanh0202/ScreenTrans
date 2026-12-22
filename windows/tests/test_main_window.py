@@ -245,17 +245,17 @@ def test_wheel_over_combo_popup_reaches_the_popup(qtbot):
 def test_wheel_over_settings_spinbox_scrolls_without_changing_its_value(qtbot):
     window = _window(qtbot)
     page = SettingsDialog(SettingsValues(text_scale=1.0, model="opus-mt-en-vi", hotkeys={}, ocr="windows",
-                                         auto_every=300))
+                                         engine="gemini", daily_limit=50_000))  # a cloud engine: the limit is on
     qtbot.addWidget(page)
     window.push_page(page, "settings", "Cài đặt", lambda _: None)
     scroll = next(w for w in window.stack.currentWidget().findChildren(QScrollArea))
     qtbot.waitUntil(lambda: scroll.verticalScrollBar().maximum() > 0)
-    page.auto_every.setFocus()
-    qtbot.waitUntil(page.auto_every.hasFocus)
+    page.limit.setFocus()
+    qtbot.waitUntil(page.limit.hasFocus)
 
-    _wheel_down(page.auto_every)
+    _wheel_down(page.limit)
 
-    assert page.auto_every.value() == 300
+    assert page.limit.value() == 50_000
     assert scroll.verticalScrollBar().value() > 0
 
 

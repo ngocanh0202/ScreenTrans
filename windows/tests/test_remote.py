@@ -237,7 +237,7 @@ def test_requests_limit_reasoning_for_live_latency():
     assert json.loads(op.requests[0][0].data)["reasoning_effort"] == "minimal"
 
 
-# ---- game-context analyser: schema / max_tokens / images; Custom server OpenAI-compatible -----------------------
+# ---- free-form replies: schema / max_tokens / images; Custom server OpenAI-compatible -----------------------
 SCHEMA = {"type": "object", "properties": {"notes": {"type": "string"}}, "required": ["notes"]}
 PNG = b"\x89PNG fake"
 
@@ -292,8 +292,6 @@ def test_gemini_and_openai_images_and_max_tokens():
 
 
 def test_custom_server_openai_compatible_v1():
-    from app.translate.remote import supports_analysis, supports_images
-
     base = "http://127.0.0.1:1234/v1"
     r = Router({base + "/models": json.dumps({"data": [{"id": "qwen3-vl-2b"}]}).encode(),
                 base + "/chat/completions": openai_ok(REPLY)})
@@ -305,15 +303,12 @@ def test_custom_server_openai_compatible_v1():
     assert body["messages"] == [{"role": "system", "content": "SYS"}, {"role": "user", "content": "USER"}]
     c.complete("S", "U", 5, images=[PNG])
     assert r.seen[-1][3]["messages"][1]["content"][1]["type"] == "image_url"
-    assert supports_analysis(c) and supports_images(c)
     named = make_client("kaggle", "", model="my-model", url=base + "/", opener=Router({base + "/chat/completions": openai_ok("{}")}))
     named.complete("S", "U", 5)
     assert named._open.seen[-1][3]["model"] == "my-model" and "Authorization" not in named._open.seen[-1][2]
 
 
 def test_old_custom_server_translate_and_complete():
-    from app.translate.remote import supports_analysis, supports_images
-
     url = "https://abc.ngrok.app"
     r = Router({url + "/translate": json.dumps({"translations": ["Chào."]}).encode(),
                 url + "/complete": json.dumps({"text": '{"notes": "x"}'}).encode()})
@@ -321,4 +316,3 @@ def test_old_custom_server_translate_and_complete():
     assert json.loads(c.complete("S", "U", 5))["translations"] == ["Chào."]
     assert c.complete("S", "U", 5, schema=SCHEMA, max_tokens=4000) == '{"notes": "x"}'
     assert r.seen[-1][1] == url + "/complete" and r.seen[-1][3]["max_tokens"] == 4000
-    assert supports_analysis(c) and not supports_images(c)

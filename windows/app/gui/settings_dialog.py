@@ -49,7 +49,6 @@ class SettingsValues:
     delete_keys: tuple[str, ...] = ()  # saved keys the user chose to delete
     opacity: float = 0.94  # background darkness behind translations
     ocr_scale: float = 1.0  # enlarge before Windows OCR ("Độ nhận diện chữ")
-    auto_every: int = 0     # the current game: auto-analysis after N new lines (0 = off, run it with the button)
     floating_button: bool = True  # show a small floating button when the window is hidden
     long_text_mode: str = "grow"
     one_shot_provider: str | None = None
@@ -85,7 +84,7 @@ class SettingsDialog(QDialog):
     update_clicked = Signal()
 
     def __init__(self, values: SettingsValues, game: str = "", parent=None, on_terms=None, models=None,
-                 on_models=None, on_analysis=None, on_read_key=None):
+                 on_models=None, on_read_key=None):
         super().__init__(parent, Qt.WindowStaysOnTopHint)
         self.setWindowTitle("Cài đặt — ScreenTrans")
         self.setFont(QFont(FONT, 10))
@@ -150,12 +149,6 @@ class SettingsDialog(QDialog):
             self.model.addItem(labels_map.get(v, v), v)
         self.model.setCurrentIndex(max(0, self.model.findData(values.model)))
 
-        self.auto_every = QSpinBox()
-        self.auto_every.setRange(0, 5000)
-        self.auto_every.setSingleStep(100)
-        self.auto_every.setSpecialValueText("tắt (bấm nút Phân tích game)")
-        self.auto_every.setSuffix(" câu mới")
-        self.auto_every.setValue(values.auto_every)
         self.floating_button_cb = QCheckBox("Hiển thị nút nổi khi ẩn cửa sổ")
         self.floating_button_cb.setIcon(outline_icon("capture"))
         self.floating_button_cb.setChecked(values.floating_button)
@@ -166,7 +159,7 @@ class SettingsDialog(QDialog):
             w.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             w.setMinimumContentsLength(10)
             w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        for w in (self.key, self.kaggle_url, self.limit, self.auto_every):
+        for w in (self.key, self.kaggle_url, self.limit):
             w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             w.setMinimumWidth(0)
 
@@ -295,12 +288,6 @@ class SettingsDialog(QDialog):
             self.terms_button.setIcon(outline_icon("terms"))
             self.terms_button.clicked.connect(on_terms)
             g.addWidget(self.terms_button)
-        row(g, "Tự phân tích khi có", self.auto_every)
-        if on_analysis is not None:
-            self.analysis_button = QPushButton("Phân tích game…")
-            self.analysis_button.setIcon(outline_icon("analysis"))
-            self.analysis_button.clicked.connect(on_analysis)
-            g.addWidget(self.analysis_button)
 
         if values.hotkeys:
             hk = card("Phím tắt")
@@ -360,7 +347,6 @@ class SettingsDialog(QDialog):
             delete_keys=tuple(self._deleted),
             opacity=float(self.opacity.currentData()),
             ocr_scale=float(self.ocr_scale.currentData()),
-            auto_every=int(self.auto_every.value()),
             floating_button=self.floating_button_cb.isChecked(),
             long_text_mode=str(self.long_text_mode.currentData()),
             style=self.style_combo.currentData(),

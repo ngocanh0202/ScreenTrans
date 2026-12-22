@@ -43,8 +43,8 @@ def _recognize(ocr, image, desktop: bool):
     return (screen_ocr or ocr.recognize)(image)
 
 
-def _paragraphs(lines, known, desktop: bool):
-    return postprocess_screen(lines) if desktop else postprocess(lines, known)
+def _paragraphs(lines, desktop: bool):
+    return postprocess_screen(lines) if desktop else postprocess(lines)
 
 
 class TranslationWorker(QObject):
@@ -189,22 +189,6 @@ class TranslationWorker(QObject):
         while (job := self._take()) is not None:
             self._run(job)
 
-    def _load_analysis(self, data_dir: str | None, game: str | None) -> None:
-        """The game's speaker list and the encounter log (game-context analyser), when the app gives a data dir."""
-        if not data_dir or not game:
-            return
-        from pathlib import Path
-
-        from app.analysis.encounters import EncounterLog
-        from app.analysis.speakers import SpeakerBook
-        from app.glossary import load_common_words
-
-        if getattr(self, "_common_words", None) is None:
-            self._common_words = load_common_words()
-        if self._pipeline.encounters is None:
-            self._pipeline.encounters = EncounterLog(Path(data_dir))
-        self._pipeline.speakers = SpeakerBook.load(Path(data_dir), game, self._common_words)
-
     def set_ocr_scale(self, scale: float) -> None:
         """Thread-safe ("Độ nhận diện chữ"): each Windows OCR reads its `upscale` once per image."""
         self._ocr_scale = float(scale)
@@ -246,9 +230,8 @@ class TranslationWorker(QObject):
                 continue
             self.job_started.emit(job.id)
             try:
-                known = self._pipeline.known_speakers() if self._pipeline is not None else frozenset()
                 ocr, lines = self._live_read(job)
-                per_region = [_paragraphs(found, known, job.desktop) if found is not None else None
+                per_region = [_paragraphs(found, job.desktop) if found is not None else None
                               for found in lines]  # None: that region could not be captured
             except Exception as e:
                 traceback.print_exc()
@@ -502,9 +485,7 @@ class TranslationWorker(QObject):
                 from app.glossary import Glossary
 
                 glossary = Glossary.load(*(Path(g) for g in job.payload.get("glossaries", [])))
-                self._pipeline.set_game(job.payload.get("game"), glossary, job.payload.get("overrides", {}),
-                                        job.payload.get("auto_overrides") or {})
-                self._load_analysis(job.payload.get("data_dir"), job.payload.get("game"))
+                self._pipeline.set_game(job.payload.get("game"), glossary, job.payload.get("overrides", {}))
                 ocr_modes = job.payload.get("ocr_modes") or {"one_shot": job.payload.get("ocr", "auto"),
                                                              "live": "auto"}
                 self._ocr_modes = {mode: ocr_modes.get(mode, "auto") for mode in MODES}
@@ -516,8 +497,7 @@ class TranslationWorker(QObject):
                 self.job_done.emit(job.id, [])
                 return
             if job.mode == "live_ocr":
-                per_region = [_paragraphs(_recognize(self._fast_ocr, img, job.desktop),
-                                          self._pipeline.known_speakers(), job.desktop)
+                per_region = [_paragraphs(_recognize(self._fast_ocr, img, job.desktop), job.desktop)
                               if img is not None else None
                               for img in job.images or []]  # None: that region could not be captured
                 self.ocr_done.emit(job.id, per_region)
@@ -558,7 +538,7 @@ class TranslationWorker(QObject):
                 return
             lines = self._recognize_once(job.image, job.desktop)
             self.ocr_used.emit(job.id, self._ocr_label(self._pipeline.ocr))
-            paragraphs = _paragraphs(lines, self._pipeline.known_speakers(), job.desktop)
+            paragraphs = _paragraphs(lines, job.desktop)
             if job.desktop:
                 segments = []
                 for start in range(0, len(paragraphs), 12):

@@ -125,7 +125,6 @@ class MainWindow(QMainWindow):
     open_settings = Signal()
     edit_terms = Signal()
     open_models = Signal()
-    open_analysis = Signal()
     open_data_dir = Signal()
     update_clicked = Signal()
     quit_requested = Signal()
@@ -189,11 +188,6 @@ class MainWindow(QMainWindow):
         self.loading_bar.setFixedHeight(6)
         self.loading_bar.hide()
         layout.addWidget(self.loading_bar)
-        self.analysis_notice = self._action("", self.open_analysis.emit, "primary")
-        self.analysis_notice.setIcon(outline_icon("analysis", on_primary=True))
-        self.analysis_notice.setMinimumHeight(40)
-        self.analysis_notice.hide()  # an auto-analysis result waits for review
-        layout.addWidget(self.analysis_notice)
 
         capture = self._card(layout, "Nguồn chụp và phạm vi")
         self.capture_group = capture.parentWidget()
@@ -284,9 +278,7 @@ class MainWindow(QMainWindow):
         self.terms_button = self._tool(self.edit_terms.emit)
         self._set_tool(self.terms_button, "Thuật ngữ", icon=outline_icon("terms"))
         self.edit_button = self._tool(self.edit_last.emit)
-        self.analysis_button = self._tool(self.open_analysis.emit)
-        self._set_tool(self.analysis_button, "Phân tích game", icon=outline_icon("analysis"))
-        for i, button in enumerate((self.terms_button, self.edit_button, self.analysis_button)):
+        for i, button in enumerate((self.terms_button, self.edit_button)):
             tools.addWidget(button, i // 2, i % 2)
         tools_box.addLayout(tools)
 
@@ -534,12 +526,6 @@ class MainWindow(QMainWindow):
         self.showNormal()
         self.raise_()
         self.activateWindow()
-
-    def show_analysis_notice(self, text: str | None) -> None:
-        """The "result waiting" row: hidden with None."""
-        self.analysis_notice.setVisible(bool(text))
-        if text:
-            self.analysis_notice.setText(text)
 
     def show_update(self, text: str | None) -> None:
         """Update button lives in Settings now; kept for caller compatibility."""

@@ -19,7 +19,6 @@ from app.gui.settings_dialog import SettingsDialog, SettingsValues
 EXPECTED_SHAPES = {
     # SHA-256 of visible SVG shapes in Google's Material Icons Outlined 24px assets.
     "add": "2e2b2cd80f3746142e599828e3bde3095a4ecdc5e1b883fd131350f88c1f2cb1",
-    "analysis": "e1efaf9a7f3dd9be26812854814b9fe0cf5f3f4eda40dec04cf7021b487b2026",
     "analytics": "1e227f9e60ea1b0c2b68616a256234a41fbc8b318d6e46162c1274e07425aaf1",
     "arrow_back": "c584f2ccdafc6f8c9d3b5f2ba0881575c38eea604f0bcb16f53ecb5988521eee",
     "backup": "61079d499c7285542c6ce8e141e9000acadf97ad2eb423e5f17aa6301957225a",
@@ -160,9 +159,9 @@ def test_main_window_buttons_all_have_icons(qtbot):
     for button in (window.region_button, window.fullscreen_button, window.live_button,
                    window.scope_region_button, window.scope_screen_button,
                    window.select_region_button, window.source_button, window.translate_button,
-                   window.terms_button, window.edit_button, window.analysis_button,
+                   window.terms_button, window.edit_button,
                    window.model_button, window.engine_button, window.data_button,
-                   window.settings_button, window.quit_button, window.analysis_notice,
+                   window.settings_button, window.quit_button,
                    window.scale_stepper.up, window.scale_stepper.down,
                    window.opacity_stepper.up, window.opacity_stepper.down):
         assert not button.icon().isNull(), button.text()
@@ -210,7 +209,7 @@ def test_primary_action_buttons_use_a_dark_icon(qtbot):
     window = MainWindow(QIcon(), OCR_OPTIONS)
     qtbot.addWidget(window)
     window.render(STATE)
-    for button in (window.region_button, window.translate_button, window.analysis_notice):
+    for button in (window.region_button, window.translate_button):
         assert _dominant_opaque_colour(_image(button.icon())) == "#121212", button.text()
     dialog = SettingsDialog(SettingsValues(1.0, "opus-mt-en-vi"))
     qtbot.addWidget(dialog)

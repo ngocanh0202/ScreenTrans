@@ -7,7 +7,7 @@ from app.gui.theme import COLORS
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 ICON_NAMES = (
-    "add", "analysis", "analytics", "arrow_back",
+    "add", "analytics", "arrow_back",
     "backup", "block", "camera", "capture",
     "check", "close", "copy", "data",
     "delete", "download", "edit", "edit_note",
