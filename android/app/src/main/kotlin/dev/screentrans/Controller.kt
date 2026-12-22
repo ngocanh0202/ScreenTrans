@@ -541,7 +541,7 @@ class Controller(
         val ignorePx = ProfileLogic.ignoreOf(p).map { it.toPx(capturer.width, capturer.height) }
         if (p.scope == "screen") {
             live.start(listOf(intArrayOf(0, 0, capturer.width, capturer.height)), "screen", ignorePx, params, p.style,
-                prefs.textScale, prefs.longText != "shrink", subtitles.index(p.id))
+                prefs.textScale, prefs.longText != "shrink", prefs.dim, subtitles.index(p.id))
             bubble.live = true
             onLiveChanged(true)
             return
@@ -554,7 +554,8 @@ class Controller(
             chooseRegion(::startLive)
             return
         }
-        live.start(px, "region", ignorePx, params, p.style, prefs.textScale, prefs.longText != "shrink", subtitles.index(p.id))
+        live.start(px, "region", ignorePx, params, p.style, prefs.textScale, prefs.longText != "shrink", prefs.dim,
+            subtitles.index(p.id))
         bubble.live = true
         onLiveChanged(true)
     }
@@ -718,7 +719,7 @@ class Controller(
             fullJob = nextId++
             if (cap.looksBlack) maybeBlocked.add(fullJob)
             val l = FullScreenLayer(context, onBlockTapped = ::showDetail, onClose = ::closeResults,
-                styleFrame = frame.takeIf { profile.style == "match" })
+                styleFrame = frame.takeIf { profile.style == "match" }, dim = prefs.dim)
             overlays.add(l, overlays.params(MATCH_PARENT, MATCH_PARENT))
             layer = l
             syncLivePause()
@@ -764,7 +765,7 @@ class Controller(
     ) {
         if (replace) closeCards()
         lateinit var c: ResultCard
-        c = ResultCard(context, onClose = { overlays.remove(c); cards.remove(c); syncLivePause() },
+        c = ResultCard(context, dim = prefs.dim, onClose = { overlays.remove(c); cards.remove(c); syncLivePause() },
             onEdit = if (segments.isNullOrEmpty()) null else { segs -> openCorrect(segs) })
         if (segments != null) c.showSegments(segments, showSource) else c.showMessage(message ?: "", error)
         val maxW = (capturer.width * 0.9f).toInt()

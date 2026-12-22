@@ -182,6 +182,26 @@ object Layout {
     fun nextScale(s: Float): Float = SCALES.firstOrNull { it > s + 0.01f } ?: SCALES.last()
     fun prevScale(s: Float): Float = SCALES.lastOrNull { it < s - 0.01f } ?: SCALES.first()
 
+    /** Background darkness steps for the "Dễ đọc" style (settings "Độ tối nền"; Windows has the same list). */
+    private val DIMS = listOf(0.5f, 0.65f, 0.8f, 0.88f, 0.94f, 1f)
+    const val DEFAULT_DIM = 0.94f
+
+    /**
+     * Android 12+ lets touches through an overlay of another app only up to this window alpha: Live's
+     * click-through layer is drawn at it, so the darkest it can show is 80 %.
+     */
+    const val CLICK_THROUGH_ALPHA = 0.8f
+
+    fun nextDim(d: Float): Float = DIMS.firstOrNull { it > d + 0.001f } ?: DIMS.last()
+    fun prevDim(d: Float): Float = DIMS.lastOrNull { it < d - 0.001f } ?: DIMS.first()
+
+    /** The darkness a window at [windowAlpha] shows for [dim]. */
+    fun shownDim(dim: Float, windowAlpha: Float): Float = minOf(dim, windowAlpha)
+
+    /** Paint alpha (0..255) of the background so a window at [windowAlpha] shows [dim]. */
+    fun dimAlpha(dim: Float, windowAlpha: Float): Int =
+        Math.round(255 * (dim / windowAlpha).coerceIn(0f, 1f))
+
     /** Keep a size x size bubble fully on a w x h screen (a position saved in portrait may be off-screen). */
     fun clampBubble(x: Int, y: Int, size: Int, w: Int, h: Int): IntArray =
         intArrayOf(x.coerceIn(0, maxOf(0, w - size)), y.coerceIn(0, maxOf(0, h - size)))

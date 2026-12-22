@@ -455,3 +455,12 @@ def test_home_shows_the_games_subtitles_and_opens_their_page(qtbot):
     window.open_subtitles.connect(lambda: opened.append(1))
     window.subtitles_button.click()
     assert opened == [1]
+
+
+def test_background_darkness_has_the_same_steps_as_android(qtbot):
+    window = _window(qtbot, replace(BASE, opacity=0.8))
+    with qtbot.waitSignal(window.opacity_changed) as lighter:
+        window.opacity_stepper.down.click()
+    assert lighter.args == [0.65]
+    window.render(replace(BASE, opacity=0.5))
+    assert window.opacity_stepper.label.text() == "50%" and not window.opacity_stepper.down.isEnabled()

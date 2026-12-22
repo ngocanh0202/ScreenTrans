@@ -125,7 +125,7 @@ class LiveController(
      */
     fun start(regionsPx: List<IntArray>, scopeName: String, ignorePx: List<IntArray> = emptyList(),
               params: LiveParams = LiveParams(partialIntervalMs = 500), styleName: String = "match",
-              textScale: Float = 1f, growLong: Boolean = true,
+              textScale: Float = 1f, growLong: Boolean = true, dim: Float = dev.screentrans.core.Layout.DEFAULT_DIM,
               subtitles: dev.screentrans.core.subtitles.SubtitleIndex? = null) {
         stop()
         style = styleName
@@ -144,6 +144,7 @@ class LiveController(
         overlays.add(l, overlays.params(MATCH_PARENT, MATCH_PARENT, touchable = false))
         l.scale = textScale
         l.growLong = growLong
+        l.dim = dim
         layer = l
         events = scope.launch { engine.events.collect(::onEvent) }
         loop = scope.launch {

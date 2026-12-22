@@ -40,6 +40,9 @@ class LiveAreaLayer(context: Context) : View(context) {
     /** Long translations: extend the box downwards first (true) or only shrink the font (false). */
     var growLong = true
 
+    /** "Độ tối nền" (Dễ đọc style): this layer is click-through, so it shows at most 80 %. */
+    var dim = Layout.DEFAULT_DIM
+
     /**
      * [box] = l, t, r, b in screen pixels; [fontPx] = the source text size (null: default size).
      * [lineHeight] / [linePitch]: the source rows; known, the translation is drawn on them (RowText).
@@ -48,7 +51,7 @@ class LiveAreaLayer(context: Context) : View(context) {
     fun set(key: String, text: String, box: FloatArray, kind: Kind, fontPx: Float? = null, style: BlockStyle? = null,
             angle: Float = 0f, lineHeight: Float = 0f, linePitch: Float = 0f) {
         val rect = RectF(box[0], box[1], box[2], box[3])
-        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = style?.bgArgb ?: ScreenTheme.translucent(ScreenTheme.page, 204) }
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = style?.bgArgb ?: ScreenTheme.translucent(ScreenTheme.page, Layout.dimAlpha(dim, Layout.CLICK_THROUGH_ALPHA)) }
         val fg = style?.textArgb ?: if (kind == Kind.NAME) ScreenTheme.warning else ScreenTheme.text
         val base = ((fontPx ?: basePx) * scale).coerceAtLeast(minPx)
         if (kind == Kind.NAME) {

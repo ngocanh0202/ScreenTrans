@@ -32,6 +32,7 @@ import screentrans.text.Segment
 @SuppressLint("ViewConstructor")
 class ResultCard(
     context: Context,
+    dim: Float = Layout.DEFAULT_DIM,  // settings "Độ tối nền"
     private val onClose: () -> Unit,
     private val onEdit: ((List<Segment>) -> Unit)? = null,
 ) : LinearLayout(context) {
@@ -64,7 +65,7 @@ class ResultCard(
     init {
         orientation = VERTICAL
         background = GradientDrawable().apply {
-            setColor(ScreenTheme.translucent(ScreenTheme.page, 217))  // 85%
+            setColor(ScreenTheme.translucent(ScreenTheme.page, Layout.dimAlpha(dim, 1f)))
             cornerRadius = context.dp(10).toFloat()
         }
         setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(8))
@@ -133,7 +134,9 @@ class FullScreenLayer(
     private val onBlockTapped: (Segment) -> Unit,
     private val onClose: () -> Unit,
     private var styleFrame: Bitmap? = null,
+    dim: Float = Layout.DEFAULT_DIM,  // settings "Độ tối nền" (Dễ đọc style)
 ) : View(context) {
+    private val dimBg = ScreenTheme.translucent(ScreenTheme.page, Layout.dimAlpha(dim, 1f))
     private class Block(val segment: Segment, val rect: RectF, val layout: StaticLayout?, val background: Int,
                         val rowText: dev.screentrans.live.RowText? = null)
 
@@ -154,7 +157,7 @@ class FullScreenLayer(
         val colors = styleFrame?.sampleStyle(floatArrayOf(seg.left, seg.top, seg.right, seg.bottom),
             seg.lineHeight, seg.angle)
         val background = colors?.let { (it.bgArgb and 0xFFFFFF) or (204 shl 24) }
-            ?: ScreenTheme.translucent(ScreenTheme.page, 217)
+            ?: dimBg
         val rows = if (seg.kind == Kind.TEXT) dev.screentrans.live.RowText.fit(seg.translation ?: "", rect,
             seg.lineHeight, seg.linePitch, maxOf(Layout.MIN_TEXT_PX, seg.lineHeight * BlockStyle.FONT_PER_LINE),
             Layout.MIN_TEXT_PX, (resources.displayMetrics.widthPixels - rect.left).toInt(),

@@ -110,7 +110,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             readable = p.style == "classic", textScale = prefs.textScale,
             growLong = prefs.longText != "shrink", game = repo.label(p.id),
             translation = translationName(p.providerFor(Profile.ONE_SHOT)), screenScope = p.scope == "screen",
-            ocrScale = prefs.ocrScale,
+            ocrScale = prefs.ocrScale, dim = prefs.dim,
         )
     }
 
@@ -280,6 +280,11 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             },
             onScale = { up ->
                 prefs.textScale = if (up) Layout.nextScale(prefs.textScale) else Layout.prevScale(prefs.textScale)
+                host.changed(SettingsChange.STYLE)
+                panel.render(values())
+            },
+            onDim = { up ->
+                prefs.dim = if (up) Layout.nextDim(prefs.dim) else Layout.prevDim(prefs.dim)
                 host.changed(SettingsChange.STYLE)
                 panel.render(values())
             },

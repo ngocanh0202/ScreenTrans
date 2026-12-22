@@ -35,7 +35,7 @@ class Overlays(private val context: Context) {
         gravity = Gravity.TOP or Gravity.START
         // Android 12+ blocks touches that pass through another app's window more opaque than 0.8:
         // click-through overlays must stay at or below it so the game under them keeps working.
-        if (!touchable) alpha = 0.8f
+        if (!touchable) alpha = dev.screentrans.core.Layout.CLICK_THROUGH_ALPHA
         // Overlays draw in screen coordinates (OCR boxes, regions): never shift them for a display
         // cutout or the system bars.
         layoutInDisplayCutoutMode = if (android.os.Build.VERSION.SDK_INT >= 30)

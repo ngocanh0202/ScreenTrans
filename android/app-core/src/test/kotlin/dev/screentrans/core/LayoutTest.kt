@@ -109,4 +109,21 @@ class BubbleClampTest {
         assertEquals(0f, Layout.liftedTop(2f, 30f, tilted = false))     // never above the screen
         assertEquals(-4f, Layout.liftedTop(2f, 30f, tilted = true))     // tilted frame: coordinates may be negative
     }
+
+    @Test
+    fun `background darkness steps like Windows and Live stops at the click-through cap`() {
+        assertEquals(0.94f, Layout.DEFAULT_DIM)
+        assertEquals(1f, Layout.nextDim(0.94f))
+        assertEquals(1f, Layout.nextDim(1f))
+        assertEquals(0.5f, Layout.prevDim(0.65f))
+        assertEquals(0.5f, Layout.prevDim(0.5f))
+        assertEquals(0.88f, Layout.nextDim(0.85f))  // an old / odd value goes to the next step
+        // a card or the full-screen layer: the paint itself
+        assertEquals(240, Layout.dimAlpha(0.94f, windowAlpha = 1f))
+        // Live (a click-through window at alpha 0.8): the paint makes up the rest, up to the cap
+        assertEquals(255, Layout.dimAlpha(0.94f, windowAlpha = Layout.CLICK_THROUGH_ALPHA))
+        assertEquals(207, Layout.dimAlpha(0.65f, windowAlpha = Layout.CLICK_THROUGH_ALPHA))
+        assertEquals(0.8f, Layout.shownDim(0.94f, Layout.CLICK_THROUGH_ALPHA))
+        assertEquals(0.65f, Layout.shownDim(0.65f, Layout.CLICK_THROUGH_ALPHA))
+    }
 }

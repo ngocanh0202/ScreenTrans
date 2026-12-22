@@ -16,6 +16,7 @@ data class SettingsValues(
     val translation: String = "",
     val screenScope: Boolean = false,
     val ocrScale: Float = 1f,
+    val dim: Float = dev.screentrans.core.Layout.DEFAULT_DIM,
 )
 
 @SuppressLint("ViewConstructor")
@@ -24,6 +25,7 @@ class SettingsPanel(
     values: SettingsValues,
     onReadable: (Boolean) -> Unit,
     onScale: (up: Boolean) -> Unit,
+    onDim: (up: Boolean) -> Unit,
     onGrowLong: (Boolean) -> Unit,
     onOcrScale: (Float) -> Unit,
     onTranslation: () -> Unit,
@@ -37,6 +39,8 @@ class SettingsPanel(
     private val grow = context.dashboardButton("Luôn trong màn hình", icon = context.getDrawable(R.drawable.ic_outline_screen)?.apply { setTint(ScreenTheme.primary) }) { onGrowLong(true) }
     private val shrink = context.dashboardButton("Thu nhỏ để vừa", icon = context.getDrawable(R.drawable.ic_outline_screen)?.apply { setTint(ScreenTheme.primary) }) { onGrowLong(false) }
     private val scale = context.dashboardLabel("", 15f, bold = true).apply { gravity = android.view.Gravity.CENTER }
+    private val dim = context.dashboardLabel("", 15f, bold = true).apply { gravity = android.view.Gravity.CENTER }
+    private val dimNote = context.dashboardLabel("", 12f, ScreenTheme.muted)
     private val ocrScaleId = android.view.View.generateViewId()
     private val ocrScales = linkedMapOf(1f to "Thường (×1)", 1.5f to "Chữ nhỏ (×1,5)", 2f to "Chữ rất nhỏ (×2)")
     private val ocrScale = context.dashboardButton("") {
@@ -95,6 +99,13 @@ class SettingsPanel(
                 scale,
                 context.dashboardButton("Tăng", icon = context.getDrawable(R.drawable.ic_outline_plus)?.apply { setTint(ScreenTheme.primary) }) { onScale(true) },
             ))
+            addDashboardItem(context.dashboardLabel("Độ tối nền (kiểu Dễ đọc)", 13f))
+            addDashboardItem(context.dashboardRow(
+                context.dashboardButton("Giảm", icon = context.getDrawable(R.drawable.ic_outline_minus)?.apply { setTint(ScreenTheme.primary) }) { onDim(false) },
+                dim,
+                context.dashboardButton("Tăng", icon = context.getDrawable(R.drawable.ic_outline_plus)?.apply { setTint(ScreenTheme.primary) }) { onDim(true) },
+            ))
+            addDashboardItem(dimNote)
             addDashboardItem(context.dashboardLabel("Bản dịch dài", 13f))
             addDashboardItem(context.dashboardRow(grow, shrink))
         }
@@ -126,6 +137,11 @@ class SettingsPanel(
         grow.markDashboardChoice(values.growLong)
         shrink.markDashboardChoice(!values.growLong)
         scale.text = "${(values.textScale * 100).toInt()}%"
+        dim.text = "${Math.round(values.dim * 100)}%"
+        val live = dev.screentrans.core.Layout.shownDim(values.dim, dev.screentrans.core.Layout.CLICK_THROUGH_ALPHA)
+        // Android lets touches reach the game only through an overlay at most 80 % opaque
+        dimNote.text = "Live hiện tối đa ${Math.round(live * 100)}% để vẫn chạm được vào game."
+        dimNote.visibility = if (live < values.dim) VISIBLE else GONE
         ocrScale.text = ocrScales[values.ocrScale] ?: ocrScales.getValue(1f)
     }
 

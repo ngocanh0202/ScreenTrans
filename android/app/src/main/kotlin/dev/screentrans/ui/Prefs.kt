@@ -42,6 +42,11 @@ class Prefs(context: Context) {
         get() = sp.getString("long_text", "grow") ?: "grow"
         set(v) = sp.edit().putString("long_text", v).apply()
 
+    /** Background darkness of the "Dễ đọc" style (settings "Độ tối nền"; Live shows at most 80 %). */
+    var dim: Float
+        get() = sp.getFloat("dim", dev.screentrans.core.Layout.DEFAULT_DIM)
+        set(v) = sp.edit().putFloat("dim", v).apply()
+
     var bubbleX: Int
         get() = sp.getInt("bubble_x", 0)
         set(v) = sp.edit().putInt("bubble_x", v).apply()
