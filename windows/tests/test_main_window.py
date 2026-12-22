@@ -444,3 +444,14 @@ def test_cloud_translators_list_their_models(qtbot):
     assert ("gemini", "gemini-2.5-flash") in rows and ("gemini", "gemini-2.5-pro") in rows  # spec decision 1
     assert window.live_model.currentData() == ("gemini", "gemini-2.5-pro")
     assert window.one_shot_model.currentData() == ("local", "opus-mt-en-vi")
+
+
+def test_home_shows_the_games_subtitles_and_opens_their_page(qtbot):
+    window = _window(qtbot, replace(BASE, subtitles="Reverse: 1999 · 2.3.0 · 340 đoạn"))
+    assert window.subtitles_label.text() == "Reverse: 1999 · 2.3.0 · 340 đoạn"
+    window.render(BASE)
+    assert window.subtitles_label.text() == "Chưa có (dùng bộ dịch)"
+    opened = []
+    window.open_subtitles.connect(lambda: opened.append(1))
+    window.subtitles_button.click()
+    assert opened == [1]

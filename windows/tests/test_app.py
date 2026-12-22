@@ -2048,3 +2048,50 @@ def test_a_broken_subtitle_file_is_ignored(qtbot, tmp_path):
     app, factory, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
     hotkeys.triggered.emit("toggle_live")
     assert app.live.running and app.live.subtitles is None
+
+
+class FakeSubtitlesPage:
+    """Stands in for SubtitlesPage: keeps its arguments; exec() runs what the test scripted."""
+    last = None
+
+    def __init__(self, game, current, **kw):
+        self.game, self.current, self.kw = game, current, kw
+        FakeSubtitlesPage.last = self
+        self.script = lambda page: None
+
+    def exec(self):
+        FakeSubtitlesPage.script(self)
+        return 0
+
+
+def test_subtitles_attached_on_their_page_reach_the_worker_and_the_home_card(qtbot, tmp_path):
+    from app.subtitles import Entry, SubtitleFile
+
+    _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
+    app, factory, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
+    app._remember_game()
+    hotkeys.triggered.emit("toggle_live")
+    f = SubtitleFile("Game", "game.exe", "1.0", [Entry("Hello there, how are you today?", "Chào cậu, hôm nay thế nào?")])
+    FakeSubtitlesPage.script = lambda page: page.kw["on_attach"](f)
+    app._subtitles_factory = FakeSubtitlesPage
+    app.open_subtitles()
+    page = FakeSubtitlesPage.last
+    assert page.current is None and page.kw["can_attach"]
+    assert (tmp_path / "subtitles" / "game.exe.json").is_file()
+    assert app.live.subtitles is not None and app.live.subtitles.match("hello there how are you").entry == 0
+    sets = [j for j in factory.workers[0].all_jobs if j.mode == "set_game"]
+    assert sets[-1].payload["subtitles"] is app.live.subtitles
+    assert app._window_state().subtitles == "Game · 1.0 · 1 đoạn"
+    FakeSubtitlesPage.script = lambda page: page.kw["on_remove"]()
+    app.open_subtitles()
+    assert FakeSubtitlesPage.last.current is not None  # the page showed the attached file
+    assert not (tmp_path / "subtitles" / "game.exe.json").exists() and app.live.subtitles is None
+    assert app._window_state().subtitles == ""
+
+
+def test_without_a_game_subtitles_cannot_be_attached(qtbot, tmp_path):
+    app, *_ = _live_app(qtbot, tmp_path, None)
+    FakeSubtitlesPage.script = lambda page: None
+    app._subtitles_factory = FakeSubtitlesPage
+    app.open_subtitles()
+    assert not FakeSubtitlesPage.last.kw["can_attach"]

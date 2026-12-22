@@ -23,6 +23,7 @@ from app.glossary import COMMON_GLOSSARY, Glossary, games_dir
 from app.gui.floating_button import FloatingButton
 from app.gui.fullscreen import FullscreenOverlay
 from app.gui.hotkeys import HotkeyManager
+from app.gui.subtitles_page import summary as subtitle_summary
 from app.gui.live_overlay import AreaOverlay, DesktopAreaOverlay
 from app.gui.main_window import MainWindow, MainWindowState
 from app.gui.overlay import ResultOverlay, physical_to_logical, screen_for_physical, source_is_covered
@@ -211,6 +212,9 @@ class TrayApp(QObject):
                                                                on_models=self.open_models,
                                                                on_read_key=self._read_provider_key)
         self._terms_factory = TermsDialog
+        from app.gui.subtitles_page import SubtitlesPage
+
+        self._subtitles_factory = SubtitlesPage
         self._models_factory = ModelsDialog
         self._update = UpdateState()
         self._update_zip: Path | None = None
@@ -269,6 +273,7 @@ class TrayApp(QObject):
         regions.addAction("Xóa vùng Live", self.clear_live_regions)
         menu.addAction(f"Sửa bản dịch gần nhất ({display_combo(hk.edit_last)})", self.edit_last)
         menu.addAction("Thuật ngữ của game…", self.edit_terms)
+        menu.addAction("Phụ đề dịch sẵn…", lambda: self.open_subtitles())
         self.game_action = menu.addAction("Game: —")
         self.game_action.setEnabled(False)
         menu.addSeparator()
@@ -307,6 +312,7 @@ class TrayApp(QObject):
         self.window.update_clicked.connect(self._on_update_clicked)
         self.window.select_live_region.connect(lambda: self._run_from_window(self.select_live_region))
         self.window.edit_last.connect(self.edit_last)
+        self.window.open_subtitles.connect(lambda: self.open_subtitles())
         self.window.live_scope_changed.connect(self.set_window_scope)
         self.window.scale_changed.connect(self.set_text_scale)
         self.window.opacity_changed.connect(self.set_opacity)
@@ -349,7 +355,9 @@ class TrayApp(QObject):
         if self._loading is not None:  # bytes -> whole MB for the bar; (0, 0) stays busy
             bar = (round(self._loading[0] / 1e6), round(self._loading[1] / 1e6))
         status = self.status_action.text() if bar is not None else self._capture_message or self.status_action.text()
+        index = self._subtitle_index(p.id) if p.id != DEFAULT_ID else None
         return MainWindowState(
+            subtitles=subtitle_summary(index.file) if index is not None else "",
             status=status, game=p.name or p.id, loading=bar,
             model=self.config.translator.model, engine=name(p.provider("one_shot")) if selected is not None else engine,
             live_running=live_running, live_engine=name(p.provider("live")),
@@ -2033,6 +2041,52 @@ class TrayApp(QObject):
             index = None
         cache[game_id] = (stamp, index)
         return index
+
+    def open_subtitles(self) -> None:
+        """Phụ đề page for the game the window shows: import / remove its file, download, upload (Hugging Face)."""
+        from app.secrets import KeyStore
+
+        p = self._window_profile()
+        can_attach = p.id != DEFAULT_ID  # no game: nothing to attach the file to
+        index = self._subtitle_index(p.id) if can_attach else None
+        repo = load_settings(self._data_dir()).get("subtitles_repo")
+
+        def save_repo(value: str) -> None:  # not a secret: settings.json (the token stays in the key store)
+            values = load_settings(self._data_dir())
+            values["subtitles_repo"] = value
+            save_settings(self._data_dir(), values)
+
+        page = self._subtitles_factory(p.name or p.id, index.file if index is not None else None,
+                                       can_attach=can_attach, on_attach=lambda f: self._attach_subtitles(p, f),
+                                       on_remove=lambda: self._remove_subtitles(p),
+                                       repo=repo if isinstance(repo, str) else "",
+                                       token_store=KeyStore(self._data_dir()), save_repo=save_repo)
+        self._present(page, "subtitles", f"Phụ đề dịch sẵn — {p.name or p.id}", on_close=self.refresh_window)
+
+    def _attach_subtitles(self, p: Profile, f) -> None:
+        from app.subtitles import dumps
+
+        path = self._subtitles_path(p.id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(dumps(f), encoding="utf-8")
+        os.replace(tmp, path)
+        self._subtitles_changed(p)
+
+    def _remove_subtitles(self, p: Profile) -> None:
+        self._subtitles_path(p.id).unlink(missing_ok=True)
+        self._subtitles_changed(p)
+
+    def _subtitles_changed(self, p: Profile) -> None:
+        """Live and the worker use the game's new subtitles at once."""
+        self._subtitle_cache.pop(p.id, None)
+        index = self._subtitle_index(p.id)
+        if self.live is not None and self.live.running and self._live_game == p.id:
+            self.live.subtitles = index
+        if self._worker_game == p.id:
+            self._worker_game = None
+            self._send_set_game(p)
+        self.refresh_window()
 
     def _user_glossary(self, game_id: str) -> Path:
         return self._data_dir() / "glossary" / "games" / f"{game_id}.json"

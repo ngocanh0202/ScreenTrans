@@ -54,6 +54,7 @@ class MainWindowState:
     live_ocr: str = "windows"
     in_use_ocr: dict = field(default_factory=dict)         # mode -> OCR really used (" — <reason>" on a fallback)
     in_use_translator: dict = field(default_factory=dict)  # mode -> translator really used (same)
+    subtitles: str = ""    # the game's ready subtitles in one line ("" = none: everything goes to the translator)
 
 
 class _Stepper(QWidget):
@@ -124,6 +125,7 @@ class MainWindow(QMainWindow):
     edit_last = Signal()
     open_settings = Signal()
     edit_terms = Signal()
+    open_subtitles = Signal()
     open_models = Signal()
     open_data_dir = Signal()
     update_clicked = Signal()
@@ -268,6 +270,15 @@ class MainWindow(QMainWindow):
             combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)  # long names never widen
             combo.setMinimumContentsLength(12)
 
+        subs = self._card(layout, "Phụ đề dịch sẵn", "Đoạn có trong file phụ đề của game hiện bản dịch sẵn, "
+                                                       "không gọi bộ dịch.")
+        self.subtitles_label = QLabel()
+        self.subtitles_label.setWordWrap(True)
+        self.subtitles_button = self._tool(self.open_subtitles.emit)
+        self._set_tool(self.subtitles_button, "Phụ đề…", icon=outline_icon("notes"))
+        subs.addWidget(self.subtitles_label)
+        subs.addWidget(self.subtitles_button)
+
         # ---- Công cụ ----------------------------------------------------------------------------------
         tools_box = self._card(layout, "Công cụ")
         tools = QGridLayout()
@@ -366,6 +377,7 @@ class MainWindow(QMainWindow):
             if state.capture_enabled:
                 self._render_translation_models(state)
             self.status_label.setText(state.status)
+            self.subtitles_label.setText(state.subtitles or "Chưa có (dùng bộ dịch)")
             if state.loading is not None:
                 done, total = state.loading
                 self.loading_bar.setRange(0, max(total, 0))  # 0..0: Qt's busy indicator
