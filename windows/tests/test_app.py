@@ -2151,3 +2151,13 @@ def test_reopening_from_the_floating_button_is_not_undone_by_the_focus_hand_over
     in_front["ours"] = True  # ... then the window has the focus
     qtbot.wait(app.HIDE_AFTER_MS + 100)
     assert app.window.isVisible()
+
+
+def test_startup_cleans_what_an_update_left(qtbot, tmp_path, monkeypatch):
+    import app.main as m
+
+    calls = []
+    monkeypatch.setattr(m, "cleanup_after_update", lambda install, data: calls.append((install, data)))
+    _app(qtbot, tmp_path=tmp_path)
+    qtbot.waitUntil(lambda: bool(calls))
+    assert calls == [(None, tmp_path)]  # not a packaged app: only the data folder's leftovers

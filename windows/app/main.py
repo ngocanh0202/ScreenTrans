@@ -49,7 +49,8 @@ from app.screen_session import ScreenSession
 from app.wgc_capture import WindowsCaptureBackend
 from app.paths import default_config_path
 from app.build_info import BUILD_SHA, BUILD_VERSION
-from app.update import UpdateError, UpdateState, check_for_update, download_update, prepare_apply, should_check
+from app.update import (UpdateError, UpdateState, check_for_update, cleanup_after_update, download_update, prepare_apply,
+                        should_check)
 
 MODELS = ["vinai-en2vi", "opus-mt-en-vi"]
 MODES = ("one_shot", "live")
@@ -596,6 +597,11 @@ class TrayApp(QObject):
     def start(self) -> None:
         self.tray.show()
         self.show_window()
+        # an update replaces the app: whatever an earlier update left (old backup, staged copy, zip) goes, in the
+        # background (hundreds of MB)
+        install = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else None
+        threading.Thread(target=cleanup_after_update, args=(install, self._data_dir()), daemon=True,
+                         name="update-cleanup").start()
         failed = []
         for name, attr in HOTKEYS:
             combo = getattr(self.config.hotkeys, attr)

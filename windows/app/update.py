@@ -157,7 +157,7 @@ def download_update(info: UpdateInfo, dest_dir: Path, progress=lambda done, tota
 @dataclass(frozen=True)
 class ApplyPlan:
     cmd: Path             # apply.cmd: ASCII only, every path comes from `env`
-    env: dict[str, str]   # ST_INSTALL / ST_BACKUP / ST_STAGED / ST_EXE, added to the cmd's environment
+    env: dict[str, str]   # ST_INSTALL / ST_BACKUP / ST_STAGED / ST_STAGING / ST_ZIP / ST_EXE: the cmd's environment
 
 
 # cmd.exe reads a batch file in the OEM code page, so a path written into it ("C:\\Games\\Trò chơi") came out
@@ -179,6 +179,10 @@ rem move cannot cross drives (staging in %%LOCALAPPDATA%%, the app may be on D:)
 "%SystemRoot%\System32\robocopy.exe" "%ST_STAGED%" "%ST_INSTALL%" /E /NFL /NDL /NJH /NJS
 if errorlevel 8 goto restore
 start "" "%ST_EXE%"
+rem an update replaces the app: the backup (kept only to restore a failed copy), the staged copy and the zip go
+"%SystemRoot%\System32\cmd.exe" /c rmdir /s /q "%ST_BACKUP%"
+"%SystemRoot%\System32\cmd.exe" /c rmdir /s /q "%ST_STAGING%"
+del /q "%ST_ZIP%" 2>nul
 goto cleanup
 :restore
 move "%ST_BACKUP%" "%ST_INSTALL%"
@@ -202,9 +206,10 @@ def prepare_apply(zip_path: Path, install_dir: Path, data_dir: Path) -> ApplyPla
     """Stage the zip and write apply.cmd (the caller starts it with `env`, then exits).
 
     The cmd waits for this process's PID to exit, renames the install dir to
-    <install>.old-<timestamp> (a full backup), moves the staged ScreenTrans in, and
-    starts the new exe. On failure it restores the backup and writes update-error.txt.
-    Only the newest backup is kept: older `.old-*` folders are deleted here (best effort).
+    <install>.old-<timestamp>, copies the staged ScreenTrans in, starts the new exe and deletes the backup, the
+    staged copy and the zip: an update replaces the app, nothing old is kept. The backup exists only during the
+    swap: on a failed copy it is moved back and update-error.txt written. Earlier `.old-*` folders (left by the
+    updater of v0.8.1 and before) are deleted here and at startup (cleanup_after_update).
     Guards: the exe exists, data_dir is not inside the install dir (it would be moved
     away), the install dir is writable.
     """
@@ -234,4 +239,20 @@ def prepare_apply(zip_path: Path, install_dir: Path, data_dir: Path) -> ApplyPla
     cmd = data_dir / "update" / "apply.cmd"
     cmd.write_text(APPLY_CMD.replace("{pid}", str(os.getpid())), encoding="ascii", newline="\r\n")
     return ApplyPlan(cmd, {"ST_INSTALL": str(install_dir), "ST_BACKUP": str(backup), "ST_STAGED": str(staged),
+                           "ST_STAGING": str(staging), "ST_ZIP": str(zip_path),
                            "ST_EXE": str(install_dir / "ScreenTrans.exe")})
+
+
+def cleanup_after_update(install_dir: Path | None, data_dir: Path) -> None:
+    """At startup: delete what an update left (best effort). `<install>.old-*` backups (kept by the updater of
+    v0.8.1 and before), the staged copy and downloaded zips (a download always starts over); the small marker
+    files (update-error.txt, deferred_version, last_check_*) stay. install_dir None: not a packaged app."""
+    update = Path(data_dir) / "update"
+    leftovers = [update / "app", *update.glob("*.zip"), *update.glob("*.zip.part")]
+    if install_dir is not None:
+        leftovers += old_backups(Path(install_dir))
+    for path in leftovers:
+        if path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            path.unlink(missing_ok=True)

@@ -10,6 +10,7 @@ import dev.screentrans.core.update.BuildInfo
 import dev.screentrans.core.update.UpdateChecker
 import dev.screentrans.core.update.UpdateFlow
 import dev.screentrans.core.update.UpdateInfo
+import dev.screentrans.core.update.cleanupDownloads
 import dev.screentrans.core.update.parseBuildInfo
 import dev.screentrans.core.update.shouldCheck
 import dev.screentrans.ui.Prefs
@@ -35,9 +36,15 @@ object UpdateCenter {
     fun buildInfo(context: Context): BuildInfo = parseBuildInfo(
         runCatching { context.assets.open("build_info.json").use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull())
 
-    /** Called when the app opens; silent on dev/unsigned builds, network errors and within 24h of the last check. */
+    /** Called when the app opens; silent on dev/unsigned builds, network errors and within 24h of the last check.
+     * First drops whatever an earlier update downloaded (an installed or stale APK, a cut-off .part): an update
+     * replaces the app, nothing old stays. */
     fun maybeCheck(context: Context, scope: CoroutineScope, onChanged: () -> Unit = {}) {
         val app = context.applicationContext
+        if (flow.phase != "downloading") {
+            val keep = apk
+            scope.launch(Dispatchers.IO) { cleanupDownloads(File(app.filesDir, "update"), keep) }
+        }
         val current = buildInfo(app)
         if (!current.signed || current.version == "dev") return
         val prefs = Prefs(app)

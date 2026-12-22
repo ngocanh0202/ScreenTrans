@@ -215,3 +215,48 @@ def test_prepare_apply_refuses_a_package_without_the_exe(tmp_path):
         z.writestr("Other/file.txt", b"x")
     with pytest.raises(UpdateError):
         prepare_apply(zip_path, install, data)
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="runs apply.cmd")
+def test_an_applied_update_leaves_only_the_new_app(tmp_path):
+    """The user's rule: an update replaces the app; no `.old-*` backup, staged copy or zip is left behind
+    (the backup lives only while the files are swapped, to restore the app if copying fails)."""
+    import os
+    import subprocess
+
+    install = _install(tmp_path)
+    (install / "only-in-old.txt").write_text("old")
+    data = tmp_path / "data"
+    (data / "update").mkdir(parents=True)
+    zip_path = data / "update" / "ScreenTrans-windows.zip"
+    _update_zip(zip_path)
+    plan = prepare_apply(zip_path, install, data)
+    text = plan.cmd.read_text(encoding="ascii").replace(f"PID eq {os.getpid()}", "PID eq 4999999")
+    plan.cmd.write_text(text.replace(f'"{os.getpid()}"', '"4999999"'), encoding="ascii", newline="\r\n")
+    exe = os.path.join(os.environ["SystemRoot"], "System32", "rundll32.exe")  # started, does nothing
+    subprocess.run(["cmd", "/c", str(plan.cmd)], env={**os.environ, **plan.env, "ST_EXE": exe}, timeout=60,
+                   capture_output=True)
+    assert (install / "ScreenTrans.exe").read_bytes() == b"new"
+    assert not (install / "only-in-old.txt").exists()
+    assert not list(tmp_path.glob("ScreenTrans.old-*"))
+    assert not (data / "update" / "app").exists() and not zip_path.exists()
+    assert not (data / "update" / "update-error.txt").exists()
+
+
+def test_startup_removes_what_an_earlier_update_left(tmp_path):
+    from app.update import cleanup_after_update
+
+    install = _install(tmp_path)
+    old = tmp_path / "ScreenTrans.old-20261222-101010"  # kept by the updater of v0.8.1 and earlier
+    old.mkdir()
+    unrelated = tmp_path / "ScreenTrans.older-notes"
+    unrelated.mkdir()
+    update = tmp_path / "data" / "update"
+    (update / "app" / "ScreenTrans").mkdir(parents=True)
+    for name in ("ScreenTrans-windows.zip", "ScreenTrans-windows.zip.part", "deferred_version", "update-error.txt"):
+        (update / name).write_text("x")
+    cleanup_after_update(install, tmp_path / "data")
+    assert not old.exists() and not (update / "app").exists()
+    assert not (update / "ScreenTrans-windows.zip").exists() and not (update / "ScreenTrans-windows.zip.part").exists()
+    assert unrelated.is_dir() and install.is_dir()
+    assert (update / "deferred_version").exists() and (update / "update-error.txt").exists()  # not the app
