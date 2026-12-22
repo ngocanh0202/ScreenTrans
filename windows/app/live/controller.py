@@ -19,12 +19,14 @@ from app.live.sentences import SentenceGate, ocr_key
 from app.live.style import FONT_PER_LINE, BlockStyle, font_px_for, sample_image_style, steady_box, steady_font, style_cell
 from app.live.thumb import diff, gray_thumb
 from app.profiles import Rel, to_px
+from app.subtitles import find
 from app.text.postprocess import Paragraph
 
 Region = tuple[int, int, int, int]  # x, y, w, h in physical pixels
 MOVE_SETTLE_MS = 300  # after the game window moved, wait this long without moves before reading
 KEPT_FINAL_MS = 1500  # a block whose text did not change for this long has stopped typing / fading in
 KNOWN_MAX = 500       # translations remembered by source sentence (shown again at once, no worker job)
+SUBS = "subs"         # the block of a region showing a passage of the game's subtitles (phụ đề dịch sẵn)
 
 
 @dataclass
@@ -100,6 +102,7 @@ class LiveController(QObject):
         self._limiter = RateLimiter(area_min_interval_ms)
         self._pending: bool | None = None  # an OCR to submit; True = final (text stood still)
         self.last_segments: list = []      # what is shown now, for "edit last translation"
+        self.subtitles = None              # app.subtitles.Index of the game, or None: everything is translated
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(lambda: self.tick(self._clock()))
@@ -270,7 +273,13 @@ class LiveController(QObject):
         for i, paragraphs in enumerate(paragraphs_per_region[: len(self.regions)]):
             if paragraphs is None:
                 continue
-            d = self._trackers[i].update(paragraphs if self.desktop else [p for p in paragraphs if worth_translating(p)])
+            seen = paragraphs if self.desktop else [p for p in paragraphs if worth_translating(p)]
+            found = find(self.subtitles, seen)
+            if found is not None:  # a passage of the subtitles: drawn as it is, nothing to translate
+                self._show_subtitle(i, found, images[i] if i < len(images) else None)
+                continue
+            self._drop_subtitle(i)
+            d = self._trackers[i].update(seen)
             carry: dict[str, str] = {}  # translations of blocks that only got a new key (moved / re-read)
             for b in d.removed:
                 old = self._blocks.pop((i, b.key), None)
@@ -286,6 +295,27 @@ class LiveController(QObject):
                 # a block read twice with the same text has stopped typing, even while the screen animates
                 request += self._update_block(i, b.key, b.paragraph, final or b.key in kept, carry)
         self._request(request)
+
+    def _show_subtitle(self, i: int, found, image) -> None:
+        """The region shows a passage of the subtitles: one block over its text, in place of machine translations.
+        The tracker starts over, so the blocks are translated again when the text is no longer in the file."""
+        for key in [k for (j, k) in self._blocks if j == i and k != SUBS]:
+            del self._blocks[(i, key)]
+            self._overlays[i].remove_block(key)
+        self._trackers[i] = BlockTracker(self._area_max_blocks)
+        p = Paragraph("text", found.source, [], *found.box, found.line_height, found.angle, found.line_pitch)
+        self._style_block(i, SUBS, p, image)
+        st = self._blocks[(i, SUBS)]
+        st.kind = "subs"
+        st.box = found.box if self.desktop else steady_box(st.box, found.box)
+        st.angle = found.angle
+        st.pitch = steady_font(st.pitch or None, found.line_pitch or None) or 0.0
+        st.sentences, st.done = [found.match.text], 1
+        self._draw(i, SUBS)
+
+    def _drop_subtitle(self, i: int) -> None:
+        if self._blocks.pop((i, SUBS), None) is not None:
+            self._overlays[i].remove_block(SUBS)
 
     @property
     def _inflight(self) -> set[tuple[int, str, int, str]]:
@@ -381,7 +411,7 @@ class LiveController(QObject):
         st = self._blocks.get((i, key))
         if st is None:
             return
-        if st.kind == "name":
+        if st.kind in ("name", "subs"):
             text = st.sentences[0] if st.sentences else ""
         else:
             text = " ".join(st.shown[k][1] for k in range(st.done) if k in st.shown)
@@ -392,7 +422,8 @@ class LiveController(QObject):
         if text:
             x, y = self.regions[i][0], self.regions[i][1]
             line_height = st.font_px / FONT_PER_LINE if st.font_px else 0.0
-            self._overlays[i].set_block(key, text, st.box, (x, y), st.kind, font_px=st.font_px, colors=st.colors,
+            self._overlays[i].set_block(key, text, st.box, (x, y), "text" if st.kind == "subs" else st.kind,
+                                        font_px=st.font_px, colors=st.colors,
                                         angle=st.angle, line_height=line_height, line_pitch=st.pitch)
         else:
             self._overlays[i].remove_block(key)

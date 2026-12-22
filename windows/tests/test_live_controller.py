@@ -722,3 +722,59 @@ def test_the_font_size_stays_the_same_for_the_next_lines_of_the_dialogue_box():
     translate(c, translate_jobs(jobs)[-1])
     key = next(k for k, v in overlays[0].blocks.items() if "crow" in v)
     assert overlays[0].styles[key][0] == first
+
+
+# ---- phụ đề dịch sẵn (docs/superpowers/specs/2026-12-22-prebuilt-subtitles-design.md) ----------------------------
+def _subs():
+    from app.subtitles import Entry, Index, SubtitleFile
+
+    return Index(SubtitleFile("Story", "story.exe", "1", [Entry(
+        "The lighthouse keeper climbed the stairs every night.\n\nHe never missed a single evening, even in the storm.",
+        "Người gác hải đăng leo cầu thang mỗi đêm.\n\nÔng chưa từng bỏ lỡ buổi tối nào, kể cả trong bão.")]))
+
+
+def test_a_passage_from_the_subtitles_is_drawn_without_a_translation_job():
+    c, jobs, _, overlays = make([BLACK])
+    c.subtitles = _subs()
+    c.tick(0)
+    c.on_ocr_done(ocr_jobs(jobs)[-1].id, [[para("The lighthouse keeper climbed", 0),
+                                            para("the stairs every night.", 30)]])
+    assert translate_jobs(jobs) == []
+    assert list(overlays[0].blocks.values()) == ["Người gác hải đăng leo cầu thang mỗi đêm."]
+    assert overlays[0].boxes["subs"] == (0, 0, 300, 50)  # over every text block of the region
+
+
+def test_the_subtitle_follows_the_text_box_when_it_scrolls():
+    c, jobs, _, overlays = make([BLACK])
+    c.subtitles = _subs()
+    c.tick(0)
+    c.on_ocr_done(ocr_jobs(jobs)[-1].id, [[para("The lighthouse keeper climbed the stairs every night.")]])
+    c._ocr_final[900] = True
+    c.on_ocr_done(900, [[para("He never missed a single evening, even in the storm.")]])  # scrolled down
+    assert list(overlays[0].blocks.values()) == ["Ông chưa từng bỏ lỡ buổi tối nào, kể cả trong bão."]
+    assert translate_jobs(jobs) == []
+
+
+def test_text_not_in_the_subtitles_is_translated_as_before_and_the_subtitle_goes():
+    c, jobs, _, overlays = make([BLACK])
+    c.subtitles = _subs()
+    c.tick(0)
+    c.on_ocr_done(ocr_jobs(jobs)[-1].id, [[para("He never missed a single evening, even in the storm.")]])
+    c._ocr_final[900] = True
+    c.on_ocr_done(900, [[para("Where are you going?")]])  # another scene
+    assert "subs" not in overlays[0].blocks
+    tr = translate_jobs(jobs)[-1]
+    assert sources(tr) == ["Where are you going?"]
+    translate(c, tr)
+    assert list(overlays[0].blocks.values()) == ["VI Where are you going?"]
+
+
+def test_machine_translations_of_the_region_go_when_the_subtitle_takes_over():
+    c, jobs, _, overlays = make([BLACK])
+    c.subtitles = _subs()
+    c.tick(0)
+    c.on_ocr_done(ocr_jobs(jobs)[-1].id, [[para("Where are you going?")]])
+    translate(c, translate_jobs(jobs)[-1])
+    c._ocr_final[900] = True
+    c.on_ocr_done(900, [[para("He never missed a single evening, even in the storm.")]])
+    assert list(overlays[0].blocks) == ["subs"]

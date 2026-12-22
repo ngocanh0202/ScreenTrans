@@ -77,6 +77,7 @@ class TranslationWorker(QObject):
         self._closed = threading.Event()
         self.helpers = None
         self._mode_context = None
+        self._subtitles = None  # app.subtitles.Index of the game (set_game), or None
         self.local_factory: Callable[[str], object] | None = None  # model id -> a Marian translator (TrayApp)
         self._ocr_modes = {"one_shot": "auto", "live": "auto"}  # set_game; the Live one is read by the OCR thread
         self._live_engines: dict = {}  # OCR thread only: engine name -> engine, None when it could not load
@@ -486,6 +487,7 @@ class TranslationWorker(QObject):
 
                 glossary = Glossary.load(*(Path(g) for g in job.payload.get("glossaries", [])))
                 self._pipeline.set_game(job.payload.get("game"), glossary, job.payload.get("overrides", {}))
+                self._subtitles = job.payload.get("subtitles")  # app.subtitles.Index of the game, or None
                 ocr_modes = job.payload.get("ocr_modes") or {"one_shot": job.payload.get("ocr", "auto"),
                                                              "live": "auto"}
                 self._ocr_modes = {mode: ocr_modes.get(mode, "auto") for mode in MODES}
@@ -539,6 +541,15 @@ class TranslationWorker(QObject):
             lines = self._recognize_once(job.image, job.desktop)
             self.ocr_used.emit(job.id, self._ocr_label(self._pipeline.ocr))
             paragraphs = _paragraphs(lines, job.desktop)
+            from app.subtitles import prebuilt_segments
+
+            prebuilt = prebuilt_segments(self._subtitles, paragraphs)
+            if prebuilt is not None:  # phụ đề dịch sẵn: the passage's own Vietnamese, no translator
+                for seg in prebuilt if job.mode == "fullscreen" else ():
+                    self.segment.emit(job.id, seg)
+                self._report_used("one_shot", ocr=self._ocr_label(self._pipeline.ocr))
+                self.job_done.emit(job.id, prebuilt)
+                return
             if job.desktop:
                 segments = []
                 for start in range(0, len(paragraphs), 12):

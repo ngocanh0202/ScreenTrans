@@ -2016,3 +2016,35 @@ def test_update_dialog_shows_release_notes_when_present(qtbot, tmp_path, monkeyp
     from PySide6.QtWidgets import QLabel
     blob = " ".join(w.text() for w in dlg.findChildren(QLabel))
     assert "Nút cập nhật chuyển vào Cài đặt" in blob
+
+
+# ---- phụ đề dịch sẵn -------------------------------------------------------------------------------------------
+SUBS_JSON = ('{"format": "screentrans-subtitles", "version": 1, "game": {"title": "Game", "exe": "game.exe"},'
+             ' "entries": [{"en": "Hello there, how are you today?", "vi": "Chào cậu, hôm nay thế nào?"}]}')
+
+
+def test_a_games_subtitles_reach_live_and_the_worker(qtbot, tmp_path):
+    _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
+    (tmp_path / "subtitles").mkdir()
+    (tmp_path / "subtitles" / "game.exe.json").write_text(SUBS_JSON, encoding="utf-8")
+    _saved(tmp_path, exe="b.exe", regions=[(0.5, 0.5, 0.5, 0.5)])
+    app, factory, hotkeys, _, _, fg = _live_app(qtbot, tmp_path, game())
+    hotkeys.triggered.emit("toggle_live")
+    assert app.live.subtitles is not None and app.live.subtitles.match("hello there how are you").entry == 0
+    sets = [j for j in factory.workers[0].all_jobs if j.mode == "set_game"]
+    assert sets[-1].payload["subtitles"] is app.live.subtitles  # built once, shared
+    b = game("b.exe", client=(0, 0, 1000, 1000))
+    fg.game, fg.windows["b.exe"] = b, b
+    app._check_foreground()
+    assert app.live.subtitles is None  # b.exe has none
+    sets = [j for j in factory.workers[0].all_jobs if j.mode == "set_game"]
+    assert sets[-1].payload["game"] == "b.exe" and sets[-1].payload["subtitles"] is None
+
+
+def test_a_broken_subtitle_file_is_ignored(qtbot, tmp_path):
+    _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
+    (tmp_path / "subtitles").mkdir()
+    (tmp_path / "subtitles" / "game.exe.json").write_text("{broken", encoding="utf-8")
+    app, factory, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
+    hotkeys.triggered.emit("toggle_live")
+    assert app.live.running and app.live.subtitles is None

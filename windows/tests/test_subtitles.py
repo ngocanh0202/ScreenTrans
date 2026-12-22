@@ -64,3 +64,21 @@ def test_a_large_file_matches_quickly():
     for _ in range(20):
         assert index.match(" ".join(f"w4321x{j}" for j in range(10, 30))).entry == 4321
     assert (time.perf_counter() - t0) / 20 < 0.01
+
+
+def test_prebuilt_segments_cover_the_text_blocks_and_keep_names():
+    from app.subtitles import prebuilt_segments
+    from app.text.postprocess import Paragraph
+
+    index = Index(parse(json.dumps(MATCH["files"]["story"])))
+    paragraphs = [Paragraph("name", "Keeper", [], 10, 0, 80, 20, 18.0),
+                  Paragraph("text", "He never missed a single evening,", ["He never missed a single evening,"],
+                            10, 30, 400, 50, 18.0),
+                  Paragraph("text", "even in the storm.", ["even in the storm."], 10, 55, 200, 75, 18.0)]
+    segs = prebuilt_segments(index, paragraphs)
+    assert [(s.kind, s.translation) for s in segs] == [
+        ("name", None), ("text", "Ông chưa từng bỏ lỡ buổi tối nào, kể cả trong bão.")]
+    assert segs[1].box == (10, 30, 400, 75) and segs[1].line_height == 18.0
+    assert segs[1].source == "He never missed a single evening,\neven in the storm."
+    assert prebuilt_segments(index, paragraphs[:1]) is None
+    assert prebuilt_segments(None, paragraphs) is None

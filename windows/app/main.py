@@ -203,6 +203,7 @@ class TrayApp(QObject):
         self._worker_game: str | None = None  # profile whose glossary/overrides the worker uses
         self._select_ctx = None
         self._last_segments: list = []   # last one-shot result, for "edit the last translation"
+        self._subtitle_cache: dict = {}  # game id -> ((mtime, size), app.subtitles.Index | None)
         self._dialog_factory = CorrectDialog
         self._settings_dialog_game = ""
         self._settings_factory = lambda values: SettingsDialog(values, self._settings_dialog_game or self._profile().name,
@@ -1343,6 +1344,7 @@ class TrayApp(QObject):
                                  lambda: source.frame.bounds if source.frame and source.status in READABLE else None,
                                  ignore)
         self._live_game = profile.id
+        self.live.subtitles = self._subtitle_index(profile.id)
         self._send_set_game(profile)
         self.live_action.setChecked(True)
         self.refresh_window()
@@ -1635,6 +1637,7 @@ class TrayApp(QObject):
         rel = p.regions if p.scope == "region" else [(0.0, 0.0, 1.0, 1.0)]
         self.live.start_relative(rel, frame, p.ignore)
         self._live_game = p.id
+        self.live.subtitles = self._subtitle_index(p.id)
         self._send_set_game(p)
         self.live_action.setChecked(True)
         self.refresh_window()
@@ -1995,7 +1998,8 @@ class TrayApp(QObject):
         self._set_game_job = next(self._ids)
         payload = {"game": p.id, "glossaries": glossaries, "overrides": dict(p.overrides), "ocr": p.ocr_for("one_shot"),
                    "engine": p.engine, "llm": self._llm_payload(p),
-                   "data_dir": str(self._data_dir()), "ocr_modes": {mode: p.ocr_for(mode) for mode in MODES}}
+                   "data_dir": str(self._data_dir()), "ocr_modes": {mode: p.ocr_for(mode) for mode in MODES},
+                   "subtitles": self._subtitle_index(p.id)}
         if self.selected_capture is not None:
             resolved = {mode: self._resolve(p, mode) for mode in MODES}
             choices = {mode: provider for mode, (provider, _, _) in resolved.items()}
@@ -2004,6 +2008,31 @@ class TrayApp(QObject):
                                          for mode, (provider, model, _) in resolved.items()})
         self.worker.submit(Job(self._set_game_job, "set_game", None, (0, 0), payload=payload))
         self._worker_game = p.id
+
+    # ---- phụ đề dịch sẵn (docs/superpowers/specs/2026-12-22-prebuilt-subtitles-design.md) -------------------------
+    def _subtitles_path(self, game_id: str) -> Path:
+        return self._data_dir() / "subtitles" / f"{game_id}.json"
+
+    def _subtitle_index(self, game_id: str):
+        """The game's subtitles, matched against OCR reads (built once per file version); None: none or unreadable."""
+        from app.subtitles import Index, SubtitleError, parse
+
+        path = self._subtitles_path(game_id)
+        try:
+            stat = path.stat()
+        except OSError:
+            return None
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        cache = self._subtitle_cache
+        hit = cache.get(game_id)
+        if hit is not None and hit[0] == stamp:
+            return hit[1]
+        try:
+            index = Index(parse(path.read_text(encoding="utf-8")))
+        except (OSError, UnicodeDecodeError, SubtitleError):
+            index = None
+        cache[game_id] = (stamp, index)
+        return index
 
     def _user_glossary(self, game_id: str) -> Path:
         return self._data_dir() / "glossary" / "games" / f"{game_id}.json"

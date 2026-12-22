@@ -672,3 +672,27 @@ def test_download_text():
     from app import loading
 
     assert loading.download_text(120_400_000, 300_000_000) == "Đang tải model dịch… 120/300 MB"
+
+
+def test_one_shot_shows_the_subtitle_passage_without_translating(qtbot, run_worker):
+    """Phụ đề dịch sẵn: the game's subtitles know the text on screen, so the translator is not asked."""
+    from app.subtitles import Entry, Index, SubtitleFile
+
+    subs = Index(SubtitleFile("", "", "", [Entry("Hello there. Far below.", "Xin chào. Phía dưới xa.")]))
+    w, rec = run_worker()
+    qtbot.waitUntil(lambda: w.is_ready, timeout=5000)
+    w.submit(Job(1, "set_game", None, (0, 0), payload={"game": "g", "glossaries": [], "overrides": {},
+                                                       "subtitles": subs}))
+    w.submit(Job(2, "region", IMG, (0, 0)))
+    qtbot.waitUntil(lambda: any(e[1] == 2 for e in rec.of("done")), timeout=5000)  # (a newer job supersedes)
+    w.submit(Job(3, "fullscreen", IMG, (0, 0)))
+    qtbot.waitUntil(lambda: any(e[1] == 3 for e in rec.of("done")), timeout=5000)
+    for job in (2, 3):
+        segs = [e for e in rec.of("done") if e[1] == job][0][2]
+        assert [(s.kind, s.translation) for s in segs] == [("name", None), ("text", "Xin chào. Phía dưới xa.")]
+    assert ("segment", 3, "Hello there.\nFar below.") in rec.events
+    assert w._pipeline.translator.calls == []
+    w.submit(Job(4, "set_game", None, (0, 0), payload={"game": "h", "glossaries": [], "overrides": {}}))
+    w.submit(Job(5, "region", IMG, (0, 0)))
+    qtbot.waitUntil(lambda: any(e[1] == 5 for e in rec.of("done")), timeout=5000)
+    assert [e for e in rec.of("done") if e[1] == 5][0][2][1].translation == "VI Hello there."  # another game
