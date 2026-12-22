@@ -20,6 +20,11 @@ import dev.screentrans.core.model.ModelStore
 import dev.screentrans.core.model.OnlineProvider
 import dev.screentrans.core.model.TranslatorCatalog
 import dev.screentrans.core.profile.Profile
+import dev.screentrans.core.subtitles.SubtitleError
+import dev.screentrans.core.subtitles.SubtitleFile
+import dev.screentrans.core.subtitles.SubtitleHub
+import dev.screentrans.core.subtitles.SubtitleListing
+import dev.screentrans.core.subtitles.SubtitleStore
 import dev.screentrans.engine.AppEngine
 import dev.screentrans.engine.KeyVault
 import dev.screentrans.profile.ProfileRepo
@@ -45,7 +50,7 @@ import java.util.Date
 import java.util.Locale
 
 /** What a settings change needs from the running app (engine / Live). */
-enum class SettingsChange { STYLE, GAME, MODEL, OCR, SCOPE }
+enum class SettingsChange { STYLE, GAME, MODEL, OCR, SCOPE, SUBTITLES }
 
 private const val HF_TOKEN = "hf"  // KeyVault name of the private model list's read-only Hugging Face token
 private const val PRIVATE_FAILED = "Không đọc được danh sách riêng tư (token sai / hết hạn / mất mạng)."
@@ -75,6 +80,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     companion object {
         const val REQ_BACKUP = 3
         const val REQ_RESTORE = 4
+        const val REQ_SUBTITLES = 5
     }
 
     private val prefs = Prefs(context)
@@ -89,6 +95,12 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private var deleteArmed: String? = null           // a model other games use: the second "Xóa" deletes it
     private var privateIds: Set<String> = emptySet()
     private var dataPanel: dev.screentrans.ui.DataPanel? = null
+    private val subtitleStore by lazy { SubtitleStore(File(context.filesDir, "subtitles")) }
+    private var subtitlesPanel: dev.screentrans.ui.SubtitlesPanel? = null
+    private var subtitlesGame = ""
+    private var subtitleListings: List<SubtitleListing>? = null  // null: being read
+    private var subtitleMessage: String? = null
+    private var subtitleBusy = false
 
     fun profile(id: String = host.gameId()) = repo.getOrDefault(id, repo.label(id))
 
@@ -447,8 +459,108 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         }, REQ_RESTORE)
     }
 
+    // ---- phụ đề dịch sẵn (spec 2026-12-22-prebuilt-subtitles): import / remove / download for the game ----------
+    /** This game's subtitles in one line (home card). */
+    fun subtitleSummary(): String = SubtitleStore.summary(subtitleStore.index(host.gameId())?.file)
+
+    fun showSubtitles() {
+        val id = host.gameId()
+        subtitlesGame = id
+        subtitleMessage = null
+        subtitleBusy = false
+        val panel = dev.screentrans.ui.SubtitlesPanel(context, repo.label(id), onImport = ::importSubtitles,
+            onRemove = ::removeSubtitles, onRefresh = ::loadSubtitleList, onDownload = ::downloadSubtitles,
+            onClose = { subtitlesPanel = null; host.dismiss() })
+        subtitlesPanel = panel
+        host.present(panel, focusable = false)
+        loadSubtitleList()
+    }
+
+    private fun renderSubtitles() {
+        val current = subtitleStore.index(subtitlesGame)?.file?.let { SubtitleStore.summary(it) }
+        subtitlesPanel?.render(current, subtitleListings, subtitleMessage, subtitleBusy)
+    }
+
+    private fun loadSubtitleList() {
+        subtitleListings = null
+        renderSubtitles()
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { SubtitleHub.fetchIndex(SubtitleHub.DEFAULT_REPO) } }
+            subtitleListings = result.getOrDefault(emptyList())
+            result.exceptionOrNull()?.let { subtitleMessage = it.message }
+            renderSubtitles()
+        }
+    }
+
+    private fun attachSubtitles(f: SubtitleFile, how: String) {
+        subtitleStore.save(subtitlesGame, f)
+        subtitleMessage = "Đã gắn phụ đề $how: ${SubtitleStore.summary(f)}."
+        host.changed(SettingsChange.SUBTITLES)
+        renderSubtitles()
+    }
+
+    private fun downloadSubtitles(listing: SubtitleListing) {
+        subtitleBusy = true
+        subtitleMessage = "Đang tải ${listing.title}…"
+        renderSubtitles()
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { SubtitleHub.download(listing, SubtitleHub.DEFAULT_REPO) } }
+            subtitleBusy = false
+            result.fold(onSuccess = { attachSubtitles(it, "từ Hugging Face") },
+                onFailure = { subtitleMessage = it.message; renderSubtitles() })
+        }
+    }
+
+    private fun removeSubtitles() {
+        subtitleStore.remove(subtitlesGame)
+        subtitleMessage = "Đã bỏ phụ đề của game này."
+        host.changed(SettingsChange.SUBTITLES)
+        renderSubtitles()
+    }
+
+    // SAF needs an Activity: from the floating panel we point the user to the app's start screen.
+    private fun importSubtitles() {
+        val activity = context as? Activity
+        if (activity == null) {
+            subtitleMessage = "Mở app ScreenTrans từ màn hình chính để nhập file phụ đề."
+            renderSubtitles()
+            return
+        }
+        activity.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "application/octet-stream"))
+        }, REQ_SUBTITLES)
+    }
+
+    private fun onSubtitleFile(uri: android.net.Uri?) {
+        if (uri == null) {
+            subtitleMessage = "Đã hủy."
+            renderSubtitles()
+            return
+        }
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val text = try {
+                        context.contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
+                    } catch (e: Exception) {
+                        throw SubtitleError("File phụ đề không đọc được.")
+                    }
+                    SubtitleFile.parse(text)
+                }
+            }
+            result.fold(onSuccess = { attachSubtitles(it, "từ file") },
+                onFailure = { subtitleMessage = it.message; renderSubtitles() })
+        }
+    }
+
     /** The host Activity forwards its result; returns true when the request was ours. */
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode == REQ_SUBTITLES) {
+            onSubtitleFile(if (resultCode == Activity.RESULT_OK) data?.data else null)
+            return true
+        }
         if (requestCode != REQ_BACKUP && requestCode != REQ_RESTORE) return false
         val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
         if (uri == null) {

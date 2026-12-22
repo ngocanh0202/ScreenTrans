@@ -60,6 +60,7 @@ class MainActivity : Activity() {
     private lateinit var chooseRegion: Button
     private lateinit var oneShot: Button
     private lateinit var live: Button
+    private lateinit var subtitlesLabel: TextView
     // per mode (Profile.ONE_SHOT / LIVE): the choice buttons and the "Đang dùng: …" line under each
     private val translatorButtons = HashMap<String, Button>()
     private val translatorInUse = HashMap<String, TextView>()
@@ -180,6 +181,13 @@ class MainActivity : Activity() {
                 addDashboardItem(button, 3)
                 ocrInUse[mode] = dashboardLabel("", 12f, ScreenTheme.muted).also { addDashboardItem(it, 2) }
             }
+        }
+
+        body.addDashboardCard("Phụ đề dịch sẵn").apply {
+            addDashboardItem(dashboardLabel("Đoạn có trong file phụ đề của game hiện bản dịch sẵn, không gọi bộ dịch.", 12f, ScreenTheme.muted), 2)
+            subtitlesLabel = dashboardLabel("", 13f).also { addDashboardItem(it, 2) }
+            addDashboardItem(dashboardButton("Phụ đề…", icon = outlineIcon(R.drawable.ic_outline_notes, ScreenTheme.primary),
+                action = screens::showSubtitles))
         }
 
         body.addDashboardCard("Công cụ").apply {
@@ -342,6 +350,7 @@ class MainActivity : Activity() {
             Step.CAPTURE -> "Chọn nguồn chụp…"
             Step.RUNNING -> "Dừng chia sẻ"
         }
+        subtitlesLabel.text = screens.subtitleSummary()
         regionScope.markDashboardChoice(!values.screenScope)
         screenScope.markDashboardChoice(values.screenScope)
         chooseRegion.isEnabled = ready

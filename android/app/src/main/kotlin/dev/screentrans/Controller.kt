@@ -97,6 +97,7 @@ class Controller(
     private var engineGame: String? = null       // profile whose glossary / overrides the engine uses
     private var inUseGame: String? = null        // the game the home page's "Đang dùng" lines are about
     private var liveGame: String? = null
+    private val subtitles = dev.screentrans.core.subtitles.SubtitleStore(java.io.File(context.filesDir, "subtitles"))
     private var lastSegments: List<Segment> = emptyList()  // last one-shot result, for "Sửa"
     private var correctView: View? = null
     // Live notices are toasts: a result card would pause Live until it is closed.
@@ -230,6 +231,11 @@ class Controller(
                 engine.reload()  // the old model keeps translating until the new one is loaded
                 engineGame = null  // then the game (glossary, engine) again
                 useGame(profile(settingsGameId()))
+            }
+            SettingsChange.SUBTITLES -> {  // imported / downloaded / removed: the engine and Live use them at once
+                engineGame = null
+                useGame(profile(settingsGameId()))
+                liveGame?.takeIf { live.running }?.let { live.setSubtitles(subtitles.index(it)) }
             }
             SettingsChange.GAME -> {
                 engineGame = null  // send the game (glossary, engine) to the engine again
@@ -401,7 +407,7 @@ class Controller(
         }
         engine.submit(EngineJob<Bitmap>(nextId++, fullScreen = false, image = null,
             control = EngineControl.SetGame(json, p.overrides, game = p.id, engine = p.engine, llm = settings(p.engine),
-                modes = modes)))
+                modes = modes, subtitles = subtitles.index(p.id))))
     }
 
     private fun showGameMenu() {
@@ -535,7 +541,7 @@ class Controller(
         val ignorePx = ProfileLogic.ignoreOf(p).map { it.toPx(capturer.width, capturer.height) }
         if (p.scope == "screen") {
             live.start(listOf(intArrayOf(0, 0, capturer.width, capturer.height)), "screen", ignorePx, params, p.style,
-                prefs.textScale, prefs.longText != "shrink")
+                prefs.textScale, prefs.longText != "shrink", subtitles.index(p.id))
             bubble.live = true
             onLiveChanged(true)
             return
@@ -548,7 +554,7 @@ class Controller(
             chooseRegion(::startLive)
             return
         }
-        live.start(px, "region", ignorePx, params, p.style, prefs.textScale, prefs.longText != "shrink")
+        live.start(px, "region", ignorePx, params, p.style, prefs.textScale, prefs.longText != "shrink", subtitles.index(p.id))
         bubble.live = true
         onLiveChanged(true)
     }

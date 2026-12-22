@@ -108,6 +108,11 @@ class LiveController(
     /** Every translated sentence Live shows now (for "edit the last translation"). */
     fun shownSegments(): List<Segment> = session?.shownSegments().orEmpty()
 
+    /** The game's subtitles changed while Live runs (imported, downloaded or removed). */
+    fun setSubtitles(index: dev.screentrans.core.subtitles.SubtitleIndex?) {
+        session?.subtitles = index
+    }
+
     fun applyCorrection(source: String, corrected: String) {
         session?.applyCorrection(source, corrected)
     }
@@ -120,7 +125,8 @@ class LiveController(
      */
     fun start(regionsPx: List<IntArray>, scopeName: String, ignorePx: List<IntArray> = emptyList(),
               params: LiveParams = LiveParams(partialIntervalMs = 500), styleName: String = "match",
-              textScale: Float = 1f, growLong: Boolean = true) {
+              textScale: Float = 1f, growLong: Boolean = true,
+              subtitles: dev.screentrans.core.subtitles.SubtitleIndex? = null) {
         stop()
         style = styleName
         regions = regionsPx
@@ -132,6 +138,7 @@ class LiveController(
         sawGame = false
         startedAt = SystemClock.uptimeMillis()
         val s = LiveSession(params, scopeName, regionsPx.size, host = this)
+        s.subtitles = subtitles  // phụ đề dịch sẵn: passages of the game's subtitles are drawn, not translated
         session = s
         val l = LiveAreaLayer(context)
         overlays.add(l, overlays.params(MATCH_PARENT, MATCH_PARENT, touchable = false))
