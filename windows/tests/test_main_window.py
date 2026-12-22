@@ -469,3 +469,28 @@ def test_background_darkness_has_the_same_steps_as_android(qtbot):
     assert lighter.args == [0.65]
     window.render(replace(BASE, opacity=0.5))
     assert window.opacity_stepper.label.text() == "50%" and not window.opacity_stepper.down.isEnabled()
+
+
+def _content_margins(button):
+    """Left and right gap (px) between the button's edge and its icon + label, read from a render."""
+    image = button.grab().toImage()
+    w, h = image.width(), image.height()
+    ratio = image.devicePixelRatio()
+    bg = image.pixelColor(int(8 * ratio), h // 2)
+    def ink(x):
+        return any(max(abs(c.red() - bg.red()), abs(c.green() - bg.green()), abs(c.blue() - bg.blue())) > 60
+                   for c in (image.pixelColor(x, y) for y in range(h // 4, 3 * h // 4)))
+    edge = int(6 * ratio)
+    xs = [x for x in range(edge, w - edge) if ink(x)]
+    return xs[0] - edge, (w - edge) - xs[-1]
+
+
+@pytest.mark.parametrize("button_name", ["region_button", "live_button", "terms_button", "engine_button"])
+def test_icon_and_label_are_centered_in_buttons(qtbot, button_name):
+    """The user's rule: an icon button or a text button shows its icon + text together in the middle."""
+    window = _window(qtbot)
+    window.show()
+    qtbot.waitExposed(window)
+    button = getattr(window, button_name)
+    left, right = _content_margins(button)
+    assert abs(left - right) <= 8 * button.devicePixelRatioF(), (button_name, left, right)

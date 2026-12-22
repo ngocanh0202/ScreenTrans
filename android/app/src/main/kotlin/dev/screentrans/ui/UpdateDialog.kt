@@ -75,6 +75,7 @@ class UpdateDialog(
             setTextColor(ScreenTheme.onPrimary)
             setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_download)?.apply { setTint(ScreenTheme.onPrimary) }, null, null, null)
             compoundDrawablePadding = context.dp(4)
+            centerIconAndText()
             setBackgroundColor(accent)
             layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
                 rightMargin = context.dp(8)
@@ -88,6 +89,7 @@ class UpdateDialog(
             setTextColor(ScreenTheme.muted)
             setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_close)?.apply { setTint(ScreenTheme.muted) }, null, null, null)
             compoundDrawablePadding = context.dp(4)
+            centerIconAndText()
             setBackgroundColor(Color.TRANSPARENT)
             layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
                 leftMargin = context.dp(8)

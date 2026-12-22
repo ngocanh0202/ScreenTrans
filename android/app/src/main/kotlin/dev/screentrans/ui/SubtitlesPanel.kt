@@ -45,6 +45,7 @@ class SubtitlesPanel(
             text = "Đóng"; isAllCaps = false; setTextColor(ScreenTheme.text); setBackgroundColor(Color.TRANSPARENT)
             setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_close), null, null, null)
             compoundDrawablePadding = context.dp(4)
+            centerIconAndText()
             setOnClickListener { onClose() }
         })
     }
@@ -86,6 +87,7 @@ class SubtitlesPanel(
         textSize = 13f
         setTextColor(ScreenTheme.onPrimary)
         setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
+        centerIconAndText()
         if (icon != null) {
             setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(icon)?.apply { setTint(ScreenTheme.onPrimary) }, null, null, null)
             compoundDrawablePadding = context.dp(4)

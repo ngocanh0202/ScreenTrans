@@ -6,8 +6,10 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.text.Editable
 import android.text.SpannableString
 import android.text.Spanned
+import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
@@ -19,6 +21,8 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import dev.screentrans.core.Layout
+import kotlin.math.ceil
 
 internal val OCR_OPTIONS = mapOf("paddle" to "PaddleOCR · PP-OCRv5", "mlkit" to "ML Kit")
 
@@ -59,9 +63,39 @@ internal fun Context.dashboardButton(label: String, fill: Int = ScreenTheme.elev
         stateListAnimator = null
         setPadding(context.dp(10), context.dp(6), context.dp(10), context.dp(6))
         if (icon != null) setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
+        centerIconAndText()
         paintDashboardButton(fill)
         setOnClickListener { action() }
     }
+
+/**
+ * The icon and the label sit together in the middle of the button (the user's rule for icon and text buttons),
+ * however wide it is laid out: a left icon is drawn at the left padding, so equal side padding that leaves just
+ * room for icon + gap + label centres the pair. Follows later text and size changes; call after the button's own
+ * padding is set (it is the least the sides get).
+ */
+internal fun TextView.centerIconAndText() {
+    gravity = Gravity.CENTER
+    val minSide = maxOf(paddingLeft, paddingRight)
+    val recenter = Runnable {
+        if (width <= 0) return@Runnable
+        val icon = compoundDrawables[0] ?: compoundDrawables[2]
+        val iconWidth = icon?.let { if (it.bounds.width() > 0) it.bounds.width() else it.intrinsicWidth } ?: 0
+        val gap = if (icon != null) compoundDrawablePadding else 0
+        // +2: a label measured exactly to its room may still wrap on rounding
+        val textWidth = ceil(android.text.Layout.getDesiredWidth(text, paint)).toInt() + 2
+        val side = Layout.centeredSidePadding(width, iconWidth, gap, textWidth, minSide)
+        if (paddingLeft != side || paddingRight != side) setPadding(side, paddingTop, side, paddingBottom)
+    }
+    addOnLayoutChangeListener { view, left, _, right, _, oldLeft, _, oldRight, _ ->
+        if (right - left != oldRight - oldLeft) view.post(recenter)
+    }
+    addTextChangedListener(object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+        override fun afterTextChanged(s: Editable?) { post(recenter) }
+    })
+}
 
 internal fun Button.paintDashboardButton(fill: Int) {
     val shape = GradientDrawable().apply {

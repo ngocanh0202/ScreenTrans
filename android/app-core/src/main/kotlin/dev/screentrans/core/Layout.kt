@@ -198,6 +198,11 @@ object Layout {
     /** The darkness a window at [windowAlpha] shows for [dim]. */
     fun shownDim(dim: Float, windowAlpha: Float): Float = minOf(dim, windowAlpha)
 
+    /** Left = right padding that puts a button's icon + gap + label together in its middle (the user's rule:
+     * icon and text centred as one); never below the button's own [minSide]. */
+    fun centeredSidePadding(width: Int, iconWidth: Int, gap: Int, textWidth: Int, minSide: Int): Int =
+        maxOf(minSide, (width - iconWidth - gap - textWidth) / 2)
+
     /** Paint alpha (0..255) of the background so a window at [windowAlpha] shows [dim]. */
     fun dimAlpha(dim: Float, windowAlpha: Float): Int =
         Math.round(255 * (dim / windowAlpha).coerceIn(0f, 1f))

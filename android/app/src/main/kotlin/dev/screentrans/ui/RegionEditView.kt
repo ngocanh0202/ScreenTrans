@@ -68,6 +68,7 @@ class RegionEditView(
                 text = "Xoá vùng"
                 setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_delete), null, null, null)
                 compoundDrawablePadding = context.dp(4)
+                centerIconAndText()
                 setOnClickListener {
                     if (selected in rects.indices) rects.removeAt(selected)
                     selected = rects.lastIndex
@@ -78,12 +79,14 @@ class RegionEditView(
                 text = "Huỷ"
                 setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_close), null, null, null)
                 compoundDrawablePadding = context.dp(4)
+                centerIconAndText()
                 setOnClickListener { onDone(null) }
             })
             addView(Button(context).apply {
                 text = "Xong"
                 setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_check), null, null, null)
                 compoundDrawablePadding = context.dp(4)
+                centerIconAndText()
                 setOnClickListener {
                     onDone(rects.map { RelRect.fromPx(it[0], it[1], it[2], it[3], screenW, screenH) }
                         .filter { it.isUsable(screenW, screenH) })

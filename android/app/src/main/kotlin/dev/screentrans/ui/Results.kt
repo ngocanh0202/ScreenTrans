@@ -49,6 +49,7 @@ class ResultCard(
         setBackgroundColor(ScreenTheme.elevated)
         setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_copy), null, null, null)
         compoundDrawablePadding = context.dp(4)
+        centerIconAndText()
     }
     private val edit = Button(context).apply {
         text = "Sửa"
@@ -57,6 +58,7 @@ class ResultCard(
         setBackgroundColor(ScreenTheme.elevated)
         setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_edit), null, null, null)
         compoundDrawablePadding = context.dp(4)
+        centerIconAndText()
         visibility = GONE
     }
     private var translations: List<String> = emptyList()

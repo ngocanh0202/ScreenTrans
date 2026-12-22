@@ -92,6 +92,7 @@ class TermsPanel(
     private fun button(label: String, icon: Int? = null, action: () -> Unit) = Button(context).apply {
         text = label
         isAllCaps = false
+        centerIconAndText()
         setTextColor(ScreenTheme.text)
         setBackgroundColor(Color.TRANSPARENT)
         if (icon != null) {

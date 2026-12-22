@@ -664,14 +664,14 @@ class MainWindow(QMainWindow):
             QPushButton:hover { background: $bg_glow; border-color: $secondary; }
             QPushButton:focus, QComboBox:focus { border: 1px solid $primary; }
             QPushButton:disabled { color: $text_secondary; background: $bg_surface; }
-            QPushButton[action="true"] { font-size: 13px; font-weight: 600; text-align: left; padding-left: 14px; }
+            QPushButton[action="true"] { font-size: 13px; font-weight: 600; text-align: center; padding: 0 14px; }
             QPushButton[role="primary"], QPushButton[segment="true"]:checked {
                 background: $primary; color: $text_on_primary; border-color: $primary; font-weight: 700; }
             QPushButton[role="primary"]:hover, QPushButton[segment="true"]:checked:hover {
                 background: $accent_hover; border-color: $accent_hover; }
             QPushButton[role="primary"]:pressed { background: $secondary; border-color: $secondary; }
             QPushButton[role="live"][running="true"] { background: $success; border-color: $success; }
-            QPushButton[tool="true"] { text-align: left; padding-left: 10px; }
+            QPushButton[tool="true"] { text-align: center; padding: 0 10px; }
             QPushButton[step="true"] { font-size: 16px; font-weight: 700; padding: 0; }
             QPushButton#link { background: transparent; color: $text_secondary; border-color: transparent; padding: 6px 2px; }
             QPushButton#link:hover { color: $text_primary; }

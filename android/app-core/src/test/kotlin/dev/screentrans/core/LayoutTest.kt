@@ -126,4 +126,18 @@ class BubbleClampTest {
         assertEquals(0.8f, Layout.shownDim(0.94f, Layout.CLICK_THROUGH_ALPHA))
         assertEquals(0.65f, Layout.shownDim(0.65f, Layout.CLICK_THROUGH_ALPHA))
     }
+
+    @Test
+    fun `icon and label sit together in the middle of a wide button`() {
+        // 300 wide, icon 24 + gap 8 + text 100 = 132 of content: 84 on each side
+        assertEquals(84, Layout.centeredSidePadding(width = 300, iconWidth = 24, gap = 8, textWidth = 100, minSide = 12))
+        val side = Layout.centeredSidePadding(300, 24, 8, 100, 12)
+        assertEquals(300 - side - (side + 24 + 8 + 100), side)  // the same gap on the right
+    }
+
+    @Test
+    fun `a button too narrow for its label keeps its own padding`() {
+        assertEquals(12, Layout.centeredSidePadding(width = 120, iconWidth = 24, gap = 8, textWidth = 200, minSide = 12))
+        assertEquals(12, Layout.centeredSidePadding(width = 0, iconWidth = 24, gap = 8, textWidth = 50, minSide = 12))
+    }
 }
