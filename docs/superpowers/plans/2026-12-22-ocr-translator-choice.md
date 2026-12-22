@@ -113,13 +113,13 @@
 
 **Interfaces:**
 - Consumes: Task 1 `Profile` API, Task 2 `build_catalog`, Task 3 signals.
-- Produces cho UI (`MainWindowState` thêm): `catalog: tuple[CatalogItem, ...]`, `one_shot_ocr: str`, `live_ocr: str`, `in_use: dict[str, str]` (mode → `"<OCR> · <bộ dịch>"`, kèm `" (<lý do>)"` khi dự phòng), `ocr_options` giữ nguyên.
+- Produces cho UI (`MainWindowState` thêm): `catalog: tuple[CatalogItem, ...]`, `one_shot_ocr: str`, `live_ocr: str`, `in_use_ocr: dict[str, str]` và `in_use_translator: dict[str, str]` (mode → tên thật, kèm `" — <lý do>"` khi dự phòng; góp ý 22/12: dòng "Đang dùng" nằm dưới từng ô), `ocr_options` giữ nguyên.
 - `_select_home_translation(mode, provider, model)`: lưu vào hồ sơ qua `with_choice`; không còn đổi `settings.model` / `llm.*` toàn cục. Mục `missing` → bắt đầu tải (`_prepare_provider` / `ModelsDialog` download path hiện có) và giữ lựa chọn; mục `no_key`/`no_url` → mở trang LLM của provider.
 - `select_ocr(mode, engine)` mới thay cho `ocr_changed` một ô.
 
-- [ ] **Step 1: Test** `test_live_choice_does_not_change_one_shot`, `test_choosing_a_missing_model_downloads_and_keeps_the_choice`, `test_in_use_shows_fallback_reason` (fallback từ worker → `in_use["live"]` có lý do), `test_cloud_without_key_opens_its_settings`, `test_old_profile_keeps_its_engines` (hồ sơ chỉ có `engine: claude` → cả hai chế độ là claude).
+- [ ] **Step 1: Test** `test_live_choice_does_not_change_one_shot`, `test_choosing_a_missing_model_downloads_and_keeps_the_choice`, `test_in_use_shows_fallback_reason` (fallback từ worker → `in_use_ocr["live"]` có lý do), `test_cloud_without_key_opens_its_settings`, `test_old_profile_keeps_its_engines` (hồ sơ chỉ có `engine: claude` → cả hai chế độ là claude).
 - [ ] **Step 2: Chạy → FAIL.**
-- [ ] **Step 3: Cài đặt.** `_available_provider` không còn trả lặng lẽ: khi Hy-MT chưa sẵn sàng, ghi lý do "Hy-MT chưa tải xong" vào `in_use`.
+- [ ] **Step 3: Cài đặt.** `_available_provider` không còn trả lặng lẽ: khi Hy-MT chưa sẵn sàng, ghi lý do "Hy-MT chưa tải xong" vào `in_use_translator`.
 - [ ] **Step 4: Chạy file mới + `test_app.py`, `test_main_window.py`.** Expected: PASS (trừ 3 test hỏng sẵn).
 - [ ] **Step 5: Commit** `feat(windows): per-mode choices saved per game, in-use line with fallbacks`.
 
@@ -131,10 +131,10 @@
 
 **Interfaces:**
 - Consumes: `MainWindowState` của Task 4.
-- Produces signals: `translation_changed(mode, provider, model)` (giữ), `ocr_changed(mode: str, engine: str)` (đổi chữ ký), widgets `one_shot_model`, `live_model`, `one_shot_ocr_combo`, `live_ocr_combo`, `live_ocr_warning: QLabel`, `in_use_label: QLabel`.
+- Produces signals: `translation_changed(mode, provider, model)` (giữ), `ocr_changed(mode: str, engine: str)` (đổi chữ ký), widgets `one_shot_model`, `live_model`, `one_shot_ocr_combo`, `live_ocr_combo`, `live_ocr_warning: QLabel`, bốn nhãn "Đang dùng: …" dưới từng ô (`in_use_labels[(kind, mode)]`, kind = "ocr" | "translator"). Bỏ ô "Độ nhận diện" khỏi trang chính (đã có trong Cài đặt) — góp ý người dùng 22/12.
 - Ô bộ dịch: tiêu đề nhóm (đã có `add_connection_heading`) + mọi mục danh mục; chữ trạng thái hiện trong dropdown dưới tên (delegate hai dòng trong `model_choices.py`) và dưới ô cho mục đang chọn.
 
-- [ ] **Step 1: Test** `test_two_rows_per_mode`, `test_missing_items_are_listed_with_status`, `test_rapid_for_live_shows_the_slow_warning` (text đúng nguyên văn), `test_in_use_line_renders_both_modes`.
+- [ ] **Step 1: Test** `test_two_rows_per_mode`, `test_missing_items_are_listed_with_status`, `test_rapid_for_live_shows_the_slow_warning` (text đúng nguyên văn), `test_in_use_shows_under_each_choice`, `test_home_has_no_ocr_scale`.
 - [ ] **Step 2: Chạy → FAIL.** **Step 3: Cài đặt** (bỏ combo "Chế độ"). **Step 4: PASS.**
 - [ ] **Step 5: Kiểm bằng mắt:** chụp cửa sổ chính (offscreen render ra PNG trong scratchpad) và xem.
 - [ ] **Step 6: Commit** `feat(windows): home shows per-mode OCR and translator, in-use line`.
@@ -177,7 +177,7 @@
 
 **Interfaces:**
 - Consumes: `TranslatorCatalog.build`, `Profile.ocrFor/providerFor/modelFor`, `EngineEvent.Used/Fallback`.
-- Trang chính: thẻ "Bộ dịch" hai nút (Dịch một lần / Live) mở `PopupMenu` có tiêu đề nhóm và chữ trạng thái; thẻ "Nhận diện chữ" hai nút tương tự với mục "Tự động"; thẻ "Đang dùng" hai dòng.
+- Trang chính: thẻ "Bộ dịch" hai nút (Dịch một lần / Live) mở `PopupMenu` có tiêu đề nhóm và chữ trạng thái; thẻ "Nhận diện chữ" hai nút tương tự với mục "Tự động"; dưới mỗi nút một dòng nhỏ "Đang dùng: …" (kèm lý do dự phòng), không có thẻ "Đang dùng" riêng.
 - `ModelsPanel`: danh sách nhóm Ngoại tuyến (Marian) / Trực tuyến (Gemini, OpenAI, Claude, Custom server), dòng trạng thái nhỏ, nút như Windows (trừ Hy-MT/Firefox).
 
 - [ ] **Step 1: Cài đặt** theo Interfaces. **Step 2:** `./gradlew.bat -q :app-core:test :text-core:test` PASS. **Step 3:** soát từng file `:app` đã sửa (import, smart cast, kiểu). **Step 4: Commit** `feat(android): per-mode OCR and translator on home, model list with status`.

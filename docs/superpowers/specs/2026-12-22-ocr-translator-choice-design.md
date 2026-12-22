@@ -88,16 +88,21 @@ Mỗi mục có một dòng trạng thái ngắn, ghép bằng " · ":
 ```
 Bộ dịch
   Dịch một lần   [ opus-mt-en-vi                ▾ ]
+                   Đang dùng: opus-mt-en-vi
   Live           [ Tencent Hy-MT2-1.8B          ▾ ]
-                   Chưa tải · 1,13 GB — chọn để tải
-Nhận diện chữ
+                   Đang dùng: opus-mt-en-vi — Hy-MT chưa tải xong
+Nhận diện chữ (OCR)
   Dịch một lần   [ PP-OCRv6 Small               ▾ ]
-  Live           [ Windows OCR                  ▾ ]
-  Độ nhận diện   [ Tự động                      ▾ ]
-Đang dùng
-  Một lần: PP-OCRv6 Small · opus-mt-en-vi
-  Live:    Windows OCR · opus-mt-en-vi  (Hy-MT chưa tải xong)
+                   Đang dùng: PP-OCRv6 Small
+  Live           [ PP-OCRv6 Small               ▾ ]
+                   Đang dùng: Windows OCR — PP-OCRv6 Small không nạp được
+                   Chậm khoảng 5 giây mỗi lượt đọc trên CPU, Live sẽ trễ so với lời thoại.
 ```
+
+- (Góp ý người dùng 22/12: "sao có 2 field bộ OCR với độ nhận diện".) Trang chính **bỏ ô "Độ nhận diện"**: nó chỉ là mức phóng
+  ảnh cho Windows OCR và đã có trong Cài đặt ("Độ nhận diện chữ"). Mỗi ô chọn có ngay bên dưới một dòng nhỏ
+  **"Đang dùng: <tên>"**, thêm " — <lý do>" khi đang dự phòng, để người dùng thấy bộ OCR và bộ dịch thật sự đang chạy
+  của từng chế độ, ngay cạnh thứ họ chọn. Thay cho khối "Đang dùng" chung ở cuối.
 
 - Ô chọn bộ dịch liệt kê **mọi mục** của danh mục, có tiêu đề nhóm, mục chưa tải hoặc chưa có khóa vẫn hiện, kèm chữ trạng thái.
   - Chọn mục ngoại tuyến **chưa tải**: lưu lựa chọn, bắt đầu tải, dùng tiến trình tải hiện có. Trong lúc chờ, chế độ đó dùng
