@@ -13,12 +13,14 @@ from app.translate.ct2 import Ct2Translator
 
 
 def resolve_model_dir(config: Config, model_dir: Path | None,
-                      progress: Callable[[int, int], None] | None = None) -> Path:
-    model_dir = model_dir or (Path(config.translator.model_dir) if config.translator.model_dir else None)
-    if model_dir is not None:
-        return model_dir
-    return ensure_model(config.translator.model, config.models.manifest_url, Path(config.paths.data_dir),
-                        progress=progress)
+                      progress: Callable[[int, int], None] | None = None, model_id: str | None = None) -> Path:
+    """The folder of `model_id` (default: the configured model; only that one may come from `model_dir`)."""
+    model_id = model_id or config.translator.model
+    if model_id == config.translator.model:
+        model_dir = model_dir or (Path(config.translator.model_dir) if config.translator.model_dir else None)
+        if model_dir is not None:
+            return model_dir
+    return ensure_model(model_id, config.models.manifest_url, Path(config.paths.data_dir), progress=progress)
 
 
 def build_pipeline(config: Config, model_dir: Path | None, glossaries: list[Path],
@@ -43,28 +45,34 @@ def build_pipeline(config: Config, model_dir: Path | None, glossaries: list[Path
     )
 
 
+def local_translator(config: Config, model_id: str, progress: Callable[[int, int], None] | None) -> "LazyCt2":
+    """A Marian model chosen for one mode (game profile): loaded, and downloaded if needed, on first use."""
+    return LazyCt2(config, None, progress, model_id)
+
+
 class LazyCt2:
     """The Windows GUI can use another provider before its default offline model is downloaded."""
 
     legacy_cache_namespace = True
     lazy = True  # the worker's start() leaves it unloaded: a `prepare` job loads it with visible steps
 
-    def __init__(self, config, model_dir, progress):
+    def __init__(self, config, model_dir, progress, model_id: str | None = None):
         from app.models import installed
 
         self.config = config
-        self.model_dir = model_dir
+        self.model_id = model_id or config.translator.model
+        default = self.model_id == config.translator.model
+        self.model_dir = model_dir if default else None
         self.progress = progress
-        self.model_id = config.translator.model
         self._translator = None
-        path = model_dir or config.translator.model_dir
+        path = (model_dir or config.translator.model_dir) if default else None
         items = installed(Path(config.paths.data_dir)).get(self.model_id, [])
         self.model_version = Path(path).name if path else max(items, default="pending")
 
     def warm_up(self) -> None:
         """Download (reporting `progress`) and load the model now; a second call does nothing."""
         if self._translator is None:
-            resolved = resolve_model_dir(self.config, self.model_dir, self.progress)
+            resolved = resolve_model_dir(self.config, self.model_dir, self.progress, self.model_id)
             self._translator = Ct2Translator(resolved, beam_size=self.config.translator.beam_size,
                                              intra_threads=self.config.translator.intra_threads)
             self.model_version = Path(resolved).name

@@ -33,6 +33,9 @@ class Job:
 CONTROL = ("correct", "set_game", "prepare")  # never superseded, run before anything else
 LIVE_OCR_WARM_UP_S = 10.0  # prepare waits this long for the Live OCR thread to warm its engine
 _BLANK = Image.new("RGB", (32, 32), "white")
+MODES = ("one_shot", "live")
+DEFAULT_OCR = ("auto", "windows", None, "")
+WINDOWS_OCR = "Windows OCR"
 
 
 def _recognize(ocr, image, desktop: bool):
@@ -59,6 +62,8 @@ class TranslationWorker(QObject):
     provider_used = Signal(int, str)
     stage = Signal(str)              # prepare: app.loading.MODEL, then OCR, then READY
     prepared = Signal(str)           # prepare: the mode ("live" | "one_shot") is ready
+    used = Signal(str, str, str)     # (mode, OCR label, translator label) after a job of that mode that gave text
+    fallback = Signal(str, str, str, str)  # (mode, wanted label, used label, reason): once per (mode, wanted, used)
     _wake = Signal()
 
     def __init__(self, factory: PipelineFactory):
@@ -72,6 +77,11 @@ class TranslationWorker(QObject):
         self._closed = threading.Event()
         self.helpers = None
         self._mode_context = None
+        self.local_factory: Callable[[str], object] | None = None  # model id -> a Marian translator (TrayApp)
+        self._ocr_modes = {"one_shot": "auto", "live": "auto"}  # set_game; the Live one is read by the OCR thread
+        self._live_engines: dict = {}  # OCR thread only: engine name -> engine, None when it could not load
+        self._fell_back: set[tuple[str, str, str]] = set()
+        self._used = {mode: ["", ""] for mode in MODES}  # the last OCR / translator label of each mode
         self.is_ready = False
         self.error: str | None = None
         self._wake.connect(self._process)
@@ -105,6 +115,7 @@ class TranslationWorker(QObject):
         if self._ocr_scale is not None:
             self.set_ocr_scale(self._ocr_scale)
         self._local = pipeline.translator  # the local model: default engine and fallback of the remote ones
+        self._locals = {getattr(self._local, "model_id", ""): self._local}  # Marian models by id (per mode)
         self._translators: dict = {}
         self._no_key_noticed: set[str] = set()
         self._engines: dict = {}
@@ -197,7 +208,8 @@ class TranslationWorker(QObject):
     def set_ocr_scale(self, scale: float) -> None:
         """Thread-safe ("Độ nhận diện chữ"): each Windows OCR reads its `upscale` once per image."""
         self._ocr_scale = float(scale)
-        for ocr in (getattr(self, "_fast_ocr", None), self._live_ocr, getattr(self._pipeline, "ocr", None)):
+        for ocr in (getattr(self, "_fast_ocr", None), self._live_ocr, getattr(self._pipeline, "ocr", None),
+                    *self._live_engines.values()):
             if ocr is not None and hasattr(ocr, "upscale"):
                 ocr.upscale = self._ocr_scale
 
@@ -235,19 +247,62 @@ class TranslationWorker(QObject):
             self.job_started.emit(job.id)
             try:
                 known = self._pipeline.known_speakers() if self._pipeline is not None else frozenset()
-                per_region = [_paragraphs(_recognize(self._live_ocr, img, job.desktop), known, job.desktop)
-                              if img is not None else None
-                              for img in job.images or []]  # None: that region could not be captured
+                ocr, lines = self._live_read(job)
+                per_region = [_paragraphs(found, known, job.desktop) if found is not None else None
+                              for found in lines]  # None: that region could not be captured
             except Exception as e:
                 traceback.print_exc()
                 self.job_failed.emit(job.id, str(e) or type(e).__name__)
                 continue
             self.ocr_done.emit(job.id, per_region)
+            self._report_used("live", ocr=self._ocr_label(ocr))
+
+    def _live_reader(self):
+        """OCR thread: the engine chosen for Live (made here, never shared), or its own Windows OCR."""
+        name = self._ocr_modes.get("live")
+        if name in DEFAULT_OCR:
+            return name, self._live_ocr
+        if name not in self._live_engines:
+            from app.ocr import engines
+
+            try:
+                engine = engines.create(name)
+                if hasattr(engine, "upscale"):
+                    engine.upscale = getattr(self._live_ocr, "upscale", 1.0)
+            except Exception as error:
+                engine = None
+                self._ocr_fell_back("live", name, error)
+            self._live_engines[name] = engine
+        return name, self._live_engines[name] or self._live_ocr
+
+    def _live_read(self, job: Job):
+        """OCR thread: the lines of each captured image; an engine that fails is dropped for Windows OCR."""
+        name, ocr = self._live_reader()
+
+        def read(engine):
+            return [_recognize(engine, img, job.desktop) if img is not None else None for img in job.images or []]
+
+        try:
+            return ocr, read(ocr)
+        except Exception as error:
+            if ocr is self._live_ocr:
+                raise
+            self._live_engines[name] = None
+            self._ocr_fell_back("live", name, error)
+            return self._live_ocr, read(self._live_ocr)
 
     def _warm_live_ocr(self, warm: list) -> None:
         """On the Live OCR thread: start its own engine with a blank image, then wake each waiting prepare."""
         try:
-            self._live_ocr.recognize(_BLANK)
+            name, ocr = self._live_reader()
+            try:
+                ocr.recognize(_BLANK)
+            except Exception as failure:
+                if ocr is self._live_ocr:
+                    raise
+                self._live_engines[name] = None
+                self._ocr_fell_back("live", name, failure)
+                self._live_ocr.recognize(_BLANK)
             error = None
         except Exception as e:
             traceback.print_exc()
@@ -307,12 +362,46 @@ class TranslationWorker(QObject):
             self._pipeline.ocr.upscale = getattr(self._fast_ocr, "upscale", 1.0)
 
     def _ocr_failed(self, error: Exception) -> None:
-        from app.ocr import engines
-
         self._engines[self._ocr_name] = None
         self._pipeline.ocr = self._fast_ocr
-        label = next((engine.label for engine in engines.WINDOWS if engine.name == self._ocr_name), self._ocr_name)
-        self.notice.emit(f"{label} không dùng được ({error}); dùng Windows OCR.")
+        self._ocr_fell_back("one_shot", self._ocr_name, error)
+
+    def _ocr_fell_back(self, mode: str, name: str, error: Exception) -> None:
+        """Any thread: an OCR engine could not load or read; tell the user once per (mode, engine)."""
+        from app.ocr import engines
+
+        label = next((engine.label for engine in engines.WINDOWS if engine.name == name), name)
+        if self._report_fallback(mode, label, WINDOWS_OCR, str(error) or type(error).__name__):
+            self.notice.emit(f"{label} không dùng được ({error}); dùng Windows OCR.")
+
+    def _report_fallback(self, mode: str, wanted: str, got: str, reason: str) -> bool:
+        key = (mode, wanted, got)
+        if key in self._fell_back:
+            return False
+        self._fell_back.add(key)
+        self.fallback.emit(mode, wanted, got, reason)
+        return True
+
+    def _report_used(self, mode: str, *, ocr: str | None = None, translator: str | None = None) -> None:
+        used = self._used[mode]
+        used[0] = ocr if ocr is not None else used[0]
+        used[1] = translator if translator is not None else used[1]
+        self.used.emit(mode, used[0], used[1])
+
+    @staticmethod
+    def _ocr_label(ocr) -> str:
+        from app.ocr.engines import actual_label
+
+        return actual_label(ocr)
+
+    def _translator_label(self, provider: str | None) -> str:
+        translator = self._pipeline.translator
+        if any(translator is local for local in self._locals.values()):
+            return getattr(translator, "model_id", "")
+        from app.translate import providers, remote
+
+        name = provider if provider not in (None, "local") else getattr(translator, "engine", "")
+        return providers.NAMES.get(name) or remote.NAMES.get(name) or getattr(translator, "model_id", "")
 
     def _recognize_once(self, image, desktop=False):
         try:
@@ -323,23 +412,25 @@ class TranslationWorker(QObject):
             self._ocr_failed(error)
             return _recognize(self._fast_ocr, image, desktop)
 
-    def _use_engine(self, engine: str, llm: dict, game: str | None = None) -> None:
-        """The game's translation engine: the local model, or a remote LLM that falls back to it."""
+    def _use_engine(self, engine: str, llm: dict, game: str | None = None) -> str | None:
+        """The game's translation engine: the local model, or a remote LLM that falls back to it.
+        Returns why it fell back to the local model, None when it did not."""
         from app.translate import remote
 
         try:
-            self._switch_engine(engine, llm, game)
+            return self._switch_engine(engine, llm, game)
         except Exception:  # e.g. a package missing from the build: never block the game, never show the error
             traceback.print_exc()
             self._pipeline.translator = self._local
             self.notice.emit(f"Không bật được {remote.NAMES.get(engine, engine)} — dùng model trên máy.")
+            return "Không bật được"
 
-    def _switch_engine(self, engine: str, llm: dict, game: str | None) -> None:
+    def _switch_engine(self, engine: str, llm: dict, game: str | None) -> str | None:
         from app.translate import remote
 
         if engine not in remote.NAMES:
             self._pipeline.translator = self._local
-            return
+            return None
         import hashlib
         from pathlib import Path
 
@@ -355,7 +446,7 @@ class TranslationWorker(QObject):
             if engine not in self._no_key_noticed:
                 self._no_key_noticed.add(engine)
                 self.notice.emit(f"Chưa nhập key cho {remote.NAMES[engine]} — dùng model trên máy.")
-            return
+            return "Chưa có khóa API"
         self._no_key_noticed.discard(engine)
         model, url = llm.get("model", ""), llm.get("url", "")
         live_model = llm.get("live_model", "") or ""
@@ -370,6 +461,7 @@ class TranslationWorker(QObject):
             self._translators[cache_key] = tr
         tr.set_game(game, str(llm.get("notes") or ""), self._pipeline.examples())
         self._pipeline.translator = tr
+        return None
 
     def _run(self, job: Job) -> None:
         self.job_started.emit(job.id)
@@ -396,7 +488,10 @@ class TranslationWorker(QObject):
                 self._pipeline.set_game(job.payload.get("game"), glossary, job.payload.get("overrides", {}),
                                         job.payload.get("auto_overrides") or {})
                 self._load_analysis(job.payload.get("data_dir"), job.payload.get("game"))
-                self._use_ocr(job.payload.get("ocr", "auto"))
+                ocr_modes = job.payload.get("ocr_modes") or {"one_shot": job.payload.get("ocr", "auto"),
+                                                             "live": "auto"}
+                self._ocr_modes = {mode: ocr_modes.get(mode, "auto") for mode in MODES}
+                self._use_ocr(self._ocr_modes["one_shot"])
                 self._mode_context = job.payload if "providers" in job.payload else None
                 if self._mode_context is None:
                     self._use_engine(job.payload.get("engine", "local"), job.payload.get("llm") or {},
@@ -440,12 +535,12 @@ class TranslationWorker(QObject):
                     self.partial.emit(job.id, last)
                 if provider and any(last):
                     self.provider_used.emit(job.id, provider)
+                if any(last):
+                    self._report_used("live", translator=self._translator_label(provider))
                 self.job_done.emit(job.id, last)
                 return
-            from app.ocr.engines import actual_label
-
             lines = self._recognize_once(job.image, job.desktop)
-            self.ocr_used.emit(job.id, actual_label(self._pipeline.ocr))
+            self.ocr_used.emit(job.id, self._ocr_label(self._pipeline.ocr))
             paragraphs = _paragraphs(lines, self._pipeline.known_speakers(), job.desktop)
             if job.desktop:
                 segments = []
@@ -469,6 +564,9 @@ class TranslationWorker(QObject):
             return
         if provider and segments:
             self.provider_used.emit(job.id, provider)
+        if segments:
+            self._report_used("one_shot", ocr=self._ocr_label(self._pipeline.ocr),
+                              translator=self._translator_label(provider))
         self.job_done.emit(job.id, segments)
 
     def _select_mode_translator(self, mode: str) -> str | None:
@@ -481,7 +579,10 @@ class TranslationWorker(QObject):
         context = self._mode_context
         requested = context["providers"].get(mode, "local")
         provider = requested if providers.supports(requested, mode) else "local"
-        if provider in providers.NEW:
+        reason = None if provider == requested else "Không dùng được cho chế độ này"
+        if provider == "local":
+            self._pipeline.translator = self._local_for(mode)
+        elif provider in providers.NEW:
             data_dir = Path(context["data_dir"])
             cache_key = ("offline", provider, data_dir)
             # Read Google credentials on each job so the Settings page can replace or remove them.
@@ -495,10 +596,30 @@ class TranslationWorker(QObject):
             self._pipeline.translator = translator
         else:
             llm = context.get("provider_llm", {}).get(provider) or context.get("llm") or {}
-            self._use_engine(provider, llm, context.get("game"))
+            reason = self._use_engine(provider, llm, context.get("game"))
             if self._pipeline.translator is self._local:
+                self._pipeline.translator = self._local_for(mode)
                 provider = "local"
+        if provider != requested:
+            self._report_fallback(mode, providers.NAMES.get(requested, requested), self._translator_label(provider),
+                                  reason or "Không dùng được")
         return provider
+
+    def _local_for(self, mode: str):
+        """The Marian model chosen for `mode` ("" = the app's default), loaded once; the default if none can be made."""
+        model_id = ((self._mode_context or {}).get("local_models") or {}).get(mode) or ""
+        if not model_id or model_id in self._locals:
+            return self._locals.get(model_id, self._local)
+        if self.local_factory is None:
+            return self._local
+        try:
+            translator = self.local_factory(model_id)
+        except Exception as error:
+            traceback.print_exc()
+            self._report_fallback(mode, model_id, getattr(self._local, "model_id", ""), str(error) or "Không nạp được")
+            return self._local
+        self._locals[model_id] = translator
+        return translator
 
 
 def start_worker(
