@@ -38,3 +38,16 @@ def test_floating_button_hides_on_hide(qtbot) -> None:
     assert btn.isVisible()
     btn.hide()
     assert not btn.isVisible()
+
+
+def test_floating_button_is_the_app_icon(qtbot):
+    from app.gui.floating_button import FloatingButton
+
+    btn = FloatingButton()
+    qtbot.addWidget(btn)
+    image = btn.grab().toImage()
+    size = image.width()
+    bar = image.pixelColor(size // 2, int(size * 0.36))  # the T's bar
+    assert min(bar.red(), bar.green(), bar.blue()) > 200, bar.name()
+    corner = image.pixelColor(int(size * 52 / 256), int(size * 76 / 256))  # a capture corner
+    assert (corner.red(), corner.green() // 16, corner.blue() < 60) == (255, 152 // 16, True), corner.name()

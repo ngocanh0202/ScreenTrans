@@ -2114,9 +2114,12 @@ def test_the_window_goes_to_the_floating_button_when_another_app_comes_in_front(
     while QApplication.activeModalWidget() is not None:  # a dialog an earlier test left open
         QApplication.activeModalWidget().close()
     app, *_ = _app(qtbot)
+    in_front = {"ours": False}
+    app._ours_in_front = lambda: in_front["ours"]
     qtbot.waitUntil(app.window.isVisible)
     app._on_application_state(Qt.ApplicationInactive)  # the game (or any other app) was clicked
-    assert not app.window.isVisible() and app._floating_button.isVisible()
+    qtbot.waitUntil(lambda: not app.window.isVisible())
+    assert app._floating_button.isVisible()
     app.show_window()
     qtbot.waitUntil(app.window.isVisible)
     assert not app._floating_button.isVisible()
@@ -2127,5 +2130,24 @@ def test_the_window_goes_to_the_floating_button_when_another_app_comes_in_front(
     box.show()
     qtbot.waitUntil(box.isVisible)
     app._on_application_state(Qt.ApplicationInactive)
+    qtbot.wait(app.HIDE_AFTER_MS + 100)
     assert app.window.isVisible()
     box.close()
+
+
+def test_reopening_from_the_floating_button_is_not_undone_by_the_focus_hand_over(qtbot):
+    """Clicking the "T" button shows the window and hides the button: for a moment none of our windows has the
+    focus and Qt says the app is inactive. That moment must not hide the window again (it did: "click to open
+    does nothing")."""
+    from PySide6.QtCore import Qt
+
+    app, *_ = _app(qtbot)
+    in_front = {"ours": False}
+    app._ours_in_front = lambda: in_front["ours"]
+    app._on_application_state(Qt.ApplicationInactive)
+    qtbot.waitUntil(lambda: not app.window.isVisible())
+    app.show_window()  # the floating button was clicked
+    app._on_application_state(Qt.ApplicationInactive)  # the hand-over between the button and the window
+    in_front["ours"] = True  # ... then the window has the focus
+    qtbot.wait(app.HIDE_AFTER_MS + 100)
+    assert app.window.isVisible()

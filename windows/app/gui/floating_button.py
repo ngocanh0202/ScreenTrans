@@ -1,13 +1,14 @@
 """Small floating button that appears when the main window is hidden (like Android's FAB)."""
-from PySide6.QtCore import QPoint, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QGuiApplication
+from PySide6.QtCore import QPoint, QRectF, Qt, Signal
+from PySide6.QtGui import QGuiApplication, QPainter
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
-from app.gui.theme import COLORS
+from app.gui.icons import ASSETS
 
 
 class FloatingButton(QWidget):
-    """A small circular button anchored to the bottom-right of the primary screen."""
+    """A small button anchored to the bottom-right of the primary screen: the app icon (assets/brand/app.svg)."""
 
     clicked = Signal()
 
@@ -19,7 +20,7 @@ class FloatingButton(QWidget):
         self.setWindowFlags(Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_DeleteOnClose)
-        self.setFont(QFont("Segoe UI", 12, QFont.Bold))
+        self._icon = QSvgRenderer(str(ASSETS / "brand" / "app.svg"), self)
         pos = self._compute_position()
         self.setGeometry(pos.x(), pos.y(), self._SIZE, self._SIZE)
 
@@ -33,11 +34,7 @@ class FloatingButton(QWidget):
     def paintEvent(self, event) -> None:  # type: ignore[override]
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(COLORS["primary"]))
-        painter.drawEllipse(2, 2, self._SIZE - 4, self._SIZE - 4)
-        painter.setPen(QColor(COLORS["text_on_primary"]))
-        painter.drawText(self.rect(), Qt.AlignCenter, "ST")
+        self._icon.render(painter, QRectF(self.rect()))
         painter.end()
 
     def mousePressEvent(self, event) -> None:  # type: ignore[override]

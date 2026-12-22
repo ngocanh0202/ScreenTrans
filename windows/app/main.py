@@ -327,10 +327,21 @@ class TrayApp(QObject):
         if self._floating_button is not None:
             self._floating_button.hide()
 
+    HIDE_AFTER_MS = 300  # "inactive" must last this long before the window goes to the "T" button
+
     def _on_application_state(self, state) -> None:
-        """Our app lost the front: hide the window (the floating button / tray brings it back). Not while one of
-        our own dialogs is open (a question, a file picker): those keep the app's place."""
-        if state != Qt.ApplicationInactive or self._closing or not self.window.isVisible():
+        """Our app lost the front: hide the window (the floating button / tray brings it back). Checked again a
+        moment later: reopening from the floating button hands the focus from the button to the window, and Qt
+        reports the app inactive in between (the window was hidden again at once: "click to open does nothing")."""
+        if state == Qt.ApplicationInactive and not self._closing:
+            QTimer.singleShot(self.HIDE_AFTER_MS, self._hide_if_behind)
+
+    def _ours_in_front(self) -> bool:
+        return QApplication.applicationState() == Qt.ApplicationActive or QApplication.activeWindow() is not None
+
+    def _hide_if_behind(self) -> None:
+        """Not while one of our own dialogs is open (a question, a file picker): those keep the app's place."""
+        if self._closing or not self.window.isVisible() or self._ours_in_front():
             return
         if QApplication.activeModalWidget() is not None:
             return
