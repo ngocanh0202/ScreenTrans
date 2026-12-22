@@ -277,7 +277,7 @@ def test_wheel_over_editable_combo_scrolls_without_changing_the_model(qtbot):
     assert scroll.verticalScrollBar().value() > 0
 
 
-def test_only_close_hides_without_destroying(qtbot):
+def test_close_and_minimize_hide_without_destroying(qtbot):
     window = _window(qtbot)
     window.show()
     qtbot.waitUntil(window.isVisible)
@@ -291,8 +291,13 @@ def test_only_close_hides_without_destroying(qtbot):
 
     window.showNormal()
     qtbot.waitUntil(window.isVisible)
-    window.showMinimized()
-    assert not window.isMinimized() and window.isVisible()
+    window.showMinimized()  # minimize goes to the floating "T" button too (spec 2026-11-22: X / minimize hide)
+    qtbot.waitUntil(lambda: not window.isVisible())
+    qtbot.wait(200)
+    assert not window.isVisible()  # stays hidden (Windows used to show it again)
+    window.showNormal()  # what show_window does
+    qtbot.waitUntil(window.isVisible)
+    assert not window.isMinimized()
 
 
 

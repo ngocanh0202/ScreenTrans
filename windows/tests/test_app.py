@@ -1571,7 +1571,7 @@ def test_invalid_quick_values_are_rejected(qtbot, tmp_path):
     with pytest.raises(ValueError):
         app.set_text_scale(1.1)
     with pytest.raises(ValueError):
-        app.set_opacity(0.5)
+        app.set_opacity(0.3)  # 0.5 is a step since the Android-matching list
     with pytest.raises(ValueError):
         app.set_ocr_scale(4.0)
     with pytest.raises(ValueError):
@@ -2105,3 +2105,27 @@ def test_without_a_game_subtitles_go_to_the_game_the_file_names(qtbot, tmp_path)
     app.open_subtitles()
     with pytest.raises(SubtitleError, match="game.exe"):
         FakeSubtitlesPage.last.kw["on_attach"](SubtitleFile("Story", "", "1", entries))
+
+
+def test_the_window_goes_to_the_floating_button_when_another_app_comes_in_front(qtbot):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    while QApplication.activeModalWidget() is not None:  # a dialog an earlier test left open
+        QApplication.activeModalWidget().close()
+    app, *_ = _app(qtbot)
+    qtbot.waitUntil(app.window.isVisible)
+    app._on_application_state(Qt.ApplicationInactive)  # the game (or any other app) was clicked
+    assert not app.window.isVisible() and app._floating_button.isVisible()
+    app.show_window()
+    qtbot.waitUntil(app.window.isVisible)
+    assert not app._floating_button.isVisible()
+    app._on_application_state(Qt.ApplicationActive)
+    assert app.window.isVisible()
+    box = QMessageBox(app.window)  # one of our own dialogs is open: the window stays
+    box.setModal(True)
+    box.show()
+    qtbot.waitUntil(box.isVisible)
+    app._on_application_state(Qt.ApplicationInactive)
+    assert app.window.isVisible()
+    box.close()

@@ -10,7 +10,7 @@ Thiết kế: [docs/superpowers/specs/2026-11-16-screentrans-design.md](docs/sup
 
 | Nền tảng | File | Ghi chú |
 |---|---|---|
-| Windows 10/11 | `ScreenTrans-windows.zip` | Giải nén, chạy `ScreenTrans.exe`: cửa sổ chính hiện trên taskbar, đồng thời có biểu tượng chữ **T** ở khay hệ thống. Model tải từ Hugging Face ([`anhbui02/screentrans-models`](https://huggingface.co/anhbui02/screentrans-models)) lần đầu dùng. Cần gói **English OCR** của Windows. |
+| Windows 10/11 | `ScreenTrans-windows.zip` | Giải nén, chạy `ScreenTrans.exe`: cửa sổ chính hiện trên taskbar, đồng thời có biểu tượng chữ **T** ở khay hệ thống. Bấm sang game hay app khác, thu nhỏ (−) hoặc đóng (X) thì cửa sổ ẩn xuống nút tròn **T** ở góc phải dưới màn hình (không nằm khuất sau app khác); bấm nút đó để mở lại. Model tải từ Hugging Face ([`anhbui02/screentrans-models`](https://huggingface.co/anhbui02/screentrans-models)) lần đầu dùng. Cần gói **English OCR** của Windows. |
 | Android 10+ | `ScreenTrans-android.apk` | Cài APK, mở app, cấp quyền hiển thị trên ứng dụng khác và thông báo, rồi bấm **Chọn nguồn chụp…**. Model opus-mt có sẵn trong APK. |
 
 Trên Android, chọn nguồn trong hộp thoại ghi màn hình của hệ thống. Có thể bấm **Dịch một lần** hoặc **Bật Live** trên màn hình chính sau khi chia sẻ nguồn. Mục **Bộ dịch** cho đổi model. **Cài đặt đầy đủ** mở trang riêng với các mục Bộ dịch, Hiển thị và Nhận diện chữ.

@@ -323,6 +323,8 @@ class TrayApp(QObject):
         if getattr(self.config, "floating_button", True):
             self._floating_button = FloatingButton()
             self._floating_button.clicked.connect(self.show_window)
+        # another app in front (the game clicked): the window goes to the "T" button instead of staying behind it
+        QApplication.instance().applicationStateChanged.connect(self._on_application_state)
         self.refresh_window()
 
     def show_window(self) -> None:
@@ -332,6 +334,15 @@ class TrayApp(QObject):
         self.window.activateWindow()
         if self._floating_button is not None:
             self._floating_button.hide()
+
+    def _on_application_state(self, state) -> None:
+        """Our app lost the front: hide the window (the floating button / tray brings it back). Not while one of
+        our own dialogs is open (a question, a file picker): those keep the app's place."""
+        if state != Qt.ApplicationInactive or self._closing or not self.window.isVisible():
+            return
+        if QApplication.activeModalWidget() is not None:
+            return
+        self.window.hide()
 
     def _on_window_visibility_changed(self, visible: bool) -> None:
         """Show the floating button when the main window closes to the tray."""

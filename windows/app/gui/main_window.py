@@ -11,7 +11,7 @@ from string import Template
 
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QEvent, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QGuiApplication, QIcon
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QLineEdit, QMainWindow, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
@@ -145,7 +145,6 @@ class MainWindow(QMainWindow):
         self._visible = False
         self._capture_enabled = False
         self.setWindowTitle("ScreenTrans")
-        self.setWindowFlag(Qt.WindowMinimizeButtonHint, False)
         self.setWindowIcon(icon)
         self.setFont(QFont(FONT, 10))
         self.setFixedSize(520, 740)
@@ -362,7 +361,13 @@ class MainWindow(QMainWindow):
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
         if event.type() == QEvent.WindowStateChange and self.isMinimized():
-            self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+            # minimize hides to the floating "T" button / tray, like X (spec 2026-11-22); show_window's showNormal
+            # brings it back. Hidden after Windows has finished minimizing: hidden during it, Windows showed it again
+            QTimer.singleShot(0, self._hide_if_minimized)
+
+    def _hide_if_minimized(self) -> None:
+        if self.isMinimized():
+            self.hide()
 
     def render(self, state: MainWindowState) -> None:
         """Replace every visible value from the controller's snapshot, without echoing change signals."""
