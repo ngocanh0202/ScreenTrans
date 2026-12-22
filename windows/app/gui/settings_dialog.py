@@ -85,7 +85,7 @@ class SettingsDialog(QDialog):
     update_clicked = Signal()
 
     def __init__(self, values: SettingsValues, game: str = "", parent=None, on_terms=None, models=None,
-                 on_models=None, on_analysis=None, on_prepare=None, on_read_key=None):
+                 on_models=None, on_analysis=None, on_read_key=None):
         super().__init__(parent, Qt.WindowStaysOnTopHint)
         self.setWindowTitle("Cài đặt — ScreenTrans")
         self.setFont(QFont(FONT, 10))
@@ -142,7 +142,7 @@ class SettingsDialog(QDialog):
         self.ocr_note.setObjectName("muted")
 
         self._llm(values)
-        self._provider_controls(values, on_prepare)
+        self._provider_controls(values)
 
         self.model = QComboBox()
         labels_map = dict(MODELS)
@@ -232,14 +232,12 @@ class SettingsDialog(QDialog):
             tr.addWidget(self.live_provider)
             tr.addWidget(self.provider_note)
             self._offline_panel = model_card.parentWidget()
-            if self.prepare_firefox is not None:
-                model_card.addWidget(self.prepare_firefox)
             google = card("Google Cloud Translation", "NMT nhận văn bản OCR cần dịch sau khi bạn chọn Google Dịch.")
             self._google_panel = google.parentWidget()
             row(google, "Khóa API", self.google_key)
             google.addWidget(self.delete_google_key)
         if on_models is not None:
-            self.models_button = QPushButton("Quản lý model ngoại tuyến…")
+            self.models_button = QPushButton("Quản lý model…")
             self.models_button.setIcon(outline_icon("model"))
             self.models_button.clicked.connect(on_models)
             tr.addWidget(self.models_button)
@@ -372,9 +370,8 @@ class SettingsDialog(QDialog):
             delete_google_key=self.delete_google_key.isChecked() if self.delete_google_key is not None else False,
         )
 
-    def _provider_controls(self, values: SettingsValues, on_prepare) -> None:
+    def _provider_controls(self, values: SettingsValues) -> None:
         self.once_provider = self.live_provider = self.google_key = self.delete_google_key = None
-        self.prepare_firefox = None
         if values.one_shot_provider is None:
             return
         self.once_provider, self.live_provider = QComboBox(), QComboBox()
@@ -403,10 +400,6 @@ class SettingsDialog(QDialog):
         self.delete_google_key = QCheckBox("Xóa khóa Google đã lưu")
         self.delete_google_key.setIcon(outline_icon("delete"))
         self.delete_google_key.setEnabled("google" in values.saved_keys)
-        if on_prepare:
-            self.prepare_firefox = QPushButton("Chuẩn bị Firefox")
-            self.prepare_firefox.setIcon(outline_icon("download"))
-            self.prepare_firefox.clicked.connect(lambda: on_prepare("firefox"))
 
     def _fill_providers(self, combo, active) -> None:
         from app.translate.providers import NAMES, ON_DEVICE
@@ -445,8 +438,6 @@ class SettingsDialog(QDialog):
         self._review_panel.setVisible(online)
         if online and provider != "google":
             self.engine.setCurrentIndex(self.engine.findData(provider))
-        if self.prepare_firefox is not None:
-            self.prepare_firefox.setEnabled(not self.provider_states.get("firefox", "").startswith("Đang"))
         self._review_models = ("google-nmt",) if provider == "google" else tuple(SUGGESTED_MODELS.get(provider, ("server",)))
         self.online_review.setText("\n\n".join(f"{model} · {ONLINE_GUIDE[model][0]}\n{ONLINE_GUIDE[model][1]}"
                                               for model in self._review_models))

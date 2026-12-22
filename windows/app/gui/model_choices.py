@@ -1,12 +1,12 @@
 """Translation selectors: group headings, and items with a small status line under their name."""
 from PySide6.QtCore import QMargins, QSize, Qt
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication, QComboBox, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from app.gui.theme import COLORS
 
 
-_CONNECTION_HEADING = Qt.UserRole + 1
+CONNECTION_HEADING = _CONNECTION_HEADING = Qt.UserRole + 1
 STATUS_ROLE = Qt.UserRole + 2  # the small line under an item: "Chưa tải · 300 MB", "Đã có khóa · Đang dùng cho Live"
 
 
@@ -31,18 +31,22 @@ class _ConnectionDelegate(QStyledItemDelegate):
         self.initStyleOption(item, index)
         name, item.text = item.text, ""
         style = item.widget.style() if item.widget is not None else QApplication.style()
-        style.drawControl(QStyle.CE_ItemViewItem, item, painter, item.widget)  # background and selection only
+        style.drawControl(QStyle.CE_ItemViewItem, item, painter, item.widget)  # background, selection, icon
         selected = bool(item.state & QStyle.State_Selected)
-        content = item.rect.marginsRemoved(QMargins(8, 3, 8, 3))
+        content = style.subElementRect(QStyle.SE_ItemViewItemText, item, item.widget).marginsRemoved(QMargins(4, 3, 8, 3))
         top, bottom = content.adjusted(0, 0, 0, -content.height() // 2), content.adjusted(0, content.height() // 2, 0, 0)
         painter.save()
         painter.setFont(item.font)
-        painter.setPen(QColor(COLORS["text_on_primary" if selected else "text_primary"]))
+        palette = item.palette  # the view's own colours: right on the dark home page and on a light page alike
+        text = palette.color(QPalette.HighlightedText if selected else QPalette.Text)
+        painter.setPen(text)
         painter.drawText(top, Qt.AlignLeft | Qt.AlignVCenter, item.fontMetrics.elidedText(name, Qt.ElideRight, top.width()))
         small = QFont(item.font)
         small.setPointSizeF(max(7.0, item.font.pointSizeF() - 1.5))
         painter.setFont(small)
-        painter.setPen(QColor(COLORS["text_on_primary" if selected else "text_secondary"]))
+        muted = QColor(text)
+        muted.setAlpha(170)
+        painter.setPen(muted)
         painter.drawText(bottom, Qt.AlignLeft | Qt.AlignVCenter, status)
         painter.restore()
 
@@ -56,6 +60,11 @@ class _ConnectionDelegate(QStyledItemDelegate):
 def _use_delegate(combo: QComboBox) -> None:
     if not isinstance(combo.itemDelegate(), _ConnectionDelegate):
         combo.setItemDelegate(_ConnectionDelegate(combo))
+
+
+def use_status_delegate(view) -> None:
+    """Headings and two-line items (STATUS_ROLE) in a list view too."""
+    view.setItemDelegate(_ConnectionDelegate(view))
 
 
 def add_connection_heading(combo: QComboBox, title: str) -> None:

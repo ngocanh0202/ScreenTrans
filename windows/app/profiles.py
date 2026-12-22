@@ -196,6 +196,18 @@ class ProfileStore:
                 pass
         return p
 
+    def all(self) -> list[Profile]:
+        """Every readable saved profile (a broken file is skipped and left alone)."""
+        profiles = []
+        for path in sorted(self.dir.glob("*.json")) if self.dir.is_dir() else []:
+            try:
+                profile = Profile.parse(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError):
+                profile = None
+            if profile is not None:
+                profiles.append(profile)
+        return profiles
+
     def get_or_default(self, game_id: str, name: str = "") -> Profile:
         return self.get(game_id) or Profile(game_id, name)
 

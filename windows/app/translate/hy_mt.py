@@ -28,7 +28,7 @@ class HyMtTranslate:
         self._model = assets.hy_mt_model(data_dir)
         self._server = assets.llama_server(data_dir)
         if self._model is None or self._server is None:
-            raise ProviderError("Hãy chuẩn bị Hy-MT2-1.8B trong Quản lý model ngoại tuyến.")
+            raise ProviderError("Hãy tải Hy-MT2-1.8B trong Quản lý model.")
         self._helpers = helpers
         self._process = None
         self._base = ""

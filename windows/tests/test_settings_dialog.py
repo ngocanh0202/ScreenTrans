@@ -6,14 +6,12 @@ def test_windows_provider_controls_store_independent_choices_and_mask_google_key
 
     values = SettingsValues(1.0, "opus-mt-en-vi", one_shot_provider="hy-mt", live_provider="firefox",
                             hy_mt_installed=True)
-    prepared = []
-    dlg = SettingsDialog(values, on_prepare=prepared.append)
+    dlg = SettingsDialog(values)
     qtbot.addWidget(dlg)
     assert dlg.once_provider.currentData() == "hy-mt"
     assert dlg.live_provider.findData("hy-mt") >= 0
     assert dlg.google_key.echoMode() == QLineEdit.Password
-    dlg.prepare_firefox.click()
-    assert prepared == ["firefox"]
+    assert not hasattr(dlg, "prepare_firefox")  # Firefox is a row in "Quản lý model"
     dlg.live_provider.setCurrentIndex(dlg.live_provider.findData("google"))
     dlg.google_key.setText("test-key")
     saved = dlg.values()

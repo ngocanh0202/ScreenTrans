@@ -161,7 +161,6 @@ class TrayApp(QObject):
         self._prepare_jobs: dict[int, tuple] = {}     # unfinished prepare job -> (mode, set_game id, provider)
         self._prepared: set[tuple] = set()            # those keys the current worker has loaded
         self._preparing = set()
-        self._hy_mt_download_error = ""
         self._in_use = {mode: {"ocr": "", "translator": ""} for mode in MODES}  # worker `used`, per mode
         self._fell_back: dict[tuple[str, str], tuple[str, str]] = {}  # (mode, "ocr"|"translator") -> (used, note)
         self._downloads: dict[str, int] = {}  # "<provider>/<model>" -> percent
@@ -209,7 +208,6 @@ class TrayApp(QObject):
                                                                on_terms=self.edit_terms, models=self._model_ids(),
                                                                on_models=self.open_models,
                                                                on_analysis=lambda: self.open_analysis(),
-                                                               on_prepare=self._prepare_provider,
                                                                on_read_key=self._read_provider_key)
         self._terms_factory = TermsDialog
         self._models_factory = ModelsDialog
@@ -409,17 +407,25 @@ class TrayApp(QObject):
         """Every translator with its state, for the home selectors (and "Quản lý model")."""
         from app.model_catalog import ModelRow, catalog
         from app.models import installed
+        from app.translate.catalog import build_catalog
+
+        data_dir = self._data_dir()
+        default = self.config.translator.model
+        rows = catalog([], installed(data_dir), {}, default)
+        known = {row.id for row in rows}
+        rows += [ModelRow(mid, mid, "missing", None, None, 0, False, mid == default)
+                 for mid in self._model_ids() if mid not in known]
+        return build_catalog(model_rows=rows, **{k: v for k, v in self._catalog_inputs(p).items() if k != "has_source"})
+
+    def _catalog_inputs(self, p: Profile) -> dict:
+        """Everything but the Marian models for translate.catalog (the model page reads those itself)."""
         from app.secrets import KeyStore
         from app.translate import assets
-        from app.translate.catalog import OfflineProvider, OnlineProvider, build_catalog
+        from app.translate.catalog import OfflineProvider, OnlineProvider
         from app.translate.providers import NAMES, ON_DEVICE
 
         data_dir = self._data_dir()
         default = self.config.translator.model
-        rows = catalog(getattr(self, "_manifest", None) or [], installed(data_dir), {}, default)
-        known = {row.id for row in rows}
-        rows += [ModelRow(mid, mid, "missing", None, None, 0, False, mid == default)
-                 for mid in self._model_ids() if mid not in known]
         keys = KeyStore(data_dir)._load()  # one decrypt for every provider
         llm = self._llm_settings()
         offline = [OfflineProvider("hy-mt", NAMES["hy-mt"], assets.hy_mt_ready(data_dir), HY_MT_BYTES),
@@ -430,8 +436,14 @@ class TrayApp(QObject):
         if self.selected_capture is not None:
             choices = {mode: (p.provider(mode), (p.model_for(mode) or default) if p.provider(mode) == "local" else "")
                        for mode in MODES}
-        return build_catalog(model_rows=rows, offline=offline, online=online, downloading=dict(self._downloads),
-                             failed=set(self._download_failed), choices=choices)
+        return {"offline": offline, "online": online, "downloading": dict(self._downloads),
+                "failed": set(self._download_failed), "choices": choices,
+                "has_source": self.selected_capture is not None and self.selected_capture.source is not None}
+
+    def _games_using(self, model_id: str) -> list[str]:
+        """The games whose one-shot or Live translator is this Marian model."""
+        return [p.name or p.id for p in self.profiles.all()
+                if any(p.provider(mode) == "local" and p.model_for(mode) == model_id for mode in MODES)]
 
     def _in_use_lines(self, p: Profile) -> dict:
         """What each mode really reads and translates with: the worker's last report, else the resolved choice;
@@ -493,6 +505,9 @@ class TrayApp(QObject):
 
     def refresh_window(self) -> None:
         self.window.render(self._window_state())
+        for page in self.window.pages():
+            if isinstance(page, ModelsDialog):  # a download or a new choice changes its status lines too
+                page.update_catalog()
 
     def _on_tray_activated(self, reason) -> None:
         if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
@@ -826,30 +841,38 @@ class TrayApp(QObject):
             finished(dialog.exec())
 
     def open_models(self) -> None:
-        """Cài đặt → Quản lý model: download / update / delete / use, or add an exported model from a folder."""
+        """Cài đặt → Quản lý model: every translator with its state; download / update / delete, use one for the
+        selected game's one-shot or Live, configure a cloud one, or add an exported model from a folder."""
         from app.secrets import KeyStore
-        from app.translate import assets
 
         def save_repo(repo: str) -> None:  # not a secret: settings.json (the token stays in the key store)
             values = load_settings(self._data_dir())
             values["private_models_repo"] = repo
             save_settings(self._data_dir(), values)
 
+        def download(provider: str, model: str) -> None:
+            if provider == "local":
+                self._download_translator(provider, model)
+            else:
+                self._prepare_provider(provider)
+
         repo = load_settings(self._data_dir()).get("private_models_repo")
         dialog = self._models_factory(self._data_dir(), self.config.models.manifest_url,
-                                      self.config.translator.model, self.switch_model,
+                                      self.config.translator.model, self._select_home_translation,
                                       token_store=KeyStore(self._data_dir()),
-                                      private_repo=repo if isinstance(repo, str) else "", save_repo=save_repo)
-        if self.selected_capture is not None and isinstance(dialog, ModelsDialog):
-            dialog.add_hy_mt_download(lambda: self._prepare_provider("hy-mt"))
-            dialog.set_hy_mt_state(assets.hy_mt_ready(self._data_dir()), "hy-mt" in self._preparing,
-                                   self._hy_mt_download_error)
+                                      private_repo=repo if isinstance(repo, str) else "", save_repo=save_repo,
+                                      catalog_inputs=lambda: self._catalog_inputs(self._window_profile()),
+                                      on_download=download,
+                                      on_configure=lambda provider: self.open_settings(use_live_profile=True),
+                                      games_using=self._games_using)
 
         def closed() -> None:
             self._fill_model_menu()
+            self._worker_game = None  # a deleted model: the games that used it fall back
+            self._send_set_game(self._window_profile())
             self.refresh_window()
 
-        self._present(dialog, "models", "Quản lý model ngoại tuyến", on_close=closed)
+        self._present(dialog, "models", "Quản lý model", on_close=closed)
 
     def _current(self) -> bool:
         """Only the active worker may change app state; a retired one (model switch) is ignored."""
@@ -1706,7 +1729,7 @@ class TrayApp(QObject):
             "firefox": ("Sẵn sàng" if node and node.is_file() and script.is_file() else "Thiếu bộ chạy Windows.")
                        if model else "Cần chuẩn bị mô hình.",
             "hy-mt": "Sẵn sàng · Live có độ trễ tùy CPU." if assets.hy_mt_ready(data_dir)
-                     else "Tải mô hình trong Quản lý model ngoại tuyến.",
+                     else "Tải mô hình trong Quản lý model.",
         }
         return {provider: "Đang chuẩn bị…" if provider in self._preparing else state for provider, state in states.items()}
 
@@ -1721,11 +1744,6 @@ class TrayApp(QObject):
         if provider in self._preparing or self._closing:
             return
         self._preparing.add(provider)
-        if provider == "hy-mt":
-            self._hy_mt_download_error = ""
-            for page in self.window.pages():
-                if isinstance(page, ModelsDialog):
-                    page.set_hy_mt_state(False, downloading=True)
         if self._provider_settings is not None:
             self._provider_settings.set_provider_state(provider, "Đang chuẩn bị…")
         self._download_translator(provider, "")
@@ -1798,10 +1816,6 @@ class TrayApp(QObject):
         installed = None
         if provider == "hy-mt":
             installed = assets.hy_mt_ready(self._data_dir())
-            self._hy_mt_download_error = error
-            for page in self.window.pages():
-                if isinstance(page, ModelsDialog):
-                    page.set_hy_mt_state(installed, error=error)
             self._worker_game = None
             if installed and self._selected_live and self._window_profile().provider("live") == "hy-mt":
                 self._restart_live()

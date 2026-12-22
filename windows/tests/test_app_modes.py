@@ -113,3 +113,27 @@ def test_old_profile_keeps_its_engines(app, tmp_path):
     assert (p.provider("one_shot"), p.provider("live")) == ("claude", "claude")
     item = next(i for i in app._window_state().catalog if i.provider == "claude")
     assert "Đang dùng cho cả hai" in item.status
+
+
+def test_models_page_chooses_for_the_game_and_names_the_games_using_a_model(app, tmp_path):
+    from app.secrets import KeyStore
+
+    got = {}
+
+    class FakeModels:
+        def __init__(self, data_dir, url, active, on_use, **kw):
+            got.update(kw, on_use=on_use)
+
+        def exec(self):
+            return 0
+
+    KeyStore(tmp_path).set("claude", "sk-1")
+    app._models_factory = FakeModels
+    app.open_models()
+    got["on_use"]("live", "claude", "")
+    assert app._window_profile().provider("live") == "claude"
+    inputs = got["catalog_inputs"]()
+    assert inputs["choices"]["live"] == ("claude", "") and [o.provider for o in inputs["offline"]] == ["hy-mt", "firefox"]
+    p = app._window_profile().with_choice("one_shot", provider="local", model="vinai-en2vi")
+    app.profiles.save(p)
+    assert got["games_using"]("vinai-en2vi") == [p.name or p.id]

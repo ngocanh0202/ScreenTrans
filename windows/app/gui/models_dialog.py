@@ -1,23 +1,27 @@
-"""Cài đặt → Quản lý model: the published models (Hugging Face manifest) and the ones on this PC; download / update
-(with progress), delete, use, or add an exported model from a folder. Rows: app/model_catalog.py."""
+"""Cài đặt → Quản lý model: one list of every translator — the Marian models (Hugging Face manifest, private list, this
+PC), Hy-MT and Firefox, then the cloud ones — each with a small status line (app/translate/catalog.py). Download /
+update (with progress), delete, use for one-shot or Live in the selected game, configure a cloud one, or add an
+exported model from a folder."""
 import re
 import threading
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-                               QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
+from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QPushButton, QVBoxLayout)
 
 from app import models as store
 from app.gui.icons import outline_icon
 from app.gui.overlay import FONT
+from app.gui.model_choices import CONNECTION_HEADING, STATUS_ROLE, use_status_delegate
 from app.model_catalog import ModelRow, catalog
+from app.translate.catalog import CatalogItem, build_catalog
 
 TOKEN_NAME = "hf"  # the Hugging Face read token in the encrypted key store
 PRIVATE_FAILED = "Không đọc được danh sách riêng tư (token sai / hết hạn / mất mạng)."
-STATUS = {"installed": "Đã tải", "missing": "Chưa tải", "update": "Có bản mới", "bundled": "Có sẵn"}
+NO_SOURCE = "Chọn nguồn chụp ở trang chính để dùng một bộ dịch cho game đó."
 
 
 class _Bridge(QObject):
@@ -26,49 +30,65 @@ class _Bridge(QObject):
     lists = Signal(int, object, object, str, str)  # generation, public list, private list, note, private repo
 
 
-def _mb(n: int) -> str:
-    return f"{n / 1e6:.0f} MB" if n else ""
-
-
 class ModelsDialog(QDialog):
-    def __init__(self, data_dir: Path, manifest_url: str, active: str, on_use: Callable[[str], None], parent=None,
-                 fetch=store.fetch_manifest, download=store.ensure_model, pick_folder=None, token_store=None,
-                 private_repo: str = "", save_repo: Callable[[str], None] | None = None, background: bool = True):
+    def __init__(self, data_dir: Path, manifest_url: str, active: str, on_use: Callable[[str, str, str], None],
+                 parent=None, fetch=store.fetch_manifest, download=store.ensure_model, pick_folder=None,
+                 token_store=None, private_repo: str = "", save_repo: Callable[[str], None] | None = None,
+                 background: bool = True, catalog_inputs: Callable[[], dict] | None = None,
+                 on_download: Callable[[str, str], None] | None = None, on_configure: Callable[[str], None] | None = None,
+                 games_using: Callable[[str], list[str]] | None = None, confirm: Callable[[str], bool] | None = None):
+        """`on_use(mode, provider, model)` chooses for the selected game; `catalog_inputs()` gives the other
+        translators and the game's choices (translate.catalog); `on_download(provider, model)` fetches a non-Marian
+        one; `games_using(model)` names the games that would lose a model before it is deleted."""
         super().__init__(parent, Qt.WindowStaysOnTopHint)
         self.setWindowTitle("Quản lý model — ScreenTrans")
         self.setFont(QFont(FONT, 10))
-        self.resize(640, 380)
+        self.resize(640, 460)
         self.data_dir, self.manifest_url, self.active, self.on_use = Path(data_dir), manifest_url, active, on_use
         self._fetch, self._download = fetch, download
         self._pick_folder = pick_folder or (lambda: QFileDialog.getExistingDirectory(self, "Thư mục model (CTranslate2)"))
+        self._inputs = catalog_inputs or (lambda: {})
+        self._on_download, self._on_configure = on_download, on_configure
+        self._games_using = games_using or (lambda model_id: [])
+        self._confirm = confirm or (lambda text: QMessageBox.question(self, "Xóa model", text) == QMessageBox.Yes)
         self.rows: list[ModelRow] = []
+        self.items: list[CatalogItem] = []
+        self._shown = ([], [])  # the last manifest / private list: the rows are rebuilt from them without a fetch
         self._busy: str | None = None
+        self._percent = 0
+        self._failed: set[str] = set()
         self._tokens, self._save_repo = token_store, save_repo
         self._background = background  # the lists are read off the UI thread (up to 2 x 30 s when offline)
         self._generation = 0
         self._loaded_repo = ""  # the private repo the shown rows came from (downloads use it, not the edited field)
         self._private_ids: set[str] = set()
+        self._list_note = ""
+        self._reading = False
         self._bridge = _Bridge()
         self._bridge.progress.connect(self._on_progress)
         self._bridge.finished.connect(self._on_finished)
         self._bridge.lists.connect(self._apply_lists)
         self.note = QLabel("")
         self.note.setWordWrap(True)
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Model", "Trạng thái", "Phiên bản", "Cần tải"])
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.itemSelectionChanged.connect(self._update_buttons)
+        self.list = QListWidget()
+        self.list.setAccessibleName("Bộ dịch")
+        self.list.setSelectionMode(QAbstractItemView.SingleSelection)
+        use_status_delegate(self.list)
+        self.list.itemSelectionChanged.connect(self._update_buttons)
         self.progress = QProgressBar()
         self.progress.setVisible(False)
         self.get_button = QPushButton("Tải về")
         self.get_button.setIcon(outline_icon("download"))
         self.get_button.clicked.connect(self.download_selected)
-        self.use_button = QPushButton("Dùng model này")
-        self.use_button.setIcon(outline_icon("check"))
-        self.use_button.clicked.connect(self.use_selected)
+        self.use_buttons = {}
+        for mode, text in (("one_shot", "Dùng cho Dịch một lần"), ("live", "Dùng cho Live")):
+            button = QPushButton(text)
+            button.setIcon(outline_icon("check"))
+            button.clicked.connect(lambda checked=False, mode=mode: self.use_selected(mode))
+            self.use_buttons[mode] = button
+        self.configure_button = QPushButton("Cấu hình…")
+        self.configure_button.setIcon(outline_icon("settings"))
+        self.configure_button.clicked.connect(self.configure_selected)
         self.delete_button = QPushButton("Xóa")
         self.delete_button.setIcon(outline_icon("delete"))
         self.delete_button.clicked.connect(self.delete_selected)
@@ -78,54 +98,23 @@ class ModelsDialog(QDialog):
         close = QPushButton("Đóng")
         close.setIcon(outline_icon("close"))
         close.clicked.connect(self.accept)
-        tools = QHBoxLayout()
-        for b in (self.get_button, self.use_button, self.delete_button, self.import_button):
-            tools.addWidget(b)
-        tools.addStretch(1)
-        tools.addWidget(close)
+        tools = QGridLayout()
+        tools.setSpacing(6)
+        for i, button in enumerate((self.get_button, self.delete_button, self.use_buttons["one_shot"],
+                                    self.use_buttons["live"], self.configure_button, self.import_button)):
+            tools.addWidget(button, i // 2, i % 2)
+        closing = QHBoxLayout()
+        closing.addStretch(1)
+        closing.addWidget(close)
         layout = QVBoxLayout(self)
         layout.addWidget(self.note)
-        layout.addWidget(self.table, 1)
-        if token_store is not None:
-            self._private_row(layout, private_repo)
+        layout.addWidget(self.list, 1)
         layout.addWidget(self.progress)
         layout.addLayout(tools)
+        if token_store is not None:
+            self._private_row(layout, private_repo)
+        layout.addLayout(closing)
         self.refresh()
-
-    def add_hy_mt_download(self, on_download: Callable[[], None]) -> None:
-        from app.translate.providers import NAMES
-
-        card = QFrame()
-        card.setObjectName("card")
-        layout = QVBoxLayout(card)
-        title = QLabel(NAMES["hy-mt"])
-        title.setObjectName("section")
-        details = QLabel("GGUF Q4_K_M · khoảng 1,13 GB · Dịch một lần và Live")
-        details.setObjectName("muted")
-        details.setWordWrap(True)
-        self.hy_mt_status = QLabel()
-        self.hy_mt_status.setTextFormat(Qt.PlainText)
-        self.hy_mt_status.setWordWrap(True)
-        self.hy_mt_download = QPushButton("Tải Hy-MT2-1.8B")
-        self.hy_mt_download.setIcon(outline_icon("download"))
-        self.hy_mt_download.clicked.connect(on_download)
-        for widget in (title, details, self.hy_mt_status, self.hy_mt_download):
-            layout.addWidget(widget)
-        self.layout().insertWidget(0, card)
-
-    def set_hy_mt_state(self, installed: bool, downloading: bool = False, error: str = "") -> None:
-        if not hasattr(self, "hy_mt_download"):
-            return
-        if downloading:
-            status = "Đang tải và xác minh mô hình…"
-        elif error:
-            status = f"Tải mô hình thất bại. {error}"
-        elif installed:
-            status = "Đã tải. Có thể chọn trong Bộ dịch. Độ trễ Live phụ thuộc CPU."
-        else:
-            status = "Chưa tải."
-        self.hy_mt_status.setText(status)
-        self.hy_mt_download.setEnabled(not installed and not downloading)
 
     def done(self, result: int) -> None:
         if self._busy is not None:  # the download thread still reports here: close once it is over
@@ -211,6 +200,7 @@ class ModelsDialog(QDialog):
         if not self._background:
             self._apply_lists(gen, *self._read_lists(token, repo), repo)
             return
+        self._reading = True
         self.note.setText("Đang đọc danh sách model…")
         self._show_rows([], [])  # the models on this PC meanwhile
         bridge = self._bridge
@@ -236,56 +226,114 @@ class ModelsDialog(QDialog):
         if gen != self._generation:  # a newer refresh is on its way
             return
         self._loaded_repo = repo
-        self.note.setText(note)
+        self._list_note = note
+        self._reading = False
         self._show_rows(manifest, private)
 
     def _show_rows(self, manifest: list, private: list) -> None:
         public_ids = {m["id"] for m in manifest}
         private = [m for m in private if m["id"] not in public_ids]  # a public model keeps its id
+        self._shown = manifest, private
         self._private_ids = {m["id"] for m in private}
         self.rows = catalog(manifest + private, store.installed(self.data_dir), {}, self.active)
-        selected = self.selected().id if self.selected() else self.active
-        self.table.setRowCount(0)
-        for r in self.rows:
-            i = self.table.rowCount()
-            self.table.insertRow(i)
-            name = r.label + (" · đang dùng" if r.active else "")
-            for col, text in enumerate([name, STATUS[r.status], r.version or "", _mb(r.download)]):
-                item = QTableWidgetItem(text)
-                if col == 0 and r.id in self._private_ids:
-                    item.setIcon(outline_icon("lock"))
-                elif col == 0 and r.active:
-                    item.setIcon(outline_icon("check"))
-                self.table.setItem(i, col, item)
-            if r.id == selected:
-                self.table.selectRow(i)
+        self.update_catalog()
+
+    def update_catalog(self) -> None:
+        """Rebuild the list from the rows already read and the app's current state (a download, a new choice)."""
+        inputs = self._inputs()
+        downloading = dict(inputs.get("downloading") or {})
+        if self._busy is not None:
+            downloading[f"local/{self._busy}"] = self._percent
+        self.items = build_catalog(model_rows=self.rows, offline=list(inputs.get("offline") or []),
+                                   online=list(inputs.get("online") or []), downloading=downloading,
+                                   failed=set(inputs.get("failed") or ()) | self._failed,
+                                   choices=inputs.get("choices"))
+        self._has_source = bool(inputs.get("has_source"))
+        current = self.selected_item()
+        wanted = (current.provider, current.model) if current is not None else ("local", self.active)
+        with QSignalBlocker(self.list):
+            self.list.clear()
+            for title, group in (("Ngoại tuyến", "offline"), ("Trực tuyến", "online")):
+                heading = QListWidgetItem(title)
+                heading.setFlags(Qt.NoItemFlags)
+                heading.setData(CONNECTION_HEADING, True)
+                self.list.addItem(heading)
+                for item in self.items:
+                    if item.group != group:
+                        continue
+                    row = QListWidgetItem(item.label)
+                    row.setData(Qt.UserRole, item)
+                    row.setData(STATUS_ROLE, item.status)
+                    if item.provider == "local" and item.model in self._private_ids:
+                        row.setIcon(outline_icon("lock"))
+                    self.list.addItem(row)
+            row = self.row_of(*wanted)
+            if row >= 0:
+                self.list.setCurrentRow(row)
+        notes = [self._list_note] if self._list_note else []
+        if not self._has_source:
+            notes.append(NO_SOURCE)
+        if self._busy is None and not self._reading:
+            self.note.setText("\n".join(notes))
         self._update_buttons()
 
+    def row_of(self, provider: str, model: str) -> int:
+        for row in range(self.list.count()):
+            item = self.list.item(row).data(Qt.UserRole)
+            if item is not None and (item.provider, item.model) == (provider, model):
+                return row
+        return -1
+
+    def select(self, provider: str, model: str) -> None:
+        self.list.setCurrentRow(self.row_of(provider, model))
+
+    def selected_item(self) -> CatalogItem | None:
+        current = self.list.currentItem()
+        return current.data(Qt.UserRole) if current is not None and current.isSelected() else None
+
     def selected(self) -> ModelRow | None:
-        rows = {i.row() for i in self.table.selectedIndexes()}
-        return self.rows[min(rows)] if rows and min(rows) < len(self.rows) else None
+        """The selected Marian model row, None for anything else."""
+        item = self.selected_item()
+        if item is None or item.provider != "local":
+            return None
+        return next((row for row in self.rows if row.id == item.model), None)
 
     def _update_buttons(self) -> None:
-        r = self.selected()
+        item, row = self.selected_item(), self.selected()
         idle = self._busy is None
-        self.get_button.setText("Cập nhật" if r and r.status == "update" else "Tải về")
-        self.get_button.setIcon(outline_icon("update" if r and r.status == "update" else "download"))
-        self.get_button.setEnabled(idle and r is not None and r.status in ("missing", "update"))
-        self.use_button.setEnabled(idle and r is not None and not r.active)
-        self.delete_button.setEnabled(idle and r is not None and r.deletable and not r.active)
+        update = row is not None and row.status == "update"
+        self.get_button.setText("Cập nhật" if update else "Tải về")
+        self.get_button.setIcon(outline_icon("update" if update else "download"))
+        offline = item is not None and item.group == "offline"
+        self.get_button.setEnabled(idle and offline and item.state in ("missing", "update", "failed"))
+        for mode, button in self.use_buttons.items():
+            button.setEnabled(idle and item is not None and self._has_source and mode not in item.used_for)
+        self.configure_button.setVisible(item is not None and item.group == "online")
+        self.configure_button.setEnabled(item is not None and item.group == "online")
+        self.delete_button.setEnabled(idle and row is not None and row.deletable and row.id != self.active)
         self.import_button.setEnabled(idle)
 
     # ---- actions ---------------------------------------------------------------------------------
-    def download_selected(self, then_use: bool = False) -> None:
-        r = self.selected()
-        if r is None or self._busy is not None:
+    def download_selected(self, then_use: str | None = None) -> None:
+        """Download the selected item: a Marian model here (with the private token if it is a private one), anything
+        else through the app; `then_use` = the mode to use it for once it is on disk."""
+        item = self.selected_item()
+        if item is None or self._busy is not None:
             return
-        self._busy = r.id
+        if item.provider != "local":
+            if self._on_download is not None:
+                self._on_download(item.provider, item.model)
+            return
+        r = self.selected()
+        if r is None:
+            return
+        self._busy, self._percent = r.id, 0
+        self._failed.discard(f"local/{r.id}")
         self._then_use = then_use
         self.progress.setValue(0)
         self.progress.setVisible(True)
         self.note.setText(f"Đang tải {r.label}…")
-        self._update_buttons()
+        self.update_catalog()
 
         private = r.id in self._private_ids
         url = store.private_manifest_url(self._loaded_repo) if private else self.manifest_url
@@ -304,33 +352,46 @@ class ModelsDialog(QDialog):
     def _on_progress(self, done: int, total: int) -> None:
         self.progress.setMaximum(max(total, 1))
         self.progress.setValue(done)
+        percent = int(done * 100 / total) if total else 0
+        if percent != self._percent:
+            self._percent = percent
+            self.update_catalog()
 
     def _on_finished(self, model_id: str, error: str) -> None:
         self._busy = None
         self.progress.setVisible(False)
+        if error:
+            self._failed.add(f"local/{model_id}")
         self.refresh()
         if error:
             self.note.setText(f"Không tải được: {error}")
-        elif getattr(self, "_then_use", False):
-            self._use(model_id)
+        elif getattr(self, "_then_use", None):
+            self.on_use(self._then_use, "local", model_id)
+            self.update_catalog()
 
-    def use_selected(self) -> None:
-        r = self.selected()
-        if r is None:
+    def use_selected(self, mode: str) -> None:
+        """Use the selected item for `mode` in the selected game; a Marian model not on disk is downloaded first."""
+        item = self.selected_item()
+        if item is None or not self._has_source:
             return
-        if r.status == "missing":  # download first, then switch
-            self.download_selected(then_use=True)
+        if item.provider == "local" and item.state == "missing":
+            self.download_selected(then_use=mode)
             return
-        self._use(r.id)
+        self.on_use(mode, item.provider, item.model)
+        self.update_catalog()
 
-    def _use(self, model_id: str) -> None:
-        self.active = model_id
-        self.on_use(model_id)
-        self.refresh()
+    def configure_selected(self) -> None:
+        item = self.selected_item()
+        if item is not None and item.group == "online" and self._on_configure is not None:
+            self._on_configure(item.provider)
 
     def delete_selected(self) -> None:
         r = self.selected()
-        if r is None or r.active or not r.deletable:
+        if r is None or r.id == self.active or not r.deletable:
+            return
+        games = self._games_using(r.id)
+        if games and not self._confirm(f"{r.label} đang được dùng cho: {', '.join(games)}. Các game này sẽ dùng "
+                                       f"model mặc định. Vẫn xóa?"):
             return
         store.delete_model(self.data_dir, r.id)
         self.refresh()
@@ -346,4 +407,4 @@ class ModelsDialog(QDialog):
             self.note.setText(str(e))
             return
         self.refresh()
-        self.note.setText(f"Đã thêm \"{model_id}\". Chọn nó rồi bấm \"Dùng model này\".")
+        self.note.setText(f"Đã thêm \"{model_id}\". Chọn nó rồi bấm \"Dùng cho…\".")

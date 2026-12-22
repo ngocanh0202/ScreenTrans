@@ -833,10 +833,16 @@ def test_home_switches_offline_and_online_models_independently(qtbot, tmp_path, 
     app._models_factory = lambda *args, **kwargs: ModelsDialog(*args, **kwargs, fetch=lambda _: [], background=False)
     app.open_models()
     manager = window.pages()[-1]
-    assert manager.hy_mt_download.isEnabled()
-    manager.hy_mt_download.click()
-    qtbot.waitUntil(lambda: "Đã tải" in manager.hy_mt_status.text())
-    assert not manager.hy_mt_download.isEnabled()
+    manager.select("hy-mt", "")  # Hy-MT is a row of the list, with its status
+    assert manager.get_button.isEnabled()
+    manager.get_button.click()
+
+    def hy_mt_status():
+        return next(item.status for item in manager.items if item.provider == "hy-mt")
+
+    qtbot.waitUntil(lambda: hy_mt_status().startswith("Đã tải"))
+    manager.select("hy-mt", "")
+    assert not manager.get_button.isEnabled()
     manager.accept()
 
     def choose(combo, provider, model):
@@ -1330,20 +1336,18 @@ def test_manage_models_switches_to_a_new_model_and_lists_it_in_the_tray(qtbot, t
     class FakeModels:
         def __init__(self, data_dir, url, active, on_use, **kw):
             seen.append((url, active))
-            self.on_use = on_use
 
-        def exec(self):
+        def exec(self):  # downloaded in the page; the game's choice is made with on_use (see test_app_modes)
             d = tmp_path / "models" / "screentrans-en-vi" / "2"
             d.mkdir(parents=True)
             (d / ".complete").write_text("2", encoding="utf-8")
-            self.on_use("screentrans-en-vi")
 
     app._models_factory = FakeModels
-    workers_before = len(factory.workers)
     app.open_models()
     assert "huggingface.co" in seen[0][0]
-    assert app.config.translator.model == "screentrans-en-vi" and len(factory.workers) == workers_before + 1
-    assert app.model_actions["screentrans-en-vi"].isChecked()
+    assert "screentrans-en-vi" in app.model_actions  # listed in the tray once the page closes
+    app.model_actions["screentrans-en-vi"].trigger()  # the tray still sets the app's default model
+    assert app.config.translator.model == "screentrans-en-vi" and app.model_actions["screentrans-en-vi"].isChecked()
     assert "Quản lý model…" in [a.text() for a in app.models_menu.actions()]
 
 

@@ -93,3 +93,14 @@ def test_m1_a_profile_that_is_not_utf8_is_quarantined_not_a_crash(tmp_path, monk
 
     monkeypatch.setattr(os, "replace", fail)
     assert store.get("b.exe") is None  # cannot even rename it: still no crash
+
+
+def test_store_lists_every_saved_profile(tmp_path):
+    from app.profiles import Profile, ProfileStore
+
+    store = ProfileStore(tmp_path / "profiles")
+    store.save(Profile("a.exe", "A"))
+    store.save(Profile("b.exe", "B"))
+    (tmp_path / "profiles" / "broken.json").write_text("{", encoding="utf-8")
+    assert sorted(p.id for p in store.all()) == ["a.exe", "b.exe"]
+    assert ProfileStore(tmp_path / "none").all() == []

@@ -1,4 +1,6 @@
 """Settings → Quản lý model (Windows)."""
+from PySide6.QtCore import Qt
+
 from app.gui.models_dialog import ModelsDialog
 from app.models import ModelDownloadError
 
@@ -15,15 +17,26 @@ def _installed(tmp_path, model_id, version):
     (d / ".complete").write_text(version, encoding="utf-8")
 
 
-def _dialog(qtbot, tmp_path, used, fetch=lambda url: MANIFEST, download=None, pick=None):
+SOURCE = {"choices": {"one_shot": ("local", "opus-mt-en-vi"), "live": ("local", "opus-mt-en-vi")}, "has_source": True}
+
+
+def _dialog(qtbot, tmp_path, used, fetch=lambda url: MANIFEST, download=None, pick=None, inputs=None, **kw):
     def fake_download(model_id, url, data_dir, progress=None):
         progress(5, 10)
         _installed(tmp_path, model_id, next(m["version"] for m in MANIFEST if m["id"] == model_id))
 
-    d = ModelsDialog(tmp_path, "https://hf/manifest.json", "opus-mt-en-vi", used.append, fetch=fetch,
-                     download=download or fake_download, pick_folder=pick, background=False)
+    d = ModelsDialog(tmp_path, "https://hf/manifest.json", "opus-mt-en-vi", lambda *choice: used.append(choice),
+                     fetch=fetch, download=download or fake_download, pick_folder=pick, background=False,
+                     catalog_inputs=lambda: dict(inputs if inputs is not None else SOURCE), **kw)
     qtbot.addWidget(d)
     return d
+
+
+def _lines(d):
+    """(text, status) of each list row; headings have status None."""
+    from app.gui.model_choices import STATUS_ROLE
+
+    return [(d.list.item(i).text(), d.list.item(i).data(STATUS_ROLE)) for i in range(d.list.count())]
 
 
 def test_rows_show_status_and_the_active_model(qtbot, tmp_path):
@@ -31,19 +44,21 @@ def test_rows_show_status_and_the_active_model(qtbot, tmp_path):
     d = _dialog(qtbot, tmp_path, [])
     assert [(r.id, r.status, r.active) for r in d.rows] == [("opus-mt-en-vi", "installed", True),
                                                             ("screentrans-en-vi", "missing", False)]
-    assert "đang dùng" in d.table.item(0, 0).text() and d.table.item(1, 3).text() == "80 MB"
-    d.table.selectRow(0)
-    assert not d.delete_button.isEnabled() and not d.use_button.isEnabled()  # the model in use stays
+    assert ("opus-mt (nhanh)", "Đã tải · Đang dùng cho cả hai") in _lines(d)
+    assert ("ScreenTrans", "Chưa tải · 80 MB") in _lines(d)
+    d.select("local", "opus-mt-en-vi")
+    assert not d.delete_button.isEnabled()  # the app's default model stays
+    assert not d.use_buttons["one_shot"].isEnabled() and not d.use_buttons["live"].isEnabled()  # already used
 
 
 def test_use_a_missing_model_downloads_it_then_switches(qtbot, tmp_path):
     _installed(tmp_path, "opus-mt-en-vi", "1")
     used = []
     d = _dialog(qtbot, tmp_path, used)
-    d.table.selectRow(1)
-    d.use_selected()
-    qtbot.waitUntil(lambda: used == ["screentrans-en-vi"], timeout=3000)
-    assert d.rows[1].status == "installed" and d.rows[1].active
+    d.select("local", "screentrans-en-vi")
+    d.use_buttons["live"].click()
+    qtbot.waitUntil(lambda: used == [("live", "local", "screentrans-en-vi")], timeout=3000)
+    assert d.rows[1].status == "installed"
 
 
 def test_delete_and_offline(qtbot, tmp_path):
@@ -55,7 +70,7 @@ def test_delete_and_offline(qtbot, tmp_path):
 
     d = _dialog(qtbot, tmp_path, [], fetch=offline)
     assert "Không đọc được" in d.note.text() and [r.id for r in d.rows] == ["opus-mt-en-vi", "screentrans-en-vi"]
-    d.table.selectRow(1)
+    d.select("local", "screentrans-en-vi")
     d.delete_selected()
     assert [r.id for r in d.rows] == ["opus-mt-en-vi"]
 
@@ -65,7 +80,7 @@ def test_a_failed_download_is_reported(qtbot, tmp_path):
         raise ModelDownloadError("SHA-256 mismatch")
 
     d = _dialog(qtbot, tmp_path, [], download=broken)
-    d.table.selectRow(1)
+    d.select("local", "screentrans-en-vi")
     d.download_selected()
     qtbot.waitUntil(lambda: "SHA-256" in d.note.text(), timeout=3000)
     assert d.get_button.isEnabled()
@@ -77,7 +92,8 @@ def test_add_a_model_from_a_folder(qtbot, tmp_path):
     (src / "model.bin").write_bytes(b"w")
     data = tmp_path / "data"
     used = []
-    d = ModelsDialog(data, "u", "opus-mt-en-vi", used.append, fetch=lambda url: [], pick_folder=lambda: str(src))
+    d = ModelsDialog(data, "u", "opus-mt-en-vi", lambda *choice: used.append(choice), fetch=lambda url: [],
+                     pick_folder=lambda: str(src))
     qtbot.addWidget(d)
     d.import_folder()
     assert [r.id for r in d.rows] == ["my-fine-tune"] and (data / "models" / "my-fine-tune" / "local" / "model.bin").is_file()
@@ -94,7 +110,7 @@ def test_the_window_does_not_close_while_downloading(qtbot, tmp_path):
 
     d = _dialog(qtbot, tmp_path, [], download=slow)
     d.show()
-    d.table.selectRow(1)
+    d.select("local", "screentrans-en-vi")
     d.download_selected()
     d.accept()
     assert d.isVisible() and "chờ tải xong" in d.note.text()
@@ -140,7 +156,8 @@ def _private_dialog(qtbot, tmp_path, tokens, private=PRIVATE, private_error=None
         _installed(tmp_path, model_id, "1")
 
     _installed(tmp_path, "opus-mt-en-vi", "1")
-    d = ModelsDialog(tmp_path, "https://hf/manifest.json", "opus-mt-en-vi", [].append, fetch=fetch, download=download,
+    d = ModelsDialog(tmp_path, "https://hf/manifest.json", "opus-mt-en-vi", lambda *choice: None, fetch=fetch,
+                     download=download,
                      token_store=tokens, private_repo="me/screentrans-models-private", background=background)
     qtbot.addWidget(d)
     return d
@@ -149,16 +166,15 @@ def _private_dialog(qtbot, tmp_path, tokens, private=PRIVATE, private_error=None
 def test_private_rows_marked_and_downloaded_with_token(qtbot, tmp_path):
     downloads = []
     d = _private_dialog(qtbot, tmp_path, _Tokens("hf_read"), downloads=downloads)
-    labels = [d.table.item(i, 0).text() for i in range(d.table.rowCount())]
-    row = [r.id for r in d.rows].index("screentrans-reverse1999-v2-3")
-    assert labels[row] == "Reverse1999 v2.3 (riêng tư)"
-    assert not d.table.item(row, 0).icon().isNull()  # private rows carry a lock icon, not an emoji
-    d.table.selectRow(row)
+    row = d.row_of("local", "screentrans-reverse1999-v2-3")
+    assert d.list.item(row).text() == "Reverse1999 v2.3 (riêng tư)"
+    assert not d.list.item(row).icon().isNull()  # private rows carry a lock icon, not an emoji
+    d.select("local", "screentrans-reverse1999-v2-3")
     d.download_selected()
     qtbot.waitUntil(lambda: bool(downloads), timeout=3000)
     assert downloads == [("screentrans-reverse1999-v2-3", PRIVATE_URL, "hf_read")]
     qtbot.waitUntil(lambda: d._busy is None, timeout=3000)
-    d.table.selectRow([r.id for r in d.rows].index("screentrans-en-vi"))
+    d.select("local", "screentrans-en-vi")
     d.download_selected()  # a public model: never the token
     qtbot.waitUntil(lambda: len(downloads) == 2, timeout=3000)
     assert downloads[1] == ("screentrans-en-vi", "https://hf/manifest.json", None)
@@ -212,7 +228,74 @@ def test_download_uses_the_repo_the_list_came_from(qtbot, tmp_path):
     downloads = []
     d = _private_dialog(qtbot, tmp_path, _Tokens("hf_read"), downloads=downloads)
     d.repo_edit.setText("someone/else")  # edited, not saved
-    d.table.selectRow([r.id for r in d.rows].index("screentrans-reverse1999-v2-3"))
+    d.select("local", "screentrans-reverse1999-v2-3")
     d.download_selected()
     qtbot.waitUntil(lambda: bool(downloads), timeout=3000)
     assert downloads[0][1] == PRIVATE_URL
+
+
+# ---- one list: Marian models, Hy-MT / Firefox and the cloud translators ------------------------------------------
+def _everything(choices=SOURCE["choices"], has_source=True):
+    from app.translate.catalog import OfflineProvider, OnlineProvider
+
+    return {"offline": [OfflineProvider("hy-mt", "Tencent Hy-MT2-1.8B", False, 1_130_000_000),
+                        OfflineProvider("firefox", "Firefox Translations", True, 0)],
+            "online": [OnlineProvider("gemini", "Gemini", False, False, False),
+                       OnlineProvider("claude", "Claude", True, False, False)],
+            "downloading": {}, "failed": set(), "choices": choices, "has_source": has_source}
+
+
+def test_lists_offline_then_online_with_status(qtbot, tmp_path):
+    _installed(tmp_path, "opus-mt-en-vi", "1")
+    d = _dialog(qtbot, tmp_path, [], inputs=_everything({"one_shot": ("local", "opus-mt-en-vi"), "live": ("claude", "")}))
+    assert _lines(d) == [("Ngoại tuyến", None),
+                         ("opus-mt (nhanh)", "Đã tải · Đang dùng cho Dịch một lần"),
+                         ("ScreenTrans", "Chưa tải · 80 MB"),
+                         ("Tencent Hy-MT2-1.8B", "Chưa tải · 1,13 GB"),
+                         ("Firefox Translations", "Đã tải"),
+                         ("Trực tuyến", None),
+                         ("Gemini", "Chưa có khóa API"),
+                         ("Claude", "Đã có khóa · Đang dùng cho Live")]
+    heading = d.list.item(0)
+    assert not heading.flags() & Qt.ItemIsSelectable
+
+
+def test_hy_mt_is_a_row_not_a_card(qtbot, tmp_path):
+    downloads, configured = [], []
+    d = _dialog(qtbot, tmp_path, [], inputs=_everything(), on_download=lambda *a: downloads.append(a),
+                on_configure=configured.append)
+    assert not hasattr(d, "hy_mt_download")
+    d.select("hy-mt", "")
+    assert d.get_button.isEnabled() and not d.configure_button.isVisible()
+    d.get_button.click()
+    assert downloads == [("hy-mt", "")]
+    d.select("gemini", "")
+    assert not d.get_button.isEnabled() and not d.delete_button.isEnabled()
+    d.configure_button.click()
+    assert configured == ["gemini"]
+
+
+def test_use_buttons_disabled_without_source(qtbot, tmp_path):
+    _installed(tmp_path, "opus-mt-en-vi", "1")
+    d = _dialog(qtbot, tmp_path, [], inputs=_everything(choices=None, has_source=False))
+    for provider, model in (("local", "screentrans-en-vi"), ("hy-mt", ""), ("claude", "")):
+        d.select(provider, model)
+        assert not d.use_buttons["one_shot"].isEnabled() and not d.use_buttons["live"].isEnabled()
+    assert "Chọn nguồn chụp" in d.note.text()
+
+
+def test_delete_used_by_another_game_asks(qtbot, tmp_path):
+    _installed(tmp_path, "opus-mt-en-vi", "1")
+    _installed(tmp_path, "screentrans-en-vi", "2")
+    asked, answer = [], [False]
+    d = _dialog(qtbot, tmp_path, [], games_using=lambda model_id: ["Reverse: 1999"],
+                confirm=lambda text: asked.append(text) or answer[0])
+    d.select("local", "screentrans-en-vi")
+    d.delete_selected()
+    def status():
+        return next(r.status for r in d.rows if r.id == "screentrans-en-vi")
+
+    assert "Reverse: 1999" in asked[0] and status() == "installed"  # kept: the user said no
+    answer[0] = True
+    d.delete_selected()
+    assert status() == "missing"  # still published: it can be downloaded again
