@@ -3,6 +3,9 @@
 ## Chưa phát hành
 
 - **Bản dịch đè đúng lên chữ gốc (Windows + Android).** Live và dịch phủ toàn màn hình vẽ từng dòng tiếng Việt lên đúng dòng tiếng Anh tương ứng: cùng mép trái, cùng khoảng cách dòng của game. Câu dài hơn một chút thì thu nhỏ chữ tối đa 20% thay vì để một chữ rơi xuống dòng mới; chỉ khi vẫn không vừa mới nới khung hoặc thêm dòng bên dưới. Không còn cắt đôi một từ khi xuống dòng (Windows).
+- **Chọn OCR và bộ dịch riêng cho Dịch một lần và Live (Windows + Android).** Trang chính có hai hàng cho mỗi thẻ "Bộ dịch" và "Nhận diện chữ", lưu theo từng game. Dưới mỗi ô là dòng nhỏ "Đang dùng: …" cho biết bộ thật sự đang chạy. Khi phải dùng bộ khác thay thế (model chưa tải xong, chưa có khóa API, PaddleOCR không chạy được…), dòng này ghi rõ lý do và app báo một lần. Live giờ dùng đúng OCR đã chọn. Trên Windows, chọn PP-OCRv6 cho Live có kèm cảnh báo chậm.
+- **Quản lý model gộp thành một danh sách (Windows + Android).** Ngoại tuyến (các model Marian; trên Windows thêm Hy-MT và Firefox Translations) và Trực tuyến (Gemini, OpenAI, Claude, Custom server; trên Windows thêm Google Dịch). Mỗi dòng có chữ nhỏ cho biết đã tải chưa, có khóa chưa và đang dùng cho chế độ nào. Có các nút Tải về, Dùng cho Dịch một lần, Dùng cho Live, Cấu hình… và Xóa. Xóa model mà game khác đang dùng thì app hỏi lại. Chọn một model chưa tải ở trang chính thì app tải luôn.
+- **Bỏ chỗ chọn trùng.** Cài đặt không còn ô chọn OCR (Android) và nút "Chuẩn bị Firefox" (Windows). Trang chính không còn ô "Độ nhận diện"; mục này vẫn nằm trong Cài đặt.
 
 ## v0.8.0
 
