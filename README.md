@@ -36,7 +36,7 @@ Windows và Android kiểm tra phiên bản ổn định `vX.Y.Z` khi mở app, 
 | Sửa bản dịch | Lần sau gặp đúng câu sẽ dùng bản của bạn; chọn chữ ở câu gốc để thêm thuật ngữ (giữ nguyên / dịch cố định), có gợi ý tên riêng | `Ctrl+Alt+E` | Nút nổi → "✍ Sửa bản dịch" |
 | Bảng thuật ngữ | Xem / thêm / sửa / xóa thuật ngữ của game (để trống bản dịch = giữ nguyên); áp dụng ngay | Cài đặt → "Xem / sửa thuật ngữ…", tray → "Thuật ngữ của game…" | ⚙ → "📖 Thuật ngữ" |
 | Quản lý model | Danh sách model trên Hugging Face và trên máy: tải về (kiểm tra SHA-256), cập nhật, xóa, dùng; thêm model tự export từ thư mục (Windows) | Cài đặt → "Quản lý model…", tray → "Model" | ⚙ → "🧠 Model", hoặc "🌐 Dịch bằng" → Máy |
-| Phân tích game 🔍 | Đọc các câu đã gặp của game (kèm ảnh nếu muốn), nhờ LLM của bạn tổng hợp nhân vật, xưng hô, thuật ngữ và dịch lại câu theo ngữ cảnh; bạn tick duyệt rồi áp dụng vào bảng thuật ngữ, ghi chú game và **câu dịch tự động** (dùng cả khi dịch offline). Tên người nói tự học khi chơi để tách tên dính vào lời thoại. Tùy chọn tự phân tích sau N câu mới | Cửa sổ chính → "🔍 Phân tích game", tray, Cài đặt | — (chưa có) |
+| Phụ đề dịch sẵn | Game có bản dịch làm sẵn (ví dụ xuất từ na-hook): OCR nhận ra đoạn tiếng Anh đang hiện và vẽ đúng phần tiếng Việt tương ứng, không gọi bộ dịch. Khung chữ cuộn thì bản dịch cuộn theo. Chữ không có trong file vẫn dùng bộ dịch | Trang chính → **Phụ đề dịch sẵn** → **Phụ đề…**, tray → "Phụ đề dịch sẵn…" | Màn hình mở app → **Phụ đề dịch sẵn** → **Phụ đề…** |
 | Model riêng tư 🔒 | Model bạn train bằng chữ trong game / dữ liệu LLM (notebook đưa lên kho Hugging Face **riêng tư** của bạn); nhập token Hugging Face **chỉ đọc** một lần (mã hóa trên máy) là thấy và tải được như model thường; token chỉ gửi tới huggingface.co | Quản lý model → "🔒 Model riêng tư" | ⚙ → "🧠 Model" → "🔒 Model riêng tư" |
 | Model trên máy | `vinai-en2vi` (chất lượng), `opus-mt-en-vi` (nhanh, mặc định), `screentrans-en-vi` (opus-mt tinh chỉnh cho thoại game, Phase 6) | Cả ba | opus-mt (có sẵn) + model tải về |
 | Dịch bằng mô hình lớn qua mạng | Dịch tự nhiên hơn: nhớ 10 câu trước của từng game, người nói, ghi chú game (nhân vật, xưng hô) và các câu bạn đã sửa; model riêng cho Live; lỗi / hết hạn mức → tự dùng model trên máy | Cài đặt → "Dịch bằng" (theo game) | ⚙ → "🌐 Dịch bằng" (theo game) |
@@ -49,6 +49,30 @@ hay nhật ký). Chữ trong game được gửi tới nhà cung cấp đã ch�
 Custom server miễn phí: chạy [training/kaggle_serve.ipynb](training/kaggle_serve.ipynb), dán URL + token vào Cài đặt.
 
 Dữ liệu Windows ở `%LOCALAPPDATA%\ScreenTrans` (tray → "Mở thư mục dữ liệu"), cấu hình ở [windows/config.yaml](windows/config.yaml).
+
+## Phụ đề dịch sẵn
+
+Mỗi game có tối đa một file phụ đề. Nhập từ file JSON hoặc tải về từ Hugging Face; file được gắn vào game đang chọn.
+
+```json
+{
+  "format": "screentrans-subtitles", "version": 1,
+  "game": { "title": "Reverse: 1999", "exe": "reverse1999.exe", "version": "2.3.0" },
+  "source_lang": "en", "target_lang": "vi", "generator": "na-hook 0.12.0",
+  "entries": [ { "en": "Đoạn 1\n\nĐoạn 2", "vi": "Đoạn 1\n\nĐoạn 2" } ]
+}
+```
+
+- Mỗi mục là **nguyên một đoạn** như người chơi thấy: đã bỏ markup, xuống dòng thật, các đoạn nhỏ cách nhau bằng
+  một dòng trống. Tiếng Anh và tiếng Việt có cùng số đoạn nhỏ thì bản dịch cuộn khớp theo từng đoạn; khác số đoạn thì
+  quy đổi theo tỉ lệ cả bài.
+- Placeholder (`{name}`, `%d`…) được giữ nguyên trong file.
+- Cách so khớp: [spec](docs/superpowers/specs/2026-12-22-prebuilt-subtitles-design.md).
+
+**Chia sẻ:** repo dataset công khai `anhbui02/screentrans-subtitles` trên Hugging Face, với `index.json` và một file
+`.json.gz` cho mỗi phiên bản game.
+- **Windows** tải lên được, cần token Hugging Face có quyền ghi (lưu mã hóa trên máy).
+- **Windows và Android** tải về được. Danh sách hiện tên game, phiên bản, dung lượng và số đoạn.
 
 ## Model dịch riêng (Phase 6)
 
