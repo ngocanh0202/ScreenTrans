@@ -151,6 +151,7 @@ Mã thoát: 0 xong (kể cả không có chữ), 2 thiếu/không tải được
 - **Windows** và **Android**: build EXE / APK và đăng bản thử nghiệm riêng theo nền tảng.
 - `release`: phát hành một bản ổn định từ tag `vX.Y.Z` kèm ZIP Windows và APK Android. Dùng khóa ký Android hiện có trong GitHub Secrets để cài đè lên các bản đã ký trước đó.
 - `models`: (chạy tay) export + verify Opus/Vinai CT2 rồi đăng lên Hugging Face `anhbui02/screentrans-models` bằng secret `HF_TOKEN`, merge giữ các model đã có trên manifest.
+- `subtitles-repo`: kiểm tra repo dataset phụ đề `anhbui02/screentrans-subtitles` trên Hugging Face, chưa có thì tạo (công khai) bằng secret `HF_TOKEN`. Chạy khi sửa `windows/app/subtitles/hub.py`, mỗi thứ Hai, hoặc chạy tay (có thể nhập repo khác). Trên máy: `cd windows && HF_TOKEN=hf_… python -m app.subtitles.hub ensure-repo`.
 
 ## Bản quyền
 

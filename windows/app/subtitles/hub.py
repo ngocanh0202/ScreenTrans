@@ -182,6 +182,29 @@ def _upload_lfs(http: Http, repo: str, token: str, data: bytes, sha: str) -> Non
         _check(status, "kiểm tra file đã tải lên")
 
 
+def _head_or_create(http: Http, repo: str, token: str) -> str | None:
+    """The commit main is at, or None when the repo did not exist and was made (public dataset)."""
+    status, body = http("GET", f"{HF}/api/datasets/{repo}/revision/main", _auth(token), None)
+    if status == 401:  # a missing repo may answer 401 too: it is missing if the token itself works
+        whoami, _ = http("GET", f"{HF}/api/whoami-v2", _auth(token), None)
+        _check(whoami, "kiểm tra token")
+    if status in (401, 404):
+        _create_repo(http, repo, token)
+        return None
+    _check(status, "đọc repo")
+    try:
+        return json.loads(body)["sha"]
+    except (ValueError, KeyError, TypeError):
+        raise HubError("Hugging Face trả lời không đúng định dạng.") from None
+
+
+def ensure_repo(repo: str, token: str, http: Http = urllib_http) -> bool:
+    """Make the subtitles repo if it is missing (CI: .github/workflows/subtitles-repo.yml); True when it was made."""
+    if not token:
+        raise HubError("Chưa có token ghi Hugging Face.")
+    return _head_or_create(http, repo, token) is None
+
+
 def upload(f: SubtitleFile, repo: str, token: str, http: Http = urllib_http, today: str | None = None) -> Listing:
     """Put the file in the repo and list it in index.json (replacing the same game version), in one commit."""
     if not token:
@@ -194,21 +217,7 @@ def upload(f: SubtitleFile, repo: str, token: str, http: Http = urllib_http, tod
                       hashlib.sha256(data).hexdigest(), today or date.today().isoformat())
     # the index of the current commit, and that commit as the parent: an upload by someone else in between makes
     # this commit fail instead of silently dropping their game from the index
-    status, body = http("GET", f"{HF}/api/datasets/{repo}/revision/main", _auth(token), None)
-    parent = None
-    missing = status == 404
-    if status == 401:  # a missing repo may answer 401 too: it is missing if the token itself works
-        whoami, _ = http("GET", f"{HF}/api/whoami-v2", _auth(token), None)
-        _check(whoami, "kiểm tra token")
-        missing = True
-    if missing:
-        _create_repo(http, repo, token)
-    else:
-        _check(status, "đọc repo")
-        try:
-            parent = json.loads(body)["sha"]
-        except (ValueError, KeyError, TypeError):
-            raise HubError("Hugging Face trả lời không đúng định dạng.") from None
+    parent = _head_or_create(http, repo, token)
     current = fetch_index(repo, http, token, parent, strict=True) if parent else []
     listings = [x for x in current if x.id != lid] + [listing]
     listings.sort(key=lambda x: (x.title.lower(), x.version, x.id))
@@ -238,5 +247,29 @@ def upload(f: SubtitleFile, repo: str, token: str, http: Http = urllib_http, tod
     return listing
 
 
-__all__ = ["DEFAULT_REPO", "HubError", "Listing", "SubtitleError", "download", "fetch_index", "listing_id", "pack",
-           "size_text", "upload", "urllib_http"]
+__all__ = ["DEFAULT_REPO", "HubError", "Listing", "SubtitleError", "download", "ensure_repo", "fetch_index",
+           "listing_id", "pack", "size_text", "upload", "urllib_http"]
+
+
+def main(argv: list[str] | None = None) -> int:
+    """python -m app.subtitles.hub ensure-repo [REPO]: make the repo if missing (token: HF_TOKEN)."""
+    import argparse
+    import os
+    import sys
+
+    parser = argparse.ArgumentParser(prog="python -m app.subtitles.hub")
+    commands = parser.add_subparsers(dest="command", required=True)
+    ensure = commands.add_parser("ensure-repo", help="create the subtitles dataset repo if it does not exist")
+    ensure.add_argument("repo", nargs="?", default=DEFAULT_REPO)
+    args = parser.parse_args(argv)
+    try:
+        created = ensure_repo(args.repo, os.environ.get("HF_TOKEN", ""))
+    except HubError as e:
+        print(f"{args.repo}: {e}", file=sys.stderr)
+        return 1
+    print(f"{args.repo}: {'created (public dataset)' if created else 'exists'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

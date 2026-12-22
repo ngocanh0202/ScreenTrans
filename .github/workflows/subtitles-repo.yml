@@ -1,0 +1,39 @@
+name: subtitles-repo
+
+# The public Hugging Face dataset the apps list subtitles from (app.subtitles.hub.DEFAULT_REPO): make it if it is
+# missing. Uses the HF_TOKEN secret (write access to the account, the same one models.yml publishes with).
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Dataset repo (empty: the apps' default)"
+        required: false
+        default: ""
+  push:
+    branches: [main]
+    paths:
+      - windows/app/subtitles/hub.py
+      - .github/workflows/subtitles-repo.yml
+  schedule:
+    - cron: "0 3 * * 1"  # every Monday: a deleted repo is made again
+
+permissions:
+  contents: read
+
+jobs:
+  ensure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Check the repo, create it if missing
+        working-directory: windows
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          REPO: ${{ inputs.repo }}
+        run: python -m app.subtitles.hub ensure-repo $REPO

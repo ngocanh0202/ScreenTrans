@@ -187,3 +187,36 @@ def test_a_missing_repo_answering_401_is_created_when_the_token_works():
     with pytest.raises(HubError, match="[Tt]oken"):
         upload(FILE, REPO, "bad", http, today="2026-12-22")
     assert not any(u.endswith("/commit/main") or u.endswith("/api/repos/create") for m, u, *_ in http.seen)
+
+
+def test_ensure_repo_creates_the_repo_only_when_it_is_missing():
+    from app.subtitles.hub import ensure_repo
+
+    revision = ("GET", f"{HF}/api/datasets/{REPO}/revision/main")
+    create = ("POST", f"{HF}/api/repos/create")
+    http = FakeHttp({revision: (200, b'{"sha": "c0ffee"}')})
+    assert ensure_repo(REPO, "hf_write", http) is False
+    assert not any(u.endswith("/api/repos/create") for m, u, *_ in http.seen)
+    http = FakeHttp({create: (200, b"{}")})  # revision: 404
+    assert ensure_repo(REPO, "hf_write", http) is True
+    assert next(json.loads(b) for m, u, h, b in http.seen if u.endswith("/api/repos/create")) == {
+        "name": "screentrans-subtitles", "organization": "someone", "type": "dataset", "visibility": "public"}
+    http = FakeHttp({revision: (401, b""), ("GET", f"{HF}/api/whoami-v2"): (200, b"{}"), create: (200, b"{}")})
+    assert ensure_repo(REPO, "hf_write", http) is True  # a missing repo may answer 401
+    with pytest.raises(HubError, match="[Tt]oken"):
+        ensure_repo(REPO, "bad", FakeHttp({revision: (401, b"")}))  # whoami: 404 -> the token is wrong
+    with pytest.raises(HubError, match="[Tt]oken"):
+        ensure_repo(REPO, "", FakeHttp({}))
+
+
+def test_the_command_line_checks_the_default_repo(monkeypatch, capsys):
+    from app.subtitles import hub
+
+    seen = []
+    monkeypatch.setattr(hub, "ensure_repo", lambda repo, token: seen.append((repo, token)) or True)
+    monkeypatch.setenv("HF_TOKEN", "hf_ci")
+    assert hub.main(["ensure-repo"]) == 0
+    assert seen == [(hub.DEFAULT_REPO, "hf_ci")] and "created" in capsys.readouterr().out
+    monkeypatch.setattr(hub, "ensure_repo", lambda repo, token: (_ for _ in ()).throw(HubError("Token sai.")))
+    assert hub.main(["ensure-repo", "me/subs"]) == 1
+    assert "Token sai." in capsys.readouterr().err
