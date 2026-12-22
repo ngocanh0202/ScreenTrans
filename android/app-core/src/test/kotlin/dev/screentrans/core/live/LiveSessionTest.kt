@@ -471,4 +471,64 @@ class LiveSessionTest {
         s.onOcrDone(800, listOf(listOf(Paragraph(Kind.TEXT, "Hello there.", listOf("Hello there."), 10f, 118f, 300f, 148f, lineHeight = 30f))))
         assertEquals(118f, h.boxes.values.single()[1])
     }
+
+    // ---- phụ đề dịch sẵn (docs/superpowers/specs/2026-12-22-prebuilt-subtitles-design.md) -----------------------
+    private fun subs() = dev.screentrans.core.subtitles.SubtitleIndex(dev.screentrans.core.subtitles.SubtitleFile(
+        "Story", "story.exe", "1", listOf(dev.screentrans.core.subtitles.SubtitleEntry(
+            "The lighthouse keeper climbed the stairs every night.\n\nHe never missed a single evening, even in the storm.",
+            "Người gác hải đăng leo cầu thang mỗi đêm.\n\nÔng chưa từng bỏ lỡ buổi tối nào, kể cả trong bão."))))
+
+    @Test
+    fun `a passage from the subtitles is drawn without a translation job`() {
+        val h = Host()
+        val s = session(h)
+        s.subtitles = subs()
+        s.onFrame(0, 0f)
+        s.onOcrDone(h.ocr.last().first, listOf(listOf(para("The lighthouse keeper climbed", 0f), para("the stairs every night.", 30f))))
+        assertTrue(h.translate.isEmpty())
+        assertEquals(listOf("Người gác hải đăng leo cầu thang mỗi đêm."), h.blocks.values.toList())
+        assertEquals(listOf(0f, 0f, 300f, 50f), h.boxes.getValue("0:subs").toList())
+    }
+
+    @Test
+    fun `the subtitle follows the text box when it scrolls`() {
+        val h = Host()
+        val s = session(h)
+        s.subtitles = subs()
+        s.onFrame(0, 0f)
+        s.onOcrDone(h.ocr.last().first, listOf(listOf(para("The lighthouse keeper climbed the stairs every night."))))
+        read(s, h, 100, para("He never missed a single evening, even in the storm."))
+        assertEquals(listOf("Ông chưa từng bỏ lỡ buổi tối nào, kể cả trong bão."), h.blocks.values.toList())
+        assertTrue(h.translate.isEmpty())
+    }
+
+    @Test
+    fun `text not in the subtitles is translated as before and the subtitle goes`() {
+        val h = Host()
+        val s = session(h)
+        s.subtitles = subs()
+        s.onFrame(0, 0f)
+        s.onOcrDone(h.ocr.last().first, listOf(listOf(para("He never missed a single evening, even in the storm."))))
+        read(s, h, 100, para("Where are you going?"))
+        assertTrue("0:subs" !in h.blocks)
+        assertEquals(listOf("Where are you going?"), sources(h.translate.last()))
+        translate(s, h.translate.last())
+        assertEquals(listOf("VI Where are you going?"), h.blocks.values.toList())
+        read(s, h, 2000, para("Where are you going?"))  // nothing to send again: the subtitle block is not "missing"
+        assertEquals(1, h.translate.size)
+    }
+
+    @Test
+    fun `machine translations of the region go when the subtitle takes over`() {
+        val h = Host()
+        val s = session(h)
+        s.subtitles = subs()
+        s.onFrame(0, 0f)
+        s.onOcrDone(h.ocr.last().first, listOf(listOf(para("Where are you going?"))))
+        translate(s, h.translate.last())
+        read(s, h, 100, para("He never missed a single evening, even in the storm."))
+        assertEquals(listOf("0:subs"), h.blocks.keys.toList())
+        s.onJobFailed(999, superseded = true)
+        assertEquals(1, h.translate.size)  // the subtitle block is never sent to the translator
+    }
 }

@@ -1,5 +1,8 @@
 package dev.screentrans.core.live
 
+import dev.screentrans.core.subtitles.SubtitleFound
+import dev.screentrans.core.subtitles.SubtitleIndex
+import dev.screentrans.core.subtitles.findSubtitle
 import screentrans.text.Kind
 import screentrans.text.Paragraph
 import screentrans.text.Segment
@@ -27,6 +30,8 @@ interface LiveHost {
  */
 /** A block whose text did not change for this long has stopped typing / fading in. */
 const val KEPT_FINAL_MS = 1500
+/** The block of a region showing a passage of the game's subtitles (phụ đề dịch sẵn). */
+const val SUBS = "subs"
 const val KNOWN_MAX = 500  // translations remembered by source sentence (shown again at once, no engine job)
 
 class LiveSession(
@@ -49,10 +54,13 @@ class LiveSession(
         var linePitch = 0f
         var stableSince = 0  // when its text last changed
         var angle = 0f       // tilted text
+        var subs = false     // a passage of the game's subtitles (drawn as it is, never translated)
     }
 
     private data class Item(val region: Int, val key: String, val index: Int, val source: String)
 
+    /** The game's subtitles (phụ đề dịch sẵn): a region showing one of their passages is not translated. */
+    var subtitles: SubtitleIndex? = null
     val machine = LiveMachine(params)
     private val trackers = List(regionCount) { BlockTracker(areaMaxBlocks) }
     private val limiter = RateLimiter(areaMinIntervalMs)
@@ -125,7 +133,14 @@ class LiveSession(
         val request = mutableListOf<Item>()
         perRegion.take(regionCount).forEachIndexed { i, paragraphs ->
             if (paragraphs == null) return@forEachIndexed
-            val d = trackers[i].update(paragraphs.filter(LiveFilter::worthTranslating))  // no OCR noise / labels
+            val seen = paragraphs.filter(LiveFilter::worthTranslating)  // no OCR noise / labels
+            val found = findSubtitle(subtitles, seen)
+            if (found != null) {  // a passage of the subtitles: drawn as it is, nothing to translate
+                showSubtitle(i, found)
+                return@forEachIndexed
+            }
+            dropSubtitle(i)
+            val d = trackers[i].update(seen)
             val carry = HashMap<String, String>()  // translations of blocks that only got a new key
             for (b in d.removed) {
                 blocks.remove(i to b.key)?.shown?.values?.forEach { (src, tr) -> carry[src] = tr }
@@ -138,6 +153,36 @@ class LiveSession(
             for (b in d.added + d.grown + d.kept) request += updateBlock(i, b.key, b.paragraph, final || b.key in kept, carry, nowMs)
         }
         request(request)
+    }
+
+    /**
+     * The region shows a passage of the subtitles: one block over its text, in place of machine translations. The
+     * tracker starts over, so the blocks are translated again when the text is no longer in the file.
+     */
+    private fun showSubtitle(i: Int, found: SubtitleFound) {
+        for (k in blocks.keys.filter { it.first == i && it.second != SUBS }) {
+            blocks.remove(k)
+            host.removeBlock(i, k.second)
+            changedOverlay()
+        }
+        trackers[i].clear()
+        val st = blocks.getOrPut(i to SUBS) { BlockState() }
+        st.kind = Kind.TEXT
+        st.subs = true
+        if (found.lineHeight > 0) st.lineHeight = steadySize(st.lineHeight, found.lineHeight)
+        st.linePitch = if (found.linePitch > 0) steadySize(st.linePitch, found.linePitch) else 0f
+        st.angle = found.angle
+        st.box = steadyBox(st.box, found.box)
+        st.sentences = listOf(found.match.text)
+        st.done = 1
+        draw(i, SUBS)
+    }
+
+    private fun dropSubtitle(i: Int) {
+        if (blocks.remove(i to SUBS) != null) {
+            host.removeBlock(i, SUBS)
+            changedOverlay()
+        }
     }
 
     private fun request(request0: List<Item>) {
@@ -224,7 +269,7 @@ class LiveSession(
 
     private fun draw(i: Int, key: String) {
         val st = blocks[i to key] ?: return
-        val text = if (st.kind == Kind.NAME) st.sentences.firstOrNull().orEmpty()
+        val text = if (st.kind == Kind.NAME || st.subs) st.sentences.firstOrNull().orEmpty()
         else (0 until st.done).mapNotNull { st.shown[it]?.second }.joinToString(" ")
         if (text == st.drawn && st.box.contentEquals(st.drawnBox) &&
             (text.isEmpty() || !host.hasNewBlockStyle(i, key, st.box, st.kind, st.lineHeight, st.angle))) return
@@ -257,7 +302,7 @@ class LiveSession(
     }
 
     /** Every translated sentence on screen now (for "edit the last translation"). */
-    fun shownSegments(): List<Segment> = blocks.values.filter { it.kind == Kind.TEXT }.flatMap { st ->
+    fun shownSegments(): List<Segment> = blocks.values.filter { it.kind == Kind.TEXT && !it.subs }.flatMap { st ->
         (0 until st.done).mapNotNull { k ->
             st.shown[k]?.let { (src, tr) -> Segment(Kind.TEXT, src, tr, st.box[0], st.box[1], st.box[2], st.box[3]) }
         }
@@ -281,7 +326,7 @@ class LiveSession(
     }
 
     /** Finished sentences that are neither shown nor being translated. */
-    private fun missing(): List<Item> = blocks.entries.filter { it.value.kind == Kind.TEXT }.flatMap { (k, st) ->
+    private fun missing(): List<Item> = blocks.entries.filter { it.value.kind == Kind.TEXT && !it.value.subs }.flatMap { (k, st) ->
         (0 until st.done).map { Item(k.first, k.second, it, st.sentences[it]) }.filter { it.index !in st.shown && it !in inflight }
     }
 

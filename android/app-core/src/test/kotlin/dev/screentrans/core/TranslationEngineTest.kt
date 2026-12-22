@@ -552,4 +552,35 @@ class TranslationEngineTest {
         testScheduler.advanceUntilIdle()
         assertEquals(listOf(setOf("big"), emptySet()), kept)
     }
+
+    @Test
+    fun `one shot shows the subtitle passage without translating`() = runTest {
+        val calls = mutableListOf<List<String>>()
+        val tr = SentenceTranslator { texts -> calls.add(texts); texts.map { "VI $it" } }
+        val engine = TranslationEngine({
+            EngineBundle(ocr = { _: String -> lines }, pipeline = Pipeline(tr, "fake", Glossary(emptyList()), TranslationCache(100)))
+        }, this, StandardTestDispatcher(testScheduler))
+        val events = mutableListOf<EngineEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { engine.events.collect { events.add(it) } }
+        engine.start()
+        val subs = dev.screentrans.core.subtitles.SubtitleIndex(dev.screentrans.core.subtitles.SubtitleFile("", "", "",
+            listOf(dev.screentrans.core.subtitles.SubtitleEntry("Hello there. Far below.", "Xin chào. Phía dưới xa."))))
+        engine.submit(EngineJob(1, false, null as String?, control = EngineControl.SetGame(emptyList(), emptyMap(), subtitles = subs)))
+        testScheduler.advanceUntilIdle()
+        engine.submit(EngineJob(2, false, "img"))
+        testScheduler.advanceUntilIdle()
+        engine.submit(EngineJob(3, true, "img"))
+        testScheduler.advanceUntilIdle()
+        for (id in listOf(2, 3)) {
+            val done = events.filterIsInstance<EngineEvent.Done>().single { it.jobId == id }
+            assertEquals(listOf(Kind.NAME to null, Kind.TEXT to "Xin chào. Phía dưới xa."), done.segments.map { it.kind to it.translation })
+        }
+        assertEquals(listOf("Hello there.\nFar below."), events.filterIsInstance<EngineEvent.SegmentReady>().filter { it.jobId == 3 }
+            .filter { it.segment.kind == Kind.TEXT }.map { it.segment.source })
+        assertTrue(calls.isEmpty())
+        engine.submit(EngineJob(4, false, null as String?, control = EngineControl.SetGame(emptyList(), emptyMap())))
+        engine.submit(EngineJob(5, false, "img"))
+        testScheduler.advanceUntilIdle()
+        assertEquals("VI Hello there.", events.filterIsInstance<EngineEvent.Done>().single { it.jobId == 5 }.segments[1].translation)
+    }
 }

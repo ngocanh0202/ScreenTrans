@@ -78,6 +78,8 @@ sealed interface EngineControl {
         val engine: String = "local",
         val llm: dev.screentrans.core.llm.LlmSettings = dev.screentrans.core.llm.LlmSettings(),
         val modes: Map<String, ModeChoice> = emptyMap(),
+        /** The game's subtitles (phụ đề dịch sẵn): a one-shot read showing one of their passages is not translated. */
+        val subtitles: dev.screentrans.core.subtitles.SubtitleIndex? = null,
     ) : EngineControl
 }
 
@@ -131,6 +133,8 @@ class TranslationEngine<I>(
     val events: SharedFlow<EngineEvent> = _events
 
     private val lock = Any()
+    /** The game's subtitles from the last SetGame (engine thread writes, job threads read). */
+    @Volatile private var subtitles: dev.screentrans.core.subtitles.SubtitleIndex? = null
     private var pending: EngineJob<I>? = null
     private var liveOcrPending: EngineJob<I>? = null  // Live jobs: one slot per kind, never replace user jobs
     private var liveTranslatePending: EngineJob<I>? = null
@@ -385,6 +389,7 @@ class TranslationEngine<I>(
                 }
                 is EngineControl.SetGame -> {
                     b.pipeline.setGame(Glossary.load(*c.glossaryJson.toTypedArray()), c.overrides, c.game.orEmpty())
+                    subtitles = c.subtitles
                     setModes(b, c)
                     useMode(b, ONE_SHOT)
                     _events.tryEmit(EngineEvent.Done(job.id, emptyList()))
@@ -411,6 +416,12 @@ class TranslationEngine<I>(
                 return
             }
             val paragraphs = if (job.fullScreen || job.regions.isEmpty()) Postprocess.run(lines) else perRegion().flatten()
+            val prebuilt = dev.screentrans.core.subtitles.prebuiltSegments(subtitles, paragraphs)
+            if (prebuilt != null) {  // phụ đề dịch sẵn: the passage's own Vietnamese, no translator
+                if (job.fullScreen) prebuilt.forEach { _events.tryEmit(EngineEvent.SegmentReady(job.id, it)) }
+                _events.tryEmit(EngineEvent.Done(job.id, prebuilt))
+                return
+            }
             val segments = if (job.fullScreen) {
                 b.pipeline.iterSegments(paragraphs).onEach { _events.tryEmit(EngineEvent.SegmentReady(job.id, it)) }.toList()
             } else {
