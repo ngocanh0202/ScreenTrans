@@ -1,0 +1,287 @@
+[
+ {
+  "name": "offline before online, every state",
+  "model_rows": [
+   {
+    "id": "opus-mt-en-vi",
+    "label": "opus-mt-en-vi",
+    "status": "installed",
+    "download": 0
+   },
+   {
+    "id": "screentrans-en-vi",
+    "label": "ScreenTrans en-vi",
+    "status": "missing",
+    "download": 300400000
+   },
+   {
+    "id": "old-model",
+    "label": "old-model",
+    "status": "update",
+    "download": 290000000
+   }
+  ],
+  "offline": [
+   {
+    "provider": "hy-mt",
+    "label": "Tencent Hy-MT2-1.8B",
+    "installed": false,
+    "size": 1130000000
+   },
+   {
+    "provider": "firefox",
+    "label": "Firefox Translations",
+    "installed": true,
+    "size": 0
+   }
+  ],
+  "online": [
+   {
+    "provider": "google",
+    "label": "Google Dịch",
+    "has_key": false,
+    "needs_url": false,
+    "has_url": false
+   },
+   {
+    "provider": "claude",
+    "label": "Claude",
+    "has_key": true,
+    "needs_url": false,
+    "has_url": false
+   },
+   {
+    "provider": "kaggle",
+    "label": "Custom server",
+    "has_key": true,
+    "needs_url": true,
+    "has_url": false
+   }
+  ],
+  "downloading": {},
+  "failed": [],
+  "choices": {
+   "one_shot": [
+    "local",
+    "opus-mt-en-vi"
+   ],
+   "live": [
+    "claude",
+    "claude-haiku-5-5"
+   ]
+  },
+  "expected": [
+   [
+    "local",
+    "opus-mt-en-vi",
+    "offline",
+    "opus-mt-en-vi",
+    "Đã tải · Đang dùng cho Dịch một lần"
+   ],
+   [
+    "local",
+    "screentrans-en-vi",
+    "offline",
+    "ScreenTrans en-vi",
+    "Chưa tải · 300 MB"
+   ],
+   [
+    "local",
+    "old-model",
+    "offline",
+    "old-model",
+    "Có bản mới"
+   ],
+   [
+    "hy-mt",
+    "",
+    "offline",
+    "Tencent Hy-MT2-1.8B",
+    "Chưa tải · 1,13 GB"
+   ],
+   [
+    "firefox",
+    "",
+    "offline",
+    "Firefox Translations",
+    "Đã tải"
+   ],
+   [
+    "google",
+    "",
+    "online",
+    "Google Dịch",
+    "Chưa có khóa API"
+   ],
+   [
+    "claude",
+    "",
+    "online",
+    "Claude",
+    "Đã có khóa · Đang dùng cho Live"
+   ],
+   [
+    "kaggle",
+    "",
+    "online",
+    "Custom server",
+    "Chưa có địa chỉ server"
+   ]
+  ]
+ },
+ {
+  "name": "downloading, failed, used by both modes",
+  "model_rows": [
+   {
+    "id": "opus-mt-en-vi",
+    "label": "opus-mt-en-vi",
+    "status": "bundled",
+    "download": 0
+   },
+   {
+    "id": "mine",
+    "label": "mine",
+    "status": "missing",
+    "download": 310000000
+   }
+  ],
+  "offline": [
+   {
+    "provider": "hy-mt",
+    "label": "Tencent Hy-MT2-1.8B",
+    "installed": false,
+    "size": 1130000000
+   }
+  ],
+  "online": [
+   {
+    "provider": "gemini",
+    "label": "Gemini",
+    "has_key": false,
+    "needs_url": false,
+    "has_url": false
+   }
+  ],
+  "downloading": {
+   "local/mine": 40
+  },
+  "failed": [
+   "hy-mt/"
+  ],
+  "choices": {
+   "one_shot": [
+    "local",
+    "opus-mt-en-vi"
+   ],
+   "live": [
+    "local",
+    "opus-mt-en-vi"
+   ]
+  },
+  "expected": [
+   [
+    "local",
+    "opus-mt-en-vi",
+    "offline",
+    "opus-mt-en-vi",
+    "Đã tải · Đang dùng cho cả hai"
+   ],
+   [
+    "local",
+    "mine",
+    "offline",
+    "mine",
+    "Đang tải 40%"
+   ],
+   [
+    "hy-mt",
+    "",
+    "offline",
+    "Tencent Hy-MT2-1.8B",
+    "Tải lỗi"
+   ],
+   [
+    "gemini",
+    "",
+    "online",
+    "Gemini",
+    "Chưa có khóa API"
+   ]
+  ]
+ },
+ {
+  "name": "no source chosen: nothing is in use; a choice of a missing model still shows its state",
+  "model_rows": [
+   {
+    "id": "opus-mt-en-vi",
+    "label": "opus-mt-en-vi",
+    "status": "installed",
+    "download": 0
+   }
+  ],
+  "offline": [
+   {
+    "provider": "hy-mt",
+    "label": "Tencent Hy-MT2-1.8B",
+    "installed": false,
+    "size": 1130000000
+   }
+  ],
+  "online": [],
+  "downloading": {},
+  "failed": [],
+  "choices": null,
+  "expected": [
+   [
+    "local",
+    "opus-mt-en-vi",
+    "offline",
+    "opus-mt-en-vi",
+    "Đã tải"
+   ],
+   [
+    "hy-mt",
+    "",
+    "offline",
+    "Tencent Hy-MT2-1.8B",
+    "Chưa tải · 1,13 GB"
+   ]
+  ]
+ },
+ {
+  "name": "a chosen item that is not ready is still marked in use",
+  "model_rows": [],
+  "offline": [
+   {
+    "provider": "hy-mt",
+    "label": "Tencent Hy-MT2-1.8B",
+    "installed": false,
+    "size": 1130000000
+   }
+  ],
+  "online": [],
+  "downloading": {
+   "hy-mt/": 5
+  },
+  "failed": [],
+  "choices": {
+   "one_shot": [
+    "local",
+    ""
+   ],
+   "live": [
+    "hy-mt",
+    ""
+   ]
+  },
+  "expected": [
+   [
+    "hy-mt",
+    "",
+    "offline",
+    "Tencent Hy-MT2-1.8B",
+    "Đang tải 5% · Đang dùng cho Live"
+   ]
+  ]
+ }
+]
