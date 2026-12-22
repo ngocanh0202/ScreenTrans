@@ -95,6 +95,9 @@ class Profile:
             changes["live_ocr" if live else "one_shot_ocr"] = ocr
         if provider is not None:
             changes["live_provider" if live else "one_shot_provider"] = provider
+            current = (self.live_provider if live else self.one_shot_provider) or self.engine
+            if model is None and provider != current:
+                model = ""  # another translator: the old one's model (a Marian id, a Gemini name) means nothing to it
         if model is not None:
             changes["live_model" if live else "one_shot_model"] = model
         return replace(self, **changes)

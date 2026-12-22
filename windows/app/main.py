@@ -1906,10 +1906,14 @@ class TrayApp(QObject):
             p.style = v.style
         if ocr_changed:
             p.ocr, p.one_shot_ocr, p.llm_notes = v.ocr, v.ocr, v.llm_notes  # the settings page's OCR is one-shot's
+            before = {mode: p.provider(mode) for mode in MODES}
             if split:
                 p.one_shot_provider, p.live_provider = v.one_shot_provider, v.live_provider
             else:  # one engine for the game: both modes (a saved profile names each mode's translator)
                 p.engine = p.one_shot_provider = p.live_provider = v.engine
+            for mode in MODES:  # another translator: the old one's model means nothing to it
+                if p.provider(mode) != before[mode]:
+                    setattr(p, "live_model" if mode == "live" else "one_shot_model", "")
         if ocr_changed or style_changed:
             self.profiles.save(p)
         if ocr_changed:

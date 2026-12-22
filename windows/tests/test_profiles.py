@@ -104,3 +104,15 @@ def test_store_lists_every_saved_profile(tmp_path):
     (tmp_path / "profiles" / "broken.json").write_text("{", encoding="utf-8")
     assert sorted(p.id for p in store.all()) == ["a.exe", "b.exe"]
     assert ProfileStore(tmp_path / "none").all() == []
+
+
+def test_changing_a_modes_provider_forgets_its_old_model():
+    from app.profiles import Profile
+
+    p = Profile("g", live_provider="local", live_model="vinai-en2vi", one_shot_provider="local",
+                one_shot_model="opus-mt-en-vi")
+    moved = p.with_choice("live", provider="gemini")
+    assert (moved.provider("live"), moved.model_for("live")) == ("gemini", "")  # no Marian id sent to Gemini
+    assert moved.model_for("one_shot") == "opus-mt-en-vi"                        # the other mode keeps its own
+    assert p.with_choice("live", provider="local").model_for("live") == "vinai-en2vi"  # same provider: kept
+    assert p.with_choice("live", provider="gemini", model="gemini-2.5-pro").model_for("live") == "gemini-2.5-pro"

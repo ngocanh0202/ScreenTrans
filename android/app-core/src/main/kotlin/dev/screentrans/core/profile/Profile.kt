@@ -45,13 +45,22 @@ data class Profile(
 
     fun modelFor(mode: String): String = if (mode == LIVE) liveModel else oneShotModel
 
-    /** One translator for the whole game (the LLM page): both modes use it. */
-    fun withEngine(engine: String): Profile = copy(engine = engine, oneShotProvider = engine, liveProvider = engine)
+    /** One translator for the whole game (the LLM page): both modes use it; a mode it changes forgets its model. */
+    fun withEngine(engine: String): Profile = copy(
+        engine = engine, oneShotProvider = engine, liveProvider = engine,
+        oneShotModel = if (providerFor(ONE_SHOT) == engine) oneShotModel else "",
+        liveModel = if (providerFor(LIVE) == engine) liveModel else "",
+    )
 
-    /** One mode's choice changed; the other mode keeps its own. */
-    fun withChoice(mode: String, ocr: String? = null, provider: String? = null, model: String? = null): Profile =
-        if (mode == LIVE) copy(liveOcr = ocr ?: liveOcr, liveProvider = provider ?: liveProvider, liveModel = model ?: liveModel)
-        else copy(oneShotOcr = ocr ?: oneShotOcr, oneShotProvider = provider ?: oneShotProvider, oneShotModel = model ?: oneShotModel)
+    /**
+     * One mode's choice changed; the other mode keeps its own. Another [provider] without a [model] forgets the old
+     * model (a Marian id or a Gemini name means nothing to the new translator).
+     */
+    fun withChoice(mode: String, ocr: String? = null, provider: String? = null, model: String? = null): Profile {
+        val kept = model ?: if (provider != null && provider != providerFor(mode)) "" else null
+        return if (mode == LIVE) copy(liveOcr = ocr ?: liveOcr, liveProvider = provider ?: liveProvider, liveModel = kept ?: liveModel)
+        else copy(oneShotOcr = ocr ?: oneShotOcr, oneShotProvider = provider ?: oneShotProvider, oneShotModel = kept ?: oneShotModel)
+    }
 
     fun serialize(): String = JsonObject().apply {
         addProperty("id", id)
