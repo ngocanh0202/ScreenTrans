@@ -125,6 +125,9 @@ object AppEngine {
             notice = ocrNotice,
             ocrFor = ::reader,
             localFor = ::local,
+            keepLocal = { ids ->  // a model no mode chose any more gives its native memory back (spec decision 3)
+                others.keys.filter { it !in ids }.forEach { id -> others.remove(id)?.first?.close() }
+            },
         )
     }
 }

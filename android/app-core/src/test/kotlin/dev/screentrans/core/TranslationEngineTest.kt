@@ -415,14 +415,16 @@ class TranslationEngineTest {
     // ---- per mode: each of one-shot and Live has its own OCR and on-device model, and reports what it used -----
     private fun line(text: String) = listOf(Line(text, 26f, 78f, 500f, 31f))
 
-    private fun modeBundle(made: MutableList<String> = mutableListOf(), paddleBroken: Boolean = false): EngineBundle<String> {
+    private fun modeBundle(made: MutableList<String> = mutableListOf(), paddleBroken: Boolean = false,
+                           kept: MutableList<Set<String>> = mutableListOf()): EngineBundle<String> {
         val tr = SentenceTranslator { texts -> texts.map { "VI $it" } }
         val paddle = if (paddleBroken) OcrReader<String>("PP-OCRv5", { line("Kit line.") }, label = { "ML Kit" },
             reason = { "no OpenCV" }) else OcrReader("PP-OCRv5", { line("Paddle line.") })
         val readers = mapOf("paddle" to paddle, "mlkit" to OcrReader<String>("ML Kit", { line("Kit line.") }))
         return EngineBundle(ocr = { _: String -> lines }, pipeline = Pipeline(tr, "fake", Glossary(emptyList()), TranslationCache(100)),
             ocrFor = { name -> readers.getValue(name) },
-            localFor = { id -> if (id == "gone") null else { made.add(id); SentenceTranslator { t -> t.map { "BIG $it" } } to id } })
+            localFor = { id -> if (id == "gone") null else { made.add(id); SentenceTranslator { t -> t.map { "BIG $it" } } to id } },
+            keepLocal = { ids -> kept.add(ids) })
     }
 
     private fun modes(oneShotOcr: String = "paddle", liveOcr: String = "paddle", liveModel: String = "") = mapOf(
@@ -497,9 +499,13 @@ class TranslationEngineTest {
             engine.submit(EngineJob(id, fullScreen = false, image = "img"))
             testScheduler.advanceUntilIdle()
         }
+        for (id in 4..5) {  // the missing Live model is found when Live translates
+            engine.submit(EngineJob<String>(id, fullScreen = false, image = null, liveParagraphs = listOf(listOf(para))))
+            testScheduler.advanceUntilIdle()
+        }
         val fallbacks = events.filterIsInstance<EngineEvent.Fallback>()
-        assertEquals(listOf(EngineEvent.Fallback("live", "gone", "fake", "gone chưa tải xong"),
-            EngineEvent.Fallback("one_shot", "PP-OCRv5", "ML Kit", "no OpenCV")), fallbacks)
+        assertEquals(listOf(EngineEvent.Fallback("one_shot", "PP-OCRv5", "ML Kit", "no OpenCV"),
+            EngineEvent.Fallback("live", "gone", "fake", "gone chưa tải xong")), fallbacks)
         assertEquals(listOf("VI Kit line."), events.filterIsInstance<EngineEvent.Done>().single { it.jobId == 3 }.segments.map { it.translation })
     }
 
@@ -528,5 +534,22 @@ class TranslationEngineTest {
         val fell = events.filterIsInstance<EngineEvent.Fallback>()
         assertEquals(listOf("one_shot" to "Gemini" to "fake"), fell.map { it.mode to it.wanted to it.used })
         assertEquals("fake", events.filterIsInstance<EngineEvent.Used>().last { it.mode == "one_shot" }.translator)
+    }
+
+    @Test
+    fun `a second model loads when its mode first runs and is released when no mode uses it`() = runTest {
+        val made = mutableListOf<String>()
+        val kept = mutableListOf<Set<String>>()
+        val engine = TranslationEngine({ modeBundle(made, kept = kept) }, this, StandardTestDispatcher(testScheduler))
+        engine.start()
+        engine.submit(setGame(1, modes(liveModel = "big")))
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), made)              // Live has not run: nothing loaded (spec decision 3)
+        engine.submit(EngineJob<String>(2, fullScreen = false, image = null, liveParagraphs = listOf(listOf(para))))
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("big"), made)
+        engine.submit(setGame(3, modes(liveModel = "")))  // both modes back on the default model
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(setOf("big"), emptySet()), kept)
     }
 }

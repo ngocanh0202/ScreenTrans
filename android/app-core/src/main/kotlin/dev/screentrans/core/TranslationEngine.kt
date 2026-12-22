@@ -51,6 +51,8 @@ class EngineBundle<I>(
     val ocrFor: ((String) -> OcrReader<I>)? = null,
     /** A downloaded on-device model by id (loaded lazily; null when it is not on the device). Engine thread only. */
     val localFor: ((String) -> Pair<screentrans.text.SentenceTranslator, String>?)? = null,
+    /** The downloaded models the modes chose now (spec decision 3): the bundle may release any other. Engine thread. */
+    val keepLocal: ((Set<String>) -> Unit)? = null,
 )
 
 /**
@@ -269,7 +271,8 @@ class TranslationEngine<I>(
     private var choices: Map<String, ModeChoice> = emptyMap()  // read by the Live OCR dispatcher too
     private val remotes = HashMap<String, dev.screentrans.core.llm.LlmTranslator?>()
     private val remoteNames = HashMap<String, String>()
-    private val locals = HashMap<String, Pair<screentrans.text.SentenceTranslator, String>>()
+    private val locals = HashMap<String, Pair<screentrans.text.SentenceTranslator, String>>()  // loaded when the mode runs
+    private val wantedLocal = HashMap<String, String>()  // mode -> a downloaded model it chose (not the default)
     private var defaults: Pair<EngineBundle<I>, Pair<screentrans.text.SentenceTranslator, String>>? = null
     private val reported = HashSet<Triple<String, String, String>>()  // both dispatchers: under [lock]
     private val usedOcr = HashMap<String, String>()                    // both dispatchers: under [lock]
@@ -318,9 +321,10 @@ class TranslationEngine<I>(
             if (tr != null && name != null) remoteNames[mode] = name else remoteNames.remove(mode)
             if (tr == null && name != null) fallback(mode, name, default.second, why ?: "Không dùng được")
             val model = choice?.model.orEmpty()
-            locals[mode] = if (model.isBlank() || model == default.second) default
-            else (b.localFor?.invoke(model) ?: default.also { fallback(mode, model, default.second, "$model chưa tải xong") })
+            locals.remove(mode)  // loaded on the mode's first job: a mode that never runs costs no memory
+            if (model.isBlank() || model == default.second) wantedLocal.remove(mode) else wantedLocal[mode] = model
         }
+        b.keepLocal?.invoke(wantedLocal.values.toSet())
         choices = c.modes
     }
 
@@ -334,8 +338,16 @@ class TranslationEngine<I>(
     }
 
     /** Engine thread: the next job translates with [mode]'s on-device model and remote engine. */
+    /** Engine thread: the mode's on-device model, loaded now if it chose a downloaded one. */
+    private fun localOf(b: EngineBundle<I>, mode: String): Pair<screentrans.text.SentenceTranslator, String> =
+        locals.getOrPut(mode) {
+            val default = defaultLocal(b)
+            val model = wantedLocal[mode] ?: return@getOrPut default
+            b.localFor?.invoke(model) ?: default.also { fallback(mode, model, default.second, "$model chưa tải xong") }
+        }
+
     private fun useMode(b: EngineBundle<I>, mode: String) {
-        val (tr, id) = locals[mode] ?: defaultLocal(b)
+        val (tr, id) = localOf(b, mode)
         b.pipeline.setLocal(tr, id)
         remote = remotes[mode]
         b.pipeline.setEngine(remote)
