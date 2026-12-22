@@ -77,7 +77,8 @@ jobs:
         run: |
           uv python install 3.11
           uv venv --python 3.11 .venv
-          uv pip install --python .venv torch --index-url https://download.pytorch.org/whl/cpu
+          # torch 2.16 cannot read opus-mt-en-vi's pytorch_model.bin (pre-1.6 format) with weights_only
+          uv pip install --python .venv "torch==2.15.*" --index-url https://download.pytorch.org/whl/cpu
           uv pip install --python .venv -r models/requirements.txt
       - uses: actions/cache@v4
         with:
