@@ -262,3 +262,27 @@ def test_android_drawables_referenced_from_kotlin_exist():
 def test_pyinstaller_spec_packages_the_gui_assets():
     spec = (ROOT / "windows" / "screentrans.spec").read_text(encoding="utf-8")
     assert '"gui" / "assets"' in spec and '"app/gui/assets"' in spec
+
+
+def test_the_app_icon_is_the_designed_svg_at_every_size(qtbot):
+    from app.main import app_icon
+
+    icon = app_icon()
+    for size in (16, 32, 256):
+        image = icon.pixmap(size, size).toImage()
+        assert (image.width(), image.height()) == (size, size)
+        bar = image.pixelColor(size // 2, int(size * 0.36))  # the T's bar: light on the dark tile
+        assert min(bar.red(), bar.green(), bar.blue()) > 200, (size, bar.name())
+    corner = icon.pixmap(256, 256).toImage().pixelColor(52, 76)  # the capture corner: orange
+    assert corner.name() == "#ff9800"
+
+
+def test_the_exe_uses_the_app_icon_with_all_windows_sizes():
+    from pathlib import Path
+
+    from PIL import Image
+
+    root = Path(__file__).resolve().parents[1]
+    ico = root / "app" / "gui" / "assets" / "brand" / "app.ico"
+    assert {16, 24, 32, 48, 256} <= {w for w, h in Image.open(ico).info["sizes"]}
+    assert 'icon=str(ROOT / "windows" / "app" / "gui" / "assets" / "brand" / "app.ico")' in (root / "screentrans.spec").read_text()

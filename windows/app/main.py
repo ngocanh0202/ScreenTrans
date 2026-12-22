@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QObject, QProcess, QRect, Qt, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 from app import factory, loading
@@ -27,7 +27,7 @@ from app.gui.subtitles_page import summary as subtitle_summary
 from app.gui.live_overlay import AreaOverlay, DesktopAreaOverlay
 from app.gui.main_window import MainWindow, MainWindowState
 from app.gui.overlay import ResultOverlay, physical_to_logical, screen_for_physical, source_is_covered
-from app.gui.theme import COLORS, MENU_STYLE
+from app.gui.theme import MENU_STYLE
 from app.gui.selector import RegionSelector
 from app.gui.source_picker import READABLE, SelectedCapture
 from app.gui.win32 import cursor_pos_physical, monitor_rect_at
@@ -90,18 +90,10 @@ def display_combo(combo: str) -> str:
 
 
 def app_icon() -> QIcon:
-    pix = QPixmap(64, 64)
-    pix.fill(QColor(0, 0, 0, 0))
-    p = QPainter(pix)
-    p.setRenderHint(QPainter.Antialiasing)
-    p.setBrush(QColor(COLORS["primary"]))
-    p.setPen(QColor(COLORS["primary"]))
-    p.drawRoundedRect(2, 2, 60, 60, 14, 14)
-    p.setPen(QColor(COLORS["text_on_primary"]))
-    p.setFont(QFont("Segoe UI", 30, QFont.Bold))
-    p.drawText(pix.rect(), 0x84, "T")  # Qt.AlignCenter
-    p.end()
-    return QIcon(pix)
+    """The app icon (window, tray, dialogs): app/gui/assets/brand/app.svg, the same drawing as the exe's app.ico."""
+    from app.gui.icons import ASSETS
+
+    return QIcon(str(ASSETS / "brand" / "app.svg"))
 
 
 def game_glossaries() -> list[Path]:

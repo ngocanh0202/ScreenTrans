@@ -2,16 +2,22 @@
 
 ## Chưa phát hành
 
+## v0.8.1
+
+- **Icon app mới (Windows + Android).** Bốn góc khung chọn vùng màu cam quanh chữ **T** trên nền tối. Windows dùng cho file exe, cửa sổ và khay hệ thống. Android có icon launcher (trước đây là icon mặc định của Android), kể cả icon theo màu hệ thống của Android 13.
+- **Cửa sổ chính Windows không còn nằm khuất sau app khác.** Bấm sang game hay app khác, thu nhỏ (−) hoặc đóng (X) thì cửa sổ ẩn xuống nút tròn **T** ở góc phải dưới; bấm nút để mở lại.
+- **Độ tối nền chỉnh được trên Android.** Cài đặt → Hiển thị → "Độ tối nền (kiểu Dễ đọc)", cùng các mức với Windows (50–100%, mặc định 94%). Live trên Android đậm tối đa 80% để vẫn chạm được vào game (trước đây chỉ 64%). Windows thêm mức 50% và 65%.
 - **Phụ đề dịch sẵn (Windows + Android).** Gắn cho mỗi game một file phụ đề đã dịch sẵn, ví dụ xuất từ na-hook:
   - OCR nhận ra đoạn tiếng Anh đang hiện, app vẽ đúng phần tiếng Việt tương ứng, không gọi model dịch.
   - Khung chữ của game cuộn thì bản dịch cuộn theo: neo theo từng đoạn nhỏ, rồi theo tỉ lệ độ dài.
   - Chữ không có trong file vẫn dùng bộ dịch như cũ.
   - Có cho cả Live và Dịch một lần.
-  - Trang chính có thẻ "Phụ đề dịch sẵn" để nhập file hoặc bỏ phụ đề.
+  - Trang chính có thẻ "Phụ đề dịch sẵn" để nhập file hoặc bỏ phụ đề. Trên Windows, chưa chọn game thì file được gắn cho game ghi trong `game.exe` của file. Nhận cả file lưu bằng Notepad (có BOM).
 - **Chia sẻ phụ đề qua Hugging Face.**
   - Windows tải phụ đề của game lên repo dataset công khai, kèm tên game và phiên bản; token ghi được lưu mã hóa.
   - Windows và Android tải về từ danh sách có tên game, phiên bản, dung lượng và số đoạn.
   - File tải về được kiểm tra mã SHA-256 trước khi dùng.
+  - Lần tải lên đầu tiên tự tạo repo; CI `subtitles-repo` cũng tạo repo nếu chưa có.
 - **Bỏ "Phân tích game" (Windows).** Trang phân tích, tự phân tích sau N câu, câu dịch tự động và sổ tên người nói tự học đã được gỡ. Tên người nói giờ chỉ tách theo bố cục khung thoại. Thuật ngữ và các câu bạn tự sửa vẫn giữ nguyên.
 - **Bản dịch đè đúng lên chữ gốc (Windows + Android).** Live và dịch phủ toàn màn hình vẽ từng dòng tiếng Việt lên đúng dòng tiếng Anh tương ứng: cùng mép trái, cùng khoảng cách dòng của game. Câu dài hơn một chút thì thu nhỏ chữ tối đa 20% thay vì để một chữ rơi xuống dòng mới; chỉ khi vẫn không vừa mới nới khung hoặc thêm dòng bên dưới. Không còn cắt đôi một từ khi xuống dòng (Windows).
 - **Chọn OCR và bộ dịch riêng cho Dịch một lần và Live (Windows + Android).** Trang chính có hai hàng cho mỗi thẻ "Bộ dịch" và "Nhận diện chữ", lưu theo từng game. Dưới mỗi ô là dòng nhỏ "Đang dùng: …" cho biết bộ thật sự đang chạy. Khi phải dùng bộ khác thay thế (model chưa tải xong, chưa có khóa API, PaddleOCR không chạy được…), dòng này ghi rõ lý do và app báo một lần. Live giờ dùng đúng OCR đã chọn. Trên Windows, chọn PP-OCRv6 cho Live có kèm cảnh báo chậm.

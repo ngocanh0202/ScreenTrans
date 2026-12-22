@@ -70,6 +70,7 @@ exe = EXE(  # noqa: F821
     exclude_binaries=True,
     name="ScreenTrans",
     console=False,
+    icon=str(ROOT / "windows" / "app" / "gui" / "assets" / "brand" / "app.ico"),  # scripts/make_app_icon.py
     upx=False,
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="ScreenTrans", upx=False)  # noqa: F821

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App icon foreground: the shapes of windows/app/gui/assets/brand/app.svg (256 units) scaled to the adaptive
+     icon's 108 dp, the capture corners' outer edge on the 66 dp safe circle. Also the themed (monochrome) icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:pivotX="128"
+        android:pivotY="128"
+        android:scaleX="0.27"
+        android:scaleY="0.27"
+        android:translateX="-74"
+        android:translateY="-74">
+        <path
+            android:pathData="M52,100V52H100M156,52H204V100M204,156V204H156M100,204H52V156"
+            android:strokeColor="#FF9800"
+            android:strokeWidth="18"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:fillColor="#F5F5F5"
+            android:pathData="M86,80H170A6,6 0,0 1,176 86V100A6,6 0,0 1,170 106H86A6,6 0,0 1,80 100V86A6,6 0,0 1,86 80Z" />
+        <path
+            android:fillColor="#F5F5F5"
+            android:pathData="M121,80H135A6,6 0,0 1,141 86V170A6,6 0,0 1,135 176H121A6,6 0,0 1,115 170V86A6,6 0,0 1,121 80Z" />
+    </group>
+</vector>

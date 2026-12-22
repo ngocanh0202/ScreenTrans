@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- ScreenTrans app icon: the capture region's corners around a "T" (Windows exe / tray / window).
+       Android draws the same shapes as an adaptive icon (android/app/src/main/res/drawable/ic_launcher_*.xml). -->
+  <rect width="256" height="256" rx="56" fill="#121212"/>
+  <g fill="none" stroke="#FF9800" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M52 100V52H100"/>
+    <path d="M156 52H204V100"/>
+    <path d="M204 156V204H156"/>
+    <path d="M100 204H52V156"/>
+  </g>
+  <g fill="#F5F5F5">
+    <rect x="80" y="80" width="96" height="26" rx="6"/>
+    <rect x="115" y="80" width="26" height="96" rx="6"/>
+  </g>
+</svg>
