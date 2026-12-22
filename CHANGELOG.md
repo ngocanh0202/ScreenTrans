@@ -2,6 +2,8 @@
 
 ## Chưa phát hành
 
+## v0.8.2
+
 - **Mở lại cửa sổ từ nút T (Windows).** Trước đây bấm nút tròn **T** để mở lại thì cửa sổ ẩn ngay. Giờ nút mở được cửa sổ, và nút hiện icon app thay cho chữ "ST".
 - **Cập nhật là thay hẳn bản mới, không để lại bản cũ.**
   - Windows: sau khi bản mới được chép vào và khởi động, thư mục sao lưu `ScreenTrans.old-*`, bản giải nén tạm và file zip đều bị xóa. Bản sao lưu chỉ tồn tại trong lúc thay file, để khôi phục nếu chép lỗi. Khi mở app, những gì các bản 0.8.1 trở về trước để lại cũng được dọn.
