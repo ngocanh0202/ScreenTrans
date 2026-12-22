@@ -99,10 +99,12 @@ def _listing(item) -> Listing | None:
     return Listing(**values)
 
 
-def fetch_index(repo: str, http: Http = urllib_http, token: str | None = None, revision: str = "main") -> list[Listing]:
-    """The repo's subtitles; [] when the repo has none yet."""
+def fetch_index(repo: str, http: Http = urllib_http, token: str | None = None, revision: str = "main",
+                strict: bool = False) -> list[Listing]:
+    """The repo's subtitles; [] when the repo has none yet. strict (an upload rewriting the index): only a 404
+    means "no index"; anything else unreadable stops, so other people's games are never dropped from it."""
     status, body = http("GET", _resolve(repo, "index.json", revision), _auth(token), None)
-    if status in (401, 404):  # no repo / no index yet (a missing repo answers 401 without a token)
+    if status == 404 or (status == 401 and not strict):  # no repo / no index yet (401: a missing repo, no token)
         return []
     _check(status, "đọc danh sách phụ đề")
     try:
@@ -194,13 +196,20 @@ def upload(f: SubtitleFile, repo: str, token: str, http: Http = urllib_http, tod
     # this commit fail instead of silently dropping their game from the index
     status, body = http("GET", f"{HF}/api/datasets/{repo}/revision/main", _auth(token), None)
     parent = None
-    if status != 404:  # 404: no repo yet
+    missing = status == 404
+    if status == 401:  # a missing repo may answer 401 too: it is missing if the token itself works
+        whoami, _ = http("GET", f"{HF}/api/whoami-v2", _auth(token), None)
+        _check(whoami, "kiểm tra token")
+        missing = True
+    if missing:
+        _create_repo(http, repo, token)
+    else:
         _check(status, "đọc repo")
         try:
             parent = json.loads(body)["sha"]
         except (ValueError, KeyError, TypeError):
             raise HubError("Hugging Face trả lời không đúng định dạng.") from None
-    current = fetch_index(repo, http, token, parent) if parent else []
+    current = fetch_index(repo, http, token, parent, strict=True) if parent else []
     listings = [x for x in current if x.id != lid] + [listing]
     listings.sort(key=lambda x: (x.title.lower(), x.version, x.id))
     index = json.dumps({"version": 1, "subtitles": [asdict(x) for x in listings]}, ensure_ascii=False,

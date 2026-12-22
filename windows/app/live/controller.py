@@ -43,6 +43,7 @@ class _BlockState:
     stable_since: int = 0               # when its text last changed
     angle: float = 0.0                  # tilted text
     pitch: float = 0.0                  # distance between the source rows (0: one row)
+    entry: int = -1                     # the subtitle passage it shows (SUBS block only)
 
 
 class LiveController(QObject):
@@ -307,7 +308,9 @@ class LiveController(QObject):
         self._style_block(i, SUBS, p, image)
         st = self._blocks[(i, SUBS)]
         st.kind = "subs"
-        st.box = found.box if self.desktop else steady_box(st.box, found.box)
+        # another passage gets its own box (steady_box only grows: a short one would keep a tall box)
+        st.box = found.box if self.desktop or st.entry != found.match.entry else steady_box(st.box, found.box)
+        st.entry = found.match.entry
         st.angle = found.angle
         st.pitch = steady_font(st.pitch or None, found.line_pitch or None) or 0.0
         st.sentences, st.done = [found.match.text], 1
@@ -493,7 +496,9 @@ class LiveController(QObject):
             missing = self._missing()
             if missing:
                 newest = self._requests[max(self._requests)] if self._requests else []
-                self._request(missing + [item for item in newest if item not in missing])
+                # the newest job's blocks may be gone since (removed, or their region now shows subtitles)
+                self._request(missing + [item for item in newest
+                                         if item not in missing and (item[0], item[1]) in self._blocks])
 
     def _finish(self, job_id: int) -> None:
         self._requests.pop(job_id, None)

@@ -531,4 +531,36 @@ class LiveSessionTest {
         s.onJobFailed(999, superseded = true)
         assertEquals(1, h.translate.size)  // the subtitle block is never sent to the translator
     }
+
+    @Test
+    fun `a resend after another region turned to subtitles does not crash`() {
+        val h = Host()
+        val s = session(h, regions = 2)
+        s.subtitles = subs()
+        s.onFrame(0, 0f)
+        s.onOcrDone(h.ocr.last().first, listOf(listOf(para("Where are you going?")), emptyList()))
+        val first = h.translate.last().first  // region 0
+        s.debugExpectOcr(800, true)
+        s.onOcrDone(800, listOf(listOf(para("Where are you going?")), listOf(para("Who is there?"))))
+        assertEquals(listOf("Who is there?"), sources(h.translate.last()))  // region 1, the newest job
+        s.debugExpectOcr(801, true)
+        s.onOcrDone(801, listOf(listOf(para("Where are you going?")),
+            listOf(para("He never missed a single evening, even in the storm."))))  // region 1 shows the subtitles
+        s.onJobFailed(first, superseded = true)  // region 0's sentence is resent without region 1's dropped block
+        assertEquals(listOf("Where are you going?"), sources(h.translate.last()))
+    }
+
+    @Test
+    fun `the subtitle box fits the next passage`() {
+        val h = Host()
+        val s = session(h)
+        s.subtitles = dev.screentrans.core.subtitles.SubtitleIndex(dev.screentrans.core.subtitles.SubtitleFile("", "", "", listOf(
+            dev.screentrans.core.subtitles.SubtitleEntry("The lighthouse keeper climbed the stairs every night.", "Người gác hải đăng leo cầu thang mỗi đêm."),
+            dev.screentrans.core.subtitles.SubtitleEntry("He never missed a single evening.", "Ông chưa từng bỏ lỡ buổi tối nào."))))
+        s.onFrame(0, 0f)
+        s.onOcrDone(h.ocr.last().first, listOf(listOf(para("The lighthouse keeper climbed", 0f), para("the stairs every", 25f), para("night.", 50f))))
+        assertEquals(listOf(0f, 0f, 300f, 70f), h.boxes.getValue("0:subs").toList())
+        read(s, h, 100, para("He never missed a single evening."))  // a shorter passage in the same place
+        assertEquals(listOf(0f, 0f, 300f, 20f), h.boxes.getValue("0:subs").toList())
+    }
 }

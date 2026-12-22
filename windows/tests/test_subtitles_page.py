@@ -94,10 +94,24 @@ def test_a_list_error_is_shown(qtbot):
     assert page.listing.count() == 0 and "Không kết nối" in page.note.text()
 
 
-def test_without_a_game_nothing_can_be_attached(qtbot):
-    page, *_ = make(qtbot, can_attach=False)
-    assert not page.import_button.isEnabled() and not page.download_button.isEnabled()
-    assert "Chọn game" in page.current_label.text()
+def test_without_a_game_the_file_names_its_game(qtbot, tmp_path):
+    from app.subtitles import SubtitleError
+
+    path = tmp_path / "subs.json"
+    path.write_text(dumps(FILE), encoding="utf-8")
+    page, attached, _, _ = make(qtbot, can_attach=False, pick=lambda: str(path))
+    assert page.import_button.isEnabled() and page.download_button.isEnabled()
+    assert "game.exe" in page.current_label.text()
+    page.import_button.click()
+    assert [f.exe for f in attached] == [FILE.exe] and not page.remove_button.isEnabled()  # removing is done from that game's page
+
+    def refuse(f):
+        raise SubtitleError("File không ghi game.exe: chọn game (nguồn chụp) trước.")
+
+    page._on_attach = refuse
+    page.listing.setCurrentRow(0)
+    page.download_button.click()
+    assert "chọn game" in page.note.text()
 
 
 def test_upload_saves_the_token_and_the_repo(qtbot):
@@ -124,3 +138,16 @@ def test_upload_needs_a_file_and_a_token(qtbot):
     assert "đã lưu" in page.token_edit.placeholderText()
     page.upload_button.click()
     assert hub.calls[-2][0] == "upload" and hub.calls[-2][-1] == "saved"
+
+
+def test_the_upload_note_stays_after_the_list_is_read_again(qtbot):
+    pending = []
+    page = SubtitlesPage("Reverse: 1999", FILE, can_attach=True, on_attach=lambda f: None, on_remove=lambda: None,
+                         hub=FakeHub(), token_store=Tokens("hf_secret"), save_repo=lambda r: None,
+                         run=lambda work, done: pending.append((work, done)))  # finishes later, as a thread would
+    qtbot.addWidget(page)
+    page.upload_button.click()
+    while pending:
+        work, done = pending.pop(0)
+        done(work(), None)
+    assert "Đã tải lên" in page.note.text() and page.listing.count() == 1

@@ -778,3 +778,34 @@ def test_machine_translations_of_the_region_go_when_the_subtitle_takes_over():
     c._ocr_final[900] = True
     c.on_ocr_done(900, [[para("He never missed a single evening, even in the storm.")]])
     assert list(overlays[0].blocks) == ["subs"]
+
+
+def test_a_resend_after_another_region_turned_to_subtitles_keeps_working():
+    c, jobs, _, overlays = make([BLACK], regions=(REGION, (100, 700, 400, 80)))
+    c.subtitles = _subs()
+    c.tick(0)
+    c.on_ocr_done(ocr_jobs(jobs)[-1].id, [[para("Where are you going?")], []])
+    first = translate_jobs(jobs)[-1]  # region 0
+    c._ocr_final[900] = True
+    c.on_ocr_done(900, [[para("Where are you going?")], [para("Who is there?")]])
+    assert sources(translate_jobs(jobs)[-1]) == ["Who is there?"]  # region 1, the newest job
+    c._ocr_final[901] = True
+    c.on_ocr_done(901, [[para("Where are you going?")], [para("He never missed a single evening, even in the storm.")]])
+    c.on_job_failed(first.id, "superseded")  # region 0's sentence is resent without region 1's dropped block
+    assert sources(translate_jobs(jobs)[-1]) == ["Where are you going?"]
+
+
+def test_the_subtitle_box_fits_the_next_passage():
+    from app.subtitles import Entry, Index, SubtitleFile
+
+    c, jobs, _, overlays = make([BLACK])
+    c.subtitles = Index(SubtitleFile("", "", "", [
+        Entry("The lighthouse keeper climbed the stairs every night.", "Người gác hải đăng leo cầu thang mỗi đêm."),
+        Entry("He never missed a single evening.", "Ông chưa từng bỏ lỡ buổi tối nào.")]))
+    c.tick(0)
+    c.on_ocr_done(ocr_jobs(jobs)[-1].id, [[para("The lighthouse keeper climbed", 0), para("the stairs every", 25),
+                                            para("night.", 50)]])
+    assert overlays[0].boxes["subs"] == (0, 0, 300, 70)
+    c._ocr_final[900] = True
+    c.on_ocr_done(900, [[para("He never missed a single evening.", 0)]])  # a shorter passage in the same place
+    assert overlays[0].boxes["subs"] == (0, 0, 300, 20)

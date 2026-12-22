@@ -55,6 +55,7 @@ class LiveSession(
         var stableSince = 0  // when its text last changed
         var angle = 0f       // tilted text
         var subs = false     // a passage of the game's subtitles (drawn as it is, never translated)
+        var entry = -1       // which passage (subs only)
     }
 
     private data class Item(val region: Int, val key: String, val index: Int, val source: String)
@@ -172,7 +173,9 @@ class LiveSession(
         if (found.lineHeight > 0) st.lineHeight = steadySize(st.lineHeight, found.lineHeight)
         st.linePitch = if (found.linePitch > 0) steadySize(st.linePitch, found.linePitch) else 0f
         st.angle = found.angle
-        st.box = steadyBox(st.box, found.box)
+        // another passage gets its own box (steadyBox only grows: a short one would keep a tall box)
+        st.box = if (st.entry != found.match.entry) found.box.copyOf() else steadyBox(st.box, found.box)
+        st.entry = found.match.entry
         st.sentences = listOf(found.match.text)
         st.done = 1
         draw(i, SUBS)
@@ -234,7 +237,8 @@ class LiveSession(
         val m = missing()
         if (m.isEmpty()) return
         val newest = requests.keys.maxOrNull()?.let { requests.getValue(it) }.orEmpty()
-        request(m + newest.filter { it !in m })
+        // the newest job's blocks may be gone since (removed, or their region now shows subtitles)
+        request(m + newest.filter { it !in m && (it.region to it.key) in blocks })
     }
 
     private fun updateBlock(i: Int, key: String, p: Paragraph, final: Boolean, carry: Map<String, String>, nowMs: Int): List<Item> {

@@ -80,7 +80,7 @@ class SubtitlesPage(QDialog):
         box.addWidget(self.listing)
         self.refresh_button = QPushButton("Làm mới")
         self.refresh_button.setIcon(outline_icon("refresh"))
-        self.refresh_button.clicked.connect(self.refresh_list)
+        self.refresh_button.clicked.connect(lambda: self.refresh_list())
         self.download_button = QPushButton("Tải về cho game này")
         self.download_button.setIcon(outline_icon("download"))
         self.download_button.clicked.connect(self.download_selected)
@@ -141,18 +141,23 @@ class SubtitlesPage(QDialog):
         return row
 
     def _render(self) -> None:
+        # no game chosen: a file is attached to the game its game.exe names (on_attach refuses one without)
         self.current_label.setText(summary(self._current) if self._can_attach
-                                   else "Chọn game (nguồn chụp) trước để gắn phụ đề.")
-        self.import_button.setEnabled(self._can_attach)
+                                   else "Chưa chọn game: phụ đề được gắn cho game ghi trong file (game.exe).")
+        self.import_button.setEnabled(True)
         self.remove_button.setEnabled(self._can_attach and self._current is not None)
-        self.download_button.setEnabled(self._can_attach and bool(self._listings))
+        self.download_button.setEnabled(bool(self._listings))
         self.upload_button.setEnabled(self._current is not None)
 
     def _say(self, text: str) -> None:
         self.note.setText(text)
 
     def _attach(self, f: SubtitleFile, how: str) -> None:
-        self._on_attach(f)
+        try:
+            self._on_attach(f)
+        except SubtitleError as e:  # e.g. no game chosen and the file names none
+            self._say(str(e))
+            return
         self._current = f
         if not self.title_edit.text():
             self.title_edit.setText(f.title)
@@ -183,13 +188,14 @@ class SubtitlesPage(QDialog):
         self._say("Đã bỏ phụ đề của game này.")
         self._render()
 
-    def refresh_list(self) -> None:
+    def refresh_list(self, note: str = "") -> None:
+        """Read the list again; note: what to show once it is read (e.g. that an upload went through)."""
         repo = self.repo_edit.text().strip() or self._hub.DEFAULT_REPO
-        self._say("Đang đọc danh sách phụ đề…")
+        self._say(note or "Đang đọc danh sách phụ đề…")
         self.refresh_button.setEnabled(False)
-        self._run(lambda: self._hub.fetch_index(repo), self._listed)
+        self._run(lambda: self._hub.fetch_index(repo), lambda listings, error: self._listed(listings, error, note))
 
-    def _listed(self, listings, error) -> None:
+    def _listed(self, listings, error, note: str = "") -> None:
         self.refresh_button.setEnabled(True)
         self._listings = list(listings or [])
         self.listing.clear()
@@ -200,12 +206,12 @@ class SubtitlesPage(QDialog):
             QListWidgetItem(f"{head}\n{size_text(x.size)} · {x.entries} đoạn · {x.updated}", self.listing)
         if self._listings:
             self.listing.setCurrentRow(0)
-        self._say(str(error) if error else ("" if self._listings else "Chưa có phụ đề nào được chia sẻ."))
+        self._say(str(error) if error else note or ("" if self._listings else "Chưa có phụ đề nào được chia sẻ."))
         self._render()
 
     def download_selected(self) -> None:
         row = self.listing.currentRow()
-        if not self._can_attach or not 0 <= row < len(self._listings):
+        if not 0 <= row < len(self._listings):
             return
         listing = self._listings[row]
         repo = self.repo_edit.text().strip() or self._hub.DEFAULT_REPO
@@ -243,7 +249,6 @@ class SubtitlesPage(QDialog):
             if error:
                 self._say(str(error))
                 return
-            self.refresh_list()
-            self._say(f"Đã tải lên: {listing.title} · {listing.version or 'latest'}.")
+            self.refresh_list(f"Đã tải lên: {listing.title} · {listing.version or 'latest'}.")
 
         self._run(lambda: self._hub.upload(f, repo, token), done)

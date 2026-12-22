@@ -2047,7 +2047,7 @@ class TrayApp(QObject):
         from app.secrets import KeyStore
 
         p = self._window_profile()
-        can_attach = p.id != DEFAULT_ID  # no game: nothing to attach the file to
+        can_attach = p.id != DEFAULT_ID  # no game: a file goes to the game its game.exe names
         index = self._subtitle_index(p.id) if can_attach else None
         repo = load_settings(self._data_dir()).get("subtitles_repo")
 
@@ -2057,15 +2057,20 @@ class TrayApp(QObject):
             save_settings(self._data_dir(), values)
 
         page = self._subtitles_factory(p.name or p.id, index.file if index is not None else None,
-                                       can_attach=can_attach, on_attach=lambda f: self._attach_subtitles(p, f),
+                                       can_attach=can_attach, on_attach=lambda f: self._attach_subtitles(p if can_attach else None, f),
                                        on_remove=lambda: self._remove_subtitles(p),
                                        repo=repo if isinstance(repo, str) else "",
                                        token_store=KeyStore(self._data_dir()), save_repo=save_repo)
         self._present(page, "subtitles", f"Phụ đề dịch sẵn — {p.name or p.id}", on_close=self.refresh_window)
 
-    def _attach_subtitles(self, p: Profile, f) -> None:
-        from app.subtitles import dumps
+    def _attach_subtitles(self, p: Profile | None, f) -> None:
+        """Save the file as the game's subtitles; p None (no game chosen): the game the file's game.exe names."""
+        from app.subtitles import SubtitleError, dumps
 
+        if p is None:
+            if not f.exe:
+                raise SubtitleError("File phụ đề không ghi game.exe: chọn game (nguồn chụp) trước rồi gắn lại.")
+            p = self.profiles.get_or_default(f.exe, f.title)
         path = self._subtitles_path(p.id)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".tmp")

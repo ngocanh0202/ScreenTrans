@@ -1,4 +1,7 @@
 {"cases": [
+  {"name": "byte order mark (Notepad)", "error": false,
+   "text": "\ufeff{\"format\":\"screentrans-subtitles\",\"version\":1,\"game\":{\"title\":\"Story\",\"exe\":\"story.exe\",\"version\":\"1\"},\"entries\":[{\"en\":\"Hi.\",\"vi\":\"Chào.\"}]}",
+   "title": "Story", "exe": "story.exe", "version": "1", "entries": [["Hi.", "Chào."]]},
   {"name": "full file", "error": false,
    "text": "{\"format\":\"screentrans-subtitles\",\"version\":1,\"game\":{\"title\":\"Reverse: 1999\",\"exe\":\"Reverse1999.EXE\",\"version\":\"2.3.0\"},\"source_lang\":\"en\",\"target_lang\":\"vi\",\"generator\":\"na-hook 0.12.0\",\"entries\":[{\"en\":\"Hello there.\",\"vi\":\"Xin chào.\"},{\"en\":\"\",\"vi\":\"Rỗng.\"},{\"en\":\"Bye.\",\"vi\":\"  \"},{\"en\":\"  Hello there.  \",\"vi\":\"Trùng.\"},{\"en\":\"A\\n\\nB\",\"vi\":\"Một\\n\\nHai\"},{\"vi\":\"Thiếu en.\"}]}",
    "title": "Reverse: 1999", "exe": "reverse1999.exe", "version": "2.3.0",

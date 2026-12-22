@@ -53,6 +53,7 @@ Dữ liệu Windows ở `%LOCALAPPDATA%\ScreenTrans` (tray → "Mở thư mục 
 ## Phụ đề dịch sẵn
 
 Mỗi game có tối đa một file phụ đề. Nhập từ file JSON hoặc tải về từ Hugging Face; file được gắn vào game đang chọn.
+Trên Windows, chưa chọn game nào thì file được gắn cho game ghi trong `game.exe` của file.
 
 ```json
 {

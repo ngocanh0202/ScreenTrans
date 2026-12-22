@@ -97,7 +97,8 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private var dataPanel: dev.screentrans.ui.DataPanel? = null
     private val subtitleStore by lazy { SubtitleStore(File(context.filesDir, "subtitles")) }
     private var subtitlesPanel: dev.screentrans.ui.SubtitlesPanel? = null
-    private var subtitlesGame = ""
+    private var subtitlesGame = ""  // empty in an Activity made anew (e.g. back from the file picker): the game now
+        get() = field.ifEmpty { host.gameId() }
     private var subtitleListings: List<SubtitleListing>? = null  // null: being read
     private var subtitleMessage: String? = null
     private var subtitleBusy = false

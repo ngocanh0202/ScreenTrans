@@ -31,7 +31,7 @@ def _text(value) -> str:
 
 def parse(text: str) -> SubtitleFile:
     try:
-        data = json.loads(text)
+        data = json.loads(text.removeprefix("\ufeff"))  # a byte order mark (Notepad's "UTF-8 with BOM")
     except ValueError:
         raise SubtitleError("File phụ đề không đọc được (không phải JSON).") from None
     if not isinstance(data, dict) or data.get("format") != FORMAT:

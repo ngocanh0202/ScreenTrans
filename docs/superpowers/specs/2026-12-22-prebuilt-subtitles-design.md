@@ -51,7 +51,7 @@ JSON UTF-8, đúng như issue na-hook:
 - **Khớp chữ OCR:** đổi chữ đang thấy thành dãy từ `w` (n từ). Dưới 4 từ thì không khớp. Mỗi cụm 3 từ thứ k của `w` bầu
   cho (entry, vị trí − k). Lấy cặp nhiều phiếu nhất. Hòa phiếu thì lấy entry ít cụm hơn (tỉ lệ phiếu cao hơn), vẫn hòa
   thì entry đứng trước, rồi vị trí nhỏ hơn. Phải có ít nhất `max(2, ceil(0,4 × (n − 2)))` phiếu, không thì không khớp.
-- **Vị trí:** từ đầu `s = max(0, vị trí)`, từ cuối `e = min(số từ − 1, s + n − 1)`.
+- **Vị trí:** từ đầu `s = max(0, vị trí)`, từ cuối `e = min(số từ − 1, vị trí + n − 1)` (vị trí có thể âm khi chỉ thấy đuôi đầu entry).
 - **Sang tiếng Việt** (số nguyên, hai nền tảng ra cùng kết quả):
   - Vị trí từ `t` nằm trong đoạn nhỏ thứ i (từ `a_i`, dài `L_i` từ). Nếu số đoạn tiếng Anh bằng số đoạn tiếng Việt thì
     ký tự tiếng Việt là `b_i + (t − a_i) × M_i // L_i`, với `b_i` là chỗ bắt đầu và `M_i` là độ dài (ký tự) của đoạn

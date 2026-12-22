@@ -162,3 +162,28 @@ def test_an_upload_racing_another_one_asks_to_try_again():
     routes[("POST", f"{HF}/api/datasets/{REPO}/commit/main")] = (412, b"parent commit is not the head")
     with pytest.raises(HubError, match="thử lại"):
         upload(FILE, REPO, "hf_write", FakeHttp(routes), today="2026-12-22")
+
+
+def test_an_index_that_cannot_be_read_stops_the_upload():
+    routes = _upload_routes()
+    routes[("GET", f"{HF}/datasets/{REPO}/resolve/c0ffee/index.json")] = (401, b"")  # not "no index": others' games
+    http = FakeHttp(routes)
+    with pytest.raises(HubError):
+        upload(FILE, REPO, "hf_write", http, today="2026-12-22")
+    assert not any(u.endswith("/commit/main") for m, u, *_ in http.seen)
+
+
+def test_a_missing_repo_answering_401_is_created_when_the_token_works():
+    routes = _upload_routes()
+    routes[("GET", f"{HF}/api/datasets/{REPO}/revision/main")] = (401, b"")
+    routes[("GET", f"{HF}/api/whoami-v2")] = (200, b'{"name": "someone"}')
+    routes[("POST", f"{HF}/api/repos/create")] = (200, b"{}")
+    http = FakeHttp(routes)
+    upload(FILE, REPO, "hf_write", http, today="2026-12-22")
+    assert any(u.endswith("/api/repos/create") for m, u, *_ in http.seen)
+    assert "parentCommit" not in _commit_lines(http)[0]["value"]
+    routes[("GET", f"{HF}/api/whoami-v2")] = (401, b"")  # the token itself is wrong
+    http = FakeHttp(routes)
+    with pytest.raises(HubError, match="[Tt]oken"):
+        upload(FILE, REPO, "bad", http, today="2026-12-22")
+    assert not any(u.endswith("/commit/main") or u.endswith("/api/repos/create") for m, u, *_ in http.seen)

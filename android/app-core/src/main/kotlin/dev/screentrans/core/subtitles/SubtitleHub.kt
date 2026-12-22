@@ -34,12 +34,24 @@ object SubtitleHub {
         try {
             val status = c.responseCode
             val stream = if (status in 200..299) c.inputStream else c.errorStream
-            status to (stream?.use { it.readNBytes(MAX_DOWNLOAD + 1) } ?: ByteArray(0))
+            status to (stream?.use { readCapped(it, MAX_DOWNLOAD + 1) } ?: ByteArray(0))
         } finally {
             c.disconnect()
         }
     } catch (e: java.io.IOException) {
         throw SubtitleHubError("Không kết nối được Hugging Face. Kiểm tra mạng rồi thử lại.")
+    }
+
+    /** At most [max] bytes (InputStream.readNBytes is Android 13+ only, minSdk is 29). */
+    private fun readCapped(input: java.io.InputStream, max: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        while (out.size() < max) {
+            val n = input.read(buf, 0, minOf(buf.size, max - out.size()))
+            if (n < 0) break
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
     }
 
     private fun resolve(repo: String, path: String) = "$HF/datasets/$repo/resolve/main/$path"

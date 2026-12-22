@@ -2089,9 +2089,19 @@ def test_subtitles_attached_on_their_page_reach_the_worker_and_the_home_card(qtb
     assert app._window_state().subtitles == ""
 
 
-def test_without_a_game_subtitles_cannot_be_attached(qtbot, tmp_path):
+def test_without_a_game_subtitles_go_to_the_game_the_file_names(qtbot, tmp_path):
+    import pytest
+    from app.subtitles import Entry, SubtitleError, SubtitleFile
+
     app, *_ = _live_app(qtbot, tmp_path, None)
-    FakeSubtitlesPage.script = lambda page: None
+    entries = [Entry("Hello there, how are you today?", "Chào cậu, hôm nay thế nào?")]
+    FakeSubtitlesPage.script = lambda page: page.kw["on_attach"](SubtitleFile("Story", "story.exe", "1", entries))
     app._subtitles_factory = FakeSubtitlesPage
     app.open_subtitles()
     assert not FakeSubtitlesPage.last.kw["can_attach"]
+    assert (tmp_path / "subtitles" / "story.exe.json").is_file()
+    assert not (tmp_path / "subtitles" / "_default.json").exists()
+    FakeSubtitlesPage.script = lambda page: None
+    app.open_subtitles()
+    with pytest.raises(SubtitleError, match="game.exe"):
+        FakeSubtitlesPage.last.kw["on_attach"](SubtitleFile("Story", "", "1", entries))
