@@ -1,0 +1,35 @@
+{
+ "name": "per-mode choices; the old fields are written for older builds",
+ "input": {
+  "id": "g",
+  "one_shot_provider": "hy-mt",
+  "live_provider": "gemini",
+  "live_ocr": "rapid",
+  "live_model": "gemini-2.5-flash",
+  "one_shot_model": 7
+ },
+ "expected": {
+  "id": "g",
+  "name": "",
+  "live": {
+   "scope": "region",
+   "interval_ms": 300,
+   "settle_ms": 250,
+   "change_threshold": 5.0,
+   "style": "match"
+  },
+  "regions": [],
+  "ignore_regions": [],
+  "glossary": null,
+  "overrides": {},
+  "llm_notes": "",
+  "ocr": "auto",
+  "engine": "local",
+  "one_shot_ocr": "auto",
+  "live_ocr": "rapid",
+  "one_shot_provider": "hy-mt",
+  "live_provider": "gemini",
+  "one_shot_model": "",
+  "live_model": "gemini-2.5-flash"
+ }
+}

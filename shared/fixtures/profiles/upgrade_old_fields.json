@@ -1,0 +1,32 @@
+{
+ "name": "an old profile (ocr + engine only) keeps its choice in both modes",
+ "input": {
+  "id": "g",
+  "ocr": "rapid",
+  "engine": "claude"
+ },
+ "expected": {
+  "id": "g",
+  "name": "",
+  "live": {
+   "scope": "region",
+   "interval_ms": 300,
+   "settle_ms": 250,
+   "change_threshold": 5.0,
+   "style": "match"
+  },
+  "regions": [],
+  "ignore_regions": [],
+  "glossary": null,
+  "overrides": {},
+  "llm_notes": "",
+  "ocr": "rapid",
+  "engine": "claude",
+  "one_shot_ocr": "rapid",
+  "live_ocr": "auto",
+  "one_shot_provider": "claude",
+  "live_provider": "claude",
+  "one_shot_model": "",
+  "live_model": ""
+ }
+}

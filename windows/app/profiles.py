@@ -51,6 +51,9 @@ def _positive(v, default, kind=float):
 
 
 ENGINES = ("local", "gemini", "openai", "claude", "kaggle")
+# every translator a profile may name (shared/fixtures/profiles); a platform without one uses "local"
+PROVIDERS = (*ENGINES, "firefox", "google", "hy-mt")
+MODES = ("one_shot", "live")
 
 @dataclass
 class Profile:
@@ -68,8 +71,33 @@ class Profile:
     change_threshold: float = 5.0
     glossary: str | None = None
     overrides: dict[str, str] = field(default_factory=dict)
-    one_shot_provider: str | None = None
+    one_shot_provider: str | None = None  # None: the `engine` field
     live_provider: str | None = None
+    one_shot_ocr: str | None = None       # None: the `ocr` field
+    live_ocr: str = "auto"
+    one_shot_model: str = ""              # "" = the global choice of that translator (settings model / llm models)
+    live_model: str = ""
+
+    def ocr_for(self, mode: str) -> str:
+        return self.live_ocr if mode == "live" else (self.one_shot_ocr or self.ocr)
+
+    def model_for(self, mode: str) -> str:
+        return self.live_model if mode == "live" else self.one_shot_model
+
+    def with_choice(self, mode: str, *, ocr: str | None = None, provider: str | None = None,
+                    model: str | None = None) -> "Profile":
+        """A copy with one mode's OCR / translator / model changed; the other mode keeps its own."""
+        from dataclasses import replace
+
+        live = mode == "live"
+        changes = {}
+        if ocr is not None:
+            changes["live_ocr" if live else "one_shot_ocr"] = ocr
+        if provider is not None:
+            changes["live_provider" if live else "one_shot_provider"] = provider
+        if model is not None:
+            changes["live_model" if live else "one_shot_model"] = model
+        return replace(self, **changes)
 
     def provider(self, mode: str) -> str:
         from app.translate.providers import supports
@@ -108,22 +136,27 @@ class Profile:
             glossary=d["glossary"] if isinstance(d.get("glossary"), str) else None,
             overrides={_norm(k): v for k, v in overrides.items() if isinstance(k, str) and _norm(k)
                        and isinstance(v, str)},
-            one_shot_provider=d["one_shot_provider"] if isinstance(d.get("one_shot_provider"), str) else None,
-            live_provider=d["live_provider"] if isinstance(d.get("live_provider"), str) else None,
+            one_shot_provider=d["one_shot_provider"] if d.get("one_shot_provider") in PROVIDERS else None,
+            live_provider=d["live_provider"] if d.get("live_provider") in PROVIDERS else None,
+            one_shot_ocr=d["one_shot_ocr"] if isinstance(d.get("one_shot_ocr"), str) and d["one_shot_ocr"] else None,
+            live_ocr=d["live_ocr"] if isinstance(d.get("live_ocr"), str) and d["live_ocr"] else "auto",
+            one_shot_model=d["one_shot_model"] if isinstance(d.get("one_shot_model"), str) else "",
+            live_model=d["live_model"] if isinstance(d.get("live_model"), str) else "",
         )
 
     def to_json(self) -> dict:
+        once = self.provider("one_shot")
         data = {
-            "id": self.id, "name": self.name, "ocr": self.ocr, "engine": self.engine, "llm_notes": self.llm_notes,
+            "id": self.id, "name": self.name, "ocr": self.ocr_for("one_shot"),
+            "engine": once if once in ENGINES else "local",  # older builds read these two
+            "llm_notes": self.llm_notes,
             "live": {"scope": self.scope, "style": self.style, "interval_ms": self.interval_ms, "settle_ms": self.settle_ms,
                      "change_threshold": self.change_threshold},
             "regions": [list(r) for r in self.regions], "ignore_regions": [list(r) for r in self.ignore],
             "glossary": self.glossary, "overrides": dict(self.overrides),
         }
-        if self.one_shot_provider is not None:
-            data["one_shot_provider"] = self.provider("one_shot")
-        if self.live_provider is not None:
-            data["live_provider"] = self.provider("live")
+        data.update(one_shot_ocr=self.ocr_for("one_shot"), live_ocr=self.live_ocr, one_shot_provider=once,
+                    live_provider=self.provider("live"), one_shot_model=self.one_shot_model, live_model=self.live_model)
         return data
 
 

@@ -84,7 +84,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         SettingsValues(
             readable = p.style == "classic", textScale = prefs.textScale,
             growLong = prefs.longText != "shrink", game = repo.label(p.id),
-            ocrEngine = prefs.ocrEngine, translation = translationName(p.engine), screenScope = p.scope == "screen",
+            ocrEngine = prefs.ocrEngine, translation = translationName(p.providerFor(dev.screentrans.core.profile.Profile.ONE_SHOT)), screenScope = p.scope == "screen",
             ocrScale = prefs.ocrScale,
         )
     }
@@ -172,7 +172,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             popup.menu.add(label).setOnMenuItemClickListener {
                 val changedModel = prefs.modelId != id
                 prefs.modelId = id
-                repo.save(profile(p.id).copy(engine = "local"))
+                repo.save(profile(p.id).withEngine("local"))
                 host.changed(if (changedModel) SettingsChange.MODEL else SettingsChange.GAME)
                 true
             }
@@ -399,7 +399,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             }
             if (e.engine == "kaggle") prefs.kaggleUrl = e.kaggleUrl
             prefs.dailyLimit = e.dailyLimit
-            repo.save(profile(p.id).copy(engine = e.engine, llmNotes = e.notes))  // the game the panel showed
+            repo.save(profile(p.id).withEngine(e.engine).copy(llmNotes = e.notes))  // the game the panel showed
             if (e.localModelId.isNotEmpty() && e.localModelId != prefs.modelId) {
                 prefs.modelId = e.localModelId
                 host.changed(SettingsChange.MODEL)  // reloads the model, then sends the game again

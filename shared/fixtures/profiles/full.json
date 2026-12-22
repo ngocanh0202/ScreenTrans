@@ -66,6 +66,12 @@
   },
   "ocr": "rapid",
   "engine": "claude",
-  "llm_notes": "Reverse: 1999.\nVertin: nữ, gọi Sonetto là \"em\"."
+  "llm_notes": "Reverse: 1999.\nVertin: nữ, gọi Sonetto là \"em\".",
+  "one_shot_ocr": "rapid",
+  "live_ocr": "auto",
+  "one_shot_provider": "claude",
+  "live_provider": "claude",
+  "one_shot_model": "",
+  "live_model": ""
  }
 }

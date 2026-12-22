@@ -362,7 +362,7 @@ class TrayApp(QObject):
             live_scope=("screen" if selected.scope == "whole" else "region") if selected is not None else p.scope,
             style=self._window_profile().style,
             text_scale=self.config.overlay.text_scale,
-            opacity=self.config.overlay.opacity, ocr=p.ocr if p.ocr != "auto" else "windows",
+            opacity=self.config.overlay.opacity, ocr=p.ocr_for("one_shot") if p.ocr_for("one_shot") != "auto" else "windows",
             ocr_scale=self.config.ocr.upscale,
             region_hotkey=display_combo(hk.translate_region), fullscreen_hotkey=display_combo(hk.translate_fullscreen),
             live_hotkey=display_combo(hk.toggle_live), edit_hotkey=display_combo(hk.edit_last),
@@ -1130,7 +1130,7 @@ class TrayApp(QObject):
             image, origin, mode = image.crop((x, y, x + w, y + h)), (left + x, top + y), "region"
         job = Job(next(self._ids), mode, image, origin, desktop=mode == "fullscreen")
         profile = self._profile()
-        session = ScreenSession(job.id, frame.source_id, capture.scope, "one_shot", profile.id, profile.ocr,
+        session = ScreenSession(job.id, frame.source_id, capture.scope, "one_shot", profile.id, profile.ocr_for("one_shot"),
                                 self._available_provider(profile, "one_shot"), self.config.translator.model, capture.revision,
                                 frame.geometry_revision, "translating")
         self._selected_one_shot, self._selected_ticket = session, session.issue(job.id)
@@ -1581,7 +1581,7 @@ class TrayApp(QObject):
         if engine not in [e.name for e in engines.WINDOWS] or not engines.available(engine):
             engine = "windows"
         p = self._window_profile()
-        p.ocr = engine
+        p.ocr = p.one_shot_ocr = engine
         self.profiles.save(p)
         self._worker_game = None
         if self.live is not None and self.live.running:
@@ -1717,7 +1717,7 @@ class TrayApp(QObject):
                                 "Toàn màn hình": display_combo(hk.translate_fullscreen),
                                 "Bật/tắt Live": display_combo(hk.toggle_live),
                                 "Sửa bản dịch": display_combo(hk.edit_last)},
-                               p0.ocr if p0.ocr != "auto" else "windows",
+                               p0.ocr_for("one_shot") if p0.ocr_for("one_shot") != "auto" else "windows",
                                engine=p0.engine, llm_models=llm["models"], llm_live_models=llm["live_models"],
                                kaggle_url=llm["kaggle_url"],
                                daily_limit=llm["daily_limit"],
@@ -1768,16 +1768,16 @@ class TrayApp(QObject):
         engine_changed = (provider_changed or (not split and v.engine != p.engine) or bool(v.keys)
                           or bool(v.delete_keys) or bool(v.google_key) or v.delete_google_key or new_llm != llm
                           or v.llm_notes != p.llm_notes)
-        ocr_changed = v.ocr != (p.ocr if p.ocr != "auto" else "windows") or engine_changed
+        ocr_changed = v.ocr != (p.ocr_for("one_shot") if p.ocr_for("one_shot") != "auto" else "windows") or engine_changed
         style_changed = v.style in ("classic", "match") and v.style != p.style
         if style_changed:
             p.style = v.style
         if ocr_changed:
-            p.ocr, p.llm_notes = v.ocr, v.llm_notes
+            p.ocr, p.one_shot_ocr, p.llm_notes = v.ocr, v.ocr, v.llm_notes  # the settings page's OCR is one-shot's
             if split:
                 p.one_shot_provider, p.live_provider = v.one_shot_provider, v.live_provider
-            else:
-                p.engine = v.engine
+            else:  # one engine for the game: both modes (a saved profile names each mode's translator)
+                p.engine = p.one_shot_provider = p.live_provider = v.engine
         if ocr_changed or style_changed:
             self.profiles.save(p)
         if ocr_changed:
@@ -2006,7 +2006,7 @@ class TrayApp(QObject):
         user = self._user_glossary(p.id)
         glossaries = ([str(user)] if user.exists() else []) + [str(g) for g in game_glossaries()] + [str(COMMON_GLOSSARY)]
         self._set_game_job = next(self._ids)
-        payload = {"game": p.id, "glossaries": glossaries, "overrides": dict(p.overrides), "ocr": p.ocr,
+        payload = {"game": p.id, "glossaries": glossaries, "overrides": dict(p.overrides), "ocr": p.ocr_for("one_shot"),
                    "engine": p.engine, "llm": self._llm_payload(p), "auto_overrides": self._auto_overrides(p.id),
                    "data_dir": str(self._data_dir())}
         if self.selected_capture is not None:

@@ -30,12 +30,35 @@ data class Profile(
     val changeThreshold: Double = 5.0,
     val glossary: String? = null,
     val overrides: Map<String, String> = emptyMap(),
+    /** Per-mode choices ("one_shot" | "live"); null / "" follow the old fields or the global choice. */
+    val oneShotProvider: String? = null,
+    val liveProvider: String? = null,
+    val oneShotOcr: String? = null,
+    val liveOcr: String = "auto",
+    val oneShotModel: String = "",
+    val liveModel: String = "",
 ) {
+    fun ocrFor(mode: String): String = if (mode == LIVE) liveOcr else oneShotOcr ?: ocr
+
+    /** The translator named for [mode] (Windows-only ones included: the engine maps what it lacks to "local"). */
+    fun providerFor(mode: String): String = (if (mode == LIVE) liveProvider else oneShotProvider) ?: engine
+
+    fun modelFor(mode: String): String = if (mode == LIVE) liveModel else oneShotModel
+
+    /** One translator for the whole game (the LLM page): both modes use it. */
+    fun withEngine(engine: String): Profile = copy(engine = engine, oneShotProvider = engine, liveProvider = engine)
+
+    /** One mode's choice changed; the other mode keeps its own. */
+    fun withChoice(mode: String, ocr: String? = null, provider: String? = null, model: String? = null): Profile =
+        if (mode == LIVE) copy(liveOcr = ocr ?: liveOcr, liveProvider = provider ?: liveProvider, liveModel = model ?: liveModel)
+        else copy(oneShotOcr = ocr ?: oneShotOcr, oneShotProvider = provider ?: oneShotProvider, oneShotModel = model ?: oneShotModel)
+
     fun serialize(): String = JsonObject().apply {
         addProperty("id", id)
         addProperty("name", name)
-        addProperty("ocr", ocr)
-        addProperty("engine", engine)
+        val once = providerFor(ONE_SHOT)
+        addProperty("ocr", ocrFor(ONE_SHOT))
+        addProperty("engine", if (once in ENGINES) once else "local")  // older builds read these two
         addProperty("llm_notes", llmNotes)
         add("live", JsonObject().apply {
             addProperty("scope", scope)
@@ -48,12 +71,22 @@ data class Profile(
         add("ignore_regions", rects(ignore))
         add("glossary", glossary?.let { JsonPrimitive(it) } ?: JsonNull.INSTANCE)
         add("overrides", JsonObject().apply { overrides.forEach { (k, v) -> addProperty(k, v) } })
+        addProperty("one_shot_ocr", ocrFor(ONE_SHOT))
+        addProperty("live_ocr", liveOcr)
+        addProperty("one_shot_provider", once)
+        addProperty("live_provider", providerFor(LIVE))
+        addProperty("one_shot_model", oneShotModel)
+        addProperty("live_model", liveModel)
     }.toString()
 
     companion object {
         const val DEFAULT_ID = "_default"
         private val SCOPES = setOf("region", "screen")
         val ENGINES = setOf("local", "gemini", "openai", "claude", "kaggle")
+        /** Every translator a profile may name (shared/fixtures/profiles). */
+        val PROVIDERS = ENGINES + setOf("firefox", "google", "hy-mt")
+        const val ONE_SHOT = "one_shot"
+        const val LIVE = "live"
         private val STYLES = setOf("match", "classic")
 
         private fun rects(list: List<List<Double>>) = JsonArray().apply {
@@ -118,6 +151,12 @@ data class Profile(
                         if (key.isNotEmpty() && value != null) put(key, value)
                     }
                 },
+                oneShotProvider = str(o["one_shot_provider"])?.takeIf { it in PROVIDERS },
+                liveProvider = str(o["live_provider"])?.takeIf { it in PROVIDERS },
+                oneShotOcr = str(o["one_shot_ocr"])?.takeIf { it.isNotEmpty() },
+                liveOcr = str(o["live_ocr"])?.takeIf { it.isNotEmpty() } ?: "auto",
+                oneShotModel = str(o["one_shot_model"]) ?: "",
+                liveModel = str(o["live_model"]) ?: "",
             )
         }
     }

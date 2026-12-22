@@ -1,0 +1,33 @@
+{
+ "name": "an unknown provider follows the old engine field",
+ "input": {
+  "id": "g",
+  "engine": "openai",
+  "live_provider": "babelfish",
+  "one_shot_ocr": ""
+ },
+ "expected": {
+  "id": "g",
+  "name": "",
+  "live": {
+   "scope": "region",
+   "interval_ms": 300,
+   "settle_ms": 250,
+   "change_threshold": 5.0,
+   "style": "match"
+  },
+  "regions": [],
+  "ignore_regions": [],
+  "glossary": null,
+  "overrides": {},
+  "llm_notes": "",
+  "ocr": "auto",
+  "engine": "openai",
+  "one_shot_ocr": "auto",
+  "live_ocr": "auto",
+  "one_shot_provider": "openai",
+  "live_provider": "openai",
+  "one_shot_model": "",
+  "live_model": ""
+ }
+}

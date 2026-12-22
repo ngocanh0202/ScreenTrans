@@ -71,6 +71,12 @@
   },
   "ocr": "auto",
   "engine": "local",
-  "llm_notes": ""
+  "llm_notes": "",
+  "one_shot_ocr": "auto",
+  "live_ocr": "auto",
+  "one_shot_provider": "local",
+  "live_provider": "local",
+  "one_shot_model": "",
+  "live_model": ""
  }
 }
