@@ -431,3 +431,16 @@ def test_home_has_no_ocr_scale(qtbot):
     assert not hasattr(window, "ocr_scale_combo")
     assert all("nhận diện" not in combo.accessibleName().lower() for combo in window.findChildren(QComboBox))
     assert any("Độ nhận diện chữ" in label.text() and "Cài đặt" in label.text() for label in window.findChildren(QLabel))
+
+
+def test_cloud_translators_list_their_models(qtbot):
+    opus = replace(CATALOG[0], status="Đã tải · Đang dùng cho Dịch một lần", used_for=("one_shot",))
+    catalog = (opus,) + CATALOG[1:3] + (CatalogItem("gemini", "", "online", "Gemini", "ready", "Đã có khóa · Đang dùng cho Live",
+                                         ("live",)),)
+    state = replace(CAPTURE, catalog=catalog, cloud_models={"gemini": ("gemini-2.5-flash", "gemini-2.5-pro")},
+                    translator_choice={"one_shot": ("local", "opus-mt-en-vi"), "live": ("gemini", "gemini-2.5-pro")})
+    window = _window(qtbot, state)
+    rows = [window.live_model.itemData(i) for i in range(window.live_model.count())]
+    assert ("gemini", "gemini-2.5-flash") in rows and ("gemini", "gemini-2.5-pro") in rows  # spec decision 1
+    assert window.live_model.currentData() == ("gemini", "gemini-2.5-pro")
+    assert window.one_shot_model.currentData() == ("local", "opus-mt-en-vi")

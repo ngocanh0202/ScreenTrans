@@ -855,11 +855,14 @@ def test_home_switches_offline_and_online_models_independently(qtbot, tmp_path, 
     assert app._profile().provider("live") == "local"
     choose(window.live_model, "hy-mt", "")
     assert app._profile().provider("live") == "hy-mt"
+    from app.translate.remote import DEFAULT_MODELS
+
     KeyStore(tmp_path).set("gemini", "AIza-1")
-    choose(window.live_model, "gemini", "")
+    choose(window.live_model, "gemini", DEFAULT_MODELS["gemini"])  # one row per suggested model (spec decision 1)
     assert app._profile().provider("live") == "gemini"
     assert "llm" not in load_settings(tmp_path)  # the game's choice, nothing app-wide
-    assert window.one_shot_model.currentData() == ("hy-mt", "") and window.live_model.currentData() == ("gemini", "")
+    assert window.one_shot_model.currentData() == ("hy-mt", "")
+    assert window.live_model.currentData() == ("gemini", DEFAULT_MODELS["gemini"])
     assert window.isVisible()
     app.selected_capture.shutdown()
 

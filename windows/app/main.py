@@ -375,6 +375,7 @@ class TrayApp(QObject):
             capture_enabled=selected is not None, capture_kind=source.kind if source else "",
             capture_label=source.label if source else "Chưa chọn nguồn chụp",
             catalog=tuple(self._catalog(p)),
+            **self._cloud_choices(p),
             one_shot_ocr=self._ocr_choice(p, "one_shot"), live_ocr=self._ocr_choice(p, "live"),
             **self._in_use_lines(p),
         )
@@ -426,6 +427,34 @@ class TrayApp(QObject):
         rows += [ModelRow(mid, mid, "missing", None, None, 0, False, mid == default)
                  for mid in self._model_ids() if mid not in known]
         return build_catalog(model_rows=rows, **{k: v for k, v in self._catalog_inputs(p).items() if k != "has_source"})
+
+    def _cloud_model(self, engine: str, mode: str) -> str:
+        """A cloud translator's app-wide model for `mode` (the game names none: spec decision 1)."""
+        from app.translate.remote import DEFAULT_MODELS
+
+        llm = self._llm_settings()
+        live = llm["live_models"].get(engine, "") if mode == "live" else ""
+        return live or llm["models"].get(engine, "") or DEFAULT_MODELS.get(engine, "")
+
+    def _cloud_choices(self, p: Profile) -> dict:
+        """Home rows for each suggested model of a cloud translator, and the model each mode uses."""
+        from app.translate.remote import SUGGESTED_MODELS
+
+        models = {e: tuple(m for m in dict.fromkeys([self._cloud_model(e, "one_shot"),
+                                                       *[p.model_for(mode) for mode in MODES if p.provider(mode) == e],
+                                                       *SUGGESTED_MODELS.get(e, ())]) if m)
+                  for e in SUGGESTED_MODELS}
+        choice = {}
+        for mode in MODES:
+            provider = p.provider(mode)
+            if provider == "local":
+                model = p.model_for(mode) or self.config.translator.model
+            elif provider in SUGGESTED_MODELS:
+                model = p.model_for(mode) or self._cloud_model(provider, mode)
+            else:
+                model = ""
+            choice[mode] = (provider, model)
+        return {"cloud_models": models, "translator_choice": choice}
 
     def _catalog_inputs(self, p: Profile) -> dict:
         """Everything but the Marian models for translate.catalog (the model page reads those itself)."""
@@ -501,6 +530,8 @@ class TrayApp(QObject):
         if provider == "local" and model and model not in self._model_ids():
             return
         profile = self._window_profile()
+        if provider not in ("local", "hy-mt", "firefox") and model == self._cloud_model(provider, mode):
+            model = ""  # the app-wide model: the mode keeps following it (spec decision 1)
         if (profile.provider(mode), profile.model_for(mode)) == (provider, model):
             return
         profile = profile.with_choice(mode, provider=provider, model=model)

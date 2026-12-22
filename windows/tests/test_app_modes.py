@@ -191,3 +191,17 @@ def test_another_game_forgets_what_the_last_one_used(app):
 def test_a_cloud_choice_without_key_resolves_to_the_local_model(app):
     p = app._window_profile().with_choice("live", provider="gemini")
     assert app._resolve(p, "live") == ("local", "", "Chưa có khóa API")
+
+
+def test_a_cloud_model_is_kept_per_mode_unless_it_is_the_app_wide_one(app, tmp_path):
+    from app.secrets import KeyStore
+    from app.translate.remote import DEFAULT_MODELS
+
+    KeyStore(tmp_path).set("claude", "sk-1")
+    app._select_home_translation("live", "claude", "claude-sonnet-5-5")
+    assert app._window_profile().model_for("live") == "claude-sonnet-5-5"
+    state = app._window_state()
+    assert state.translator_choice["live"] == ("claude", "claude-sonnet-5-5")
+    assert "claude-sonnet-5-5" in state.cloud_models["claude"]
+    app._select_home_translation("live", "claude", DEFAULT_MODELS["claude"])
+    assert app._window_profile().model_for("live") == ""  # follows the app-wide model (spec decision 1)

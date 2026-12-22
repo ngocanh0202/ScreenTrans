@@ -48,6 +48,8 @@ class MainWindowState:
     style: str = "match"
     loading: tuple[int, int] | None = None  # (done, total) MB; (0, 0) busy, progress unknown; None: idle
     catalog: tuple = ()                    # translate.catalog.CatalogItem rows: offline then online, with status
+    cloud_models: dict = field(default_factory=dict)  # cloud provider -> its models (the app-wide one first)
+    translator_choice: dict = field(default_factory=dict)  # mode -> (provider, model) the game chose (model resolved)
     one_shot_ocr: str = "windows"
     live_ocr: str = "windows"
     in_use_ocr: dict = field(default_factory=dict)         # mode -> OCR really used (" — <reason>" on a fallback)
@@ -242,6 +244,7 @@ class MainWindow(QMainWindow):
         self.quick_translation_group = quick.parentWidget()
         self.one_shot_model, self.live_model = QComboBox(), QComboBox()
         self._catalog = None
+        self._cloud_models = None
         grid = self._mode_grid()
         for mode, combo, caption in (("one_shot", self.one_shot_model, "Dịch một lần"), ("live", self.live_model, "Live")):
             combo.setAccessibleName(f"Bộ dịch cho {caption}")
@@ -422,21 +425,29 @@ class MainWindow(QMainWindow):
         from app.translate.providers import supports
 
         for mode, combo in (("one_shot", self.one_shot_model), ("live", self.live_model)):
-            if self._catalog != state.catalog:
+            if (self._catalog, self._cloud_models) != (state.catalog, state.cloud_models):
                 combo.clear()
                 for title, group in (("Ngoại tuyến", "offline"), ("Trực tuyến", "online")):
                     add_connection_heading(combo, title)
                     for item in state.catalog:
-                        if item.group == group and supports(item.provider, mode):
-                            add_status_item(combo, item.label, (item.provider, item.model), item.status)
-            chosen = next((item for item in state.catalog if mode in item.used_for), None)
-            wanted = (chosen.provider, chosen.model) if chosen is not None else None
+                        if item.group != group or not supports(item.provider, mode):
+                            continue
+                        # spec decision 1: each suggested model of a cloud translator under its name
+                        for model in state.cloud_models.get(item.provider) or (item.model,):
+                            label = f"{item.label} · {model}" if item.group == "online" and model else item.label
+                            add_status_item(combo, label, (item.provider, model), item.status)
+            wanted = state.translator_choice.get(mode)  # the profile's choice (shown with or without a source)
+            if wanted is None:
+                chosen = next((item for item in state.catalog if mode in item.used_for), None)
+                wanted = (chosen.provider, chosen.model) if chosen is not None else None
+            chosen = next((item for item in state.catalog if wanted and item.provider == wanted[0]
+                           and (item.group == "online" or item.model == wanted[1])), None)
             combo.setCurrentIndex(next((row for row in range(combo.count()) if combo.itemData(row) == wanted), -1))
             text = state.in_use_translator.get(mode, "")
             if chosen is not None and chosen.state in ("downloading", "failed", "no_key", "no_url"):
                 text = f"{text} · {chosen.status.split(' · Đang dùng')[0]}"  # why the choice is not running yet
             self._show_in_use(("translator", mode), text)
-        self._catalog = state.catalog
+        self._catalog, self._cloud_models = state.catalog, state.cloud_models
 
     def _translation_selected(self, mode: str, combo: QComboBox, index: int) -> None:
         choice = combo.itemData(index)
