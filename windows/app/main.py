@@ -1727,7 +1727,7 @@ class TrayApp(QObject):
         states = {
             "google": "Đã có khóa · chỉ gửi văn bản OCR khi được chọn." if keys.get("google") else "Cần API key.",
             "firefox": ("Sẵn sàng" if node and node.is_file() and script.is_file() else "Thiếu bộ chạy Windows.")
-                       if model else "Cần chuẩn bị mô hình.",
+                       if model else "Tải mô hình trong Quản lý model.",
             "hy-mt": "Sẵn sàng · Live có độ trễ tùy CPU." if assets.hy_mt_ready(data_dir)
                      else "Tải mô hình trong Quản lý model.",
         }
