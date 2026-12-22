@@ -1,0 +1,19 @@
+{"cases": [
+  {"name": "full file", "error": false,
+   "text": "{\"format\":\"screentrans-subtitles\",\"version\":1,\"game\":{\"title\":\"Reverse: 1999\",\"exe\":\"Reverse1999.EXE\",\"version\":\"2.3.0\"},\"source_lang\":\"en\",\"target_lang\":\"vi\",\"generator\":\"na-hook 0.12.0\",\"entries\":[{\"en\":\"Hello there.\",\"vi\":\"Xin chào.\"},{\"en\":\"\",\"vi\":\"Rỗng.\"},{\"en\":\"Bye.\",\"vi\":\"  \"},{\"en\":\"  Hello there.  \",\"vi\":\"Trùng.\"},{\"en\":\"A\\n\\nB\",\"vi\":\"Một\\n\\nHai\"},{\"vi\":\"Thiếu en.\"}]}",
+   "title": "Reverse: 1999", "exe": "reverse1999.exe", "version": "2.3.0",
+   "entries": [["Hello there.", "Xin chào."], ["A\n\nB", "Một\n\nHai"]]},
+  {"name": "game fields optional", "error": false,
+   "text": "{\"format\":\"screentrans-subtitles\",\"version\":1,\"entries\":[{\"en\":\"Hi.\",\"vi\":\"Chào.\"}]}",
+   "title": "", "exe": "", "version": "", "entries": [["Hi.", "Chào."]]},
+  {"name": "not json", "error": true, "text": "hello"},
+  {"name": "not an object", "error": true, "text": "[1, 2]"},
+  {"name": "other format", "error": true,
+   "text": "{\"format\":\"something-else\",\"version\":1,\"entries\":[{\"en\":\"Hi.\",\"vi\":\"Chào.\"}]}"},
+  {"name": "newer version", "error": true,
+   "text": "{\"format\":\"screentrans-subtitles\",\"version\":2,\"entries\":[{\"en\":\"Hi.\",\"vi\":\"Chào.\"}]}"},
+  {"name": "no usable entry", "error": true,
+   "text": "{\"format\":\"screentrans-subtitles\",\"version\":1,\"entries\":[{\"en\":\"Hi.\",\"vi\":\"\"}]}"},
+  {"name": "entries not a list", "error": true,
+   "text": "{\"format\":\"screentrans-subtitles\",\"version\":1,\"entries\":{\"en\":\"Hi.\"}}"}
+]}

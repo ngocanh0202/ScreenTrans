@@ -42,21 +42,23 @@ JSON UTF-8, đúng như issue na-hook:
 
 ## So khớp (luật chung, fixture `shared/fixtures/subtitles/`)
 
-- **Từ:** chữ thường (`casefold` / `lowercase(Locale.ROOT)`), mỗi từ là một dãy chữ cái hoặc chữ số liền nhau (Unicode).
-  Placeholder bỏ trước khi tách từ.
+- **Từ:** chữ thường (`lower()` / `lowercase(Locale.ROOT)`), mỗi từ là một dãy chữ cái hoặc chữ số liền nhau (Unicode).
+  Placeholder (`{…}`, `%s`, `%d`, `%1$s`, `%@`) bỏ trước khi tách từ; giá trị thật của nó trên màn hình chỉ làm hỏng vài
+  cụm quanh nó, đoạn dài vẫn khớp.
 - **Đoạn nhỏ:** tách bằng một dòng trống (`\n` + khoảng trắng + `\n`).
-- **Chỉ mục:** mỗi cụm 3 từ liền nhau của mỗi entry → (entry, vị trí từ).
+- **Chỉ mục:** mỗi cụm 3 từ liền nhau của mỗi entry → (entry, vị trí từ). Cụm xuất hiện quá 64 lần trong cả file (câu
+  rất phổ biến) không được bầu.
 - **Khớp chữ OCR:** đổi chữ đang thấy thành dãy từ `w` (n từ). Dưới 4 từ thì không khớp. Mỗi cụm 3 từ thứ k của `w` bầu
-  cho (entry, vị trí − k). Lấy cặp nhiều phiếu nhất. Hòa phiếu thì lấy entry có tỉ lệ phiếu / số cụm của entry cao hơn,
-  vẫn hòa thì entry đứng trước. Phải có ít nhất `max(2, ceil(0,4 × (n − 2)))` phiếu, không thì không khớp.
+  cho (entry, vị trí − k). Lấy cặp nhiều phiếu nhất. Hòa phiếu thì lấy entry ít cụm hơn (tỉ lệ phiếu cao hơn), vẫn hòa
+  thì entry đứng trước, rồi vị trí nhỏ hơn. Phải có ít nhất `max(2, ceil(0,4 × (n − 2)))` phiếu, không thì không khớp.
 - **Vị trí:** từ đầu `s = max(0, vị trí)`, từ cuối `e = min(số từ − 1, s + n − 1)`.
 - **Sang tiếng Việt** (số nguyên, hai nền tảng ra cùng kết quả):
   - Vị trí từ `t` nằm trong đoạn nhỏ thứ i (từ `a_i`, dài `L_i` từ). Nếu số đoạn tiếng Anh bằng số đoạn tiếng Việt thì
     ký tự tiếng Việt là `b_i + (t − a_i) × M_i // L_i`, với `b_i` là chỗ bắt đầu và `M_i` là độ dài (ký tự) của đoạn
     tiếng Việt thứ i.
   - Số đoạn khác nhau: `t × len(vi) // số từ`.
-- **Bản dịch cần vẽ:** từ ký tự của `s` đến ký tự của `e + 1` (`e` là từ cuối thì đến hết). Đầu lùi về đầu từ, cuối tiến
-  tới hết từ, bỏ khoảng trắng hai đầu. Thấy từ đầu tiên của entry (`s = 0`) thì bắt đầu từ ký tự 0.
+- **Bản dịch cần vẽ:** từ ký tự của `s` đến ký tự của `e + 1` (`e` là từ cuối thì đến hết). Đầu đang giữa một từ thì lùi về
+  đầu từ đó; cuối đang giữa một từ thì tiến tới hết từ đó; bỏ khoảng trắng hai đầu. Thấy từ đầu tiên của entry (`s = 0`) thì bắt đầu từ ký tự 0.
 
 ## Hiển thị
 
