@@ -21,7 +21,7 @@ Ngay trên màn hình chính của Windows, mục **Bộ dịch** nhóm model th
 
 **X** và **Alt+F4** ẩn cửa sổ về khay, giữ Live và phím tắt. Chọn **Mở ScreenTrans** từ khay để mở lại. **Thoát** dừng ứng dụng và các tiến trình hỗ trợ.
 
-Windows và Android kiểm tra phiên bản ổn định `vX.Y.Z` khi mở app, tối đa một lần mỗi ngày. Khi có bản mới, Windows tải rồi cài khi bấm **Cập nhật & khởi động lại**. Android tải APK và mở trình cài đặt hệ thống để bạn xác nhận. Android yêu cầu APK cập nhật được ký bằng cùng khóa với bản đã cài.
+Windows và Android kiểm tra phiên bản ổn định `vX.Y.Z` khi mở app, tối đa một lần mỗi ngày. Khi có bản mới, Windows tải rồi cài khi bấm **Cập nhật & khởi động lại**. Bản mới thay hẳn bản cũ: thư mục sao lưu tạm và file tải về bị xóa sau khi cài xong. Android tải APK và mở trình cài đặt hệ thống để bạn xác nhận. APK đã cài được xóa khi mở app lần sau. Android yêu cầu APK cập nhật được ký bằng cùng khóa với bản đã cài.
 
 ## Tính năng
 
