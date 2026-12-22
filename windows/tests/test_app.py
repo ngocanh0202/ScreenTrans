@@ -751,9 +751,11 @@ def test_changing_live_provider_while_live_runs_prepares_live_again(qtbot, tmp_p
     for job in [j for j in worker.jobs if j.mode == "prepare"]:
         worker.job_done.emit(job.id, [])
     before = [j.id for j in worker.jobs if j.mode == "prepare"]
-    options, _, live = app._home_translation_options(app._window_profile())
-    option = next(o for o in options if o[0] not in ("local", live[0]) and supports(o[0], "live"))
-    app._select_home_translation("live", option[0], option[2])
+    from app.secrets import KeyStore
+
+    KeyStore(tmp_path).set("gemini", "AIza-1")  # a cloud translator that is ready: no download, no settings page
+    assert supports("gemini", "live") and app._window_profile().provider("live") != "gemini"
+    app._select_home_translation("live", "gemini", "")
     again = [j for j in worker.jobs if j.mode == "prepare" and j.id not in before]
     assert [j.payload for j in again] == [{"mode": "live"}]
     app.stop_live()
@@ -809,6 +811,7 @@ def test_full_source_batches_overlay_positions_and_skips_the_covered_text(qtbot,
 def test_home_switches_offline_and_online_models_independently(qtbot, tmp_path, monkeypatch):
     from app.gui.models_dialog import ModelsDialog
     from app.gui.settings_dialog import load_settings
+    from app.secrets import KeyStore
     from app.translate import assets
 
     installed = False
@@ -822,8 +825,11 @@ def test_home_switches_offline_and_online_models_independently(qtbot, tmp_path, 
     app, factory, _, _, _ = _app(qtbot, tmp_path=tmp_path, capture_backend=FakeCaptureBackend())
     factory.workers[0].ready.emit()
     window = app.window
-    combo = window.translation_model
-    assert not any(combo.itemData(row) == ("hy-mt", "") for row in range(combo.count()))
+
+    def rows(combo):
+        return [combo.itemData(row) for row in range(combo.count())]
+
+    assert ("hy-mt", "") in rows(window.one_shot_model)  # listed before it is downloaded, with its status
     app._models_factory = lambda *args, **kwargs: ModelsDialog(*args, **kwargs, fetch=lambda _: [], background=False)
     app.open_models()
     manager = window.pages()[-1]
@@ -833,23 +839,22 @@ def test_home_switches_offline_and_online_models_independently(qtbot, tmp_path, 
     assert not manager.hy_mt_download.isEnabled()
     manager.accept()
 
-    def choose(provider, model):
-        index = next(row for row in range(combo.count()) if combo.itemData(row) == (provider, model))
+    def choose(combo, provider, model):
+        index = rows(combo).index((provider, model))
         combo.setCurrentIndex(index)
         combo.activated.emit(index)
 
-    choose("hy-mt", "")
+    choose(window.one_shot_model, "hy-mt", "")
     assert app._profile().provider("one_shot") == "hy-mt"
     assert app._profile().provider("live") == "local"
-    window.translation_mode.setCurrentIndex(window.translation_mode.findData("live"))
-    choose("hy-mt", "")
+    choose(window.live_model, "hy-mt", "")
     assert app._profile().provider("live") == "hy-mt"
-    choose("gemini", "gemini-3.5-flash-lite")
+    KeyStore(tmp_path).set("gemini", "AIza-1")
+    choose(window.live_model, "gemini", "")
     assert app._profile().provider("live") == "gemini"
-    assert app._profile().model_for("live") == "gemini-3.5-flash-lite"  # the game's choice, not app-wide
-    assert "live_models" not in load_settings(tmp_path).get("llm", {})
-    window.translation_mode.setCurrentIndex(window.translation_mode.findData("one_shot"))
-    assert combo.currentData() == ("hy-mt", "") and window.isVisible()
+    assert "llm" not in load_settings(tmp_path)  # the game's choice, nothing app-wide
+    assert window.one_shot_model.currentData() == ("hy-mt", "") and window.live_model.currentData() == ("gemini", "")
+    assert window.isVisible()
     app.selected_capture.shutdown()
 
 
@@ -1451,7 +1456,6 @@ def test_worker_and_dialog_changes_refresh_window(qtbot, tmp_path):
     assert (state.text_scale, state.opacity, state.ocr, state.ocr_scale) == (1.25, 0.8, "rapid", 1.5)
     assert app.window.scale_stepper.label.text() == "125%"
     assert app.window.opacity_stepper.label.text() == "80%"
-    assert app.window.ocr_scale_combo.currentData() == 1.5
     assert app.config.overlay.long_text == "shrink"
 
 
@@ -1481,7 +1485,7 @@ def test_quick_display_settings_preserve_llm_and_restart_live(qtbot, tmp_path):
 
     app.window.scale_changed.emit(1.25)
     app.window.opacity_changed.emit(1.0)
-    app.window.ocr_scale_changed.emit(2.0)
+    app.set_ocr_scale(2.0)
 
     saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
     assert app.live.running
@@ -1527,7 +1531,7 @@ def test_quick_ocr_updates_profile_and_worker(qtbot, tmp_path, monkeypatch):
     app._send_set_game(app._profile())
     jobs_before = len(factory.workers[0].all_jobs)
 
-    app.window.ocr_changed.emit("rapid")
+    app.window.ocr_changed.emit("one_shot", "rapid")
 
     profile = ProfileStore(tmp_path / "profiles").get("game.exe")
     assert profile.ocr == "rapid"
@@ -1535,7 +1539,7 @@ def test_quick_ocr_updates_profile_and_worker(qtbot, tmp_path, monkeypatch):
     assert [job.mode for job in reload_jobs] == ["set_game"]
     assert reload_jobs[0].payload["ocr"] == "rapid"
     assert app._window_state().ocr == "rapid"
-    assert app.window.ocr_combo.currentData() == "rapid"
+    assert app.window.one_shot_ocr_combo.currentData() == "rapid"
 
 
 def test_unavailable_ocr_falls_back_to_windows(qtbot, tmp_path, monkeypatch):
@@ -1658,7 +1662,7 @@ def test_window_ocr_keeps_live_profile_when_foreground_changes(qtbot, tmp_path, 
     monkeypatch.setattr(engines, "available", lambda name: name in ("windows", "rapid"))
     app, _, selector = _live_a_foreground_b(qtbot, tmp_path)
 
-    app.window.ocr_changed.emit("rapid")
+    app.window.ocr_changed.emit("one_shot", "rapid")
 
     store = ProfileStore(tmp_path / "profiles")
     assert store.get("a.exe").ocr == "rapid"

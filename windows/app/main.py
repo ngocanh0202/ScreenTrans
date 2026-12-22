@@ -160,8 +160,6 @@ class TrayApp(QObject):
         self._loading: tuple[int, int] | None = None  # worker loading: (done, total) bytes, (0, 0) busy, None idle
         self._prepare_jobs: dict[int, tuple] = {}     # unfinished prepare job -> (mode, set_game id, provider)
         self._prepared: set[tuple] = set()            # those keys the current worker has loaded
-        self._actual_ocr = ""
-        self._actual_provider = ""
         self._preparing = set()
         self._hy_mt_download_error = ""
         self._in_use = {mode: {"ocr": "", "translator": ""} for mode in MODES}  # worker `used`, per mode
@@ -325,8 +323,7 @@ class TrayApp(QObject):
         self.window.scale_changed.connect(self.set_text_scale)
         self.window.opacity_changed.connect(self.set_opacity)
         self.window.style_changed.connect(self.set_style)
-        self.window.ocr_changed.connect(self.set_ocr)
-        self.window.ocr_scale_changed.connect(self.set_ocr_scale)
+        self.window.ocr_changed.connect(self.select_ocr)
         self.window.visibilityChanged.connect(self._on_window_visibility_changed)
         self._floating_button: FloatingButton | None = None
         if getattr(self.config, "floating_button", True):
@@ -359,7 +356,6 @@ class TrayApp(QObject):
         source = selected.source if selected is not None else None
         p = self._window_profile()
         hk = self.config.hotkeys
-        options, once, live = self._home_translation_options(p) if selected is not None else ((), ("local", ""), ("local", ""))
         engine = NAMES.get(p.engine, p.engine) if p.engine != "local" else "Máy"  # the model has its own tile
         bar = None
         if self._loading is not None:  # bytes -> whole MB for the bar; (0, 0) stays busy
@@ -367,8 +363,8 @@ class TrayApp(QObject):
         status = self.status_action.text() if bar is not None else self._capture_message or self.status_action.text()
         return MainWindowState(
             status=status, game=p.name or p.id, loading=bar,
-            model=self.config.translator.model, engine=name(once[0]) if selected is not None else engine,
-            live_running=live_running, live_engine=name(live[0]), actual_provider=self._actual_provider,
+            model=self.config.translator.model, engine=name(p.provider("one_shot")) if selected is not None else engine,
+            live_running=live_running, live_engine=name(p.provider("live")),
             live_scope=("screen" if selected.scope == "whole" else "region") if selected is not None else p.scope,
             style=self._window_profile().style,
             text_scale=self.config.overlay.text_scale,
@@ -378,8 +374,6 @@ class TrayApp(QObject):
             live_hotkey=display_combo(hk.toggle_live), edit_hotkey=display_combo(hk.edit_last),
             capture_enabled=selected is not None, capture_kind=source.kind if source else "",
             capture_label=source.label if source else "Chưa chọn nguồn chụp",
-            actual_ocr=self._actual_ocr,
-            translation_options=options, one_shot_choice=once, live_choice=live,
             catalog=tuple(self._catalog(p)),
             one_shot_ocr=self._ocr_choice(p, "one_shot"), live_ocr=self._ocr_choice(p, "live"),
             **self._in_use_lines(p),
@@ -460,31 +454,6 @@ class TrayApp(QObject):
             translator_lines[mode] = f"{translator} — {note}" if note else translator
         return {"in_use_ocr": ocr_lines, "in_use_translator": translator_lines}
 
-    def _home_translation_options(self, profile):
-        from app.translate import assets
-        from app.translate.providers import NAMES
-        from app.translate.remote import DEFAULT_MODELS, SUGGESTED_MODELS
-
-        llm = self._llm_settings()
-        options = [("local", model, model, model) for model in self.model_actions]
-        defaults = {"local": (self.config.translator.model,) * 2}
-        hy_mt_installed = assets.hy_mt_ready(self._data_dir())
-        for provider, label in NAMES.items():
-            if provider == "local" or (provider == "hy-mt" and not hy_mt_installed):
-                continue
-            model = llm["models"].get(provider) or DEFAULT_MODELS.get(provider, "")
-            live_model = llm["live_models"].get(provider) or model
-            defaults[provider] = model, live_model
-            if provider in SUGGESTED_MODELS:
-                for variant in dict.fromkeys((*SUGGESTED_MODELS[provider], model, live_model)):
-                    options.append((provider, variant, variant, f"{label} · {variant}"))
-            else:
-                options.append((provider, model, live_model, label))
-        once, live = profile.provider("one_shot"), profile.provider("live")
-        once = once if once in defaults else "local"
-        live = live if live in defaults else "local"
-        return tuple(options), (once, defaults[once][0]), (live, defaults[live][1])
-
     def _available_provider(self, profile, mode: str) -> str:
         return self._resolve(profile, mode)[0]
 
@@ -511,7 +480,6 @@ class TrayApp(QObject):
         elif provider == "local" and model and not self._model_ready(model):
             self._download_translator("local", model)
         self._worker_game = None
-        self._actual_provider = ""
         self._close_overlays()
         if self._selected_live:
             self._restart_live()
@@ -802,11 +770,8 @@ class TrayApp(QObject):
         worker.ocr_done.connect(self._on_live_ocr_done)
         worker.partial.connect(self._on_live_partial)
         worker.notice.connect(self._on_notice)
-        if hasattr(worker, "ocr_used"):
-            worker.ocr_used.connect(self._on_ocr_used)
         if hasattr(worker, "provider_used"):
             worker.helpers = self._helpers
-            worker.provider_used.connect(self._on_provider_used)
         if hasattr(worker, "used"):
             worker.used.connect(self._on_used)
             worker.fallback.connect(self._on_fallback)
@@ -1017,20 +982,6 @@ class TrayApp(QObject):
     def _on_notice(self, message: str) -> None:
         if self._current():
             self.notify(message)
-
-    @Slot(int, str)
-    def _on_ocr_used(self, job_id: int, label: str) -> None:
-        if self._current() and (self._selected_accepts(job_id) or job_id in (self._region_job, self._fullscreen_job)):
-            self._actual_ocr = label
-            self.refresh_window()
-
-    @Slot(int, str)
-    def _on_provider_used(self, job_id: int, provider: str) -> None:
-        from app.translate.providers import name
-
-        if self._current() and (self._selected_accepts(job_id) or (self.live is not None and self.live.owns(job_id))):
-            self._actual_provider = name(provider)
-            self.refresh_window()
 
     @Slot(str, str, str)
     def _on_used(self, mode: str, ocr: str, translator: str) -> None:
@@ -1951,8 +1902,10 @@ class TrayApp(QObject):
             self._worker_game = None  # send the game (with its OCR engine) to the worker again
         if engine_changed or style_changed:
             self._close_overlays()
-        if engine_changed:
-            self._actual_provider = ""
+        if engine_changed:  # the in-use line waits for the new translator's first result
+            for mode in MODES:
+                self._in_use[mode]["translator"] = ""
+                self._fell_back.pop((mode, "translator"), None)
         self.config.overlay.text_scale, self.config.overlay.opacity = v.text_scale, v.opacity
         self.config.overlay.long_text = v.long_text_mode
         scale_changed = v.ocr_scale != self.config.ocr.upscale

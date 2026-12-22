@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QApplication, QPushButton, QScrollArea
 
 from app.gui.main_window import MainWindow, MainWindowState
 from app.gui.settings_dialog import SettingsDialog, SettingsValues
+from app.translate.catalog import CatalogItem
 
 
 BASE = MainWindowState(
@@ -26,6 +27,17 @@ BASE = MainWindowState(
     edit_hotkey="Ctrl+Alt+E",
 )
 OCR_OPTIONS = [("windows", "Windows OCR", True), ("rapid", "RapidOCR", True), ("missing", "Missing OCR", False)]
+CATALOG = (
+    CatalogItem("local", "opus-mt-en-vi", "offline", "opus-mt-en-vi", "installed", "Đã tải · Đang dùng cho cả hai",
+                ("one_shot", "live")),
+    CatalogItem("local", "vinai-en2vi", "offline", "vinai-en2vi", "missing", "Chưa tải · 300 MB"),
+    CatalogItem("hy-mt", "", "offline", "Tencent Hy-MT2-1.8B", "downloading", "Đang tải 40%"),
+    CatalogItem("gemini", "", "online", "Gemini", "no_key", "Chưa có khóa API"),
+)
+CAPTURE = replace(BASE, capture_enabled=True, catalog=CATALOG,
+                  in_use_ocr={"one_shot": "Windows OCR", "live": "Windows OCR — RapidOCR · PP-OCRv6 Small: no onnxruntime"},
+                  in_use_translator={"one_shot": "opus-mt-en-vi", "live": "opus-mt-en-vi"})
+SLOW = "Chậm khoảng 5 giây mỗi lượt đọc trên CPU, Live sẽ trễ so với lời thoại."
 
 
 def _window(qtbot, state=BASE):
@@ -50,8 +62,8 @@ def test_render_populates_mobile_style_controls(qtbot):
     assert window.scope_region_button.isChecked() and not window.scope_screen_button.isChecked()
     assert window.scale_stepper.label.text() == "125%"
     assert window.opacity_stepper.label.text() == "94%"
-    assert window.ocr_combo.currentData() == "windows"
-    assert window.ocr_scale_combo.currentData() == 1.0
+    assert window.one_shot_ocr_combo.currentData() == "windows"
+    assert window.live_ocr_combo.currentData() == "windows"
 
 
 def test_main_window_explains_source_font_and_uses_the_brand_palette(qtbot):
@@ -71,7 +83,8 @@ def test_dashboard_group_order_and_keyboard_activation(qtbot):
     groups = (window.capture_group, window.translation_group, window.engine_group)
     indices = [layout.indexOf(group) for group in groups]
     assert 0 < indices[0] < indices[1] < indices[2]
-    assert window.ocr_combo.accessibleName() == "Bộ OCR"
+    assert window.one_shot_ocr_combo.accessibleName() == "Bộ OCR cho Dịch một lần"
+    assert window.live_ocr_combo.accessibleName() == "Bộ OCR cho Live"
     assert window.quit_button.accessibleName() == "Thoát"
     assert window.region_button.nextInFocusChain() is window.fullscreen_button
     window.show()
@@ -105,15 +118,12 @@ def test_quick_controls_emit_values(qtbot):
     with qtbot.waitSignal(window.live_scope_changed) as scope:
         window.scope_region_button.click()
     with qtbot.waitSignal(window.ocr_changed) as ocr:
-        window.ocr_combo.setCurrentIndex(window.ocr_combo.findData("rapid"))
-    with qtbot.waitSignal(window.ocr_scale_changed) as ocr_scale:
-        window.ocr_scale_combo.setCurrentIndex(window.ocr_scale_combo.findData(2.0))
+        window.one_shot_ocr_combo.setCurrentIndex(window.one_shot_ocr_combo.findData("rapid"))
     with qtbot.waitSignal(window.opacity_changed) as opacity:
         window.opacity_stepper.up.click()
 
     assert scope.args == ["region"]
-    assert ocr.args == ["rapid"]
-    assert ocr_scale.args == [2.0]
+    assert ocr.args == ["one_shot", "rapid"]
     assert opacity.args == [1.0]
 
 
@@ -148,11 +158,12 @@ def test_an_opacity_from_a_hand_edited_config_shows_the_nearest_step(qtbot):
 def test_render_does_not_emit_change_signals(qtbot):
     window = _window(qtbot)
     emitted = []
-    for signal in (window.scale_changed, window.opacity_changed, window.ocr_changed, window.ocr_scale_changed,
+    for signal in (window.scale_changed, window.opacity_changed, window.ocr_changed, window.translation_changed,
                    window.live_scope_changed):
         signal.connect(lambda *args: emitted.append(args))
 
-    window.render(replace(BASE, live_scope="region", text_scale=0.8, opacity=1.0, ocr="rapid", ocr_scale=2.0))
+    window.render(replace(CAPTURE, live_scope="region", text_scale=0.8, opacity=1.0, one_shot_ocr="rapid",
+                          live_ocr="rapid", in_use_translator={"one_shot": "Gemini", "live": "Gemini"}))
 
     assert emitted == []
 
@@ -206,21 +217,21 @@ def test_wheel_over_home_combo_scrolls_without_changing_the_ocr(qtbot):
     window.show()
     window.home.widget().setMinimumHeight(2000)
     qtbot.waitUntil(lambda: window.home.verticalScrollBar().maximum() > 0)
-    window.ocr_combo.setFocus()
-    qtbot.waitUntil(window.ocr_combo.hasFocus)
-    before = window.ocr_combo.currentIndex()
+    window.one_shot_ocr_combo.setFocus()
+    qtbot.waitUntil(window.one_shot_ocr_combo.hasFocus)
+    before = window.one_shot_ocr_combo.currentIndex()
 
-    _wheel_down(window.ocr_combo)
+    _wheel_down(window.one_shot_ocr_combo)
 
-    assert window.ocr_combo.currentIndex() == before
+    assert window.one_shot_ocr_combo.currentIndex() == before
     assert window.home.verticalScrollBar().value() > 0
 
 
 def test_wheel_over_combo_popup_reaches_the_popup(qtbot):
     window = _window(qtbot)
     window.show()
-    window.ocr_combo.showPopup()
-    popup = window.ocr_combo.view().parentWidget()
+    window.one_shot_ocr_combo.showPopup()
+    popup = window.one_shot_ocr_combo.view().parentWidget()
     qtbot.waitUntil(popup.isVisible)
     recorder = _WheelRecorder()
     popup.installEventFilter(recorder)
@@ -228,7 +239,7 @@ def test_wheel_over_combo_popup_reaches_the_popup(qtbot):
     _wheel_down(popup)
 
     assert recorder.count == 1
-    window.ocr_combo.hidePopup()
+    window.one_shot_ocr_combo.hidePopup()
 
 
 def test_wheel_over_settings_spinbox_scrolls_without_changing_its_value(qtbot):
@@ -360,3 +371,63 @@ def test_loading_bar_shows_progress_and_hides_when_idle(qtbot):
     assert window.loading_bar.isVisible() and window.loading_bar.maximum() == 0
     window.render(BASE)
     assert not window.loading_bar.isVisible()
+
+
+def _rows(combo):
+    from app.gui.model_choices import STATUS_ROLE
+
+    return [(combo.itemText(row), combo.itemData(row), combo.itemData(row, STATUS_ROLE)) for row in range(combo.count())]
+
+
+def test_two_rows_per_mode(qtbot):
+    window = _window(qtbot, CAPTURE)
+    assert not hasattr(window, "translation_mode")  # no "Chế độ" switch: one row per mode
+    assert window.one_shot_model.currentData() == ("local", "opus-mt-en-vi")
+    assert window.live_model.currentData() == ("local", "opus-mt-en-vi")
+    row = next(row for row in range(window.live_model.count()) if window.live_model.itemData(row) == ("hy-mt", ""))
+    with qtbot.waitSignal(window.translation_changed) as chosen:
+        window.live_model.setCurrentIndex(row)
+        window.live_model.activated.emit(row)
+    assert chosen.args == ["live", "hy-mt", ""]
+    with qtbot.waitSignal(window.ocr_changed) as ocr:
+        window.live_ocr_combo.setCurrentIndex(window.live_ocr_combo.findData("rapid"))
+    assert ocr.args == ["live", "rapid"]
+
+
+def test_missing_items_are_listed_with_status(qtbot):
+    window = _window(qtbot, CAPTURE)
+    rows = _rows(window.one_shot_model)
+    assert [text for text, data, _ in rows if data is None] == ["Ngoại tuyến", "Trực tuyến"]
+    status = {data: line for _, data, line in rows if data is not None}
+    assert status[("local", "vinai-en2vi")] == "Chưa tải · 300 MB"
+    assert status[("hy-mt", "")] == "Đang tải 40%"
+    assert status[("gemini", "")] == "Chưa có khóa API"
+
+
+def test_rapid_for_live_shows_the_slow_warning(qtbot):
+    window = _window(qtbot, replace(CAPTURE, live_ocr="rapid"))
+    assert window.live_ocr_warning.isVisibleTo(window) and window.live_ocr_warning.text() == SLOW
+    window.render(replace(CAPTURE, one_shot_ocr="rapid", live_ocr="windows"))
+    assert not window.live_ocr_warning.isVisibleTo(window)
+
+
+def test_in_use_shows_under_each_choice(qtbot):
+    window = _window(qtbot, CAPTURE)
+    labels = window.in_use_labels
+    assert labels[("ocr", "one_shot")].text() == "Đang dùng: Windows OCR"
+    assert labels[("ocr", "live")].text() == "Đang dùng: Windows OCR — RapidOCR · PP-OCRv6 Small: no onnxruntime"
+    assert labels[("translator", "one_shot")].text() == "Đang dùng: opus-mt-en-vi"
+    moved = {"hy-mt": ("live",), "local": ("one_shot",)}  # Live now on Hy-MT, still downloading
+    window.render(replace(CAPTURE, catalog=tuple(replace(item, used_for=moved[item.provider]) if item.used_for or
+                                                 item.provider == "hy-mt" else item for item in CATALOG),
+                          in_use_translator={"one_shot": "opus-mt-en-vi", "live": "opus-mt-en-vi — Hy-MT chưa tải xong"}))
+    assert labels[("translator", "live")].text() == "Đang dùng: opus-mt-en-vi — Hy-MT chưa tải xong · Đang tải 40%"
+
+
+def test_home_has_no_ocr_scale(qtbot):
+    from PySide6.QtWidgets import QComboBox, QLabel
+
+    window = _window(qtbot)
+    assert not hasattr(window, "ocr_scale_combo")
+    assert all("nhận diện" not in combo.accessibleName().lower() for combo in window.findChildren(QComboBox))
+    assert any("Độ nhận diện chữ" in label.text() and "Cài đặt" in label.text() for label in window.findChildren(QLabel))

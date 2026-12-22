@@ -1,33 +1,65 @@
-"""Shared section headings for translation selectors."""
-from PySide6.QtCore import QMargins, Qt
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QComboBox, QStyledItemDelegate, QStyleOptionViewItem
+"""Translation selectors: group headings, and items with a small status line under their name."""
+from PySide6.QtCore import QMargins, QSize, Qt
+from PySide6.QtGui import QColor, QFont
+from PySide6.QtWidgets import QApplication, QComboBox, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from app.gui.theme import COLORS
 
 
 _CONNECTION_HEADING = Qt.UserRole + 1
+STATUS_ROLE = Qt.UserRole + 2  # the small line under an item: "Chưa tải · 300 MB", "Đã có khóa · Đang dùng cho Live"
 
 
 class _ConnectionDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index) -> None:
-        if not index.data(_CONNECTION_HEADING):
+        if index.data(_CONNECTION_HEADING):
+            heading = QStyleOptionViewItem(option)
+            self.initStyleOption(heading, index)
+            painter.save()
+            painter.fillRect(heading.rect, QColor(COLORS["bg_surface"]))
+            painter.setFont(heading.font)
+            painter.setPen(QColor(COLORS["primary"]))
+            content = heading.rect.marginsRemoved(QMargins(8, 0, 8, 0))
+            painter.drawText(content, Qt.AlignLeft | Qt.AlignVCenter, heading.text)
+            painter.restore()
+            return
+        status = index.data(STATUS_ROLE)
+        if not status:
             super().paint(painter, option, index)
             return
-        heading = QStyleOptionViewItem(option)
-        self.initStyleOption(heading, index)
+        item = QStyleOptionViewItem(option)
+        self.initStyleOption(item, index)
+        name, item.text = item.text, ""
+        style = item.widget.style() if item.widget is not None else QApplication.style()
+        style.drawControl(QStyle.CE_ItemViewItem, item, painter, item.widget)  # background and selection only
+        selected = bool(item.state & QStyle.State_Selected)
+        content = item.rect.marginsRemoved(QMargins(8, 3, 8, 3))
+        top, bottom = content.adjusted(0, 0, 0, -content.height() // 2), content.adjusted(0, content.height() // 2, 0, 0)
         painter.save()
-        painter.fillRect(heading.rect, QColor(COLORS["bg_surface"]))
-        painter.setFont(heading.font)
-        painter.setPen(QColor(COLORS["primary"]))
-        content = heading.rect.marginsRemoved(QMargins(8, 0, 8, 0))
-        painter.drawText(content, Qt.AlignLeft | Qt.AlignVCenter, heading.text)
+        painter.setFont(item.font)
+        painter.setPen(QColor(COLORS["text_on_primary" if selected else "text_primary"]))
+        painter.drawText(top, Qt.AlignLeft | Qt.AlignVCenter, item.fontMetrics.elidedText(name, Qt.ElideRight, top.width()))
+        small = QFont(item.font)
+        small.setPointSizeF(max(7.0, item.font.pointSizeF() - 1.5))
+        painter.setFont(small)
+        painter.setPen(QColor(COLORS["text_on_primary" if selected else "text_secondary"]))
+        painter.drawText(bottom, Qt.AlignLeft | Qt.AlignVCenter, status)
         painter.restore()
+
+    def sizeHint(self, option, index) -> QSize:
+        size = super().sizeHint(option, index)
+        if index.data(STATUS_ROLE) and not index.data(_CONNECTION_HEADING):
+            size.setHeight(option.fontMetrics.height() * 2 + 10)
+        return size
+
+
+def _use_delegate(combo: QComboBox) -> None:
+    if not isinstance(combo.itemDelegate(), _ConnectionDelegate):
+        combo.setItemDelegate(_ConnectionDelegate(combo))
 
 
 def add_connection_heading(combo: QComboBox, title: str) -> None:
-    if not isinstance(combo.itemDelegate(), _ConnectionDelegate):
-        combo.setItemDelegate(_ConnectionDelegate(combo))
+    _use_delegate(combo)
     combo.addItem(title)
     item = combo.model().item(combo.count() - 1)
     item.setEnabled(False)
@@ -36,3 +68,11 @@ def add_connection_heading(combo: QComboBox, title: str) -> None:
     font = combo.font()
     font.setBold(True)
     item.setFont(font)
+
+
+def add_status_item(combo: QComboBox, label: str, data, status: str) -> None:
+    """An item that shows `status` in small muted text under its name in the open list."""
+    _use_delegate(combo)
+    combo.addItem(label, data)
+    combo.setItemData(combo.count() - 1, status, STATUS_ROLE)
+    combo.setItemData(combo.count() - 1, f"{label}\n{status}" if status else label, Qt.ToolTipRole)

@@ -23,7 +23,6 @@ from app.gui.overlay import FONT
 from app.gui.settings_dialog import OPACITIES, OVERLAY_STYLES, SCALES, nearest
 from app.gui.theme import COLORS
 from app.gui.win32 import exclude_from_capture
-from app.ocr.windows_ocr import OCR_SCALES
 
 
 @dataclass(frozen=True)
@@ -45,12 +44,7 @@ class MainWindowState:
     capture_enabled: bool = False
     capture_label: str = ""
     capture_kind: str = ""
-    actual_ocr: str = ""
     live_engine: str = ""
-    actual_provider: str = ""
-    translation_options: tuple[tuple[str, str, str, str], ...] = ()
-    one_shot_choice: tuple[str, str] = ("local", "")
-    live_choice: tuple[str, str] = ("local", "")
     style: str = "match"
     loading: tuple[int, int] | None = None  # (done, total) MB; (0, 0) busy, progress unknown; None: idle
     catalog: tuple = ()                    # translate.catalog.CatalogItem rows: offline then online, with status
@@ -136,8 +130,7 @@ class MainWindow(QMainWindow):
     scale_changed = Signal(float)
     opacity_changed = Signal(float)
     style_changed = Signal(str)
-    ocr_changed = Signal(str)
-    ocr_scale_changed = Signal(float)
+    ocr_changed = Signal(str, str)    # mode ("one_shot" | "live"), engine
     live_scope_changed = Signal(str)
     select_source = Signal()
     translate_selected = Signal()
@@ -243,50 +236,40 @@ class MainWindow(QMainWindow):
         self.live_button.setIcon(outline_icon("live"))
         translation.addWidget(self.live_button)
 
+        # ---- one row per mode: what the user chose, and right under it what really runs -------------------
+        self.in_use_labels: dict[tuple[str, str], QLabel] = {}
         quick = self._card(layout, "Bộ dịch")
         self.quick_translation_group = quick.parentWidget()
-        self.translation_mode = QComboBox()
-        self.translation_mode.setAccessibleName("Chế độ dịch cần đổi model")
-        self.translation_mode.addItem("Dịch một lần", "one_shot")
-        self.translation_mode.addItem("Dịch Live", "live")
-        self.translation_model = QComboBox()
-        self.translation_model.setAccessibleName("Bộ dịch và model")
-        self.translation_model.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.translation_model.setMinimumContentsLength(16)
-        self._translation_options = ()
-        self._translation_choices = {}
-        self._shown_translation = None
-        self.translation_mode.currentIndexChanged.connect(self._render_translation_models)
-        self.translation_model.activated.connect(self._translation_model_selected)
-        quick.addLayout(self._rows([("Chế độ", self.translation_mode), ("Model", self.translation_model)]))
+        self.one_shot_model, self.live_model = QComboBox(), QComboBox()
+        self._catalog = None
+        grid = self._mode_grid()
+        for mode, combo, caption in (("one_shot", self.one_shot_model, "Dịch một lần"), ("live", self.live_model, "Live")):
+            combo.setAccessibleName(f"Bộ dịch cho {caption}")
+            combo.activated.connect(lambda index, mode=mode, combo=combo: self._translation_selected(mode, combo, index))
+            self._mode_row(grid, caption, combo, self._in_use("translator", mode))
+        quick.addLayout(grid)
 
-        ocr = self._card(layout, "Nhận diện chữ",
-                         "Bỏ sót chữ nhỏ? Tăng độ nhận diện (phóng ảnh trước khi đọc) — chậm hơn 2–3 lần.")
+        ocr = self._card(layout, "Nhận diện chữ (OCR)", "Bỏ sót chữ nhỏ? Tăng “Độ nhận diện chữ” trong Cài đặt.")
         self.engine_group = ocr.parentWidget()
-        self.ocr_combo = QComboBox()
-        self.ocr_combo.setAccessibleName("Bộ OCR")
-        for engine, label, ok in ocr_options:
-            self.ocr_combo.addItem(label, engine)
-            self.ocr_combo.model().item(self.ocr_combo.count() - 1).setEnabled(ok)
-        self.ocr_combo.currentIndexChanged.connect(self._ocr_selected)
-        self.actual_ocr_label = QLabel()
-        self.actual_ocr_label.setObjectName("muted")
-        self.actual_ocr_label.setWordWrap(True)
-        self.actual_provider_label = QLabel()
-        self.actual_provider_label.setObjectName("muted")
-        self.actual_provider_label.setWordWrap(True)
-        self.ocr_scale_combo = QComboBox()
-        self.ocr_scale_combo.setAccessibleName("Độ nhận diện")
-        for value, label in OCR_SCALES:
-            self.ocr_scale_combo.addItem(label, value)
-        self.ocr_scale_combo.currentIndexChanged.connect(self._ocr_scale_selected)
-        for combo in (self.ocr_combo, self.ocr_scale_combo):  # a long engine name must not widen the window
-            combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-            combo.setMinimumContentsLength(8)
-        ocr.addLayout(self._rows([("Bộ OCR", self.ocr_combo), ("Độ nhận diện", self.ocr_scale_combo)]))
-        ocr.addWidget(self.actual_ocr_label)
-        ocr.addWidget(self.actual_provider_label)
-        self.actual_ocr_label.hide()
+        self.one_shot_ocr_combo, self.live_ocr_combo = QComboBox(), QComboBox()
+        self.live_ocr_warning = QLabel("Chậm khoảng 5 giây mỗi lượt đọc trên CPU, Live sẽ trễ so với lời thoại.")
+        self.live_ocr_warning.setWordWrap(True)
+        self.live_ocr_warning.setStyleSheet(f"color: {COLORS['warning']}; font-size: 11px;")
+        self.live_ocr_warning.hide()
+        grid = self._mode_grid()
+        for mode, combo, caption in (("one_shot", self.one_shot_ocr_combo, "Dịch một lần"),
+                                     ("live", self.live_ocr_combo, "Live")):
+            combo.setAccessibleName(f"Bộ OCR cho {caption}")
+            for engine, label, ok in ocr_options:
+                combo.addItem(label, engine)
+                combo.model().item(combo.count() - 1).setEnabled(ok)
+            combo.currentIndexChanged.connect(lambda index, mode=mode, combo=combo: self._ocr_selected(mode, combo, index))
+            notes = (self.live_ocr_warning,) if mode == "live" else ()
+            self._mode_row(grid, caption, combo, *notes, self._in_use("ocr", mode))
+        ocr.addLayout(grid)
+        for combo in (self.one_shot_model, self.live_model, self.one_shot_ocr_combo, self.live_ocr_combo):
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)  # long names never widen
+            combo.setMinimumContentsLength(12)
 
         # ---- Công cụ ----------------------------------------------------------------------------------
         tools_box = self._card(layout, "Công cụ")
@@ -377,17 +360,16 @@ class MainWindow(QMainWindow):
 
     def render(self, state: MainWindowState) -> None:
         """Replace every visible value from the controller's snapshot, without echoing change signals."""
-        watched = (self, self.ocr_combo, self.ocr_scale_combo, self.scope_region_button, self.scope_screen_button)
+        watched = (self, self.one_shot_ocr_combo, self.live_ocr_combo, self.one_shot_model, self.live_model,
+                   self.scope_region_button, self.scope_screen_button)
         previous = [widget.blockSignals(True) for widget in watched]
         try:
             self._capture_enabled = state.capture_enabled
             self.quick_translation_group.setVisible(state.capture_enabled)
             self.engine_button.setVisible(not state.capture_enabled)
             self.model_button.setVisible(not state.capture_enabled)
-            self._translation_options = state.translation_options
-            self._translation_choices = {"one_shot": state.one_shot_choice, "live": state.live_choice}
             if state.capture_enabled:
-                self._render_translation_models()
+                self._render_translation_models(state)
             self.status_label.setText(state.status)
             if state.loading is not None:
                 done, total = state.loading
@@ -417,16 +399,15 @@ class MainWindow(QMainWindow):
             self.scale_stepper.set_value(state.text_scale)
             self.opacity_stepper.set_value(state.opacity)
             self.style_combo.setCurrentIndex(max(0, self.style_combo.findData(state.style)))
-            self.ocr_combo.setCurrentIndex(max(0, self.ocr_combo.findData(state.ocr)))
-            self.actual_ocr_label.setText(f"Dịch một lần đã dùng {state.actual_ocr}" if state.actual_ocr else "")
-            self.actual_ocr_label.setVisible(bool(state.actual_ocr))
-            self.ocr_scale_combo.setCurrentIndex(nearest(OCR_SCALES, state.ocr_scale))
+            for mode, combo, engine in (("one_shot", self.one_shot_ocr_combo, state.one_shot_ocr),
+                                        ("live", self.live_ocr_combo, state.live_ocr)):
+                combo.setCurrentIndex(max(0, combo.findData(engine)))
+                self._show_in_use(("ocr", mode), state.in_use_ocr.get(mode, ""))
+            self.live_ocr_warning.setVisible(state.live_ocr == "rapid")
             self._set_tool(self.engine_button, f"Dịch một lần: {state.engine}" if state.capture_enabled
                            else f"Dịch bằng: {state.engine}", icon=outline_icon("translate"))
             self._set_tool(self.model_button, f"Live: {state.live_engine}" if state.capture_enabled
                            else f"Model: {state.model}", icon=outline_icon("model"))
-            self.actual_provider_label.setText(f"Kết quả gần nhất: {state.actual_provider}" if state.actual_provider else "")
-            self.actual_provider_label.setVisible(bool(state.actual_provider))
             self._set_tool(self.edit_button, "Sửa bản dịch", state.edit_hotkey, icon=outline_icon("edit"))
             for widget in (self.live_button, self.scope_region_button, self.scope_screen_button, self.select_region_button):
                 widget.style().unpolish(widget)
@@ -435,29 +416,45 @@ class MainWindow(QMainWindow):
             for widget, blocked in zip(watched, previous):
                 widget.blockSignals(blocked)
 
-    def _render_translation_models(self) -> None:
-        from app.gui.model_choices import add_connection_heading
-        from app.translate.providers import ON_DEVICE, supports
+    def _render_translation_models(self, state: MainWindowState) -> None:
+        """Every translator of the catalog under its group heading, with its status; the mode's choice selected."""
+        from app.gui.model_choices import add_connection_heading, add_status_item
+        from app.translate.providers import supports
 
-        mode = self.translation_mode.currentData()
-        choice = self._translation_choices.get(mode)
-        combo = self.translation_model
-        options = self._translation_options
-        if self._shown_translation != (mode, options):
-            combo.clear()
-            for label, offline in (("Ngoại tuyến", True), ("Trực tuyến", False)):
-                add_connection_heading(combo, label)
-                for provider, model, live_model, caption in options:
-                    if (provider in ON_DEVICE) == offline and supports(provider, mode):
-                        active_model = live_model if mode == "live" else model
-                        combo.addItem(caption or active_model, (provider, active_model))
-            self._shown_translation = mode, options
-        combo.setCurrentIndex(next((row for row in range(combo.count()) if combo.itemData(row) == choice), -1))
+        for mode, combo in (("one_shot", self.one_shot_model), ("live", self.live_model)):
+            if self._catalog != state.catalog:
+                combo.clear()
+                for title, group in (("Ngoại tuyến", "offline"), ("Trực tuyến", "online")):
+                    add_connection_heading(combo, title)
+                    for item in state.catalog:
+                        if item.group == group and supports(item.provider, mode):
+                            add_status_item(combo, item.label, (item.provider, item.model), item.status)
+            chosen = next((item for item in state.catalog if mode in item.used_for), None)
+            wanted = (chosen.provider, chosen.model) if chosen is not None else None
+            combo.setCurrentIndex(next((row for row in range(combo.count()) if combo.itemData(row) == wanted), -1))
+            text = state.in_use_translator.get(mode, "")
+            if chosen is not None and chosen.state in ("downloading", "failed", "no_key", "no_url"):
+                text = f"{text} · {chosen.status.split(' · Đang dùng')[0]}"  # why the choice is not running yet
+            self._show_in_use(("translator", mode), text)
+        self._catalog = state.catalog
 
-    def _translation_model_selected(self, _index: int) -> None:
-        choice = self.translation_model.currentData()
+    def _translation_selected(self, mode: str, combo: QComboBox, index: int) -> None:
+        choice = combo.itemData(index)
         if choice:
-            self.translation_changed.emit(self.translation_mode.currentData(), *choice)
+            self.translation_changed.emit(mode, *choice)
+
+    def _in_use(self, kind: str, mode: str) -> QLabel:
+        label = QLabel()
+        label.setObjectName("muted")
+        label.setWordWrap(True)
+        label.hide()
+        self.in_use_labels[(kind, mode)] = label
+        return label
+
+    def _show_in_use(self, key: tuple[str, str], text: str) -> None:
+        label = self.in_use_labels[key]
+        label.setText(f"Đang dùng: {text}" if text else "")
+        label.setVisible(bool(text))
 
     def _open_model_or_live(self) -> None:
         if self._capture_enabled:
@@ -605,6 +602,26 @@ class MainWindow(QMainWindow):
         return grid
 
     @staticmethod
+    def _mode_grid() -> QGridLayout:
+        """Captions in one column, choices in the next: both modes' boxes line up."""
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(3)
+        grid.setColumnStretch(1, 1)
+        return grid
+
+    def _mode_row(self, grid: QGridLayout, caption: str, combo: QWidget, *notes: QWidget) -> None:
+        """A caption and its box, then each note (warning, "Đang dùng: …") right under the box."""
+        row = grid.rowCount() if grid.count() else 0
+        if row:
+            grid.setRowMinimumHeight(row, 6)  # a gap between the two modes
+            row += 1
+        grid.addWidget(self._label(caption), row, 0)
+        grid.addWidget(combo, row, 1)
+        for offset, note in enumerate(notes, 1):
+            grid.addWidget(note, row + offset, 1)
+
+    @staticmethod
     def _pair(first: QWidget, second: QWidget) -> QHBoxLayout:
         row = QHBoxLayout()
         row.setSpacing(6)
@@ -612,13 +629,9 @@ class MainWindow(QMainWindow):
         row.addWidget(second, 1)
         return row
 
-    def _ocr_selected(self, index: int) -> None:
+    def _ocr_selected(self, mode: str, combo: QComboBox, index: int) -> None:
         if index >= 0:
-            self.ocr_changed.emit(str(self.ocr_combo.itemData(index)))
-
-    def _ocr_scale_selected(self, index: int) -> None:
-        if index >= 0:
-            self.ocr_scale_changed.emit(float(self.ocr_scale_combo.itemData(index)))
+            self.ocr_changed.emit(mode, str(combo.itemData(index)))
 
     @staticmethod
     def _stylesheet() -> str:

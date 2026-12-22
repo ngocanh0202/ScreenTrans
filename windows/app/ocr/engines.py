@@ -39,7 +39,7 @@ WINDOWS = [
     Engine("windows", "Windows OCR", "Nhanh (~30 ms), có sẵn trong Windows. Mặc định."),
     Engine("rapid", rapid_details().label,
            f"Phát hiện: {DETECTION_MODEL}. Nhận dạng: {RECOGNITION_MODEL}. "
-           "Chạy trên CPU cho dịch một lần. Live dùng Windows OCR."),
+           "Chạy trên CPU, chậm hơn Windows OCR (khoảng 5 giây mỗi lượt đọc)."),
 ]
 _IMPORTS = {"rapid": "rapidocr"}
 
