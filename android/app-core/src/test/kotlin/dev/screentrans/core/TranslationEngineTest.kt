@@ -411,4 +411,95 @@ class TranslationEngineTest {
     fun `download text matches windows`() {
         assertEquals("Đang tải model dịch… 120/300 MB", LoadingText.download(120_400_000, 300_000_000))
     }
+
+    // ---- per mode: each of one-shot and Live has its own OCR and on-device model, and reports what it used -----
+    private fun line(text: String) = listOf(Line(text, 26f, 78f, 500f, 31f))
+
+    private fun modeBundle(made: MutableList<String> = mutableListOf(), paddleBroken: Boolean = false): EngineBundle<String> {
+        val tr = SentenceTranslator { texts -> texts.map { "VI $it" } }
+        val paddle = if (paddleBroken) OcrReader<String>("PP-OCRv5", { line("Kit line.") }, label = { "ML Kit" },
+            reason = { "no OpenCV" }) else OcrReader("PP-OCRv5", { line("Paddle line.") })
+        val readers = mapOf("paddle" to paddle, "mlkit" to OcrReader<String>("ML Kit", { line("Kit line.") }))
+        return EngineBundle(ocr = { _: String -> lines }, pipeline = Pipeline(tr, "fake", Glossary(emptyList()), TranslationCache(100)),
+            ocrFor = { name -> readers.getValue(name) },
+            localFor = { id -> if (id == "gone") null else { made.add(id); SentenceTranslator { t -> t.map { "BIG $it" } } to id } })
+    }
+
+    private fun modes(oneShotOcr: String = "paddle", liveOcr: String = "paddle", liveModel: String = "") = mapOf(
+        "one_shot" to ModeChoice(oneShotOcr, "local", "", dev.screentrans.core.llm.LlmSettings()),
+        "live" to ModeChoice(liveOcr, "local", liveModel, dev.screentrans.core.llm.LlmSettings()))
+
+    private fun setGame(id: Int, modes: Map<String, ModeChoice>) =
+        EngineJob<String>(id, fullScreen = false, image = null, control = EngineControl.SetGame(emptyList(), emptyMap(), game = "g", modes = modes))
+
+    private val para = Paragraph(Kind.TEXT, "Hello there.", listOf("Hello there."), 26f, 78f, 526f, 109f)
+
+    @Test
+    fun `live jobs use the live choice`() = runTest {
+        val engine = TranslationEngine({ modeBundle() }, this, StandardTestDispatcher(testScheduler))
+        val events = mutableListOf<EngineEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { engine.events.collect { events.add(it) } }
+        engine.start()
+        engine.submit(setGame(1, modes(oneShotOcr = "paddle", liveOcr = "mlkit")))
+        engine.submit(EngineJob(2, fullScreen = false, image = "img", liveOcr = true))
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("Kit line."), events.filterIsInstance<EngineEvent.OcrDone>().single().paragraphs[0].map { it.text })
+    }
+
+    @Test
+    fun `one shot uses its own`() = runTest {
+        val made = mutableListOf<String>()
+        val engine = TranslationEngine({ modeBundle(made) }, this, StandardTestDispatcher(testScheduler))
+        val events = mutableListOf<EngineEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { engine.events.collect { events.add(it) } }
+        engine.start()
+        engine.submit(setGame(1, modes(oneShotOcr = "paddle", liveOcr = "mlkit", liveModel = "big")))
+        engine.submit(EngineJob(2, fullScreen = false, image = "img"))
+        testScheduler.advanceUntilIdle()
+        engine.submit(EngineJob<String>(3, fullScreen = false, image = null, liveParagraphs = listOf(listOf(para))))
+        testScheduler.advanceUntilIdle()
+        engine.submit(EngineJob(4, fullScreen = false, image = "img"))
+        testScheduler.advanceUntilIdle()
+        val done = events.filterIsInstance<EngineEvent.Done>()
+        assertEquals(listOf("VI Paddle line."), done.single { it.jobId == 2 }.segments.map { it.translation })
+        assertEquals(listOf("BIG Hello there."), done.single { it.jobId == 3 }.segments.map { it.translation })
+        assertEquals(listOf("VI Paddle line."), done.single { it.jobId == 4 }.segments.map { it.translation })
+        assertEquals(listOf("big"), made)  // loaded once
+    }
+
+    @Test
+    fun `used event per mode`() = runTest {
+        val engine = TranslationEngine({ modeBundle() }, this, StandardTestDispatcher(testScheduler))
+        val events = mutableListOf<EngineEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { engine.events.collect { events.add(it) } }
+        engine.start()
+        engine.submit(setGame(1, modes(oneShotOcr = "paddle", liveOcr = "mlkit", liveModel = "big")))
+        engine.submit(EngineJob(2, fullScreen = false, image = "img"))
+        testScheduler.advanceUntilIdle()
+        engine.submit(EngineJob(3, fullScreen = false, image = "img", liveOcr = true))
+        testScheduler.advanceUntilIdle()
+        engine.submit(EngineJob<String>(4, fullScreen = false, image = null, liveParagraphs = listOf(listOf(para))))
+        testScheduler.advanceUntilIdle()
+        val used = events.filterIsInstance<EngineEvent.Used>()
+        assertEquals(EngineEvent.Used("one_shot", "PP-OCRv5", "fake"), used.first())
+        assertEquals(EngineEvent.Used("live", "ML Kit", "big"), used.last())
+        assertTrue(used.any { it.mode == "live" && it.ocr == "ML Kit" })
+    }
+
+    @Test
+    fun `fallback event once`() = runTest {
+        val engine = TranslationEngine({ modeBundle(paddleBroken = true) }, this, StandardTestDispatcher(testScheduler))
+        val events = mutableListOf<EngineEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { engine.events.collect { events.add(it) } }
+        engine.start()
+        engine.submit(setGame(1, modes(oneShotOcr = "paddle", liveOcr = "mlkit", liveModel = "gone")))
+        for (id in 2..3) {
+            engine.submit(EngineJob(id, fullScreen = false, image = "img"))
+            testScheduler.advanceUntilIdle()
+        }
+        val fallbacks = events.filterIsInstance<EngineEvent.Fallback>()
+        assertEquals(listOf(EngineEvent.Fallback("live", "gone", "fake", "Chưa tải"),
+            EngineEvent.Fallback("one_shot", "PP-OCRv5", "ML Kit", "no OpenCV")), fallbacks)
+        assertEquals(listOf("VI Kit line."), events.filterIsInstance<EngineEvent.Done>().single { it.jobId == 3 }.segments.map { it.translation })
+    }
 }

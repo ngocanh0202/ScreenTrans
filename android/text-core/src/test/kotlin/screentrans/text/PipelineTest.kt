@@ -25,6 +25,20 @@ class PipelineTest {
     private val name = Paragraph(Kind.NAME, "Druvis III", emptyList(), 0f, 0f, 10f, 10f)
 
     @Test
+    fun `setLocal switches the cache namespace`() {
+        val small = FakeTranslator { "VI:$it" }
+        val big = FakeTranslator { "BIG:$it" }
+        val p = pipeline(small)
+        assertEquals("VI:One.", p.translateParagraphs(listOf(text("One.")))[0].translation)
+        p.setLocal(big, "big")
+        assertEquals("BIG:One.", p.translateParagraphs(listOf(text("One.")))[0].translation)  // not the other's cache
+        assertEquals("big", p.activeModelId)
+        p.setLocal(small, "fake")
+        assertEquals("VI:One.", p.translateParagraphs(listOf(text("One.")))[0].translation)
+        assertEquals(1, small.calls.size)  // its own cache again
+    }
+
+    @Test
     fun `name not translated and one batch`() {
         val tr = FakeTranslator { "VI:$it" }
         val segs = pipeline(tr).translateParagraphs(listOf(name, text("One. Two.", 20f), text("Three.", 40f)))

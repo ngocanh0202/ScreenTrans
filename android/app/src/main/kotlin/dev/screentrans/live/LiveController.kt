@@ -362,7 +362,7 @@ class LiveController(
                 s.onJobFailed(e.jobId, superseded = e.why == SUPERSEDED)
             }
             is EngineEvent.SegmentReady -> Unit
-            is EngineEvent.Notice -> Unit  // shown by Controller
+            is EngineEvent.Notice, is EngineEvent.Used, is EngineEvent.Fallback -> Unit  // shown by Controller
         }
     }
 }

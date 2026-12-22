@@ -21,6 +21,24 @@ object ModelInstall {
     fun needsCopy(installedVersion: String?, bundledVersion: String): Boolean = installedVersion != bundledVersion
 }
 
+const val ONE_SHOT = "one_shot"
+const val LIVE = "live"
+private val MODES = listOf(ONE_SHOT, LIVE)
+
+/**
+ * One OCR engine of the bundle: the one asked for ([wanted]), how it reads, the one that really reads now ([label])
+ * and why that is another one ([reason]; e.g. PaddleOCR could not start, ML Kit reads instead).
+ */
+class OcrReader<I>(
+    val wanted: String,
+    val read: (I) -> List<Line>,
+    val label: () -> String = { wanted },
+    val reason: () -> String? = { null },
+)
+
+/** A game's choice for one mode: OCR engine ("auto" = the app setting), translator, on-device model ("" = default). */
+data class ModeChoice(val ocr: String, val engine: String, val model: String, val llm: dev.screentrans.core.llm.LlmSettings)
+
 /** OCR + the one Pipeline the engine thread owns. */
 class EngineBundle<I>(
     val ocr: (I) -> List<Line>,
@@ -29,6 +47,10 @@ class EngineBundle<I>(
     val close: () -> Unit = {},  // releases native resources (ONNX sessions, ML Kit)
     val llm: dev.screentrans.core.llm.LlmEngines? = null,  // remote LLM engines per game (Phase 5)
     val notice: String? = null,  // shown once the bundle is in use (e.g. the chosen OCR fell back to another one)
+    /** The OCR engine named by a [ModeChoice] (made on first use; may be called from both dispatchers). */
+    val ocrFor: ((String) -> OcrReader<I>)? = null,
+    /** A downloaded on-device model by id (loaded lazily; null when it is not on the device). Engine thread only. */
+    val localFor: ((String) -> Pair<screentrans.text.SentenceTranslator, String>?)? = null,
 )
 
 /**
@@ -43,13 +65,17 @@ class EngineBundle<I>(
 sealed interface EngineControl {
     /** The user's corrections ([fixes]: source to corrected) and glossary terms (target null = keep). */
     data class Correct(val fixes: List<Pair<String, String>>, val terms: List<Pair<String, String?>>) : EngineControl
-    /** Another game: its glossary files (JSON text), the user's translations, its translation engine. */
+    /**
+     * Another game: its glossary files (JSON text), the user's translations, its translation engine; [modes] (one
+     * [ModeChoice] per "one_shot" / "live") overrides [engine] / [llm] and picks each mode's OCR and model.
+     */
     data class SetGame(
         val glossaryJson: List<String>,
         val overrides: Map<String, String>,
         val game: String? = null,
         val engine: String = "local",
         val llm: dev.screentrans.core.llm.LlmSettings = dev.screentrans.core.llm.LlmSettings(),
+        val modes: Map<String, ModeChoice> = emptyMap(),
     ) : EngineControl
 }
 
@@ -78,6 +104,10 @@ sealed interface EngineEvent {
     data class Partial(val jobId: Int, val segments: List<List<Segment>>) : EngineEvent
     /** Something the user should know (a remote engine fell back to the on-device model). */
     data class Notice(val message: String) : EngineEvent
+    /** What [mode] really read and translated with, after one of its jobs gave a result. */
+    data class Used(val mode: String, val ocr: String, val translator: String) : EngineEvent
+    /** [mode] uses [used] instead of [wanted] because of [reason]; once per (mode, wanted, used). */
+    data class Fallback(val mode: String, val wanted: String, val used: String, val reason: String) : EngineEvent
 }
 
 /**
@@ -234,13 +264,94 @@ class TranslationEngine<I>(
 
     private var remote: dev.screentrans.core.llm.LlmTranslator? = null
 
+    // ---- per mode (engine thread, except where noted) ----
+    @Volatile
+    private var choices: Map<String, ModeChoice> = emptyMap()  // read by the Live OCR dispatcher too
+    private val remotes = HashMap<String, dev.screentrans.core.llm.LlmTranslator?>()
+    private val remoteNames = HashMap<String, String>()
+    private val locals = HashMap<String, Pair<screentrans.text.SentenceTranslator, String>>()
+    private var defaults: Pair<EngineBundle<I>, Pair<screentrans.text.SentenceTranslator, String>>? = null
+    private val reported = HashSet<Triple<String, String, String>>()  // both dispatchers: under [lock]
+    private val usedOcr = HashMap<String, String>()                    // both dispatchers: under [lock]
+
+    /** The bundle's own on-device model: the default of every mode. */
+    private fun defaultLocal(b: EngineBundle<I>): Pair<screentrans.text.SentenceTranslator, String> {
+        defaults?.let { (bundle, local) -> if (bundle === b) return local }
+        return b.pipeline.local.also { defaults = b to it }
+    }
+
+    private fun fallback(mode: String, wanted: String, used: String, reason: String) {
+        if (synchronized(lock) { reported.add(Triple(mode, wanted, used)) }) {
+            _events.tryEmit(EngineEvent.Fallback(mode, wanted, used, reason))
+        }
+    }
+
+    private fun translatorLabel(b: EngineBundle<I>, mode: String): String =
+        remoteNames[mode] ?: (locals[mode] ?: defaultLocal(b)).second
+
+    private fun reportUsed(b: EngineBundle<I>, mode: String, ocr: String?) {
+        val label = synchronized(lock) {
+            if (ocr != null) usedOcr[mode] = ocr
+            usedOcr[mode].orEmpty()
+        }
+        _events.tryEmit(EngineEvent.Used(mode, label, translatorLabel(b, mode)))
+    }
+
+    /** Engine thread: each mode's remote engine and on-device model (once per distinct engine + settings). */
+    private fun setModes(b: EngineBundle<I>, c: EngineControl.SetGame) {
+        val default = defaultLocal(b)
+        val made = HashMap<Pair<String, dev.screentrans.core.llm.LlmSettings>, Pair<dev.screentrans.core.llm.LlmTranslator?, String?>>()
+        for (mode in MODES) {
+            val choice = c.modes[mode]
+            val engine = choice?.engine ?: c.engine
+            val (tr, why) = made.getOrPut(engine to (choice?.llm ?: c.llm)) { remoteFor(b, c.game, engine, choice?.llm ?: c.llm) }
+            remotes[mode] = tr
+            val name = dev.screentrans.core.llm.NAMES[engine]
+            if (tr != null && name != null) remoteNames[mode] = name else remoteNames.remove(mode)
+            if (tr == null && name != null) fallback(mode, name, default.second, why ?: "Không dùng được")
+            val model = choice?.model.orEmpty()
+            locals[mode] = if (model.isBlank() || model == default.second) default
+            else (b.localFor?.invoke(model) ?: default.also { fallback(mode, model, default.second, "Chưa tải") })
+        }
+        choices = c.modes
+    }
+
+    private fun remoteFor(b: EngineBundle<I>, game: String?, engine: String, s: dev.screentrans.core.llm.LlmSettings):
+        Pair<dev.screentrans.core.llm.LlmTranslator?, String?> = try {
+        val tr = b.llm?.use(game, engine, s, b.pipeline.examples())
+        tr to (if (tr == null) "Chưa có khóa API" else null)
+    } catch (e: Throwable) {  // e.g. the SDK cannot start: never block the game, never show the error
+        _events.tryEmit(EngineEvent.Notice("Không bật được ${dev.screentrans.core.llm.NAMES[engine] ?: engine} — dùng model trên máy."))
+        null to "Không bật được"
+    }
+
+    /** Engine thread: the next job translates with [mode]'s on-device model and remote engine. */
+    private fun useMode(b: EngineBundle<I>, mode: String) {
+        val (tr, id) = locals[mode] ?: defaultLocal(b)
+        b.pipeline.setLocal(tr, id)
+        remote = remotes[mode]
+        b.pipeline.setEngine(remote)
+        activeModelId = b.pipeline.activeModelId
+    }
+
+    /** Either dispatcher: the mode's OCR engine (the bundle's default when the game chose none). */
+    private fun read(b: EngineBundle<I>, mode: String, image: I): Pair<List<Line>, String?> {
+        val reader = choices[mode]?.let { b.ocrFor?.invoke(it.ocr) } ?: return b.ocr(image) to null
+        val lines = reader.read(image)
+        val label = reader.label()
+        if (label != reader.wanted) fallback(mode, reader.wanted, label, reader.reason() ?: "Không dùng được")
+        return lines to label
+    }
+
     /** The model translating now (corrections.jsonl credits it), updated on each SetGame. */
     @Volatile
     var activeModelId: String = ""
         private set
 
     private fun run(b: EngineBundle<I>, job: EngineJob<I>) {
-        if (!job.liveOcr) {
+        val mode = if (job.liveOcr || job.liveParagraphs != null) LIVE else ONE_SHOT
+        if (!job.liveOcr && job.control == null) {
+            useMode(b, mode)
             remote?.timeoutMs = if (job.liveParagraphs != null) 2500 else 6000  // Live must not stall
             remote?.live = job.liveParagraphs != null  // Live may use its own (faster) model
         }
@@ -254,14 +365,8 @@ class TranslationEngine<I>(
                 }
                 is EngineControl.SetGame -> {
                     b.pipeline.setGame(Glossary.load(*c.glossaryJson.toTypedArray()), c.overrides, c.game.orEmpty())
-                    remote = try {
-                        b.llm?.use(c.game, c.engine, c.llm, b.pipeline.examples())
-                    } catch (e: Throwable) {  // e.g. the SDK cannot start: never block the game, never show the error
-                        _events.tryEmit(EngineEvent.Notice("Không bật được ${dev.screentrans.core.llm.NAMES[c.engine] ?: c.engine} — dùng model trên máy."))
-                        null
-                    }
-                    b.pipeline.setEngine(remote)
-                    activeModelId = b.pipeline.activeModelId
+                    setModes(b, c)
+                    useMode(b, ONE_SHOT)
                     _events.tryEmit(EngineEvent.Done(job.id, emptyList()))
                     return
                 }
@@ -272,7 +377,7 @@ class TranslationEngine<I>(
                 runLiveTranslate(b, job.id, live, job.liveSpeaker)
                 return
             }
-            val lines = b.ocr(requireNotNull(job.image) { "job without image" })
+            val (lines, ocrLabel) = read(b, mode, requireNotNull(job.image) { "job without image" })
             fun perRegion() = job.regions.map { r ->
                 Postprocess.run(lines.filter { l ->
                     // the line's centre on screen (tilted lines are boxed in their tilted frame)
@@ -282,6 +387,7 @@ class TranslationEngine<I>(
             }
             if (job.liveOcr) {
                 _events.tryEmit(EngineEvent.OcrDone(job.id, if (job.regions.isEmpty()) listOf(Postprocess.run(lines)) else perRegion()))
+                if (ocrLabel != null) reportUsed(b, LIVE, ocrLabel)
                 return
             }
             val paragraphs = if (job.fullScreen || job.regions.isEmpty()) Postprocess.run(lines) else perRegion().flatten()
@@ -291,6 +397,7 @@ class TranslationEngine<I>(
                 b.pipeline.translateParagraphs(paragraphs)
             }
             _events.tryEmit(EngineEvent.Done(job.id, segments))
+            if (segments.isNotEmpty() && ocrLabel != null) reportUsed(b, ONE_SHOT, ocrLabel)
         } catch (e: Throwable) {
             _events.tryEmit(EngineEvent.JobFailed(job.id, e.message ?: e.javaClass.simpleName))
         }
@@ -308,5 +415,6 @@ class TranslationEngine<I>(
             _events.tryEmit(EngineEvent.Partial(jobId, last))
         }
         _events.tryEmit(EngineEvent.Done(jobId, last.flatten()))
+        if (choices.isNotEmpty() && last.any { it.isNotEmpty() }) reportUsed(b, LIVE, null)
     }
 }

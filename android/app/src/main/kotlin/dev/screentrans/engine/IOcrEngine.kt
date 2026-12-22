@@ -33,6 +33,11 @@ class FallbackOcr(private val primary: IOcrEngine, private val makeFallback: () 
     private var failures = 0
     private var fallback: IOcrEngine? = null
 
+    /** Why reading moved to the fallback (null while the primary still reads). */
+    @Volatile
+    var fellBack: String? = null
+        private set
+
     @Synchronized
     private fun fallback(): IOcrEngine = fallback ?: makeFallback().also { fallback = it }
 
@@ -43,6 +48,7 @@ class FallbackOcr(private val primary: IOcrEngine, private val makeFallback: () 
             } catch (e: Throwable) {
                 failures++
                 android.util.Log.e("ScreenTrans", "PaddleOCR failed ($failures)", e)
+                if (failures >= 3) fellBack = "PaddleOCR lỗi nhiều lần (${e.message ?: e.javaClass.simpleName})"
             }
         }
         return fallback().recognize(bitmap)

@@ -118,8 +118,8 @@ fun interface PairLogger {
 
 /** Port of windows/app/pipeline.py (without OCR). Use one instance from a single thread. */
 class Pipeline(
-    private val translator: SentenceTranslator,
-    private val modelId: String,
+    private var translator: SentenceTranslator,
+    private var modelId: String,
     private var glossary: Glossary,
     private val cache: TranslationCache,
     private val tracker: ProperNounTracker? = null,
@@ -141,6 +141,15 @@ class Pipeline(
 
     /** The model that translates now: the remote engine's "engine:model", else the on-device model. */
     val activeModelId: String get() = engine?.modelId ?: modelId
+
+    /** The on-device model in use now and its id (the engine keeps the bundle's first one as the default). */
+    val local: Pair<SentenceTranslator, String> get() = translator to modelId
+
+    /** The on-device model for the next jobs (one per mode); its translations are cached under [modelId]. */
+    fun setLocal(translator: SentenceTranslator, modelId: String) {
+        this.translator = translator
+        this.modelId = modelId
+    }
 
     /** The game's remote LLM, or null for the on-device model. */
     fun setEngine(engine: RemoteEngine?) {

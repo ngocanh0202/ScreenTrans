@@ -380,12 +380,25 @@ class Controller(
         val common = assets.open("glossary/common.json").bufferedReader().readText()
         val user = repo.userGlossary(p.id).takeIf { it.isFile }?.readText()
         val json = listOfNotNull(user) + shipped + common  // the user's terms win
-        val llm = dev.screentrans.core.llm.LlmSettings(
-            model = prefs.llmModels[p.engine] ?: "", url = if (p.engine == "kaggle") prefs.kaggleUrl else "",
-            dailyLimit = prefs.dailyLimit, notes = p.llmNotes, liveModel = prefs.llmLiveModels[p.engine] ?: "",
+        fun settings(engine: String) = dev.screentrans.core.llm.LlmSettings(
+            model = prefs.llmModels[engine] ?: "", url = if (engine == "kaggle") prefs.kaggleUrl else "",
+            dailyLimit = prefs.dailyLimit, notes = p.llmNotes, liveModel = prefs.llmLiveModels[engine] ?: "",
         )
+        // each mode's OCR, translator and model, chosen for this game ("" model: the app-wide one)
+        val modes = listOf(Profile.ONE_SHOT, Profile.LIVE).associateWith { mode ->
+            val provider = p.providerFor(mode).takeIf { it in Profile.ENGINES } ?: "local"  // Windows-only ones: local
+            val model = p.modelFor(mode)
+            val base = settings(provider)
+            val llm = when {
+                provider == "local" || model.isBlank() -> base
+                mode == Profile.LIVE -> base.copy(liveModel = model)
+                else -> base.copy(model = model)
+            }
+            dev.screentrans.core.ModeChoice(p.ocrFor(mode), provider, if (provider == "local") model else "", llm)
+        }
         engine.submit(EngineJob<Bitmap>(nextId++, fullScreen = false, image = null,
-            control = EngineControl.SetGame(json, p.overrides, game = p.id, engine = p.engine, llm = llm)))
+            control = EngineControl.SetGame(json, p.overrides, game = p.id, engine = p.engine, llm = settings(p.engine),
+                modes = modes)))
     }
 
     private fun showGameMenu() {
