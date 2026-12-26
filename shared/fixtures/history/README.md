@@ -36,8 +36,25 @@ Luật (`windows/app/history.py` là chuẩn, Kotlin `HistoryStore.kt` pass cùn
 
 - Tắt lưu: `add` chỉ vào bộ nhớ. `edit` một câu đã có trên đĩa vẫn được ghi (với `ts` trên đĩa); câu chỉ có trong bộ nhớ thì
   không bao giờ được ghi, kể cả sau khi bật lại hay khi ghi gọn.
-- Xóa thắng mọi việc ghi xếp trước nó. Xóa tất cả chỉ bỏ `*.jsonl` và `*.jsonl.tmp` trong thư mục này.
-- Ghi đĩa ở một luồng nền. Lỗi đĩa: ghi log một lần, không có chữ của câu trong log, không ném ra ngoài.
+- Ghi đĩa ở một luồng nền. Lỗi đĩa: ghi log một lần, không có chữ của câu hay mã game trong log, không ném ra ngoài.
+- Các dòng chờ ghi và ảnh chụp nội dung file được lấy **cùng một lúc** dưới khóa, rồi mới ghi. Dòng thêm trong lúc ghi gọn
+  nằm lại hàng chờ và được ghi nối vào file mới, nên ghi gọn không làm mất câu nào.
+- Ghi hoặc xóa bị lỗi thì lần sau (câu mới của game đó, `flush`, `close`) ghi lại cả file từ bộ nhớ. Riêng ghi gọn bị lỗi thì
+  file cũ vẫn đủ, chỉ thử lại ở câu sau.
+- File có mà không đọc được: chỉ ghi nối, **không bao giờ** thay bằng nội dung trong bộ nhớ. Mỗi lần dùng game đó đọc lại;
+  đọc được thì các dòng trong file xếp trước, các câu đã thêm trong lúc chờ xếp sau. `games` cũng đọc lại ở lần gọi sau.
+- `games` đọc các file chưa mở ở **ngoài** khóa mà `add` cần, rồi bỏ kết quả của file đã được mở hoặc đã bị xóa trong lúc đọc.
+- `close` thử thêm một lần những gì còn lỗi, và chỉ chờ tối đa 5 giây. Sau `close`, câu mới không được ghi.
+
+Xóa:
+
+- Xóa thắng mọi việc ghi xếp trước nó. Câu thêm sau khi xóa thì còn.
+- Xóa một game mà file đang không đọc được: nhớ mã game đó. Đọc được file thì bỏ mọi dòng của game đó trong file, giữ các câu
+  thêm sau khi xóa và mọi dòng của game khác, rồi ghi lại. Trong lúc chờ, câu cũ của game đó không hiện ở đâu nữa.
+- Xóa tất cả không cần đọc file. Chỉ bỏ `*.jsonl` và `*.jsonl.tmp` trong thư mục này. Không liệt kê được thư mục thì nhớ lại
+  để thử lần sau; trong lúc chờ, mọi file chưa mở được coi như đã xóa.
+- `clear_pending()`: true khi còn yêu cầu xóa chưa xuống tới đĩa. Còn true sau `flush` nghĩa là xóa bị lỗi. Ghi câu bị lỗi
+  không tính. Yêu cầu chưa xong không được nhớ qua lần mở app sau.
 
 ## `rules.json`
 

@@ -10,7 +10,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -52,6 +52,15 @@ class _File:
         self.pending: list[Entry] = []
         self.rewrite = False  # the file has to be written again from `saved` (cleared, or a write failed)
         self.lines = 0
+        self.forget: set[str] = set()  # games cleared while the file could not be read: their rows in it are void
+        self.clears = self.cleared = 0  # deletions asked for / done on the disk
+
+    def wipe(self) -> None:
+        """Delete every game of the file: what it holds does not matter any more, so it need not be read."""
+        self.shown, self.saved, self.pending = {}, {}, []
+        self.forget.clear()
+        self.loaded = self.rewrite = True
+        self.clears += 1
 
 
 def _blank(text: str) -> bool:
@@ -116,7 +125,7 @@ def _replace(path: Path, rows: list[Entry]) -> None:
 
 
 class HistoryStore:
-    """Callable from any thread. Only the first use of a game reads the disk; one background thread writes."""
+    """Callable from any thread. The first use of a game reads its file; one background thread does all writing."""
 
     LIMIT = 1000  # sentences kept per game
 
@@ -128,6 +137,7 @@ class HistoryStore:
         self._files: dict[str, _File] = {}
         self._listed: dict[str, dict[str, float]] = {}  # games() of the files not loaded yet
         self._todo: dict[_File, None] = {}
+        self._clear_all = False  # clear() still has to find the files not loaded yet; until then they count as gone
         self._queued = self._written = 0  # flush() waits until _written catches up
         self._closed = False
         self._warned = False
@@ -174,17 +184,25 @@ class HistoryStore:
 
     def games(self) -> list[str]:
         """Real game ids, the game with the newest sentence first."""
+        try:
+            paths = {os.path.normcase(p.name): p for p in self._on_disk(SUFFIX)}
+        except OSError as e:
+            self._warn(e)
+            paths = {}
         with self._cond:
-            for path in self._on_disk(SUFFIX):
-                key = os.path.normcase(path.name)
-                if key not in self._files and key not in self._listed:
-                    try:
-                        self._listed[key] = self._list_games(path)
-                    except OSError as e:
-                        self._warn(e)
-            newest: dict[str, float] = {}
-            for games in self._listed.values():
-                newest.update(games)
+            paths = {key: p for key, p in paths.items() if key not in self._listed and not self._is_loaded(key)}
+        found = {}
+        for key, path in paths.items():  # without the lock: many files take long, and add() must not wait
+            data = self._read(path)
+            if data is not None:
+                found[key] = self._list_games(path, data)
+        newest: dict[str, float] = {}
+        with self._cond:
+            if not self._clear_all:  # a file loaded or cleared meanwhile is in _files, which knows better
+                self._listed.update((key, games) for key, games in found.items() if not self._is_loaded(key))
+            for key, games in self._listed.items():
+                forget = self._files[key].forget if key in self._files else ()
+                newest.update((game, ts) for game, ts in games.items() if game not in forget)
             for f in self._files.values():
                 newest.update((game, max(e.ts for e in rows.values())) for game, rows in f.shown.items() if rows)
         return sorted(newest, key=newest.__getitem__, reverse=True)
@@ -193,19 +211,26 @@ class HistoryStore:
         with self._cond:
             if game is None:
                 self._listed.clear()
-                for path in [*self._on_disk(SUFFIX), *self._on_disk(TMP_SUFFIX)]:
-                    path = path.with_name(path.name.removesuffix(".tmp"))
-                    self._files.setdefault(os.path.normcase(path.name), _File(path))
-                files = list(self._files.values())
-            else:
-                files = [self._file(game)]
-            for f in files:
-                for rows in (f.shown, f.saved):
-                    rows.clear() if game is None else rows.pop(game, None)
-                f.pending = [e for e in f.pending if game is not None and e.game != game]
-                f.loaded = True  # even if it could not be read: the user wants the text gone
+                self._clear_all = True
+                for f in self._files.values():
+                    f.wipe()
+                self._schedule(*self._files.values())
+                return
+            f = self._file(game)
+            f.shown.pop(game, None)
+            f.saved.pop(game, None)
+            f.pending = [e for e in f.pending if e.game != game]
+            f.clears += 1
+            if f.loaded:
                 f.rewrite = True
-                self._schedule(f)
+            else:  # another game may share the file: it is replaced only after it could be read
+                f.forget.add(game)
+            self._schedule(f)
+
+    def clear_pending(self) -> bool:
+        """True while a deletion has not reached the disk; after flush() that means it failed."""
+        with self._cond:
+            return self._clear_all or any(f.clears != f.cleared for f in self._files.values())
 
     def set_enabled(self, on: bool) -> None:
         with self._cond:
@@ -214,18 +239,23 @@ class HistoryStore:
     def flush(self) -> None:
         """Wait until everything queued so far was written (or failed); what failed before is tried once more."""
         with self._cond:
-            for f in self._files.values():
-                if f.rewrite:
-                    self._schedule(f)
+            if self._closed:
+                return
+            self._retry()
             target = self._queued
             self._cond.wait_for(lambda: self._written >= target)
 
-    def close(self) -> None:
-        self.flush()
-        with self._cond:
+    def close(self, timeout: float = 5.0) -> None:
+        """Write what is left and stop; gives up after `timeout` seconds, so a hung disk cannot block quitting."""
+        deadline = time.monotonic() + timeout
+        if not self._cond.acquire(timeout=timeout):  # another thread hangs reading a file
+            return
+        try:
             self._closed = True
             self._cond.notify_all()
-        self._thread.join()
+        finally:
+            self._cond.release()
+        self._thread.join(max(0.0, deadline - time.monotonic()))
 
     # --- in memory, called with the lock held ---
 
@@ -240,20 +270,22 @@ class HistoryStore:
         path = self._path(game)
         key = os.path.normcase(path.name)  # names that differ in case only are one file on Windows
         f = self._files.setdefault(key, _File(path))
-        if not f.loaded:
-            self._load(f)
-            self._listed.pop(key, None)
+        if not f.loaded and self._clear_all:
+            f.wipe()
+            self._schedule(f)
+        elif not f.loaded:
+            data = self._read(path)
+            if data is not None:
+                self._load(f, data)
         return f
 
-    def _load(self, f: _File) -> None:
-        try:
-            lines = [line for line in f.path.read_bytes().split(b"\n") if line.strip()]
-        except FileNotFoundError:
-            lines = []
-        except OSError as e:
-            self._warn(e)
-            return
-        read = [e for e in map(_parse, lines) if e is not None and self._belongs(e.game, f.path)]
+    def _is_loaded(self, key: str) -> bool:
+        return key in self._files and self._files[key].loaded
+
+    def _load(self, f: _File, data: bytes) -> None:
+        lines = [line for line in data.split(b"\n") if line.strip()]
+        read = [e for e in map(_parse, lines)
+                if e is not None and e.game not in f.forget and self._belongs(e.game, f.path)]
         shown, saved = f.shown, f.saved  # not empty when an earlier attempt failed: those rows are newer
         f.shown, f.saved = {}, {}
         for target, newer in ((f.shown, shown), (f.saved, saved)):
@@ -261,6 +293,11 @@ class HistoryStore:
                 self._put(target, entry)
         f.lines = len(lines)
         f.loaded = True
+        self._listed.pop(os.path.normcase(f.path.name), None)
+        if f.forget:
+            f.forget.clear()
+            f.rewrite = True
+            self._schedule(f)
 
     def _put(self, rows: Rows, entry: Entry) -> None:
         """Add one row; used for new rows and for reading, so both give the same list."""
@@ -274,32 +311,52 @@ class HistoryStore:
             del game[next(iter(game))]
 
     def _save(self, f: _File, entry: Entry) -> None:
+        if self._closed:
+            return
         self._put(f.saved, entry)
         f.pending.append(entry)
         self._schedule(f)
 
-    def _schedule(self, f: _File) -> None:
-        if self._closed:
-            f.pending.clear()
-            return
-        self._todo[f] = None
+    def _schedule(self, *files: _File) -> None:
+        if not self._closed:
+            self._wake(files)
+
+    def _wake(self, files: Iterable[_File]) -> None:
+        self._todo.update(dict.fromkeys(files))
         self._queued += 1
         self._cond.notify_all()
 
-    def _on_disk(self, suffix: str) -> list[Path]:
+    def _retry(self) -> bool:
+        """Queue again what failed; False when nothing did."""
+        failed = [f for f in self._files.values() if f.rewrite or f.clears != f.cleared]
+        if failed or self._clear_all:
+            self._wake(failed)
+        return bool(failed) or self._clear_all
+
+    # --- reading the disk ---
+
+    def _on_disk(self, *suffixes: str) -> list[Path]:
         try:
-            return [p for p in self.dir.iterdir() if p.name.lower().endswith(suffix) and p.is_file()]
+            # not is_file(): it is also False for a file that cannot be examined, and clear() must not miss one
+            return [p for p in self.dir.iterdir() if p.name.lower().endswith(suffixes) and not p.is_dir()]
         except FileNotFoundError:
             return []
+
+    def _read(self, path: Path) -> bytes | None:
+        """None when the file exists but cannot be read now."""
+        try:
+            return path.read_bytes()
+        except FileNotFoundError:
+            return b""
         except OSError as e:
             self._warn(e)
-            return []
+            return None
 
-    def _list_games(self, path: Path) -> dict[str, float]:
+    def _list_games(self, path: Path, data: bytes) -> dict[str, float]:
         """{game: newest ts} of a file, without building its rows."""
         newest: dict[str, float] = {}
         ids: dict[bytes, str] = {}
-        for line in filter(None, path.read_bytes().split(b"\n")):
+        for line in filter(None, data.split(b"\n")):
             head = _HEAD.fullmatch(line)
             try:
                 if head is not None:
@@ -318,57 +375,89 @@ class HistoryStore:
         return {game: ts for game, ts in newest.items() if self._belongs(game, path)}
 
     def _warn(self, error: Exception) -> None:
-        if not self._warned:  # once: a full disk would log every sentence
-            self._warned = True
+        with self._cond:
+            first, self._warned = not self._warned, True
+        if first:  # once: a full disk would log every sentence
             # not the message: it can hold the path, or (encoding errors) the text itself
             log.warning("history: disk error (%s, errno %s)", type(error).__name__, getattr(error, "errno", None))
 
     # --- the writer thread ---
 
     def _run(self) -> None:
+        retried = False
         while True:
             with self._cond:
-                self._cond.wait_for(lambda: self._todo or self._closed)
-                if not self._todo:
-                    return
+                self._cond.wait_for(lambda: self._queued > self._written or self._closed)
+                if self._queued == self._written:  # closed and nothing left: what failed gets one more chance
+                    if retried or not self._retry():
+                        return
+                    retried = True
                 files, self._todo = list(self._todo), {}
-                ticket = self._queued
+                ticket, clear_all = self._queued, self._clear_all
+            if clear_all:
+                files += self._wipe_unloaded()
             for f in files:
                 self._write(f)
             with self._cond:
                 self._written = ticket
                 self._cond.notify_all()
 
+    def _wipe_unloaded(self) -> list[_File]:
+        """The part of clear() that needs the folder: files this session has not used yet."""
+        try:
+            paths = self._on_disk(SUFFIX, TMP_SUFFIX)
+        except OSError as e:
+            self._warn(e)
+            return []
+        found = []
+        with self._cond:
+            for path in paths:
+                path = path.with_name(path.name.removesuffix(".tmp"))
+                key = os.path.normcase(path.name)
+                if key not in self._files:  # the others were wiped by clear() or _file()
+                    f = self._files[key] = _File(path)
+                    f.wipe()
+                    found.append(f)
+            self._clear_all = False
+        return found
+
     def _write(self, f: _File) -> None:
+        if f.forget:
+            data = self._read(f.path)
+            with self._cond:
+                if data is not None and not f.loaded:
+                    self._load(f, data)
         with self._cond:  # the new rows and the snapshot are taken together, so a rewrite never misses a row
             rows, f.pending = f.pending, []
             rewrite, f.rewrite = f.rewrite, False
-            loaded, lines = f.loaded, f.lines + len(rows)
+            loaded, clears = f.loaded, f.clears
             # two full games sharing a file must not make every added row rewrite it
-            compact = loaded and lines > 2 * max(self.LIMIT, sum(map(len, f.saved.values())))
+            compact = loaded and f.lines + len(rows) > 2 * max(self.LIMIT, sum(map(len, f.saved.values())))
             snapshot = _flat(f.saved) if rewrite or compact else []
         try:
-            if rewrite and loaded:
-                _replace(f.path, snapshot)
-                lines = len(snapshot)
-            elif rewrite:  # never replace a file that could not be read; repeated rows do no harm
-                _append(f.path, snapshot)
-            elif rows:
-                _append(f.path, rows)
+            if not (rewrite and loaded):
+                if rewrite:  # never replace a file that could not be read; repeated rows do no harm
+                    rows = snapshot
+                if rows:
+                    _append(f.path, rows)
+                    with self._cond:
+                        f.lines += len(rows)  # added, not set: the file may have been loaded meanwhile
         except Exception as e:  # whatever it is, this thread has to survive
             with self._cond:
                 f.rewrite = True
-                self._warn(e)
+            self._warn(e)
             return
-        if compact and not rewrite:
-            try:
-                _replace(f.path, snapshot)
-                lines = len(snapshot)
-            except Exception as e:  # the old file is intact and complete: try again with the next row
-                with self._cond:
-                    self._warn(e)
-        with self._cond:
-            f.lines = lines
+        if not (loaded and (rewrite or compact)):
+            return
+        try:
+            _replace(f.path, snapshot)
+            with self._cond:
+                f.lines = len(snapshot)
+                f.cleared = max(f.cleared, clears)
+        except Exception as e:
+            with self._cond:
+                f.rewrite = f.rewrite or rewrite  # a failed compaction left a complete file: the next row tries again
+            self._warn(e)
 
 
 def _flat(rows: Rows) -> list[Entry]:

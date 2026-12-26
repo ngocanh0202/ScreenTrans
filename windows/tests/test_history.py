@@ -423,3 +423,220 @@ def test_calls_from_many_threads(open_store):
     store.flush()
     assert len(store.entries(GAME)) == 400
     assert open_store().entries(GAME) == store.entries(GAME)
+
+
+def _seed(open_store, *games):
+    store = open_store()
+    for game in games:
+        _add(store, "Old.", game=game)
+    store.close()
+
+
+def _gate(monkeypatch, name):
+    """Reading the file `name` stops until `release` is set."""
+    started, release = threading.Event(), threading.Event()
+    real = Path.read_bytes
+
+    def slow(self):
+        data = real(self)
+        if self.name == name:
+            started.set()
+            assert release.wait(WAIT)
+        return data
+
+    monkeypatch.setattr(Path, "read_bytes", slow)
+    return started, release
+
+
+def _fail(*args):
+    raise PermissionError(13, "busy")
+
+
+def _fail_once(monkeypatch, name):
+    real, calls = getattr(history, name), []
+
+    def once(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            _fail()
+        real(*args)
+
+    monkeypatch.setattr(history, name, once)
+    return calls
+
+
+@pytest.mark.parametrize("reader", ["flush", "entries"])
+def test_clear_of_an_unreadable_file_waits_and_keeps_the_other_game(open_store, monkeypatch, reader):
+    _seed(open_store, "my game", "my/game")
+    store = open_store()
+    with monkeypatch.context() as m:
+        m.setattr(Path, "read_bytes", _fail)
+        store.clear("my game")
+        _add(store, "New.", game="my game")
+        store.flush()
+        assert _sources(store, "my game") == ["New."]
+        assert store.clear_pending()
+    if reader == "flush":  # the writer thread reads the file
+        store.flush()
+        assert not store.clear_pending()
+    assert _sources(store, "my game") == ["New."]
+    assert _sources(store, "my/game") == ["Old."]
+    store.flush()
+    assert not store.clear_pending()
+    reopened = open_store()
+    assert _sources(reopened, "my game") == ["New."]
+    assert _sources(reopened, "my/game") == ["Old."]
+
+
+def test_cleared_game_is_not_listed_while_its_file_is_unreadable(open_store, monkeypatch):
+    _seed(open_store, "my game", "my/game")
+    store = open_store()
+    assert store.games() == ["my/game", "my game"]
+    monkeypatch.setattr(Path, "read_bytes", _fail)
+    store.clear("my game")
+    assert store.games() == ["my/game"]
+
+
+def test_listing_games_does_not_block_add(open_store, monkeypatch):
+    _seed(open_store, "other.exe")
+    store = open_store()
+    started, release = _gate(monkeypatch, "other.exe.jsonl")
+    listed, added = [], threading.Event()
+    lister = threading.Thread(target=lambda: listed.extend(store.games()), daemon=True)
+    adder = threading.Thread(target=lambda: (_add(store, "One."), added.set()), daemon=True)
+    lister.start()
+    try:
+        assert started.wait(WAIT)
+        adder.start()
+        assert added.wait(WAIT)
+    finally:
+        release.set()
+    lister.join(WAIT)
+    assert listed == [GAME, "other.exe"]
+
+
+@pytest.mark.parametrize("cleared", [None, "other.exe"])
+def test_games_cleared_while_being_listed_stay_away(open_store, monkeypatch, cleared):
+    _seed(open_store, "other.exe")
+    store = open_store()
+    with monkeypatch.context() as m:
+        started, release = _gate(m, "other.exe.jsonl")
+        listed = []
+        lister = threading.Thread(target=lambda: listed.extend(store.games()), daemon=True)
+        lister.start()
+        try:
+            assert started.wait(WAIT)
+            m.setattr(Path, "read_bytes", _fail)  # clear() cannot read it either
+            store.clear(cleared)
+        finally:
+            release.set()
+        lister.join(WAIT)
+        assert listed == [] and store.games() == []
+
+
+def test_clear_all_is_tried_again_when_the_folder_cannot_be_listed(open_store, tmp_path, monkeypatch):
+    _seed(open_store, GAME, "other.exe")
+    store = open_store()
+    with monkeypatch.context() as m:
+        m.setattr(Path, "iterdir", _fail)
+        store.clear()
+        store.flush()
+        assert store.clear_pending()
+        assert store.entries(GAME) == []
+        _add(store, "New.")
+    assert store.games() == [GAME]
+    store.flush()
+    assert not store.clear_pending()
+    assert _sources(store) == ["New."]
+    assert [p.name for p in (tmp_path / "history").iterdir()] == ["game.exe.jsonl"]
+    assert _sources(open_store()) == ["New."]
+
+
+def test_close_tries_a_failed_clear_once_more(open_store, tmp_path, monkeypatch):
+    _seed(open_store, GAME)
+    store = open_store()
+    calls = _fail_once(monkeypatch, "_replace")
+    store.clear(GAME)
+    store.close()
+    assert len(calls) == 2
+    assert not _file(tmp_path).exists() and not store.clear_pending()
+
+
+def test_close_tries_a_failed_add_once_more(open_store, monkeypatch):
+    store = open_store()
+    _fail_once(monkeypatch, "_append")
+    _add(store, "Last.")
+    store.close()
+    assert _sources(open_store()) == ["Last."]
+
+
+def test_close_gives_up_on_a_hung_disk(open_store, blocked):
+    started, release = blocked
+    store = open_store()
+    _add(store, "One.")
+    assert started.wait(WAIT)
+    store.close(timeout=0.01)
+    assert store._thread.is_alive()
+    store.flush()  # must not hang either
+    release.set()
+    store._thread.join(WAIT)
+    assert _sources(open_store()) == ["One."]
+
+
+def test_line_count_includes_rows_written_while_the_file_was_read(open_store, tmp_path, monkeypatch):
+    monkeypatch.setattr(HistoryStore, "LIMIT", 3)
+    _seed(open_store, GAME)
+    path = _file(tmp_path)
+    path.write_bytes(path.read_bytes() * 5)
+    store = open_store()
+    with monkeypatch.context() as m:
+        started, release = threading.Event(), threading.Event()
+        real = history._append
+
+        def slow(path, rows):
+            started.set()
+            assert release.wait(WAIT)
+            real(path, rows)
+
+        m.setattr(history, "_append", slow)
+        with monkeypatch.context() as unreadable:
+            unreadable.setattr(Path, "read_bytes", _fail)
+            _add(store, "a")
+        assert started.wait(WAIT)
+        assert _sources(store) == ["a", "Old."]  # read now, while the writer is still appending
+        release.set()
+        store.flush()
+    _add(store, "b")
+    store.flush()
+    assert len(_lines(path)) == 3  # 5 + 1 + 1 rows are more than 2 * LIMIT
+
+
+def test_games_lists_a_file_again_after_a_failed_read(open_store, monkeypatch):
+    _seed(open_store, "other.exe")
+    store = open_store()
+    with monkeypatch.context() as m:
+        m.setattr(Path, "read_bytes", _fail)
+        assert store.games() == [] and store.entries("other.exe") == []
+    assert store.games() == ["other.exe"]
+    with monkeypatch.context() as m:
+        m.setattr(Path, "read_bytes", _fail)
+        assert store.entries("other.exe") == []
+        assert store.games() == ["other.exe"]
+
+
+def test_clear_pending_until_the_disk_is_clean(open_store, monkeypatch):
+    _seed(open_store, GAME)
+    store = open_store()
+    assert not store.clear_pending()
+    with monkeypatch.context() as m:
+        m.setattr(history, "_append", _fail)
+        _add(store, "One.")
+        store.flush()
+        assert not store.clear_pending()  # a failed write is not a failed deletion
+        m.setattr(history, "_replace", _fail)
+        store.clear(GAME)
+        assert store.clear_pending()
+        store.flush()
+        assert store.clear_pending()
+    store.flush()
+    assert not store.clear_pending()
