@@ -2244,7 +2244,8 @@ def test_region_result_is_recorded_one_row_per_sentence(qtbot, tmp_path):
     worker.job_done.emit(job.id, [SEGS[0], PARAGRAPH, PASSAGE])  # SEGS[0]: a name standing alone
     assert _rows(app) == [("Hello there.", "Xin chào.", "text"), ("Go north.", "Đi bắc.", "text"),
                           ("The lamp turned above the sea.", "Ngọn đèn xoay trên biển.", "subtitle")]
-    assert {(e.engine, e.mode) for e in app.history.entries("game.exe")} == {("Firefox Translations", "one_shot")}
+    engines = [(e.kind, e.engine, e.mode) for e in app.history.entries("game.exe")]
+    assert engines == [("subtitle", "", "one_shot"), *[("text", "Firefox Translations", "one_shot")] * 2]
     assert changed == ["game.exe"]
     app.history.flush()
     assert [p.name for p in (tmp_path / "history").iterdir()] == ["game.exe.jsonl"]
@@ -2285,7 +2286,8 @@ def test_fullscreen_sentences_shown_before_a_failure_are_recorded(qtbot, tmp_pat
     assert [row[0] for row in _rows(app)] == ["Hello."]
 
 
-def test_selected_source_result_is_recorded(qtbot, tmp_path):
+def _selected_job(qtbot, tmp_path):
+    """A running one-shot job on a chosen window of game.exe (what the real app always uses)."""
     from dataclasses import replace
 
     backend = FakeCaptureBackend()
@@ -2298,11 +2300,15 @@ def test_selected_source_result_is_recorded(qtbot, tmp_path):
     capture._commit(selected, status, frame, "whole", None, None)
     app._translate_selected()
     qtbot.waitUntil(lambda: any(job.mode == "fullscreen" for job in worker.jobs))
-    job = next(job for job in worker.jobs if job.mode == "fullscreen")
+    return app, worker, next(job for job in worker.jobs if job.mode == "fullscreen")
+
+
+def test_selected_source_result_is_recorded(qtbot, tmp_path):
+    app, worker, job = _selected_job(qtbot, tmp_path)
     worker.job_done.emit(job.id, [PARAGRAPH, PASSAGE])
     assert [row[0] for row in _rows(app)] == ["Hello there.", "Go north.", "The lamp turned above the sea."]
     app._close_overlays()
-    capture.shutdown()
+    app.selected_capture.shutdown()
 
 
 @pytest.mark.parametrize("mode", ["region", "fullscreen"])
@@ -2442,6 +2448,51 @@ def test_a_sentence_corrected_while_the_full_screen_is_still_translating(qtbot, 
     assert rows == {"Hello.": ("Chào cậu.", True), "Hello there.": ("Xin chào.", False), "Go north.": ("Đi bắc.", False)}
 
 
+@pytest.mark.parametrize("ends", ["done", "failed"])
+@pytest.mark.parametrize("mode", ["region", "selected"])
+def test_a_correction_saved_while_a_job_runs_stays(qtbot, tmp_path, monkeypatch, mode, ends):
+    """The window was opened for an earlier result; the running job still brings the old translation."""
+    if mode == "selected":
+        app, worker, job = _selected_job(qtbot, tmp_path)
+    else:
+        app, factory, hotkeys, selector, _, _ = _live_app(qtbot, tmp_path, game())
+        worker = factory.workers[0]
+        worker.ready.emit()
+        app._check_foreground()
+        job = _region_job(qtbot, worker, hotkeys, selector)
+    app.history.add("game.exe", "Hello.", "Xin chào.", "", "one_shot")
+    app._last_segments = [SEGS[1]]
+    _corrections_window(app, monkeypatch, "Hello.", "Chào cậu.")()
+    if ends == "done":
+        worker.job_done.emit(job.id, SEGS)
+    else:
+        worker.job_failed.emit(job.id, "boom")
+    entry, = app.history.entries("game.exe")
+    assert (entry.translation, entry.edited) == ("Chào cậu.", True)
+    app._close_overlays()
+    if mode == "selected":
+        app.selected_capture.shutdown()
+
+
+def test_live_subtitle_rows_name_no_translator(qtbot, tmp_path):
+    from app.text.postprocess import Paragraph
+
+    _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
+    (tmp_path / "subtitles").mkdir()
+    (tmp_path / "subtitles" / "game.exe.json").write_text(SUBS_JSON, encoding="utf-8")
+    app, factory, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
+    worker = factory.workers[0]
+    worker.ready.emit()
+    app._check_foreground()
+    hotkeys.triggered.emit("toggle_live")
+    worker.used.emit("live", "Windows OCR", "Firefox Translations")
+    text = app.live.subtitles.file.entries[0].en
+    app.live._ocr_final[9000] = True
+    worker.ocr_done.emit(9000, [[Paragraph("text", text, [text], 0, 0, 300, 40)]])
+    entry, = app.history.entries("game.exe")
+    assert (entry.kind, entry.engine, entry.mode) == ("subtitle", "", "live")
+
+
 def test_history_failure_never_breaks_a_translation_or_leaks_text(qtbot, tmp_path, monkeypatch, caplog, capfd):
     _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
     app, factory, hotkeys, selector, _, _ = _live_app(qtbot, tmp_path, game())
@@ -2464,7 +2515,7 @@ def test_history_failure_never_breaks_a_translation_or_leaks_text(qtbot, tmp_pat
     worker.partial.emit(job.id, answer)
     assert [b.text for b in app.live._overlays[0].blocks.values()] == ["Xin chào."]
     out, err = capfd.readouterr()
-    assert "RuntimeError" in caplog.text
+    assert [r.getMessage() for r in caplog.records if r.name == "app.main"] == ["history: failed (RuntimeError)"]
     assert not [s for s in ("Hello.", "game.exe") if s in caplog.text + out + err]
 
 

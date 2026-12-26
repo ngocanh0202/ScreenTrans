@@ -94,12 +94,22 @@ def test_fullscreen_emits_segments_progressively(qtbot, run_worker):
 
 
 def test_only_latest_pending_job_runs(qtbot, run_worker):
-    w, rec = run_worker(delay=0.3)
-    qtbot.waitUntil(lambda: w.is_ready, timeout=5000)
-    w.submit(Job(1, "region", IMG, (0, 0)))
-    qtbot.waitUntil(lambda: ("started", 1) in rec.events, timeout=5000)  # job 1 is now running
-    w.submit(Job(2, "region", IMG, (0, 0)))
-    w.submit(Job(3, "region", IMG, (0, 0)))
+    release = Event()
+
+    def held(s):
+        assert release.wait(10)
+        return "VI " + s
+
+    w, rec = run_worker(lambda progress: Pipeline(FakeOcr(LINES), FakeTranslator(held), Glossary([]),
+                                                  TranslationCache(100, None)))
+    try:
+        qtbot.waitUntil(lambda: w.is_ready, timeout=5000)
+        w.submit(Job(1, "region", IMG, (0, 0)))
+        qtbot.waitUntil(lambda: ("started", 1) in rec.events, timeout=5000)  # job 1 runs until `release`
+        w.submit(Job(2, "region", IMG, (0, 0)))
+        w.submit(Job(3, "region", IMG, (0, 0)))
+    finally:
+        release.set()
     qtbot.waitUntil(lambda: any(e[1] == 3 for e in rec.of("done")), timeout=10000)
     assert ("job_failed", 2, "superseded") in rec.events
     assert [e[1] for e in rec.of("done")] == [1, 3]

@@ -204,8 +204,9 @@ class TrayApp(QObject):
         self._select_ctx = None
         self._last_segments: list = []   # last one-shot result, for "edit the last translation"
         self._last_game: str | None = None  # the game it belongs to
-        self._one_shot_games: dict[int, str] = {}  # one-shot job -> the game it was sent for
-        self._early_fixes: dict[str, str] = {}  # corrections made while a full-screen job runs: its rows come later
+        # one-shot job -> the game it was sent for, and that game's corrections saved while it runs: its rows come later
+        self._one_shots: dict[int, tuple[str, dict[str, str]]] = {}
+        self._history_failed = False
         self._subtitle_cache: dict = {}  # game id -> ((mtime, size), app.subtitles.Index | None)
         self._dialog_factory = CorrectDialog
         self._settings_dialog_game = ""
@@ -1125,17 +1126,17 @@ class TrayApp(QObject):
             self._prepared.add(self._prepare_jobs.pop(job_id))
             return
         self._end_download()  # a download this job started (e.g. a local fallback) is over with it
-        game = self._one_shot_games.pop(job_id, None)
+        job = self._one_shots.pop(job_id, None)
         if self._selected_accepts(job_id):
             self._finish_selected(segments)
-            self._record_one_shot(game, segments)
+            self._record_one_shot(job, segments)
             return
         if self.live is not None and self.live.owns(job_id):
             self.live.on_job_done(job_id, segments)
             return
         if job_id == self._region_job:
             self._region_job = None
-            self._last_segments, self._last_game = list(segments), game
+            self._last_segments, self._last_game = list(segments), job[0] if job else None
             if any(segment.translation for segment in self._last_segments):
                 self.region_overlay.close()
                 left, top, width, height = self._region_rect
@@ -1148,11 +1149,11 @@ class TrayApp(QObject):
             else:
                 self.region_overlay.show_segments(self._last_segments, self.config.overlay.show_source)
                 self._present_region()
-            self._record_one_shot(game, segments)
+            self._record_one_shot(job, segments)
         elif job_id == self._fullscreen_job and self.fullscreen_overlay is not None:
             self._fullscreen_job = None
             self.fullscreen_overlay.finish()
-            self._record_one_shot(game, segments)
+            self._record_one_shot(job, segments)
 
     @Slot(int, str)
     def _on_job_failed(self, job_id: int, why: str) -> None:
@@ -1163,7 +1164,7 @@ class TrayApp(QObject):
             self._on_prepare_failed(why)
             return
         self._end_download()
-        game = self._one_shot_games.pop(job_id, None)
+        job = self._one_shots.pop(job_id, None)
         if self._selected_accepts(job_id):
             self._close_overlays()
             if why != SUPERSEDED:
@@ -1191,7 +1192,7 @@ class TrayApp(QObject):
         elif job_id == self._fullscreen_job and self.fullscreen_overlay is not None:
             self._fullscreen_job = None
             self.fullscreen_overlay.finish()
-            self._record_one_shot(game, self._last_segments)  # what was translated before stays on screen
+            self._record_one_shot(job, self._last_segments)  # what was translated before stays on screen
             self.notify(why)
 
     # ---- hotkeys --------------------------------------------------------------------------------
@@ -1210,8 +1211,7 @@ class TrayApp(QObject):
     def _close_overlays(self) -> None:
         """Results from the previous press must not grab input or end up in the next capture."""
         self._region_job = self._fullscreen_job = None
-        self._one_shot_games.clear()
-        self._early_fixes.clear()
+        self._one_shots.clear()
         self._selected_one_shot = self._selected_ticket = None
         self._selected_style_image = None
         for overlay in self._selected_overlays.values():
@@ -1310,7 +1310,7 @@ class TrayApp(QObject):
         self._selected_style_image = image if profile.style == "match" else None
         self._fullscreen_origin = origin
         self._last_segments, self._last_game = [], profile.id
-        self._one_shot_games[job.id] = profile.id
+        self._one_shots[job.id] = profile.id, {}
         self._send_set_game(profile)
         self._capture_status(TRANSLATING)
         self.worker.submit(job)
@@ -1429,7 +1429,7 @@ class TrayApp(QObject):
         profile = self._profile()
         self._send_set_game(profile)  # the game's glossary and the user's corrections
         job = Job(next(self._ids), "region", image, (rect[0], rect[1]))
-        self._one_shot_games[job.id] = profile.id
+        self._one_shots[job.id] = profile.id, {}
         self._region_job, self._region_rect = job.id, rect
         if not isinstance(self.region_overlay, ResultOverlay):
             self.region_overlay = ResultOverlay(self.config.overlay)
@@ -1476,7 +1476,7 @@ class TrayApp(QObject):
         self._last_segments, self._last_game = [], profile.id
         self._send_set_game(profile)
         job = Job(next(self._ids), "fullscreen", image, (mon[0], mon[1]))
-        self._one_shot_games[job.id] = profile.id
+        self._one_shots[job.id] = profile.id, {}
         self._fullscreen_job, self._fullscreen_origin = job.id, job.origin
         if self.error is not None:
             self.fullscreen_overlay.finish()
@@ -2210,9 +2210,9 @@ class TrayApp(QObject):
         try:
             engine = self._in_use[mode]["translator"] or translator()
             for source, translation, kind in rows:
-                self.history.add(game, source, translation, engine, mode, kind)
+                self.history.add(game, source, translation, "" if kind == "subtitle" else engine, mode, kind)
         except Exception as e:
-            log.warning("history: could not add (%s)", type(e).__name__)
+            self._history_error(e)
             return
         self.history_changed.emit(game)
 
@@ -2220,14 +2220,20 @@ class TrayApp(QObject):
         try:
             edited = [self.history.edit(game, source, text) for source, text in fixes.items()]
         except Exception as e:
-            log.warning("history: could not edit (%s)", type(e).__name__)
+            self._history_error(e)
             return
         if any(edited):
             self.history_changed.emit(game)
 
-    def _record_one_shot(self, game: str | None, segments: list) -> None:
-        if game is None:
+    def _history_error(self, error: Exception) -> None:
+        if not self._history_failed:  # once: Live would log every sentence
+            self._history_failed = True
+            log.warning("history: failed (%s)", type(error).__name__)
+
+    def _record_one_shot(self, job: tuple[str, dict[str, str]] | None, segments: list) -> None:
+        if job is None:
             return
+        game, fixes = job
         rows = []
         for seg in segments:
             if seg.passage is not None:
@@ -2236,7 +2242,6 @@ class TrayApp(QObject):
                 rows += [(s.source, s.translation, "text") for s in sentence_segments([seg]) if s.translation]
         self._record(game, "one_shot", rows,
                      lambda: self._profile_translator(self.profiles.get_or_default(game), "one_shot"))
-        fixes, self._early_fixes = self._early_fixes, {}
         self._edit_history(game, fixes)
 
     def _live_recorder(self, p: Profile) -> Callable[[str, str, str], None]:
@@ -2274,8 +2279,9 @@ class TrayApp(QObject):
             "terms": [[src, target] for src, target in terms]}))
         fixed = {f.source: f.corrected for f in fixes}
         self._edit_history(game, fixed)
-        if self._one_shot_games.get(self._fullscreen_job) == game:
-            self._early_fixes.update(fixed)
+        for job_game, late in self._one_shots.values():
+            if job_game == game:
+                late.update(fixed)
         if live_on:
             for src, text in fixed.items():
                 self.live.apply_correction(src, text)

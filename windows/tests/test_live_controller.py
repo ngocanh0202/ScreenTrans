@@ -907,6 +907,27 @@ def test_names_are_not_reported():
     assert [row[0] for row in told] == ["Hello there."]
 
 
+def test_a_name_first_read_as_text_is_not_reported():
+    c, jobs, _, told, read = _reporting()
+    read(para("Old Keeper"))  # alone on screen it looks like a line of dialogue
+    first = translate_jobs(jobs)[-1]
+    read(Paragraph("name", "Old Keeper", ["Old Keeper"], 0, 0, 300, 20), para("Hello there.", 30))
+    translate(c, first)  # late: the block is a name by now
+    translate(c, translate_jobs(jobs)[-1])
+    assert [row[0] for row in told] == ["Hello there."]
+
+
+def test_a_sentence_that_returns_in_a_new_block_is_reported_again():
+    c, jobs, overlays, told, read = _reporting()
+    for text in ("Hello there. Go north.", "Hello there. Go south."):  # one block, its last word changes
+        read(para(text))
+        translate(c, translate_jobs(jobs)[-1])
+    assert len(overlays[0].blocks) == 1 and len(told) == 3
+    read(para("Go north."))  # the block goes; what it showed two reads ago is back under a new key
+    assert list(overlays[0].blocks.values()) == ["VI Go north."]
+    assert [row[0] for row in told[3:]] == ["Go north."]
+
+
 def test_a_correction_is_not_a_new_sentence():
     c, jobs, _, told, read = _reporting()
     read(para("Hello there."))

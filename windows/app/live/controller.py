@@ -292,7 +292,7 @@ class LiveController(QObject):
                 old = self._blocks.pop((i, b.key), None)
                 if old is not None:
                     carry.update({src: vi for src, vi in old.shown.values()})
-                    told.update(src for _, src in old.told)
+                    told.update(src for k, (src, _) in old.shown.items() if (k, src) in old.told)
                 self._overlays[i].remove_block(b.key)
             now = self._clock()
             # same text for KEPT_FINAL_MS: stopped typing, even while the screen animates (and not just faded in)
@@ -449,7 +449,7 @@ class LiveController(QObject):
 
     def _report(self, st: _BlockState) -> None:
         """Tell on_sentence about the sentences _draw shows, once per (block, index, source). Runs on every read."""
-        if self._on_sentence is None:
+        if self._on_sentence is None or st.kind != "text":  # a name may have been read as text before
             return
         for k in range(st.done):
             if k in st.shown and (k, st.shown[k][0]) not in st.told:

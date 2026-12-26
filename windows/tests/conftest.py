@@ -9,10 +9,9 @@ _ids = itertools.count(1)
 
 
 @pytest.fixture(autouse=True)
-def private_data_dir(request, tmp_path_factory, monkeypatch):
-    if request.node.get_closest_marker("local") is None:  # those need the models installed on this machine
-        # a folder of its own for each test, created only when the test writes to it
-        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path_factory.getbasetemp() / f"appdata{next(_ids)}"))
+def private_data_dir(tmp_path_factory, monkeypatch):
+    # a folder of its own for each test, created only when the test writes to it (`local` tests name their model folders)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path_factory.getbasetemp() / f"appdata{next(_ids)}"))
     stores, real = [], HistoryStore.__init__
 
     def opened(self, *args, **kwargs):
@@ -23,4 +22,4 @@ def private_data_dir(request, tmp_path_factory, monkeypatch):
     yield
     for store in stores:
         store.close()
-        assert not store._thread.is_alive()
+    assert not [store for store in stores if store._thread.is_alive()]
