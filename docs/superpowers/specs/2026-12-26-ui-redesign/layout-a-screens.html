@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ScreenTrans: kiểu A, các màn hình còn lại</title>
+<style>
+:root{--page:#121212;--s1:#1b1b1b;--s2:#262626;--line:#383838;--tx:#ededed;--mut:#a6a6a6;--ac:#ff9800;--ok:#7cc47f}
+*{box-sizing:border-box}
+body{margin:0;background:#e9e7e3;color:#1d1c1a;font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:1240px;margin:0 auto;padding:32px 24px 64px}
+h1{font-size:28px;line-height:1.25;margin:0 0 6px}
+h2{font-size:21px;margin:0}
+p{margin:0}
+.intro{max-width:72ch;color:#4d4a45}
+.option{margin-top:44px}
+.head{display:flex;gap:20px;align-items:flex-end;justify-content:space-between;margin-bottom:16px}
+.head p{max-width:76ch;color:#4d4a45;margin-top:4px}
+.pick{flex:none;font:600 14px "Segoe UI",system-ui,sans-serif;padding:10px 18px;border:1.5px solid #1d1c1a;background:none;color:#1d1c1a;border-radius:8px;cursor:pointer}
+.pick:hover{background:#dcd9d3}
+.pick:focus-visible{outline:3px solid #b35f00;outline-offset:2px}
+.selected .pick{background:#1d1c1a;color:#fff}
+.pick::after{content:"Chọn kiểu này"}
+.selected .pick::after{content:"Đã chọn"}
+.pair{display:flex;gap:24px;align-items:flex-start;overflow-x:auto;padding-bottom:12px}
+.win,.ph{background:var(--page);color:var(--tx);font-size:12.5px;line-height:1.4;flex:none;overflow:hidden;box-shadow:0 10px 28px #0003}
+.win{width:890px;height:580px;border-radius:9px;display:flex;flex-direction:column}
+.ph{width:276px;height:580px;border-radius:26px;border:5px solid #000;display:flex;flex-direction:column}
+.bar{height:32px;flex:none;display:flex;align-items:center;padding:0 12px;color:var(--mut);font-size:12px;border-bottom:1px solid var(--line)}
+.bar i{margin-left:auto;font-style:normal;letter-spacing:12px}
+.sb{height:24px;flex:none;padding:4px 16px 0;font-size:11px;display:flex;justify-content:space-between;color:var(--mut)}
+.body{flex:1;display:flex;min-height:0}
+.rail{width:148px;flex:none;border-right:1px solid var(--line);padding:12px 8px;display:flex;flex-direction:column;gap:2px}
+.nav{display:flex;gap:9px;align-items:center;padding:8px 9px;border-radius:7px;color:var(--mut);white-space:nowrap}
+.nav.on{background:#ff98001f;color:var(--ac);font-weight:600}
+.push{margin-top:auto}
+svg.i{width:17px;height:17px;fill:currentColor;flex:none}
+.main{flex:1;min-width:0;padding:14px;display:flex;flex-direction:column;gap:11px}
+.side{width:226px;flex:none;border-left:1px solid var(--line);padding:14px;display:flex;flex-direction:column;gap:13px}
+.t{font-weight:600;font-size:13.5px}
+.m{color:var(--mut)}
+.row{display:flex;gap:8px;align-items:center}
+.sp{justify-content:space-between}
+.g{flex:1;min-width:0}
+.btn{display:flex;gap:7px;align-items:center;justify-content:center;padding:9px 12px;border-radius:8px;background:var(--s2);border:1px solid var(--line);white-space:nowrap}
+.btn.p{background:var(--ac);border-color:var(--ac);color:#121212;font-weight:600}
+.key{opacity:.7;font-size:11px;font-weight:400}
+.sel{background:var(--s2);border:1px solid var(--line);border-radius:7px;padding:7px 9px;display:flex;justify-content:space-between;gap:6px;margin-top:4px;white-space:nowrap}
+.sel::after{content:"▾";color:var(--mut)}
+.seg{display:flex;background:var(--s2);border-radius:8px;padding:3px}
+.seg span{flex:1;text-align:center;padding:5px 8px;border-radius:6px;color:var(--mut);white-space:nowrap}
+.seg .on{background:#444;color:var(--tx)}
+.live{color:var(--ok);font-weight:600;white-space:nowrap}
+.scene{display:block;width:100%;border-radius:8px;background:#17233a}
+.list{border-top:1px solid var(--line)}
+.li{padding:8px 0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.ph .li{grid-template-columns:1fr;gap:1px}
+.li .en{color:var(--mut)}
+.pm{flex:1;min-height:0;overflow:hidden;padding:8px 13px;display:flex;flex-direction:column;gap:10px}
+.tabs{flex:none;display:flex;border-top:1px solid var(--line);padding:7px 4px 10px}
+.tabs div{flex:1;text-align:center;font-size:10.5px;color:var(--mut)}
+.tabs svg{display:block;margin:0 auto 2px}
+.tabs .on{color:var(--ac);font-weight:600}
+.dock{flex:none;border-top:1px solid var(--line);padding:11px 14px;background:var(--s1)}
+.talk{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;gap:15px}
+.talk .en{color:var(--mut)}
+.talk .vi{font-size:15.5px;line-height:1.4}
+.talk .now .vi{font-size:21px;font-weight:600;line-height:1.35}
+.talk .now{border-top:1px solid var(--line);padding-top:14px}
+.ph .talk .now .vi{font-size:17px}.ph .talk .vi{font-size:14px}
+.who{color:var(--ac);font-weight:600}
+.game{display:flex;gap:9px;align-items:center;padding:7px;border-radius:8px}
+.game.on{background:var(--s2)}
+.cov{width:36px;height:36px;border-radius:7px;flex:none}
+.c1{background:linear-gradient(#26406b 55%,#1f5145 55%)}.c2{background:linear-gradient(#7a3b2c 60%,#33201c 60%)}.c3{background:linear-gradient(#5b7d8d 50%,#d7dcd8 50%)}.c4{background:linear-gradient(#4b3a66 65%,#1f1a2e 65%)}
+.set{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
+.set b{font-weight:500;text-align:right}
+.chips{display:flex;gap:9px}
+.note{margin-top:40px;max-width:76ch;color:#4d4a45}
+@media(max-width:700px){.head{flex-direction:column;align-items:flex-start}main{padding:20px 16px 48px}}
+</style>
+</head>
+<body>
+<main>
+<h1>Kiểu A: các màn hình còn lại</h1>
+<p class="intro">Cùng khung với kiểu A bạn đã chọn, thêm ba màn hình chính còn lại. Desktop ở bên trái, Android ở bên phải.</p>
+<div class="options" id="o"></div>
+<p class="note">Tên game, lời thoại và số liệu trong hình chỉ là ví dụ.</p>
+</main>
+<script>
+const P={
+home:'M12 3 2 12h3v8h6v-6h2v6h6v-8h3z',
+hist:'M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 2 5l-1.4 1.4A9 9 0 1 0 13 3zm-1 5v5l4.3 2.5.7-1.2-3.5-2.1V8z',
+terms:'M4 4h7v16H4zm9 0h7v16h-7zm-7 2v12h3V6zm9 0v12h3V6z',
+subs:'M8 16h8v2H8zm0-4h8v2H8zm6-10H4v20h16V8zm4 18H6V4h7v5h5z',
+set:'M4 6h10v2H4zm12-2h2v2h2v2h-2v2h-2zM4 16h4v2H4zm6-2h2v2h8v2h-8v2h-2zM4 11h16v2H4z',
+model:'M15 9H9v6h6zm6 2V9h-2V5h-4V3h-2v2h-2V3H9v2H5v4H3v2h2v2H3v2h2v4h4v2h2v-2h2v2h2v-2h4v-4h2v-2h-2v-2zm-4 6H7V7h10z',
+game:'M21.6 16.1 20.5 8.4A4 4 0 0 0 16.5 5h-9a4 4 0 0 0-4 3.4l-1.1 7.7a2.5 2.5 0 0 0 4.3 2.1L9 16h6l2.3 2.2a2.5 2.5 0 0 0 4.3-2.1zM9 11v2H8v-2H6v-1h2V8h1v2h2v1z',
+tr:'M12.9 15.1 10.3 12.5A17 17 0 0 0 14 6h3V4h-7V2H8v2H1v2h11.2A16 16 0 0 1 9 11.4 16 16 0 0 1 6.7 8h-2a18 18 0 0 0 3 4.6L2.6 17.6 4 19l5-5 3.1 3.1zM18.5 10h-2L12 22h2l1.1-3h4.8l1.1 3h2zm-2.6 7 1.6-4.3 1.6 4.3z',
+play:'M8 5v14l11-7z',stop:'M6 6h12v12H6z',screen:'M21 2H3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7v2H8v2h8v-2h-2v-2h7a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm0 14H3V4h18z',
+region:'M17 15h2V7a2 2 0 0 0-2-2H9v2h8zM7 17V1H5v4H1v2h4v10a2 2 0 0 0 2 2h10v4h2v-4h4v-2z'};
+const I=n=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+const nav=(a,on)=>a.map(([i,t])=>`<div class="nav ${t==on?'on':''}">${I(i)}${t}</div>`).join('');
+const tabs=(a,on)=>`<div class="tabs">${a.map(([i,t])=>`<div class="${t==on?'on':''}">${I(i)}${t}</div>`).join('')}</div>`;
+const scene=(h=300)=>`<svg class="scene" viewBox="0 0 480 ${h}" role="img" aria-label="Khung hình game có bản dịch phủ lên lời thoại"><circle cx="385" cy="52" r="20" fill="#f1e3b5"/><path d="M0 ${h-120}l80-55 70 40 95-75 90 65 60-35 85 60v120H0z" fill="#223a56"/><path d="M0 ${h-85}q120-35 240-8t240-12v105H0z" fill="#1d4a42"/><path d="M75 ${h-90}v-38l26-22 26 22v38z" fill="#6d4a36"/><rect x="94" y="${h-118}" width="14" height="14" fill="#ffc766"/><circle cx="262" cy="${h-114}" r="8" fill="#e6b795"/><path d="M252 ${h-80}l4-26h12l4 26z" fill="#a5473a"/><rect x="28" y="${h-74}" width="424" height="58" rx="7" fill="#101010" stroke="#ff9800" stroke-width="2"/><text x="44" y="${h-50}" font-family="Segoe UI,sans-serif" font-size="14" font-weight="600" fill="#ff9800">Mira</text><text x="44" y="${h-29}" font-family="Segoe UI,sans-serif" font-size="15" fill="#fff">Cây cầu sập rồi. Ta phải đi đường rừng thôi.</text></svg>`;
+const L=[["Mira","The bridge is out. We'll have to take the forest road.","Cây cầu sập rồi. Ta phải đi đường rừng thôi."],["Old Tobin","Nobody walks that road after dark.","Không ai đi đường đó sau khi trời tối đâu."],["Mira","Then we leave before sunset.","Vậy thì ta đi trước lúc mặt trời lặn."],["Old Tobin","Take my lantern. You'll need it.","Cầm đèn của ta theo. Rồi cháu sẽ cần đến nó."]];
+const rows=n=>`<div class="list">${L.slice(0,n).map(l=>`<div class="li"><div class="en">${l[1]}</div><div>${l[2]}</div></div>`).join('')}</div>`;
+const talk=n=>`<div class="talk">${L.slice(0,n).reverse().map((l,k,a)=>`<div class="${k==a.length-1?'now':''}"><span class="who">${l[0]}</span><div class="vi">${l[2]}</div><div class="en">${l[1]}</div></div>`).join('')}</div>`;
+const win=b=>`<div class="win"><div class="bar">ScreenTrans<i>─□✕</i></div><div class="body">${b}</div></div>`;
+const ph=b=>`<div class="ph"><div class="sb"><span>20:14</span><span>84%</span></div>${b}</div>`;
+const sel=(l,v)=>`<div><div class="m">${l}</div><div class="sel">${v}</div></div>`;
+const seg=(a,b)=>`<div class="seg"><span class="on">${a}</span><span>${b}</span></div>`;
+const act=k=>`<div class="row"><div class="btn p g">${I('tr')}Dịch một lần${k?' <span class="key">Ctrl+Alt+T</span>':''}</div><div class="btn g">${I('stop')}Dừng Live${k?' <span class="key">Ctrl+Alt+L</span>':''}</div></div>`;
+const set=a=>a.map(([k,v])=>`<div class="set"><span class="m">${k}</span><b>${v}</b></div>`).join('');
+const games=[["c1","Lantern Road","Đang chạy"],["c2","Ashfall Keep","Hôm qua"],["c3","Winter Port","3 ngày trước"],["c4","Night Archive","Tuần trước"]];
+const navA=[["home","Trang chính"],["hist","Lịch sử"],["terms","Thuật ngữ"],["subs","Phụ đề"],["model","Model"]];
+const tabA=[["home","Trang chính"],["hist","Lịch sử"],["terms","Thuật ngữ"],["set","Cài đặt"]];
+const rail=on=>`<div class="rail">${nav(navA,on)}<div class="nav push ${on=='Cài đặt'?'on':''}">${I('set')}Cài đặt</div></div>`;
+const quick=`<div class="side"><div class="t">Thiết lập nhanh</div>${seg('Vùng','Toàn cửa sổ')}${sel('Bộ dịch, một lần','Gemini')}${sel('Bộ dịch, Live','opus-mt')}${sel('Nhận diện chữ','Windows OCR')}${sel('Kiểu bản dịch','Giống game')}${sel('Cỡ chữ','100%')}</div>`;
+const src=(c,n,s)=>`<div><div class="${c}" style="height:98px;border-radius:8px"></div><div style="margin-top:6px">${n}</div><div class="m">${s}</div></div>`;
+const step=(n,t,d,s)=>`<div class="row" style="align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)"><span style="width:22px;height:22px;border-radius:50%;flex:none;text-align:center;line-height:22px;font-weight:600;${s?'background:var(--ok);color:#121212':'background:var(--ac);color:#121212'}">${s?'✓':n}</span><div class="g"><div style="font-weight:600">${t}</div><div class="m">${d}</div></div></div>`;
+const hist=(sl)=>L.concat([["Mira","We should ask the ferryman first.","Ta nên hỏi bác lái đò trước đã."],["Old Tobin","He left with the last boat.","Ông ấy đi theo chuyến đò cuối rồi."]]).map((l,k)=>`<div style="padding:9px 10px;border-bottom:1px solid var(--line);${k==sl?'background:var(--s2);border-radius:7px':''}"><div>${l[2]}</div><div class="m">${l[1]}</div></div>`).join('');
+const box=(l,v,h)=>`<div><div class="m">${l}</div><div style="background:var(--s2);border:1px solid var(--line);border-radius:7px;padding:8px 9px;margin-top:4px;min-height:${h}px">${v}</div></div>`;
+const find=t=>`<div class="g" style="background:var(--s2);border:1px solid var(--line);border-radius:8px;padding:8px 11px;color:var(--mut)">${t}</div>`;
+const line=(k,d,c)=>`<div class="row sp" style="padding:11px 0;border-bottom:1px solid var(--line);gap:18px"><div class="g"><div>${k}</div>${d?`<div class="m">${d}</div>`:''}</div>${c}</div>`;
+const w=(x,n)=>`<div style="width:${n}px;flex:none">${x}</div>`;
+const pick=v=>`<div class="sel" style="margin:0">${v}</div>`;
+const num=v=>`<div class="row sp" style="background:var(--s2);border:1px solid var(--line);border-radius:7px;padding:6px 12px"><span>−</span><b>${v}</b><span>+</span></div>`;
+const grp=(i,t,d)=>`<div class="row" style="padding:12px 0;border-bottom:1px solid var(--line)"><span style="color:var(--ac);display:flex">${I(i)}</span><div class="g" style="margin-left:4px"><div>${t}</div><div class="m">${d}</div></div><span class="m">›</span></div>`;
+const O=[
+["start","1. Lúc mới mở, chưa chọn nguồn","Desktop đưa luôn các cửa sổ đang mở ra giữa trang, bấm vào là dùng. Android không cho app xem danh sách này, nên chỗ đó là các bước còn thiếu và game chơi gần nhất.",
+win(`${rail('Trang chính')}<div class="main"><div class="row sp"><div class="t" style="font-size:16px">Chọn cửa sổ game để bắt đầu</div><div style="width:190px">${seg('Cửa sổ','Màn hình')}</div></div>
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px">${src('c1','Lantern Road','Đã có hồ sơ')}${src('c2','Ashfall Keep','Đã có hồ sơ')}${src('c4','Trình duyệt','Chưa có hồ sơ')}</div>
+<div class="row"><div class="btn">${I('screen')}Xem tất cả nguồn</div></div>
+<div class="t" style="margin-top:8px">Lần chơi trước, Lantern Road</div>${rows(3)}</div>${quick}`),
+ph(`<div class="pm"><div class="t" style="font-size:16px">Sẵn sàng dịch</div><div>${step(1,'Hiện trên ứng dụng khác','Đã cấp quyền',1)}${step(2,'Thông báo','Đã cấp quyền',1)}${step(3,'Chọn nguồn chụp','Chọn một ứng dụng hoặc cả màn hình',0)}</div><div class="btn p">${I('screen')}Chọn nguồn chụp</div><div class="t">Lần chơi trước, Lantern Road</div>${rows(2)}</div>${tabs(tabA,"Trang chính")}`)],
+["history","2. Lịch sử","Các câu đã dịch của từng game. Chọn một câu để sửa bản dịch hoặc thêm thuật ngữ, thay cho cửa sổ Sửa bản dịch hiện nay. Trên Android, phần sửa mở thành trang riêng khi chạm vào câu.",
+win(`${rail('Lịch sử')}<div class="main"><div class="row">${find('Tìm trong câu gốc hoặc bản dịch')}${w(pick('Lantern Road'),150)}</div><div>${hist(1)}</div></div>
+<div class="side" style="width:270px"><div class="t">Sửa bản dịch</div>${box('Câu gốc',L[1][1],48)}${box('Bản dịch',L[1][2],64)}<div class="btn p">Lưu bản sửa</div><div class="t" style="margin-top:6px">Thuật ngữ</div><div class="m">Chọn chữ trong câu gốc để giữ nguyên hoặc đặt cách dịch cố định.</div><div class="btn">${I('terms')}Thêm thuật ngữ</div></div>`),
+ph(`<div class="pm"><div class="row sp"><span class="t" style="font-size:16px">Lịch sử</span><span>Lantern Road ▾</span></div><div class="row">${find('Tìm câu đã dịch')}</div><div>${hist(-1)}</div></div>${tabs(tabA,"Lịch sử")}`)],
+["settings","3. Cài đặt","Chia nhóm thay cho một trang cuộn dài. Nhóm Hiển thị có khung xem thử, đổi cỡ chữ hay độ tối là thấy ngay kết quả. Android dùng cùng các nhóm đó, mỗi nhóm một trang.",
+win(`${rail('Cài đặt')}<div class="rail" style="width:160px;padding-top:14px">${['Bộ dịch','Hiển thị','Nhận diện chữ','Khóa API','Phím tắt','Dữ liệu','Cập nhật'].map(t=>`<div class="nav" style="${t=='Hiển thị'?'background:var(--s2);color:var(--tx);font-weight:600':''}">${t}</div>`).join('')}</div>
+<div class="main" style="padding:16px 22px;gap:4px"><div class="t" style="font-size:16px;margin-bottom:8px">Hiển thị</div><div style="width:400px">${scene(210)}</div><div class="m" style="margin:6px 0 4px">Xem thử với thiết lập hiện tại</div>
+${line('Kiểu bản dịch','Giống game hoặc nền tối dễ đọc',w(pick('Dễ đọc'),190))}${line('Cỡ chữ','So với chữ gốc',w(num('100%'),190))}${line('Độ tối nền','Chỉ dùng cho kiểu Dễ đọc',w(num('94%'),190))}${line('Bản dịch dài','',w(pick('Luôn trong màn hình'),190))}</div>`),
+ph(`<div class="pm"><div class="t" style="font-size:16px">Cài đặt</div><div>${grp('tr','Bộ dịch','Gemini, opus-mt')}${grp('screen','Hiển thị','Dễ đọc, cỡ chữ 100%')}${grp('region','Nhận diện chữ','ML Kit, chữ thường')}${grp('model','Model','1 model trên máy')}${grp('subs','Phụ đề dịch sẵn','Chưa có')}${grp('hist','Dữ liệu','Sao lưu và khôi phục')}${grp('set','Cập nhật','Đang dùng bản mới nhất')}</div></div>${tabs(tabA,"Cài đặt")}`)]
+];
+document.getElementById('o').innerHTML=O.map(o=>`<section class="option"><div class="head"><div><h2>${o[1]}</h2><p>${o[2]}</p></div></div><div class="pair">${o[3]}${o[4]}</div></section>`).join('');
+</script>
+</body>
+</html>
