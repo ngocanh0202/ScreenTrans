@@ -26,7 +26,7 @@ object AppBackup {
         CoroutineScope(SupervisorJob() + Dispatchers.Main), Dispatchers.IO, AppHistory.dispatcher,
         store = { AppHistory.store(app) },
         backup = Backup(app.filesDir, File(app.filesDir.parentFile, "shared_prefs/screentrans.xml")),
-        temp = File(app.cacheDir, "restore.zip"),
+        temp = File(app.cacheDir, "backup.zip"),
         // the screen that started it may be gone; the data screen shows the same message when it is opened again
         finished = { message -> Toast.makeText(app, message, Toast.LENGTH_LONG).show() },
     )
@@ -45,7 +45,8 @@ class PickedZip(context: Context, private val uri: Uri, private val access: Int)
         false
     }
 
-    override fun write(): OutputStream = resolver.openOutputStream(uri) ?: throw IOException("no output")
+    /** "t": an older, longer backup leaves nothing behind the new one. */
+    override fun write(): OutputStream = resolver.openOutputStream(uri, "wt") ?: throw IOException("no output")
 
     override fun read(): InputStream = resolver.openInputStream(uri) ?: throw IOException("no input")
 

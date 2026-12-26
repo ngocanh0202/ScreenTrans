@@ -33,7 +33,6 @@ const val KEPT_FINAL_MS = 1500
 /** The block of a region showing a passage of the game's subtitles (phụ đề dịch sẵn). */
 const val SUBS = "subs"
 const val TOLD_MAX = 200   // reported sentences a block remembers before it forgets those it no longer shows
-const val BACK_MS = 1000   // still for this long after our own screen closed: what is drawn belongs to the game
 const val KNOWN_MAX = 500  // translations remembered by source sentence (shown again at once, no engine job)
 
 class LiveSession(
@@ -102,37 +101,19 @@ class LiveSession(
     /** Our overlays end up in the captured frames (full-screen capture): ignore our own redraws. */
     var overlaysInCapture = false
 
-    /** False from the moment our own screen opens until what is drawn is known to be the game's text again. */
+    /** False from the moment our own screen opens until a read begun and finished with it closed. */
     var showsGame = true
         private set
     private var ownSeen = 0      // how often our own screen was seen open: a read begun before may show it
-    private var stillSince = -1  // after it closed: since when nothing on the screen changed
 
     private fun ownOpen(): Boolean {
         if (!ownScreen()) return false
         ownSeen++
         showsGame = false
-        stillSince = -1
         return true
     }
 
     private fun begun(final: Boolean): Read = Read(final, if (ownOpen()) -1 else ownSeen)
-
-    /**
-     * Our own screen closed. A screen that changes is read again anyway; when it stays still instead, the last read shows
-     * what is there now, so its sentences are the game's (Android may also tell late that our screen is gone).
-     */
-    private fun checkBack(nowMs: Int) {
-        if (ownOpen() || showsGame) return
-        if (machine.changing || pending != null || ocrJob != -1) {
-            stillSince = -1
-            return
-        }
-        if (stillSince < 0) stillSince = nowMs
-        if (nowMs - stillSince < BACK_MS) return
-        showsGame = true
-        blocks.values.forEach(::report)
-    }
 
     /** Translations shown last (for "edit the last translation"). */
     var lastSegments: List<Segment> = emptyList()
@@ -163,7 +144,7 @@ class LiveSession(
             LiveAction.PARTIAL -> if (ocrJob == -1 && pending == null) pending = false
             LiveAction.WAIT -> Unit
         }
-        checkBack(nowMs)
+        ownOpen()  // a read that runs now may show it
         val p = pending ?: return
         if (scope == "screen" && !limiter.allow(nowMs)) return
         pending = null

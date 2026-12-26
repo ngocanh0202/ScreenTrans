@@ -261,9 +261,7 @@ class LiveController(
             prev[i]?.let { worst = maxOf(worst, Thumb.diff(it, thumb, mask(i, regions[i], thumb.size))) }
             prev[i] = thumb
         }
-        val wasGame = s.showsGame
         s.onFrame(now(), worst)
-        if (!wasGame && s.showsGame) lastOcrFrame?.let(shown)  // our own screen is gone
     }
 
     /** Thumbnails are THUMB_W wide (narrower regions are rare: no mask then). */

@@ -48,11 +48,17 @@ class BackupRunnerTest {
     fun close() = store.close()
 
     /** What the file picker returned; [deletable] false: its provider cannot delete. */
-    private inner class Document(var data: ByteArray = ByteArray(0), val deletable: Boolean = true, val broken: Boolean = false) : BackupDocument {
+    private inner class Document(var data: ByteArray = ByteArray(0), val deletable: Boolean = true, val broken: Boolean = false,
+                                 val offline: Boolean = false, val unknown: Boolean = false) : BackupDocument {
         var exists = true
         var released = 0
         var tempWhileRead: Boolean? = null
-        override fun write(): OutputStream = object : ByteArrayOutputStream() {
+        var opened = false
+        override fun write(): OutputStream = if (offline) throw IOException("content://private/document") else object : ByteArrayOutputStream() {
+            init {
+                opened = true
+                data = ByteArray(0)  // opening a document for writing empties it
+            }
             override fun write(b: ByteArray, off: Int, len: Int) {
                 super.write(b, off, len)
                 data = toByteArray()
@@ -66,7 +72,7 @@ class BackupRunnerTest {
                 override fun read(): Int = if (n++ < 100) 1 else throw IOException("content://private/document")
             } else ByteArrayInputStream(data)
         }
-        override fun isEmpty() = data.isEmpty()
+        override fun isEmpty() = if (unknown) throw IOException("content://private/document") else data.isEmpty()
         override fun delete(): Boolean {
             if (!deletable) throw UnsupportedOperationException("content://private/document")
             exists = false
@@ -75,7 +81,7 @@ class BackupRunnerTest {
         override fun release() { released++ }
     }
 
-    private fun TestScope.runner(): BackupRunner {
+    private fun TestScope.runner(temp: File = this@BackupRunnerTest.temp): BackupRunner {
         val d = StandardTestDispatcher(testScheduler)
         return BackupRunner(this, d, d, { store }, backup, temp) { messages += it }
     }
@@ -153,6 +159,7 @@ class BackupRunnerTest {
         r.backup(broken)
         advanceUntilIdle()
         assertFalse(broken.exists)
+        assertFalse(temp.exists())
         val stuck = Document(broken = true, deletable = false)
         r.backup(stuck)
         advanceUntilIdle()
@@ -184,7 +191,40 @@ class BackupRunnerTest {
         advanceUntilIdle()
         assertTrue(older.exists)
         assertEquals(3, older.data.size)
+        assertFalse(older.opened)
         assertFalse("hãy xóa file" in messages.single())
+    }
+
+    @Test
+    fun `a document that cannot be opened stays as it is`() = runTest {
+        profile()
+        val r = runner()
+        val older = Document(byteArrayOf(1, 2, 3), offline = true)
+        val unknown = Document(byteArrayOf(1, 2, 3), offline = true, unknown = true)
+        val fresh = Document(offline = true)
+        for (doc in listOf(older, unknown, fresh)) {
+            r.backup(doc)
+            advanceUntilIdle()
+            assertFalse(temp.exists())
+        }
+        assertEquals(listOf(true, true, false), listOf(older, unknown, fresh).map { it.exists })
+        assertEquals(listOf(3, 3), listOf(older, unknown).map { it.data.size })
+        assertTrue(messages.all { it.startsWith("Chưa tạo bản sao lưu nào") && "hãy xóa file" !in it }, "$messages")
+        assertEquals(listOf(true, true, false), messages.map { "không bị thay đổi" in it })
+        assertPrivate()
+    }
+
+    @Test
+    fun `a zip that cannot be built never opens the document`() = runTest {
+        val r = runner(temp = File(profile(), "backup.zip"))  // below a file: it cannot be made
+        val older = Document(byteArrayOf(1, 2, 3))
+        r.backup(older)
+        advanceUntilIdle()
+        assertFalse(older.opened)
+        assertTrue(older.exists)
+        assertEquals(3, older.data.size)
+        assertTrue(messages.single().startsWith("Chưa tạo bản sao lưu nào"))
+        assertPrivate()
     }
 
     @Test

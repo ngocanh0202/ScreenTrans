@@ -721,7 +721,7 @@ class LiveSessionTest {
     }
 
     @Test
-    fun `a translation that arrives under our own screen is reported once the game is back`() = with(Reporting()) {
+    fun `a translation that arrives under our own screen is reported when a later read finds it still there`() = with(Reporting()) {
         settle()
         read(para("Hello there. Go north."))
         own = true  // the game stays as it is (single-app capture: no new frame, so no new read either)
@@ -730,13 +730,11 @@ class LiveSessionTest {
         assertTrue(told.isEmpty())
         assertEquals(false, s.showsGame)
         own = false
-        drive(s, 3100, 3300) { 0f }
-        assertTrue(told.isEmpty())  // the frame may still be the old one
-        drive(s, 3400, 9000) { 0f }
+        drive(s, 3100, 9000) { 0f }
+        assertTrue(told.isEmpty())  // a still screen proves nothing: Live may have missed the change
+        repeat(2) { read(para("Hello there. Go north.")) }
         assertEquals(listOf("Hello there.", "Go north."), sources)
         assertEquals(true, s.showsGame)
-        read(para("Hello there. Go north."))
-        assertEquals(2, told.size)
     }
 
     @Test
@@ -780,15 +778,40 @@ class LiveSessionTest {
     }
 
     @Test
-    fun `the game read before our own screen closed counts when nothing changes afterwards`() = with(Reporting()) {
+    fun `our labels still being translated when the game is back are not reported`() = with(Reporting()) {
         settle()
-        own = true  // Android stops our screen late: the game is already in the frame
-        s.debugExpectOcr(700, true)
-        s.onOcrDone(700, listOf(listOf(para("Hello there."))))
-        translateLast()
+        s.overlaysInCapture = true
+        own = true
+        val labels = List(3) { para("Choose the source number ${it}x.", 40f * it) }
+        read(*labels.toTypedArray())
         own = false
+        val job = h.translate.last()
+        var t = 100
+        for (n in 1..3) {  // each label drawn makes Live take the next frame, the changed one, for its own redraw
+            s.onPartial(job.first, listOf(job.second.flatten().mapIndexed { k, p ->
+                Segment(Kind.TEXT, p.text, if (k < n) "VI ${p.text}" else null, p.left, p.top, p.right, p.bottom)
+            }))
+            s.onFrame(t, 255f)
+            t += 100
+        }
+        s.onJobEnded(job.first)
+        drive(s, t, t + 5000) { 0f }
+        assertEquals(3, h.blocks.size)
+        assertTrue(told.isEmpty(), "$told")
+        assertEquals(false, s.showsGame)
+    }
+
+    @Test
+    fun `our labels are not reported when Live was paused while the game came back`() = with(Reporting()) {
+        settle()
+        own = true
+        read(para("Choose a source to start."))
+        translateLast()
+        own = false  // the bubble menu is open: no frames; closing it starts from a new reference
+        s.overlayChanged()
         drive(s, 100, 5000) { 0f }
-        assertEquals(listOf("Hello there."), sources)
+        assertTrue(told.isEmpty(), "$told")
+        assertEquals(false, s.showsGame)
     }
 
     @Test

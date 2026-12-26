@@ -15,6 +15,7 @@ import java.io.OutputStream
 
 /** The zip the user picked. Its methods may block and throw. */
 interface BackupDocument {
+    /** Opens it and drops what it held; when this throws, nothing was changed. */
     fun write(): OutputStream
     fun read(): InputStream
     /** It holds nothing yet: the picker just made it. */
@@ -36,7 +37,7 @@ class BackupRunner(
     private val history: CoroutineDispatcher,
     private val store: () -> HistoryStore,
     private val backup: Backup,
-    /** The zip being restored is copied here: private text, so it is deleted whatever happens. */
+    /** The zip being made or restored: private text, so it is deleted whatever happens. */
     private val temp: File,
     /** The final message, once per operation; called in [scope]. */
     private val finished: (String) -> Unit = {},
@@ -52,7 +53,7 @@ class BackupRunner(
     fun backup(document: BackupDocument): Boolean {
         if (!begin("Đang sao lưu…")) {
             scope.launch {
-                discard(document, written = false)
+                discard(document)
                 release(document)
             }
             return false
@@ -61,12 +62,23 @@ class BackupRunner(
             var written = false
             try {
                 withContext(history) { flushForBackup(store()) }
-                written = true
-                withContext(io) { document.write().use { backup.writeZip(it) } }
+                withTemp {
+                    withContext(io) {
+                        temp.outputStream().use { backup.writeZip(it) }  // complete before the document is touched
+                        document.write().use { to ->
+                            written = true
+                            temp.inputStream().use { it.copyTo(to) }
+                        }
+                    }
+                }
                 "Đã sao lưu. Giữ file zip này để khôi phục khi cài lại app."
             } catch (e: Throwable) {
                 val why = (e as? BackupError)?.message ?: "Chưa tạo bản sao lưu nào: không ghi được file."
-                if (discard(document, written)) why else "$why File zip vừa tạo không dùng được, hãy xóa file đó."
+                when {
+                    written -> if (delete(document)) why else "$why File đã chọn không dùng được, hãy xóa file đó."
+                    discard(document) -> why
+                    else -> "$why File đã chọn không bị thay đổi."
+                }
             }
         }
         return true
@@ -80,18 +92,10 @@ class BackupRunner(
         }
         run(document) {
             try {
-                tempInUse.withLock {
-                    try {
-                        // copied first: the history waits while its files are replaced, and the zip may come from the network
-                        withContext(io) {
-                            temp.delete()
-                            temp.parentFile?.mkdirs()
-                            document.read().use { from -> temp.outputStream().use { from.copyTo(it) } }
-                        }
-                        withContext(history) { temp.inputStream().buffered().use { restoreBackup(store(), backup, it) } }
-                    } finally {
-                        withContext(io) { temp.delete() }
-                    }
+                withTemp {
+                    // copied first: the history waits while its files are replaced, and the zip may come from the network
+                    withContext(io) { document.read().use { from -> temp.outputStream().use { from.copyTo(it) } } }
+                    withContext(history) { temp.inputStream().buffered().use { restoreBackup(store(), backup, it) } }
                 }
                 "Đã khôi phục xong — hãy đóng và mở lại app (khóa LLM cần nhập lại)."
             } catch (e: Throwable) {
@@ -99,6 +103,18 @@ class BackupRunner(
             }
         }
         return true
+    }
+
+    private suspend fun withTemp(work: suspend () -> Unit) = tempInUse.withLock {
+        try {
+            withContext(io) {
+                temp.delete()
+                temp.parentFile?.mkdirs()
+            }
+            work()
+        } finally {
+            withContext(io) { temp.delete() }
+        }
     }
 
     /** Delete what a killed app left behind. */
@@ -120,13 +136,18 @@ class BackupRunner(
         }
     }
 
-    /**
-     * No unusable file may pass for a backup. The user may have picked an older one to replace: until something was
-     * [written] to it, it is still good. False: an unusable file is left.
-     */
-    private suspend fun discard(document: BackupDocument, written: Boolean): Boolean = withContext(io) {
+    /** Nothing was written: remove the empty document of the picker, never an older backup chosen to be replaced. */
+    private suspend fun discard(document: BackupDocument): Boolean = withContext(io) {
         try {
-            !written && !document.isEmpty() || document.delete()
+            document.isEmpty()
+        } catch (e: Exception) {
+            false
+        }
+    } && delete(document)
+
+    private suspend fun delete(document: BackupDocument): Boolean = withContext(io) {
+        try {
+            document.delete()
         } catch (e: Exception) {  // not every provider can
             false
         }
