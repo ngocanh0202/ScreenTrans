@@ -9,12 +9,12 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
- * User-data backup for the one-time signature change (spec §7): profiles, glossaries, the two JSONL
+ * User-data backup for the one-time signature change (spec §7): profiles, glossaries, history, the two JSONL
  * logs and LLM usage, plus shared_prefs. Models are re-downloadable and Keystore keys are not
  * exportable, so neither is included. Restore validates every entry (zip-slip) before writing.
  */
 class Backup(private val filesDir: File, private val sharedPrefsFile: File) {
-    private val dirs = listOf("profiles", "glossary", "llm")
+    private val dirs = listOf("profiles", "glossary", "llm", "history")
     private val files = listOf("translations.jsonl", "corrections.jsonl")
 
     fun writeZip(out: OutputStream) {
@@ -26,7 +26,7 @@ class Backup(private val filesDir: File, private val sharedPrefsFile: File) {
             }
             for (dir in dirs) {
                 val root = File(filesDir, dir)
-                if (root.isDirectory) root.walkTopDown().filter { it.isFile }.forEach {
+                if (root.isDirectory) root.walkTopDown().filter { it.isFile && !it.name.endsWith(".tmp") }.forEach {
                     entry("$dir/${it.relativeTo(root).invariantSeparatorsPath}", it)
                 }
             }

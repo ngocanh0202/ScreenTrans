@@ -45,6 +45,9 @@ Luật (`windows/app/history.py` là chuẩn, Kotlin `HistoryStore.kt` pass cùn
   đọc được thì các dòng trong file xếp trước, các câu đã thêm trong lúc chờ xếp sau. `games` cũng đọc lại ở lần gọi sau.
 - `games` đọc các file chưa mở ở **ngoài** khóa mà `add` cần, rồi bỏ kết quả của file đã được mở hoặc đã bị xóa trong lúc đọc.
 - `close` thử thêm một lần những gì còn lỗi, và chỉ chờ tối đa 5 giây. Sau `close`, câu mới không được ghi.
+- Chỉ Android, `reload` (khôi phục bản sao lưu đè lên các file): chờ việc ghi đang dở xong, chép file trong lúc luồng ghi đứng
+  yên, rồi bỏ hết bộ nhớ và đọc lại đĩa. Câu chưa ghi và yêu cầu xóa chưa xong đều bỏ, vì chúng thuộc về các file cũ; nên gọi
+  `flush` trước và xem `clearPending()`.
 
 Xóa:
 

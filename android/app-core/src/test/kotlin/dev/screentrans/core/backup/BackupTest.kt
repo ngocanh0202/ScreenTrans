@@ -24,6 +24,8 @@ class BackupTest {
         File(filesDir, "profiles/game.json").apply { parentFile.mkdirs(); writeText("{\"id\":\"game\"}") }
         File(filesDir, "glossary/game.json").apply { parentFile.mkdirs(); writeText("[]") }
         File(filesDir, "llm/usage.json").apply { parentFile.mkdirs(); writeText("{}") }
+        File(filesDir, "history/a.jsonl").apply { parentFile.mkdirs(); writeText("{\"ts\":1}\n") }
+        File(filesDir, "history/a.jsonl.tmp").writeText("half written")
         File(filesDir, "translations.jsonl").writeText("{\"en\":\"a\"}\n")
         File(filesDir, "corrections.jsonl").writeText("{\"en\":\"b\"}\n")
         File(filesDir, "models/big/model.bin").apply { parentFile.mkdirs(); writeText("not backed up") }
@@ -57,6 +59,8 @@ class BackupTest {
         }
         assertTrue("profiles/game.json" in names && "glossary/game.json" in names && "llm/usage.json" in names)
         assertTrue("translations.jsonl" in names && "corrections.jsonl" in names && "shared_prefs/screentrans.xml" in names)
+        assertTrue("history/a.jsonl" in names)
+        assertFalse(names.any { it.endsWith(".tmp") })
         assertFalse(names.any { it.startsWith("models/") || it.startsWith("update/") })
 
         filesDir.deleteRecursively()
@@ -65,6 +69,7 @@ class BackupTest {
         assertEquals("{\"id\":\"game\"}", File(filesDir, "profiles/game.json").readText())
         assertEquals("[]", File(filesDir, "glossary/game.json").readText())
         assertEquals("{}", File(filesDir, "llm/usage.json").readText())
+        assertEquals("{\"ts\":1}\n", File(filesDir, "history/a.jsonl").readText())
         assertEquals("{\"en\":\"a\"}\n", File(filesDir, "translations.jsonl").readText())
         assertEquals("{\"en\":\"b\"}\n", File(filesDir, "corrections.jsonl").readText())
         assertEquals("<map/>", prefs.readText())
