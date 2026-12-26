@@ -28,6 +28,7 @@ import dev.screentrans.core.SUPERSEDED
 import dev.screentrans.core.TranslationEngine
 import dev.screentrans.engine.AppEngine
 import dev.screentrans.core.history.HistoryRecorder
+import dev.screentrans.core.history.OneShot
 import dev.screentrans.core.live.LiveParams
 import dev.screentrans.core.profile.Profile
 import dev.screentrans.core.profile.ProfileLogic
@@ -107,13 +108,9 @@ class Controller(
     private var lastSegments: List<Segment> = emptyList()  // last one-shot result, for "Sửa"
     private var lastSegmentsGame: String? = null           // the game it belongs to
     private var layerGame: String? = null                  // the same for the full-screen layer
-    /** A one-shot job until it ends: the game it was sent for, and what the home page's picture is made of. */
-    private class OneShot(val game: String, val frame: Bitmap, val regions: List<IntArray>) {
-        val shown = mutableListOf<Segment>()  // full screen: what the layer shows so far
-    }
-    private val oneShots = HashMap<Int, OneShot>()
-    private val history = HistoryRecorder(AppHistory::post, { AppHistory.store(context) },
-        used = { mode -> CaptureService.inUse.value.used[mode to "translator"] }, translated = ::rememberGame)
+    private val history = HistoryRecorder<Bitmap>({ AppHistory.post(it) }, { AppHistory.store(context) },
+        used = { mode -> CaptureService.inUse.value.used[mode to "translator"] }, translated = { rememberGame(it) },
+        ownScreen = { OwnScreen.open })
     /** Full-size frames offered here are shrunk off the main thread; Live offers one after every read. */
     private val captures = LatestOnly<LastCapture>(scope, KEEP_CAPTURE_MS, SystemClock::uptimeMillis) { full ->
         withContext(Dispatchers.Default) { full.shrunk() }?.let { CaptureService.keepCapture(it) }
@@ -468,7 +465,7 @@ class Controller(
             regionsPx = px
             regionJob = nextId++
             if (cap.looksBlack) maybeBlocked.add(regionJob)
-            sent(regionJob, p, OneShot(p.id, frame, px))
+            history.sent(regionJob, oneShot(p, cap, px))
             engine.submit(EngineJob(regionJob, fullScreen = false, image = frame, regions = px))
             when (val s = engine.state.value) {
                 is EngineState.Failed -> showCard(px.first(), s.message, true)
@@ -501,18 +498,12 @@ class Controller(
     }
 
     // ---- history --------------------------------------------------------------------------------
-    private fun sent(jobId: Int, p: Profile, job: OneShot) {
-        oneShots[jobId] = job
-        history.sent(jobId, p.id) { screens.translatorLabel(p, Profile.ONE_SHOT) }
-    }
+    private fun oneShot(p: Profile, cap: Captured, regions: List<IntArray>): OneShot<Bitmap> =
+        OneShot(p.id, cap.frame, regions, cap.ownScreen) { screens.translatorLabel(p, Profile.ONE_SHOT) }
 
-    /** The one-shot result [segments] is on screen: into the history and the home page's picture. */
-    private fun shown(jobId: Int, job: OneShot?, segments: List<Segment>) {
-        history.done(jobId, segments)
-        if (job != null && segments.any { !it.translation.isNullOrEmpty() }) {
-            captures.offer(LastCapture(job.game, job.frame, segments, job.regions))
-        }
-    }
+    /** The recorded result [segments] of [job] is the home page's picture too. */
+    private fun keepPicture(job: OneShot<Bitmap>, segments: List<Segment>) =
+        captures.offer(LastCapture(job.game, job.frame, segments, job.regions))
 
     /** History thread. */
     private fun rememberGame(game: String) {
@@ -773,7 +764,7 @@ class Controller(
             syncLivePause()
             (engine.state.value as? EngineState.Failed)?.let { l.finish(); showCard(null, it.message, true) }
             showLoadingStages()
-            sent(fullJob, profile, OneShot(profile.id, frame, emptyList()))
+            history.sent(fullJob, oneShot(profile, cap, emptyList()))
             engine.submit(EngineJob(fullJob, fullScreen = true, image = frame))
         }
     }
@@ -785,9 +776,10 @@ class Controller(
 
     // ---- capture --------------------------------------------------------------------------------
     /** Hide our own windows, wait for a frame without them, capture, show them again. */
-    private class Captured(val frame: Bitmap, val looksBlack: Boolean)
+    private class Captured(val frame: Bitmap, val looksBlack: Boolean, val ownScreen: Boolean)
 
     private suspend fun captureWithoutOverlays(): Captured? {
+        val ownScreen = OwnScreen.open  // before and after: it may close or open while we wait for the frame
         closeMenu()
         closeResults()
         live.setVisible(false)
@@ -804,7 +796,7 @@ class Controller(
         val pixels = IntArray(small.width * small.height)
         small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
         // A black-looking frame may still be a dark scene with thin text: OCR decides (see onEvent).
-        return Captured(frame, Frames.isMostlyBlack(pixels))
+        return Captured(frame, Frames.isMostlyBlack(pixels), ownScreen || OwnScreen.open)
     }
 
     // ---- results --------------------------------------------------------------------------------
@@ -845,38 +837,38 @@ class Controller(
         when (e) {
             is EngineEvent.SegmentReady -> if (e.jobId == fullJob) {
                 layer?.add(e.segment)
-                oneShots[e.jobId]?.shown?.add(e.segment)
+                history.partial(e.jobId, e.segment)
             }
             is EngineEvent.Done -> {
-                val job = oneShots.remove(e.jobId)
+                val game = history.gameOf(e.jobId)
                 val blocked = Frames.reportBlocked(
                     mostlyBlack = maybeBlocked.remove(e.jobId), textFound = e.segments.any { it.kind == Kind.TEXT },
                 )
                 when (e.jobId) {
                     regionJob -> {
                         regionJob = -1
-                        if (blocked) showCard(regionsPx.firstOrNull(), BLOCKED, true) else showRegionResults(e.segments, job?.game)
-                        shown(e.jobId, job, e.segments)
+                        if (blocked) showCard(regionsPx.firstOrNull(), BLOCKED, true) else showRegionResults(e.segments, game)
+                        history.done(e.jobId, e.segments)?.let { keepPicture(it, e.segments) }
                     }
                     fullJob -> {
                         fullJob = -1
                         lastSegments = e.segments
-                        lastSegmentsGame = job?.game
+                        lastSegmentsGame = game
                         layer?.finish()
                         if (blocked) showCard(null, BLOCKED, true)
-                        shown(e.jobId, job, e.segments)
+                        // the user may have closed the layer before the end
+                        history.done(e.jobId, e.segments, onScreen = layer != null)?.let { keepPicture(it, e.segments) }
                     }
                     else -> history.dropped(e.jobId)  // a newer press replaced it: not shown
                 }
             }
             is EngineEvent.JobFailed -> {
-                val job = oneShots.remove(e.jobId)
                 when {
                     e.why == SUPERSEDED -> Unit
                     e.jobId == regionJob -> { regionJob = -1; showCard(regionsPx.firstOrNull(), e.why, true) }
                     e.jobId == fullJob -> {
                         fullJob = -1; layer?.finish(); showCard(null, e.why, true)
-                        shown(e.jobId, job, job?.shown.orEmpty())  // what was translated before stays on screen
+                        history.failed(e.jobId, onScreen = layer != null)?.let { (job, shown) -> keepPicture(job, shown) }
                     }
                 }
                 history.dropped(e.jobId)

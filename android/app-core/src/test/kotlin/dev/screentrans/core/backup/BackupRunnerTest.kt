@@ -1,0 +1,231 @@
+package dev.screentrans.core.backup
+
+import dev.screentrans.core.history.HistoryDisk
+import dev.screentrans.core.history.HistoryEntry
+import dev.screentrans.core.history.HistoryStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** Backup and restore as the settings start them: once at a time, for the whole process. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class BackupRunnerTest {
+    @TempDir
+    lateinit var tmp: File
+    private val files by lazy { File(tmp, "files") }
+    private val temp by lazy { File(tmp, "cache/restore.zip") }
+    private val backup by lazy { Backup(files, File(tmp, "shared_prefs/screentrans.xml")) }
+    @Volatile private var deletionFails = false
+    private val disk = object : HistoryDisk() {
+        override fun replace(file: File, rows: List<HistoryEntry>) {
+            if (deletionFails) throw IOException("private.game")
+            super.replace(file, rows)
+        }
+    }
+    private var tick = 0.0
+    private val store by lazy { HistoryStore(File(files, "history"), true, { ++tick }, HistoryStore.LIMIT, disk) }
+    private val messages = mutableListOf<String>()
+
+    @AfterEach
+    fun close() = store.close()
+
+    /** What the file picker returned; [deletable] false: its provider cannot delete. */
+    private inner class Document(var data: ByteArray = ByteArray(0), val deletable: Boolean = true, val broken: Boolean = false) : BackupDocument {
+        var exists = true
+        var released = 0
+        var tempWhileRead: Boolean? = null
+        override fun write(): OutputStream = object : ByteArrayOutputStream() {
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                super.write(b, off, len)
+                data = toByteArray()
+                if (broken && size() > 50) throw IOException("content://private/document")
+            }
+        }
+        override fun read(): InputStream {
+            tempWhileRead = temp.exists()
+            return if (broken) object : InputStream() {
+                private var n = 0
+                override fun read(): Int = if (n++ < 100) 1 else throw IOException("content://private/document")
+            } else ByteArrayInputStream(data)
+        }
+        override fun isEmpty() = data.isEmpty()
+        override fun delete(): Boolean {
+            if (!deletable) throw UnsupportedOperationException("content://private/document")
+            exists = false
+            return true
+        }
+        override fun release() { released++ }
+    }
+
+    private fun TestScope.runner(): BackupRunner {
+        val d = StandardTestDispatcher(testScheduler)
+        return BackupRunner(this, d, d, { store }, backup, temp) { messages += it }
+    }
+
+    private fun add(source: String) = store.add("private.game", source, "Bản dịch.", "", "one_shot")
+
+    private fun profile() = File(files, "profiles/a.json").apply { parentFile.mkdirs(); writeText("{}") }
+
+    private fun assertPrivate() = messages.forEach { assertFalse("private" in it || "content:" in it || "Old." in it, it) }
+
+    @Test
+    fun `backup and restore round trip, the temporary zip is gone`() = runTest {
+        profile()
+        add("Old.")
+        val r = runner()
+        val doc = Document()
+        assertTrue(r.backup(doc))
+        assertTrue(r.state.value.running)
+        advanceUntilIdle()
+        assertFalse(r.state.value.running)
+        assertTrue(doc.exists)
+        add("New.")
+        temp.parentFile.mkdirs()
+        temp.writeText("left by a killed app")
+        assertTrue(r.restore(doc))
+        advanceUntilIdle()
+        assertEquals(false, doc.tempWhileRead)  // the leftover went first
+        assertEquals(listOf("Old."), store.entries("private.game").map { it.source })
+        assertFalse(temp.exists())
+        assertEquals(2, messages.size)
+        assertEquals(messages.last(), r.state.value.message)  // a new screen can still show it
+        assertTrue(messages[0].startsWith("Đã sao lưu") && messages[1].startsWith("Đã khôi phục"))
+        assertEquals(2, doc.released)
+    }
+
+    @Test
+    fun `only one runs at a time, and the empty document of a second backup goes`() = runTest {
+        profile()
+        val r = runner()
+        val first = Document()
+        val second = Document()
+        val third = Document(byteArrayOf(1))
+        assertTrue(r.backup(first))
+        assertFalse(r.backup(second))
+        assertFalse(r.restore(third))
+        advanceUntilIdle()
+        assertTrue(first.exists && first.data.isNotEmpty())
+        assertFalse(second.exists)
+        assertTrue(third.exists)  // the user's own backup
+        assertEquals(listOf(1, 1, 1), listOf(first, second, third).map { it.released })
+        assertEquals(1, messages.size)
+        assertTrue(r.restore(first))  // free again
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `the screen that started it may go`() = runTest {
+        profile()
+        val r = runner()
+        val screen = CoroutineScope(StandardTestDispatcher(testScheduler) + Job())
+        val doc = Document()
+        screen.launch { r.backup(doc) }
+        testScheduler.runCurrent()
+        screen.cancel()
+        advanceUntilIdle()
+        assertTrue(r.state.value.message!!.startsWith("Đã sao lưu"))
+    }
+
+    @Test
+    fun `a failed or refused backup leaves no document and says that none was made`() = runTest {
+        profile()
+        add("Old.")
+        val r = runner()
+        val broken = Document(broken = true)
+        r.backup(broken)
+        advanceUntilIdle()
+        assertFalse(broken.exists)
+        val stuck = Document(broken = true, deletable = false)
+        r.backup(stuck)
+        advanceUntilIdle()
+        store.flush()
+        deletionFails = true
+        store.clear()
+        val refused = Document()
+        r.backup(refused)
+        advanceUntilIdle()
+        assertFalse(refused.exists)
+        assertEquals(0, refused.data.size)
+        assertEquals(3, messages.size)
+        assertTrue(messages.all { it.startsWith("Chưa tạo bản sao lưu nào") }, "$messages")
+        assertEquals(listOf(false, true, false), messages.map { "hãy xóa file" in it })  // only when it is still there
+        assertPrivate()
+    }
+
+    @Test
+    fun `an older backup the user chose to replace survives when nothing was written to it`() = runTest {
+        profile()
+        add("Old.")
+        store.flush()
+        deletionFails = true
+        store.clear()
+        val older = Document(byteArrayOf(1, 2, 3))
+        val r = runner()
+        r.backup(older)  // refused before the file is opened
+        assertFalse(r.backup(older))
+        advanceUntilIdle()
+        assertTrue(older.exists)
+        assertEquals(3, older.data.size)
+        assertFalse("hãy xóa file" in messages.single())
+    }
+
+    @Test
+    fun `the temporary zip goes after a refusal and after every failure`() = runTest {
+        profile()
+        add("Old.")
+        store.flush()
+        val r = runner()
+        for (doc in listOf(Document(broken = true), Document("not a zip".toByteArray()))) {
+            r.restore(doc)
+            advanceUntilIdle()
+            assertFalse(temp.exists())
+            assertTrue(doc.exists)
+        }
+        val good = Document().also { r.backup(it) }
+        advanceUntilIdle()
+        deletionFails = true
+        store.clear()
+        messages.clear()
+        r.restore(good)
+        advanceUntilIdle()
+        assertFalse(temp.exists())
+        assertTrue(messages.single().startsWith("Chưa khôi phục gì"))
+        assertPrivate()
+    }
+
+    @Test
+    fun `a leftover is removed when the app opens, never the zip in use`() = runTest {
+        temp.parentFile.mkdirs()
+        temp.writeText("left by a killed app")
+        val r = runner()
+        r.cleanUp()
+        advanceUntilIdle()
+        assertFalse(temp.exists())
+        profile()
+        val doc = Document()
+        r.backup(doc)
+        advanceUntilIdle()
+        r.restore(doc)
+        r.cleanUp()
+        advanceUntilIdle()
+        assertTrue(messages.last().startsWith("Đã khôi phục"))
+    }
+}

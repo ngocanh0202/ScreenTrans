@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import dev.screentrans.OwnScreen
 import dev.screentrans.capture.ScreenCapturer
 import dev.screentrans.core.CaptureProbe
 import dev.screentrans.core.EngineEvent
@@ -141,11 +142,12 @@ class LiveController(
         blackReported = false
         sawGame = false
         startedAt = SystemClock.uptimeMillis()
-        val s = LiveSession(params, scopeName, regionsPx.size, host = this, onSentence = onSentence)
+        val s = LiveSession(params, scopeName, regionsPx.size, host = this, onSentence = onSentence, ownScreen = { OwnScreen.open })
         s.subtitles = subtitles  // phụ đề dịch sẵn: passages of the game's subtitles are drawn, not translated
         session = s
         shown = { frame ->
-            val drawn = s.drawnSegments()
+            // not a picture of ScreenTrans itself (whole-screen capture)
+            val drawn = if (s.showsGame && !OwnScreen.open) s.drawnSegments() else emptyList()
             if (drawn.any { it.translation != null }) onShown(frame, drawn, if (scopeName == "screen") emptyList() else regionsPx)
         }
         val l = LiveAreaLayer(context)
@@ -259,7 +261,9 @@ class LiveController(
             prev[i]?.let { worst = maxOf(worst, Thumb.diff(it, thumb, mask(i, regions[i], thumb.size))) }
             prev[i] = thumb
         }
+        val wasGame = s.showsGame
         s.onFrame(now(), worst)
+        if (!wasGame && s.showsGame) lastOcrFrame?.let(shown)  // our own screen is gone
     }
 
     /** Thumbnails are THUMB_W wide (narrower regions are rare: no mask then). */

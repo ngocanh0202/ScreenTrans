@@ -33,6 +33,7 @@ const val KEPT_FINAL_MS = 1500
 /** The block of a region showing a passage of the game's subtitles (phụ đề dịch sẵn). */
 const val SUBS = "subs"
 const val TOLD_MAX = 200   // reported sentences a block remembers before it forgets those it no longer shows
+const val BACK_MS = 1000   // still for this long after our own screen closed: what is drawn belongs to the game
 const val KNOWN_MAX = 500  // translations remembered by source sentence (shown again at once, no engine job)
 
 class LiveSession(
@@ -44,6 +45,8 @@ class LiveSession(
     private val host: LiveHost,
     /** (source, translation, "text" | "subtitle"): a finished sentence is shown, once per block. Main thread. */
     private val onSentence: (String, String, String) -> Unit = { _, _, _ -> },
+    /** ScreenTrans' own screen may cover the game: what Live reads meanwhile is not told to onSentence. */
+    private val ownScreen: () -> Boolean = { false },
 ) {
     private class BlockState {
         var kind = Kind.TEXT
@@ -59,9 +62,13 @@ class LiveSession(
         var angle = 0f       // tilted text
         var subs = false     // a passage of the game's subtitles (drawn as it is, never translated)
         var entry = -1       // which passage (subs only)
+        var passage: Pair<String, String>? = null  // the whole passage (en, vi) (subs only)
         val told = HashSet<Pair<Int, String>>()  // (index, source) given to onSentence
-        var passage: Pair<String, String>? = null  // the whole passage (en, vi), given to onSentence (subs only)
+        var toldPassage: Pair<String, String>? = null  // the same for the passage
     }
+
+    /** An OCR job; [own]: the value of ownSeen when it began, -1 when our own screen was open. */
+    private class Read(val final: Boolean, val own: Int)
 
     private data class Item(val region: Int, val key: String, val index: Int, val source: String)
 
@@ -71,7 +78,7 @@ class LiveSession(
     private val trackers = List(regionCount) { BlockTracker(areaMaxBlocks) }
     private val limiter = RateLimiter(areaMinIntervalMs)
     private val blocks = HashMap<Pair<Int, String>, BlockState>()
-    private val ocrFinal = HashMap<Int, Boolean>()
+    private val reads = HashMap<Int, Read>()
     private val requests = HashMap<Int, List<Item>>()
     /** Sentences some live translate job still carries (a sentence may be in two jobs at once). */
     private val inflight: Set<Item> get() = requests.values.flatten().toSet()
@@ -95,18 +102,50 @@ class LiveSession(
     /** Our overlays end up in the captured frames (full-screen capture): ignore our own redraws. */
     var overlaysInCapture = false
 
+    /** False from the moment our own screen opens until what is drawn is known to be the game's text again. */
+    var showsGame = true
+        private set
+    private var ownSeen = 0      // how often our own screen was seen open: a read begun before may show it
+    private var stillSince = -1  // after it closed: since when nothing on the screen changed
+
+    private fun ownOpen(): Boolean {
+        if (!ownScreen()) return false
+        ownSeen++
+        showsGame = false
+        stillSince = -1
+        return true
+    }
+
+    private fun begun(final: Boolean): Read = Read(final, if (ownOpen()) -1 else ownSeen)
+
+    /**
+     * Our own screen closed. A screen that changes is read again anyway; when it stays still instead, the last read shows
+     * what is there now, so its sentences are the game's (Android may also tell late that our screen is gone).
+     */
+    private fun checkBack(nowMs: Int) {
+        if (ownOpen() || showsGame) return
+        if (machine.changing || pending != null || ocrJob != -1) {
+            stillSince = -1
+            return
+        }
+        if (stillSince < 0) stillSince = nowMs
+        if (nowMs - stillSince < BACK_MS) return
+        showsGame = true
+        blocks.values.forEach(::report)
+    }
+
     /** Translations shown last (for "edit the last translation"). */
     var lastSegments: List<Segment> = emptyList()
         private set
 
     fun nextDelayMs(): Int = machine.nextDelayMs()
 
-    fun owns(jobId: Int): Boolean = jobId == ocrJob || jobId in ocrFinal || jobId in requests
+    fun owns(jobId: Int): Boolean = jobId == ocrJob || jobId in reads || jobId in requests
 
     fun stop() {
         running = false
         ocrJob = -1
-        ocrFinal.clear(); requests.clear(); blocks.clear()
+        reads.clear(); requests.clear(); blocks.clear()
         pending = null
     }
 
@@ -124,17 +163,20 @@ class LiveSession(
             LiveAction.PARTIAL -> if (ocrJob == -1 && pending == null) pending = false
             LiveAction.WAIT -> Unit
         }
+        checkBack(nowMs)
         val p = pending ?: return
         if (scope == "screen" && !limiter.allow(nowMs)) return
         pending = null
         val id = host.requestOcr(p)
-        ocrFinal[id] = p
+        reads[id] = begun(p)
         ocrJob = id
     }
 
     fun onOcrDone(jobId: Int, perRegion: List<List<Paragraph>?>, nowMs: Int = lastNow) {
-        val final = ocrFinal.remove(jobId) ?: return
+        val read = reads.remove(jobId) ?: return
         if (!running) return
+        val final = read.final
+        if (!ownOpen()) showsGame = read.own == ownSeen  // our screen was closed all the while
         if (jobId == ocrJob) ocrJob = -1
         val request = mutableListOf<Item>()
         perRegion.take(regionCount).forEachIndexed { i, paragraphs ->
@@ -190,12 +232,9 @@ class LiveSession(
         st.sentences = listOf(found.match.text)
         st.done = 1
         draw(i, SUBS)
-        val entry = subtitles?.file?.entries?.getOrNull(found.match.entry) ?: return
-        val passage = entry.en to entry.vi  // the texts, not the entry number: another file may be attached meanwhile
-        if (st.passage != passage) {
-            st.passage = passage
-            onSentence(passage.first, passage.second, "subtitle")
-        }
+        // the texts, not the entry number: another file may be attached meanwhile
+        st.passage = subtitles?.file?.entries?.getOrNull(found.match.entry)?.let { it.en to it.vi }
+        report(st)
     }
 
     private fun dropSubtitle(i: Int) {
@@ -308,6 +347,12 @@ class LiveSession(
 
     /** Tell onSentence about the sentences [draw] shows, once per (block, index, source). Runs on every read. */
     private fun report(st: BlockState) {
+        if (ownOpen() || !showsGame) return  // not told, so it can still be reported later
+        val passage = st.passage
+        if (st.subs && passage != null && passage != st.toldPassage) {
+            st.toldPassage = passage
+            onSentence(passage.first, passage.second, "subtitle")
+        }
         if (st.kind != Kind.TEXT || st.subs) return  // a name may have been read as text before
         for (k in 0 until st.done) {
             val (source, translation) = st.shown[k] ?: continue
@@ -386,7 +431,7 @@ class LiveSession(
      * the line is complete); after a real error the sentences wait for the next OCR.
      */
     fun onJobFailed(jobId: Int, superseded: Boolean = false) {
-        if (ocrFinal.remove(jobId) == true && running) pending = true  // the final read was lost: read again
+        if (reads.remove(jobId)?.final == true && running) pending = true  // the final read was lost: read again
         if (jobId == ocrJob) ocrJob = -1
         val wasTranslation = jobId in requests
         onJobEnded(jobId)
@@ -397,7 +442,7 @@ class LiveSession(
 
     /** Tests only: pretend an OCR job [id] was requested. */
     fun debugExpectOcr(id: Int, final: Boolean) {
-        ocrFinal[id] = final
+        reads[id] = begun(final)
         ocrJob = id
     }
 

@@ -569,8 +569,14 @@ class LiveSessionTest {
     private inner class Reporting(regions: Int = 1) {
         val h = Host()
         val told = mutableListOf<Triple<String, String, String>>()
-        val s = LiveSession(params, "region", regions, host = h, onSentence = { a, b, c -> told += Triple(a, b, c) })
+        var own = false
+        val s = LiveSession(params, "region", regions, host = h, onSentence = { a, b, c -> told += Triple(a, b, c) }, ownScreen = { own })
         private var ids = 900
+        /** The first read of a session is asked for by its first frame; answer it so that Live is at rest. */
+        fun settle() {
+            s.onFrame(0, 0f)
+            s.onOcrDone(h.ocr.last().first, listOf(emptyList()))
+        }
 
         fun read(vararg paras: Paragraph, final: Boolean = true) {
             s.debugExpectOcr(++ids, final)
@@ -712,6 +718,90 @@ class LiveSessionTest {
             dev.screentrans.core.subtitles.SubtitleEntry("Nobody walked along the quiet harbour today.", "Hôm nay bến cảng vắng."))))
         read(para("Nobody walked along the quiet harbour today."))
         assertEquals(listOf(Triple("Nobody walked along the quiet harbour today.", "Hôm nay bến cảng vắng.", "subtitle")), told.drop(1))
+    }
+
+    @Test
+    fun `a translation that arrives under our own screen is reported once the game is back`() = with(Reporting()) {
+        settle()
+        read(para("Hello there. Go north."))
+        own = true  // the game stays as it is (single-app capture: no new frame, so no new read either)
+        translateLast()
+        drive(s, 100, 3000) { 0f }
+        assertTrue(told.isEmpty())
+        assertEquals(false, s.showsGame)
+        own = false
+        drive(s, 3100, 3300) { 0f }
+        assertTrue(told.isEmpty())  // the frame may still be the old one
+        drive(s, 3400, 9000) { 0f }
+        assertEquals(listOf("Hello there.", "Go north."), sources)
+        assertEquals(true, s.showsGame)
+        read(para("Hello there. Go north."))
+        assertEquals(2, told.size)
+    }
+
+    @Test
+    fun `what our own screen says is never reported and the game is read again`() = with(Reporting()) {
+        settle()
+        read(para("Hello there."))
+        translateLast()
+        own = true
+        drive(s, 100, 400) { 0f }
+        read(para("Choose a source to start."))  // whole-screen capture: Live reads our labels
+        translateLast()
+        drive(s, 500, 3000) { 0f }
+        own = false
+        drive(s, 3100, 3600) { if (it == 3100) 255f else 0f }  // the game is back: a change, then a read
+        val game = h.ocr.last()
+        assertEquals(listOf("Hello there."), sources)
+        s.onOcrDone(game.first, listOf(listOf(para("Mind the gap."))))
+        translateLast()
+        drive(s, 3700, 9000) { 0f }
+        assertEquals(listOf("Hello there.", "Mind the gap."), sources)
+    }
+
+    @Test
+    fun `a read begun under our own screen does not count, the next one does`() = with(Reporting()) {
+        settle()
+        own = true
+        s.debugExpectOcr(700, true)
+        own = false
+        s.onOcrDone(700, listOf(listOf(para("Choose a source to start."))))
+        translateLast()
+        assertTrue(told.isEmpty())
+        s.debugExpectOcr(701, true)
+        own = true
+        s.onFrame(100, 0f)  // opened and closed while the read ran
+        own = false
+        s.onOcrDone(701, listOf(listOf(para("Choose a source to start."))))
+        assertTrue(told.isEmpty())
+        read(para("Hello there."))
+        translateLast()
+        assertEquals(listOf("Hello there."), sources)
+    }
+
+    @Test
+    fun `the game read before our own screen closed counts when nothing changes afterwards`() = with(Reporting()) {
+        settle()
+        own = true  // Android stops our screen late: the game is already in the frame
+        s.debugExpectOcr(700, true)
+        s.onOcrDone(700, listOf(listOf(para("Hello there."))))
+        translateLast()
+        own = false
+        drive(s, 100, 5000) { 0f }
+        assertEquals(listOf("Hello there."), sources)
+    }
+
+    @Test
+    fun `a subtitle passage under our own screen is reported once the game is back`() = with(Reporting()) {
+        settle()
+        s.subtitles = subs()
+        own = true
+        read(para("The lighthouse keeper climbed the stairs every night."))
+        assertTrue(told.isEmpty())
+        own = false
+        read(para("The lighthouse keeper climbed the stairs every night."))
+        read(para("He never missed a single evening, even in the storm."))
+        assertEquals(listOf("subtitle"), told.map { it.third })
     }
 
     @Test

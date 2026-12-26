@@ -8,9 +8,6 @@ import android.view.View
 import android.widget.PopupMenu
 import android.widget.Toast
 import dev.screentrans.core.Layout
-import dev.screentrans.core.backup.BackupError
-import dev.screentrans.core.backup.flushForBackup
-import dev.screentrans.core.backup.restoreBackup
 import dev.screentrans.core.llm.DEFAULT_MODELS
 import dev.screentrans.core.llm.NAMES
 import dev.screentrans.core.llm.SUGGESTED_MODELS
@@ -42,9 +39,9 @@ import dev.screentrans.ui.SettingsValues
 import dev.screentrans.ui.TermsPanel
 import dev.screentrans.ui.addConnectionHeading
 import dev.screentrans.ui.choiceText
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import screentrans.text.TermEdit
@@ -56,6 +53,7 @@ import java.util.Locale
 /** What a settings change needs from the running app (engine / Live). */
 enum class SettingsChange { STYLE, GAME, MODEL, OCR, SCOPE, SUBTITLES }
 
+private const val BACKUP_BUSY = "Lần sao lưu hoặc khôi phục trước chưa xong. Hãy đợi rồi thử lại."
 private const val HF_TOKEN = "hf"  // KeyVault name of the private model list's read-only Hugging Face token
 private const val PRIVATE_FAILED = "Không đọc được danh sách riêng tư (token sai / hết hạn / mất mạng)."
 
@@ -433,27 +431,32 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         dataPanel = panel
         host.present(panel, focusable = false)
         renderData()
+        dataState?.cancel()
+        dataState = scope.launch { AppBackup.runner(context).state.collect { dataMessage = null; renderData() } }
     }
 
-    private var dataMessage: String? = null
+    private var dataMessage: String? = null  // null: how the last backup / restore went
+    private var dataState: Job? = null
 
     private fun renderData() {
         val files = listOf("translations.jsonl", "corrections.jsonl").map { name ->
             val f = File(context.filesDir, name)
             name to if (f.isFile) f.length() else -1L
         }
-        dataPanel?.render(prefs.savePairs, files, dataMessage)
+        dataPanel?.render(prefs.savePairs, files, dataMessage ?: AppBackup.runner(context).state.value.message)
     }
 
     // ---- backup/restore (đổi chữ ký release, spec §7) --------------------------------------------
     // SAF needs an Activity: from the floating panel we point the user to the app's start screen.
-    private fun backupStore() = dev.screentrans.core.backup.Backup(
-        context.filesDir, File(context.filesDir.parentFile, "shared_prefs/screentrans.xml"))
-
     private fun backupData() {
         val activity = context as? Activity
         if (activity == null) {
             dataMessage = "Mở app ScreenTrans từ màn hình chính để sao lưu/khôi phục."
+            renderData()
+            return
+        }
+        if (AppBackup.runner(context).state.value.running) {
+            dataMessage = BACKUP_BUSY
             renderData()
             return
         }
@@ -469,6 +472,11 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         val activity = context as? Activity
         if (activity == null) {
             dataMessage = "Mở app ScreenTrans từ màn hình chính để sao lưu/khôi phục."
+            renderData()
+            return
+        }
+        if (AppBackup.runner(context).state.value.running) {
+            dataMessage = BACKUP_BUSY
             renderData()
             return
         }
@@ -587,27 +595,13 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             renderData()
             return true
         }
-        scope.launch {
-            dataMessage = try {
-                if (requestCode == REQ_BACKUP) {
-                    withContext(AppHistory.dispatcher) { flushForBackup(AppHistory.store(context)) }
-                    withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri)!!.use { backupStore().writeZip(it) } }
-                    "Đã sao lưu. Giữ file zip này để khôi phục khi cài lại app."
-                } else {
-                    // read first: the history waits while its files are replaced, and the zip may come from the network
-                    val zip = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }
-                    withContext(AppHistory.dispatcher) { restoreBackup(AppHistory.store(context), backupStore(), zip.inputStream()) }
-                    "Đã khôi phục xong — hãy đóng và mở lại app (khóa LLM cần nhập lại)."
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: BackupError) {
-                "Lỗi: ${e.message}"
-            } catch (e: Throwable) {  // not its message: it can hold a file name, which can be a game
-                if (requestCode == REQ_BACKUP) "Lỗi: không sao lưu được." else "Lỗi: không khôi phục được."
-            }
-            renderData()
-        }
+        // for the whole process: it goes on, and its result is shown, when this screen is rotated or closed
+        val runner = AppBackup.runner(context)
+        val started = if (requestCode == REQ_BACKUP) runner.backup(PickedZip(context, uri,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        else runner.restore(PickedZip(context, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        dataMessage = if (started) null else BACKUP_BUSY
+        renderData()
         return true
     }
 

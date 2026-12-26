@@ -113,6 +113,7 @@ class MainActivity : Activity() {
         renderPage()
         if (savedInstanceState?.getBoolean(IN_SETTINGS) == true) openSettings()
         refresh()
+        AppBackup.runner(this).cleanUp()
         scope.launch { CaptureService.running.collect { refresh() } }
         scope.launch { CaptureService.liveRunning.collect { refresh() } }
         scope.launch { CaptureService.inUse.collect { refresh() } }
@@ -275,8 +276,14 @@ class MainActivity : Activity() {
         maybeAskUpdate()
     }
 
+    override fun onStart() {
+        super.onStart()
+        OwnScreen.started()
+    }
+
     override fun onStop() {
         super.onStop()
+        OwnScreen.stopped()
         actionAfterBackground?.let(CaptureService::runDashboard)
         actionAfterBackground = null
         AppHistory.flushSoon()
