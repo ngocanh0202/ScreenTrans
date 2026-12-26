@@ -1,4 +1,4 @@
-"""Windows settings window: text size, background darkness, OCR, model, translation engine, hotkeys.
+"""Windows settings window: text size, background darkness, OCR, the game's translator, API keys, hotkeys.
 
 App-wide choices are stored in data_dir/settings.json and override windows/config.yaml.
 """
@@ -7,25 +7,24 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QLabel,
-                               QLineEdit, QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
+                               QLineEdit, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout,
+                               QWidget)
 
 from app.gui.icons import outline_icon
-from app.gui.model_choices import add_connection_heading
 from app.gui.model_guide import ONLINE_GUIDE
 from app.gui.overlay import FONT
 from app.gui.theme import COLORS
+from app.translate.providers import NAMES as PROVIDER_NAMES
 
 FILE = "settings.json"
 SCALES = [(0.8, "80%"), (1.0, "100%"), (1.25, "125%"), (1.5, "150%")]
 # background darkness ("Dễ đọc" style); Android has the same steps (core Layout.DIMS)
 OPACITIES = [(0.5, "50%"), (0.65, "65%"), (0.8, "80%"), (0.88, "88%"), (0.94, "94%"), (1.0, "100% (đen đặc)")]
 LONG_TEXT_MODES = [("grow", "Luôn trong màn hình"), ("shrink", "Thu nhỏ để vừa")]
-MODELS = [("vinai-en2vi", "vinai-en2vi (chất lượng cao)"), ("opus-mt-en-vi", "opus-mt-en-vi (nhanh, nhẹ)")]
-ENGINES = [("local", "Model trên máy"), ("gemini", "Gemini"), ("openai", "OpenAI"), ("claude", "Claude"),
-           ("kaggle", "Custom server")]
+KEY_PROVIDERS = ("gemini", "openai", "claude", "kaggle", "google")
 DAILY_LIMIT = 50000
 
 
@@ -35,12 +34,10 @@ OVERLAY_STYLES = [("classic", "Dễ đọc"), ("match", "Giống game")]
 @dataclass
 class SettingsValues:
     text_scale: float
-    model: str
     hotkeys: dict[str, str] = field(default_factory=dict)  # shown only
     ocr: str = "windows"   # OCR engine for the current game (one-shot translations)
-    engine: str = "local"  # translation engine for the current game
+    key_provider: str = "gemini"  # the online translator whose key and model the page shows first
     llm_models: dict[str, str] = field(default_factory=dict)  # engine -> model name (empty: the default)
-    llm_live_models: dict[str, str] = field(default_factory=dict)  # engine -> model for Live (empty: the same)
     kaggle_url: str = ""
     daily_limit: int = DAILY_LIMIT  # characters sent to remote engines per day
     keys: dict[str, str] = field(default_factory=dict)  # keys the user typed now (never the saved ones)
@@ -52,12 +49,8 @@ class SettingsValues:
     ocr_scale: float = 1.0  # enlarge before Windows OCR ("Độ nhận diện chữ")
     floating_button: bool = True  # show a small floating button when the window is hidden
     long_text_mode: str = "grow"
-    one_shot_provider: str | None = None
-    live_provider: str | None = None
     google_key: str = ""
     delete_google_key: bool = False
-    provider_states: dict[str, str] = field(default_factory=dict)
-    hy_mt_installed: bool = False
     style: str | None = None
 
 
@@ -84,14 +77,20 @@ class SettingsDialog(QDialog):
     model_test_finished = Signal(str, object)
     update_clicked = Signal()
 
-    def __init__(self, values: SettingsValues, game: str = "", parent=None, on_terms=None, models=None,
-                 on_models=None, on_read_key=None):
+    def __init__(self, values: SettingsValues, game: str = "", parent=None, on_terms=None,
+                 on_models=None, on_read_key=None, on_translator=None):
+        """`on_translator(provider, model)`: the user asked for this translator for the game. That takes effect at
+        once, also when the page is then cancelled; the owner renders `translator_picker`."""
         super().__init__(parent, Qt.WindowStaysOnTopHint)
         self.setWindowTitle("Cài đặt — ScreenTrans")
         self.setFont(QFont(FONT, 10))
         self._hotkeys = dict(values.hotkeys)
         self._read_key = on_read_key or (lambda provider: "")
+        self._reveal_timer = QTimer(self)
+        self._reveal_timer.setSingleShot(True)
+        self._reveal_timer.timeout.connect(self._reveal)
 
+        from app.gui.widgets import TranslatorPicker  # here: widgets needs this module
         from app.ocr import engines
         from app.ocr.windows_ocr import OCR_SCALES
 
@@ -142,21 +141,18 @@ class SettingsDialog(QDialog):
         self.ocr_note.setObjectName("muted")
 
         self._llm(values)
-        self._provider_controls(values)
-
-        self.model = QComboBox()
-        labels_map = dict(MODELS)
-        for v in models or [m for m, _ in MODELS]:
-            self.model.addItem(labels_map.get(v, v), v)
-        self.model.setCurrentIndex(max(0, self.model.findData(values.model)))
+        self._google(values)
+        self.translator_picker = TranslatorPicker()
+        if on_translator is not None:
+            self.translator_picker.chosen.connect(on_translator)
+            self.translator_picker.setup_requested.connect(on_translator)
 
         self.floating_button_cb = QCheckBox("Hiển thị nút nổi khi ẩn cửa sổ")
         self.floating_button_cb.setIcon(outline_icon("capture"))
         self.floating_button_cb.setChecked(values.floating_button)
 
         # every combo / field shrinks to the page width: a long item must never widen the page past the window
-        for w in (self.scale, self.opacity, self.ocr, self.ocr_scale, self.model, self.engine, self.model_combo,
-                  self.live_combo):
+        for w in (self.scale, self.opacity, self.ocr, self.ocr_scale, self.key_provider, self.model_combo):
             w.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             w.setMinimumContentsLength(10)
             w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -207,72 +203,58 @@ class SettingsDialog(QDialog):
         row(ocr, "Độ nhận diện chữ", self.ocr_scale)
 
         tr = card(f"Bộ dịch{suffix}")
-        model_card = tr if self.once_provider is None else card("Mô hình ngoại tuyến")
-        row(model_card, "Model CTranslate2", self.model)
-        if self.once_provider is None:
-            row(tr, "Dịch bằng", self.engine)
-        else:
-            row(tr, "Cấu hình cho", self.provider_mode)
-            row(tr, "Bộ dịch", self.once_provider)
-            tr.addWidget(self.live_provider)
-            tr.addWidget(self.provider_note)
-            self._offline_panel = model_card.parentWidget()
-            google = card("Google Cloud Translation", "NMT nhận văn bản OCR cần dịch sau khi bạn chọn Google Dịch.")
-            self._google_panel = google.parentWidget()
-            row(google, "Khóa API", self.google_key)
-            google.addWidget(self.delete_google_key)
+        tr.addWidget(self.translator_picker)
         if on_models is not None:
             self.models_button = QPushButton("Quản lý model…")
             self.models_button.setIcon(outline_icon("model"))
             self.models_button.clicked.connect(on_models)
             tr.addWidget(self.models_button)
 
+        keys = card("Khóa API", "Bộ dịch trực tuyến cần khóa của bạn. Nhập khóa, bấm “Lưu”, rồi chọn “Trực tuyến” "
+                                "ở mục Bộ dịch.")
+        row(keys, "Nhà cung cấp", self.key_provider)
+        google = card("Google Cloud Translation", "NMT nhận văn bản OCR cần dịch sau khi bạn chọn Google Dịch.")
+        self._google_panel = google.parentWidget()
+        row(google, "Khóa API", self.google_key)
+        google.addWidget(self.delete_google_key)
         llm = card("Mô hình lớn qua mạng (LLM)", "Dùng khi chọn Gemini, OpenAI, Claude hoặc Custom server.")
-        if self.once_provider is not None:
-            self._llm_panel = llm.parentWidget()
-            self.engine.hide()
+        self._llm_panel = llm.parentWidget()
         row(llm, "Key / token", self.key)
         llm.addWidget(self.delete_key)  # the box has its own row, its button goes under it
         row(llm, "Tên model", self.model_combo)
-        self._live_model_field, self._server_url_field = QWidget(), QWidget()
-        for container, label, field in ((self._live_model_field, "Model riêng cho Live", self.live_combo),
-                                        (self._server_url_field, "URL Custom server", self.kaggle_url)):
-            field_layout = QVBoxLayout(container)
-            field_layout.setContentsMargins(0, 0, 0, 0)
-            field_layout.setSpacing(6)
-            row(field_layout, label, field)
-            llm.addWidget(container)
+        self._server_url_field = QWidget()
+        url = QVBoxLayout(self._server_url_field)
+        url.setContentsMargins(0, 0, 0, 0)
+        url.setSpacing(6)
+        row(url, "URL Custom server", self.kaggle_url)
+        llm.addWidget(self._server_url_field)
         row(llm, "Giới hạn mỗi ngày", self.limit)
         llm.addWidget(self.usage_label)
         llm.addWidget(self.privacy)
 
-        if self.once_provider is not None:
-            review = card("So sánh model trực tuyến", "Định hướng chọn model từ nhà cung cấp. Độ trễ thực tế phụ thuộc mạng và API.")
-            self._review_panel = review.parentWidget()
-            self.online_review = QLabel()
-            self.online_review.setTextFormat(Qt.PlainText)
-            self.online_review.setWordWrap(True)
-            review.addWidget(self.online_review)
-            self.run_model_test = QPushButton("Đo tốc độ và đối chiếu 3 câu mẫu qua API")
-            self.run_model_test.setIcon(outline_icon("speed"))
-            self.run_model_test.clicked.connect(self._run_model_test)
-            review.addWidget(self.run_model_test)
-            self.model_test_output = QLabel()
-            self.model_test_output.setTextFormat(Qt.PlainText)
-            self.model_test_output.setWordWrap(True)
-            self.model_test_output.hide()
-            review.addWidget(self.model_test_output)
-            self._review_models = ()
-            self._model_test_running = False
-            self._model_test_results = {}
-            self.model_test_finished.connect(self._on_model_test_finished)
-            for position, panel in enumerate((tr.parentWidget(), self._offline_panel, self._google_panel,
-                                               self._llm_panel, self._review_panel)):
-                layout.removeWidget(panel)
-                layout.insertWidget(position, panel)
-            for combo in (self.provider_mode, self.once_provider, self.live_provider):
-                combo.currentIndexChanged.connect(self._sync_provider_panel)
-            self._sync_provider_panel()
+        review = card("So sánh model trực tuyến", "Định hướng chọn model từ nhà cung cấp. Độ trễ thực tế phụ thuộc mạng và API.")
+        self.online_review = QLabel()
+        self.online_review.setTextFormat(Qt.PlainText)
+        self.online_review.setWordWrap(True)
+        review.addWidget(self.online_review)
+        self.run_model_test = QPushButton("Đo tốc độ và đối chiếu 3 câu mẫu qua API")
+        self.run_model_test.setIcon(outline_icon("speed"))
+        self.run_model_test.clicked.connect(self._run_model_test)
+        review.addWidget(self.run_model_test)
+        self.model_test_output = QLabel()
+        self.model_test_output.setTextFormat(Qt.PlainText)
+        self.model_test_output.setWordWrap(True)
+        self.model_test_output.hide()
+        review.addWidget(self.model_test_output)
+        self._review_models = ()
+        self._model_test_running = False
+        self._model_test_results = {}
+        self.model_test_finished.connect(self._on_model_test_finished)
+        for position, box in enumerate((tr, keys, google, llm, review)):
+            layout.removeWidget(box.parentWidget())
+            layout.insertWidget(position, box.parentWidget())
+        self.key_provider.currentIndexChanged.connect(self._sync_provider_panel)
+        self._sync_provider_panel()
 
         g = card(f"Game{suffix}")
         row(g, "Ghi chú game cho LLM", self.notes)
@@ -325,12 +307,10 @@ class SettingsDialog(QDialog):
         ocr = str(self.ocr.currentData()) or "windows"
         return SettingsValues(
             text_scale=float(self.scale.currentData()),
-            model=str(self.model.currentData()),
             hotkeys=self._hotkeys,
             ocr=ocr,
-            engine=str(self.engine.currentData()),
+            key_provider=str(self.key_provider.currentData()),
             llm_models=self._models_now(),
-            llm_live_models=self._live_models_now(),
             kaggle_url=self.kaggle_url.text().strip(),
             daily_limit=int(self.limit.value()),
             keys=self._keys_now(),
@@ -343,35 +323,28 @@ class SettingsDialog(QDialog):
             floating_button=self.floating_button_cb.isChecked(),
             long_text_mode=str(self.long_text_mode.currentData()),
             style=self.style_combo.currentData(),
-            one_shot_provider=self.once_provider.currentData() if self.once_provider is not None else None,
-            live_provider=self.live_provider.currentData() if self.live_provider is not None else None,
-            google_key=self.google_key.text().strip() if self.google_key is not None else "",
-            delete_google_key=self.delete_google_key.isChecked() if self.delete_google_key is not None else False,
+            google_key=self.google_key.text().strip(),
+            delete_google_key=self.delete_google_key.isChecked(),
         )
 
-    def _provider_controls(self, values: SettingsValues) -> None:
-        self.once_provider = self.live_provider = self.google_key = self.delete_google_key = None
-        if values.one_shot_provider is None:
-            return
-        self.once_provider, self.live_provider = QComboBox(), QComboBox()
-        self.provider_mode = QComboBox()
-        self.provider_mode.setAccessibleName("Chế độ dịch cần cấu hình")
-        self.provider_mode.addItem("Dịch một lần", "one_shot")
-        self.provider_mode.addItem("Dịch Live", "live")
-        self._hy_mt_installed = values.hy_mt_installed
-        for combo, active, label in (
-            (self.once_provider, values.one_shot_provider, "Bộ dịch một lần"),
-            (self.live_provider, values.live_provider, "Bộ dịch Live"),
-        ):
-            combo.setAccessibleName(label)
-            combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-            combo.setMinimumContentsLength(12)
-            self._fill_providers(combo, active)
-        self.provider_note = QLabel()
-        self.provider_note.setWordWrap(True)
-        self.provider_note.setObjectName("muted")
-        self.provider_states = dict(values.provider_states)
+    def show_provider(self, provider: str) -> None:
+        """Show this online translator's key (or server address), ready to be typed."""
+        self.key_provider.setCurrentIndex(max(0, self.key_provider.findData(provider)))
+        # once the page is laid out: it may have been put into the window just now
+        self._reveal_timer.start(0)
 
+    def _reveal(self) -> None:
+        provider = self.key_provider.currentData()
+        box = (self.google_key if provider == "google" else
+               self.kaggle_url if provider == "kaggle" and not self.kaggle_url.text().strip() else self.key)
+        box.setFocus(Qt.OtherFocusReason)
+        area = self.parentWidget()
+        while area is not None and not isinstance(area, QScrollArea):
+            area = area.parentWidget()
+        if area is not None:
+            area.ensureWidgetVisible(box, 0, 120)
+
+    def _google(self, values: SettingsValues) -> None:
         self.google_key = QLineEdit()
         self.google_key.setAccessibleName("Khóa Google Dịch")
         self.google_key.setEchoMode(QLineEdit.Password)
@@ -380,43 +353,13 @@ class SettingsDialog(QDialog):
         self.delete_google_key.setIcon(outline_icon("delete"))
         self.delete_google_key.setEnabled("google" in values.saved_keys)
 
-    def _fill_providers(self, combo, active) -> None:
-        from app.translate.providers import NAMES, ON_DEVICE
-
-        with QSignalBlocker(combo):
-            combo.clear()
-            for title, offline in (("Ngoại tuyến", True), ("Trực tuyến", False)):
-                add_connection_heading(combo, title)
-                for provider, label in NAMES.items():
-                    if (provider in ON_DEVICE) == offline and (provider != "hy-mt" or self._hy_mt_installed):
-                        combo.addItem(label, provider)
-            index = combo.findData(active) if active else -1
-            combo.setCurrentIndex(index if index >= 0 else combo.findData("local"))
-
-    def _mode_provider(self):
-        mode = self.provider_mode.currentData()
-        return mode, self.live_provider if mode == "live" else self.once_provider
-
     def _sync_provider_panel(self) -> None:
-        from app.translate.providers import ON_DEVICE
         from app.translate.remote import SUGGESTED_MODELS
 
-        mode, combo = self._mode_provider()
-        provider = combo.currentData()
-        online = provider not in ON_DEVICE
-        self.once_provider.setVisible(mode == "one_shot")
-        self.live_provider.setVisible(mode == "live")
-        state = self.provider_states.get(provider, "")
-        self.provider_note.setText(state)
-        self.provider_note.setVisible(bool(state))
-        self._offline_panel.setVisible(not online)
+        provider = self.key_provider.currentData()
         self._google_panel.setVisible(provider == "google")
-        self._llm_panel.setVisible(online and provider != "google")
-        self._live_model_field.setVisible(mode == "live")
+        self._llm_panel.setVisible(provider != "google")
         self._server_url_field.setVisible(provider == "kaggle")
-        self._review_panel.setVisible(online)
-        if online and provider != "google":
-            self.engine.setCurrentIndex(self.engine.findData(provider))
         self._review_models = ("google-nmt",) if provider == "google" else tuple(SUGGESTED_MODELS.get(provider, ("server",)))
         self.online_review.setText("\n\n".join(f"{model} · {ONLINE_GUIDE[model][0]}\n{ONLINE_GUIDE[model][1]}"
                                               for model in self._review_models))
@@ -430,10 +373,8 @@ class SettingsDialog(QDialog):
 
         if self._model_test_running:
             return
-        mode, combo = self._mode_provider()
-        provider = combo.currentData()
-        configured_model = self.live_model.text().strip() if mode == "live" else ""
-        configured_model = configured_model or self.llm_model.text().strip()
+        provider = self.key_provider.currentData()
+        configured_model = self.llm_model.text().strip()
         models = self._review_models
         if provider != "google" and configured_model:
             models = (configured_model,) if provider == "kaggle" else tuple(dict.fromkeys((*models, configured_model)))
@@ -470,22 +411,12 @@ class SettingsDialog(QDialog):
         self._model_test_running = False
         self._sync_provider_panel()
 
-    def set_provider_state(self, provider: str, state: str, *, hy_mt_installed: bool | None = None) -> None:
-        if self.once_provider is not None:
-            self.provider_states[provider] = state
-            if hy_mt_installed is not None and hy_mt_installed != self._hy_mt_installed:
-                self._hy_mt_installed = hy_mt_installed
-                for combo in (self.once_provider, self.live_provider):
-                    self._fill_providers(combo, combo.currentData())
-            self._sync_provider_panel()
-
     # ---- remote translation engines -------------------------------------------------------------------
     def _llm(self, values: SettingsValues) -> None:
         from app.translate.remote import DEFAULT_MODELS, NAMES
 
         self._defaults, self._names = DEFAULT_MODELS, NAMES
         self._models = dict(values.llm_models)
-        self._live_models = dict(values.llm_live_models)
         self._typed: dict[str, str] = {}
         self._saved_keys, self._used_today = tuple(values.saved_keys), values.used_today
         self._deleted: list[str] = []
@@ -496,19 +427,16 @@ class SettingsDialog(QDialog):
         self.notes.setPlaceholderText("Bối cảnh, nhân vật và cách xưng hô — gửi kèm mỗi lần dịch bằng LLM.\n"
                                       "Ví dụ: Vertin: nữ, gọi Sonetto là \"em\". Sonetto gọi Vertin là \"chị\".")
         self.notes.setFixedHeight(70)
-        self.engine = QComboBox()
-        for v, label in ENGINES:
-            self.engine.addItem(label, v)
+        self.key_provider = QComboBox()
+        self.key_provider.setAccessibleName("Nhà cung cấp cần khóa")
+        for provider in KEY_PROVIDERS:
+            self.key_provider.addItem(PROVIDER_NAMES[provider], provider)
         self.key = QLineEdit()
         self.key.setEchoMode(QLineEdit.Password)
         # editable lists: the provider's usual models as suggestions, any other name can be typed
         self.model_combo = QComboBox()
         self.model_combo.setEditable(True)
         self.llm_model = self.model_combo.lineEdit()
-        self.live_combo = QComboBox()
-        self.live_combo.setEditable(True)
-        self.live_model = self.live_combo.lineEdit()
-        self.live_model.setPlaceholderText("(để trống: dùng model ở trên; chọn model nhanh / rẻ hơn cho Live)")
         self.kaggle_url = QLineEdit(values.kaggle_url)
         self.kaggle_url.setPlaceholderText("https://….ngrok-free.app")
         self.limit = QSpinBox()
@@ -522,8 +450,8 @@ class SettingsDialog(QDialog):
         self.privacy.setWordWrap(True)
         self.privacy.setStyleSheet(f"color: {COLORS['warning']};")
         self._shown_engine = ""
-        self.engine.setCurrentIndex(max(0, self.engine.findData(values.engine)))
-        self.engine.currentIndexChanged.connect(lambda _: self._show_engine())
+        self.key_provider.setCurrentIndex(max(0, self.key_provider.findData(values.key_provider)))
+        self.key_provider.currentIndexChanged.connect(lambda _: self._show_engine())
         self._show_engine()
 
     def _remember_fields(self) -> None:
@@ -532,47 +460,34 @@ class SettingsDialog(QDialog):
             if self.key.text().strip():
                 self._typed[e] = self.key.text().strip()
             self._models[e] = self.llm_model.text().strip()
-            self._live_models[e] = self.live_model.text().strip()
 
     def _show_engine(self) -> None:
         self._remember_fields()
-        e = str(self.engine.currentData())
+        e = str(self.key_provider.currentData())
         self._shown_engine = e
         remote = e in self._names
         from app.translate.remote import SUGGESTED_MODELS
 
-        for combo in (self.model_combo, self.live_combo):
-            combo.blockSignals(True)
-            combo.clear()
-            combo.addItems(SUGGESTED_MODELS.get(e, []) if remote else [])
-            combo.blockSignals(False)
-        for w in (self.key, self.model_combo, self.live_combo, self.limit, self.notes):
-            w.setEnabled(remote)
+        with QSignalBlocker(self.model_combo):
+            self.model_combo.clear()
+            self.model_combo.addItems(SUGGESTED_MODELS.get(e, []))
         self.delete_key.setEnabled(e in self._saved_keys and e not in self._deleted)
-        self.kaggle_url.setEnabled(e == "kaggle")
         self.key.setText(self._typed.get(e, ""))
         self.key.setPlaceholderText("•••• (đã lưu — nhập để thay)" if e in self._saved_keys else
-                                    ("Dán key vào đây" if remote else ""))
+                                    "Dán key vào đây")
         self.llm_model.setText(self._models.get(e) or self._defaults.get(e, "") if remote else "")
-        self.live_model.setText(self._live_models.get(e, "") if remote else "")
         self.privacy.setText(f"Văn bản OCR sẽ được gửi tới {self._names[e]} để dịch (tính phí theo tài khoản "
                              f"của bạn). Lỗi / hết hạn mức → tự dùng model trên máy." if remote else "")
         self.privacy.setHidden(not remote)
 
     def _delete_key(self) -> None:
-        e = str(self.engine.currentData())
+        e = str(self.key_provider.currentData())
         if e in self._names and e not in self._deleted:
             self._deleted.append(e)
             self._typed.pop(e, None)
             self.key.clear()
             self.key.setPlaceholderText("Dán key vào đây")
         self.delete_key.setEnabled(False)
-
-    def _live_models_now(self) -> dict[str, str]:
-        self._remember_fields()
-        main = self._models_now()
-        return {e: m for e, m in self._live_models.items()  # the same as the one-shot model: no separate choice
-                if m and m != (main.get(e) or self._defaults.get(e))}
 
     def _models_now(self) -> dict[str, str]:
         self._remember_fields()

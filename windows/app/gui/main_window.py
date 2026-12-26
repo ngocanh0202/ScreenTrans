@@ -19,9 +19,11 @@ from app.build_info import BUILD_VERSION
 from app.gui.overlay import FONT
 from app.gui.settings_dialog import FILE as SETTINGS_FILE, OPACITIES, OVERLAY_STYLES, SCALES, save_settings
 from app.gui.theme import COLORS, NAV, SPACE
-from app.gui.widgets import ElidedLabel, NavRail, Segmented, Stepper, plain_tooltip, stylesheet
+from app.gui.widgets import (ElidedLabel, NavRail, Segmented, Stepper, TranslatorBadge, TranslatorPicker, plain_tooltip,
+                             stylesheet, wrapped_label)
 from app.gui.widgets import field as form_row
 from app.gui.win32 import exclude_from_capture
+from app.translate.providers import TranslatorStatus
 
 FIRST_SIZE = QSize(1120, 720)  # logical pixels, like every size here: Qt applies the screen's scaling
 SMALLEST_SIZE = QSize(900, 600)
@@ -33,8 +35,6 @@ OVERHANG = 8  # the invisible borders of a snapped window may reach this far out
 class MainWindowState:
     status: str
     game: str
-    model: str
-    engine: str
     live_running: bool
     live_scope: str        # "region" | "screen"
     text_scale: float
@@ -48,16 +48,16 @@ class MainWindowState:
     capture_enabled: bool = False
     capture_label: str = ""
     capture_kind: str = ""
-    live_engine: str = ""
     style: str = "match"
     loading: tuple[int, int] | None = None  # (done, total) MB; (0, 0) busy, progress unknown; None: idle
-    catalog: tuple = ()                    # translate.catalog.CatalogItem rows: offline then online, with status
-    cloud_models: dict = field(default_factory=dict)  # cloud provider -> its models (the app-wide one first)
-    translator_choice: dict = field(default_factory=dict)  # mode -> (provider, model) the game chose (model resolved)
+    translators: tuple = ()                # translate.catalog.with_models rows: offline then online, with status
+    translator: tuple[str, str] = ("local", "")  # (provider, model) the game chose, the model spelled out
+    translator_kind: str = "offline"
+    translator_targets: dict = field(default_factory=dict)  # kind -> the translator its button leads to
+    translator_status: TranslatorStatus = TranslatorStatus("offline", "")  # what really translates
     one_shot_ocr: str = "windows"
     live_ocr: str = "windows"
-    in_use_ocr: dict = field(default_factory=dict)         # mode -> OCR really used (" — <reason>" on a fallback)
-    in_use_translator: dict = field(default_factory=dict)  # mode -> translator really used (same)
+    in_use_ocr: dict = field(default_factory=dict)  # mode -> OCR really used (" — <reason>" on a fallback)
     subtitles: str = ""    # the game's ready subtitles in one line ("" = none: everything goes to the translator)
 
 
@@ -81,16 +81,6 @@ class _ToolButton(QPushButton):
         self.setText(self.fontMetrics().elidedText(self.full_text, Qt.ElideRight, width))
 
 
-def _wrapped(name: str = "") -> QLabel:
-    """A text that wraps, and never widens its page when one word is wider than the page."""
-    label = QLabel()
-    label.setObjectName(name)
-    label.setTextFormat(Qt.PlainText)
-    label.setWordWrap(True)
-    label.setMinimumWidth(1)
-    return label
-
-
 class MainWindow(QMainWindow):
     translate_region = Signal()
     translate_fullscreen = Signal()
@@ -100,7 +90,6 @@ class MainWindow(QMainWindow):
     open_settings = Signal()
     edit_terms = Signal()
     open_subtitles = Signal()
-    open_models = Signal()
     open_data_dir = Signal()
     update_clicked = Signal()
     quit_requested = Signal()
@@ -111,7 +100,7 @@ class MainWindow(QMainWindow):
     live_scope_changed = Signal(str)
     select_source = Signal()
     translate_selected = Signal()
-    translation_changed = Signal(str, str, str)
+    translator_chosen = Signal(str, str)  # provider, model: the user asked for this translator
     visibilityChanged = Signal(bool)
     page_requested = Signal(str)      # a menu entry (theme.NAV id) was chosen: fill its page, or open it
 
@@ -119,7 +108,6 @@ class MainWindow(QMainWindow):
                  data_dir: Path | None = None):
         super().__init__(parent)
         self._visible = False
-        self._capture_enabled = False
         self.setWindowTitle("ScreenTrans")
         self.setWindowIcon(icon)
         self.setFont(QFont(FONT, 10))
@@ -173,16 +161,18 @@ class MainWindow(QMainWindow):
         header.addWidget(title)
         header.addStretch(1)
         header.addWidget(self.version_label)
-        self.status_label = _wrapped("status")
+        self.status_label = wrapped_label("status")
         self.game_label = ElidedLabel()
         self.game_label.setObjectName("muted")
         layout.addLayout(header)
         layout.addWidget(self.status_label)
+        self.translator_badge = TranslatorBadge()
         self.loading_bar = QProgressBar()  # model download, model load, OCR start: right under the status line
         self.loading_bar.setTextVisible(False)
         self.loading_bar.setFixedHeight(6)
         self.loading_bar.hide()
         layout.addWidget(self.loading_bar)
+        layout.addWidget(self.translator_badge)
 
         capture = self._card(layout, "Nguồn chụp và phạm vi")
         self.capture_group = capture.parentWidget()
@@ -216,22 +206,17 @@ class MainWindow(QMainWindow):
         self.live_button.setIcon(outline_icon("live"))
         translation.addWidget(self.live_button)
 
-        # ---- one row per mode: what the user chose, and right under it what really runs -------------------
-        self.in_use_labels: dict[tuple[str, str], QLabel] = {}
-        quick = self._card(layout, "Bộ dịch")
-        self.quick_translation_group = quick.parentWidget()
-        self.one_shot_model, self.live_model = QComboBox(), QComboBox()
-        self._catalog = None
-        self._cloud_models = None
-        for mode, combo, caption in (("one_shot", self.one_shot_model, "Dịch một lần"), ("live", self.live_model, "Live")):
-            combo.setAccessibleName(f"Bộ dịch cho {caption}")
-            combo.activated.connect(lambda index, mode=mode, combo=combo: self._translation_selected(mode, combo, index))
-            quick.addWidget(form_row(caption, combo, self._in_use("translator", mode)))
+        self.translator_picker = TranslatorPicker()
+        for asked in (self.translator_picker.chosen, self.translator_picker.setup_requested):
+            asked.connect(self.translator_chosen)  # the app opens the place where a translator is set up itself
+        self._card(layout, "Bộ dịch").addWidget(self.translator_picker)
 
+        # ---- one row per mode: what the user chose, and right under it what really runs -------------------
+        self.in_use_labels: dict[str, QLabel] = {}
         ocr = self._card(layout, "Nhận diện chữ (OCR)", "Bỏ sót chữ nhỏ? Tăng “Độ nhận diện chữ” trong Cài đặt.")
         self.engine_group = ocr.parentWidget()
         self.one_shot_ocr_combo, self.live_ocr_combo = QComboBox(), QComboBox()
-        self.live_ocr_warning = _wrapped("warning")
+        self.live_ocr_warning = wrapped_label("warning")
         self.live_ocr_warning.setText("Chậm khoảng 5 giây mỗi lượt đọc trên CPU, Live sẽ trễ so với lời thoại.")
         self.live_ocr_warning.hide()
         for mode, combo, caption in (("one_shot", self.one_shot_ocr_combo, "Dịch một lần"),
@@ -242,14 +227,13 @@ class MainWindow(QMainWindow):
                 combo.model().item(combo.count() - 1).setEnabled(ok)
             combo.currentIndexChanged.connect(lambda index, mode=mode, combo=combo: self._ocr_selected(mode, combo, index))
             notes = (self.live_ocr_warning,) if mode == "live" else ()
-            ocr.addWidget(form_row(caption, combo, *notes, self._in_use("ocr", mode)))
-        for combo in (self.one_shot_model, self.live_model, self.one_shot_ocr_combo, self.live_ocr_combo):
+            ocr.addWidget(form_row(caption, combo, *notes, self._in_use(mode)))
             combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)  # long names never widen
             combo.setMinimumContentsLength(12)
 
         subs = self._card(layout, "Phụ đề dịch sẵn", "Đoạn có trong file phụ đề của game hiện bản dịch sẵn, "
                                                        "không gọi bộ dịch.")
-        self.subtitles_label = _wrapped()
+        self.subtitles_label = wrapped_label()
         self.subtitles_button = self._tool(self.open_subtitles.emit)
         self._set_tool(self.subtitles_button, "Phụ đề…", icon=outline_icon("notes"))
         subs.addWidget(self.subtitles_label)
@@ -259,9 +243,6 @@ class MainWindow(QMainWindow):
         tools_box = self._card(layout, "Công cụ")
         tools = QGridLayout()
         tools.setSpacing(6)
-        self.model_button = self._tool(self._open_model_or_live)
-        self.engine_button = self._tool(self.open_settings.emit)
-        ocr.addLayout(self._pair(self.engine_button, self.model_button))
         self.terms_button = self._tool(self.edit_terms.emit)
         self._set_tool(self.terms_button, "Thuật ngữ", icon=outline_icon("terms"))
         self.edit_button = self._tool(self.edit_last.emit)
@@ -436,15 +417,12 @@ class MainWindow(QMainWindow):
 
     def render(self, state: MainWindowState) -> None:
         """Replace every visible value from the controller's snapshot, without echoing change signals."""
-        watched = (self, self.one_shot_ocr_combo, self.live_ocr_combo, self.one_shot_model, self.live_model)
+        watched = (self, self.one_shot_ocr_combo, self.live_ocr_combo)
         previous = [widget.blockSignals(True) for widget in watched]
         try:
-            self._capture_enabled = state.capture_enabled
-            self.quick_translation_group.setVisible(state.capture_enabled)
-            self.engine_button.setVisible(not state.capture_enabled)
-            self.model_button.setVisible(not state.capture_enabled)
-            if state.capture_enabled:
-                self._render_translation_models(state)
+            self.translator_picker.render(state.translators, state.translator, state.translator_kind,
+                                          state.translator_targets)
+            self.translator_badge.show_status(state.translator_status)
             self.status_label.setText(state.status)
             self.status_label.setToolTip(plain_tooltip(state.status))
             self.subtitles_label.setText(state.subtitles or "Chưa có (dùng bộ dịch)")
@@ -480,12 +458,8 @@ class MainWindow(QMainWindow):
             for mode, combo, engine in (("one_shot", self.one_shot_ocr_combo, state.one_shot_ocr),
                                         ("live", self.live_ocr_combo, state.live_ocr)):
                 combo.setCurrentIndex(max(0, combo.findData(engine)))
-                self._show_in_use(("ocr", mode), state.in_use_ocr.get(mode, ""))
+                self._show_in_use(mode, state.in_use_ocr.get(mode, ""))
             self.live_ocr_warning.setVisible(state.live_ocr == "rapid")
-            self._set_tool(self.engine_button, f"Dịch một lần: {state.engine}" if state.capture_enabled
-                           else f"Dịch bằng: {state.engine}", icon=outline_icon("translate"))
-            self._set_tool(self.model_button, f"Live: {state.live_engine}" if state.capture_enabled
-                           else f"Model: {state.model}", icon=outline_icon("model"))
             self._set_tool(self.edit_button, "Sửa bản dịch", state.edit_hotkey, icon=outline_icon("edit"))
             self.live_button.style().unpolish(self.live_button)  # its look depends on "running"
             self.live_button.style().polish(self.live_button)
@@ -493,58 +467,17 @@ class MainWindow(QMainWindow):
             for widget, blocked in zip(watched, previous):
                 widget.blockSignals(blocked)
 
-    def _render_translation_models(self, state: MainWindowState) -> None:
-        """Every translator of the catalog under its group heading, with its status; the mode's choice selected."""
-        from app.gui.model_choices import add_connection_heading, add_status_item
-        from app.translate.providers import supports
-
-        for mode, combo in (("one_shot", self.one_shot_model), ("live", self.live_model)):
-            if (self._catalog, self._cloud_models) != (state.catalog, state.cloud_models):
-                combo.clear()
-                for title, group in (("Ngoại tuyến", "offline"), ("Trực tuyến", "online")):
-                    add_connection_heading(combo, title)
-                    for item in state.catalog:
-                        if item.group != group or not supports(item.provider, mode):
-                            continue
-                        # spec decision 1: each suggested model of a cloud translator under its name
-                        for model in state.cloud_models.get(item.provider) or (item.model,):
-                            label = f"{item.label} · {model}" if item.group == "online" and model else item.label
-                            add_status_item(combo, label, (item.provider, model), item.status)
-            wanted = state.translator_choice.get(mode)  # the profile's choice (shown with or without a source)
-            if wanted is None:
-                chosen = next((item for item in state.catalog if mode in item.used_for), None)
-                wanted = (chosen.provider, chosen.model) if chosen is not None else None
-            chosen = next((item for item in state.catalog if wanted and item.provider == wanted[0]
-                           and (item.group == "online" or item.model == wanted[1])), None)
-            combo.setCurrentIndex(next((row for row in range(combo.count()) if combo.itemData(row) == wanted), -1))
-            text = state.in_use_translator.get(mode, "")
-            if chosen is not None and chosen.state in ("downloading", "failed", "no_key", "no_url"):
-                text = f"{text} · {chosen.status.split(' · Đang dùng')[0]}"  # why the choice is not running yet
-            self._show_in_use(("translator", mode), text)
-        self._catalog, self._cloud_models = state.catalog, state.cloud_models
-
-    def _translation_selected(self, mode: str, combo: QComboBox, index: int) -> None:
-        choice = combo.itemData(index)
-        if choice:
-            self.translation_changed.emit(mode, *choice)
-
-    def _in_use(self, kind: str, mode: str) -> QLabel:
-        label = _wrapped("muted")
+    def _in_use(self, mode: str) -> QLabel:
+        label = wrapped_label("muted")
         label.hide()
-        self.in_use_labels[(kind, mode)] = label
+        self.in_use_labels[mode] = label
         return label
 
-    def _show_in_use(self, key: tuple[str, str], text: str) -> None:
-        label = self.in_use_labels[key]
+    def _show_in_use(self, mode: str, text: str) -> None:
+        label = self.in_use_labels[mode]
         label.setText(f"Đang dùng: {text}" if text else "")
         label.setToolTip(plain_tooltip(text))
         label.setVisible(bool(text))
-
-    def _open_model_or_live(self) -> None:
-        if self._capture_enabled:
-            self.open_settings.emit()
-        else:
-            self.open_models.emit()
 
     # ---- the menu and its pages ----------------------------------------------------------------------------
     def set_page(self, page: str, widget: QWidget) -> None:
@@ -628,6 +561,10 @@ class MainWindow(QMainWindow):
         """The dialogs shown as pages, bottom to top (for tests and the tray)."""
         return [c.page for c in self._pages]
 
+    def child_page(self, key: str) -> QWidget | None:
+        """The open child page with this key, None when there is none."""
+        return next((c.page for c in self._pages if c.property("page_key") == key), None)
+
     def _page_finished(self, container: QWidget, result: int, on_finished: Callable[[int], None]) -> None:
         if container in self._pages:
             self._pages.remove(container)
@@ -651,7 +588,7 @@ class MainWindow(QMainWindow):
         heading.setObjectName("section")
         box.addWidget(heading)
         if hint:
-            note = _wrapped("muted")
+            note = wrapped_label("muted")
             note.setText(hint)
             box.addWidget(note)
         parent_layout.addWidget(card)

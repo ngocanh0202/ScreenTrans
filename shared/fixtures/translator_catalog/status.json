@@ -1,0 +1,38 @@
+[
+ {
+  "name": "on this device",
+  "kind": "offline",
+  "translator": "opus-mt-en-vi",
+  "fallback": "",
+  "reason": "",
+  "label": "Ngoại tuyến",
+  "note": ""
+ },
+ {
+  "name": "online",
+  "kind": "online",
+  "translator": "Gemini",
+  "fallback": "",
+  "reason": "",
+  "label": "Trực tuyến · Gemini",
+  "note": ""
+ },
+ {
+  "name": "online failed: the on-device model works in its place",
+  "kind": "online",
+  "translator": "Gemini",
+  "fallback": "opus-mt-en-vi",
+  "reason": "không kết nối được",
+  "label": "Tạm dùng ngoại tuyến",
+  "note": "Đang dùng opus-mt-en-vi. Gemini: không kết nối được."
+ },
+ {
+  "name": "the chosen on-device model is not there yet: still offline",
+  "kind": "offline",
+  "translator": "Tencent Hy-MT2-1.8B",
+  "fallback": "opus-mt-en-vi",
+  "reason": "chưa tải xong",
+  "label": "Ngoại tuyến",
+  "note": "Đang dùng opus-mt-en-vi. Tencent Hy-MT2-1.8B: chưa tải xong."
+ }
+]

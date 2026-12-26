@@ -26,6 +26,7 @@ class FakeWorker(QObject):
 
     def __init__(self):
         super().__init__()
+        self.answers = True  # False: busy, a set_game job is not done yet
         self.jobs: list[Job] = []
         self.all_jobs: list[Job] = []
 
@@ -33,6 +34,8 @@ class FakeWorker(QObject):
         self.all_jobs.append(job)
         if job.mode not in ("set_game", "correct"):  # control jobs: see all_jobs
             self.jobs.append(job)
+        if job.mode == "set_game" and self.answers:
+            self.job_done.emit(job.id, [])
 
 
 class FakeThread:
@@ -198,11 +201,14 @@ def test_job_failure_shows_error(qtbot):
     assert "boom" in app.region_overlay.text()
 
 
-def test_switch_model_restarts_worker(qtbot):
+def test_choosing_a_model_in_the_tray_keeps_the_worker(qtbot, monkeypatch):
     app, factory, _, _, _ = _app(qtbot)
-    other = next(m for m in app.model_actions if m != app.config.translator.model)
+    monkeypatch.setattr(app, "_model_ready", lambda model_id: True)
+    before = app.config.translator.model
+    other = next(key for key in app.model_actions if key[0] == "local" and key[1] != before)
     app.model_actions[other].trigger()
-    assert app.config.translator.model == other and len(factory.workers) == 2
+    assert app._window_profile().translator() == other and len(factory.workers) == 1
+    assert app.config.translator.model == before  # the app-wide model stays: the one to fall back to
 
 
 def test_progress_updates_status(qtbot):
@@ -248,15 +254,14 @@ def test_self_test_failure_is_reported_not_raised(tmp_path, monkeypatch):
 def test_retired_worker_signals_are_ignored(qtbot):
     app, factory, _, _, _ = _app(qtbot)
     old = factory.workers[0]
-    other = next(m for m in app.model_actions if m != app.config.translator.model)
-    app.model_actions[other].trigger()
+    app.restart_worker()
     old.progress.emit(1, 2)
     old.ready.emit()
     assert not app.ready and "1/0 MB" not in app.status_action.text()
     old.failed.emit("old model broke")
     assert app.error is None and not app.retry_action.isVisible()
     factory.workers[1].ready.emit()
-    assert app.ready and other in app.status_action.text()
+    assert app.ready and "Sẵn sàng" in app.status_action.text()
 
 
 def test_quit_waits_for_threads_and_force_exits_if_stuck(qtbot, monkeypatch):
@@ -643,12 +648,12 @@ def test_a_second_translate_press_sends_no_prepare(qtbot, tmp_path):
     app.selected_capture.shutdown()
 
 
-def test_ready_stage_restores_the_ready_line_with_the_model(qtbot, tmp_path):
+def test_ready_stage_restores_the_ready_line(qtbot, tmp_path):
     app, factory = _committed_source(qtbot, tmp_path)
     worker = factory.workers[0]
     worker.stage.emit("Đang nạp model dịch…")
     worker.stage.emit("Sẵn sàng")
-    assert app.status_action.text() == f"Sẵn sàng: {app.config.translator.model}"
+    assert app.status_action.text() == "Sẵn sàng"
     app.selected_capture.shutdown()
 
 
@@ -743,9 +748,7 @@ def test_a_broken_pipeline_is_announced_once(qtbot, tmp_path):
     app.selected_capture.shutdown()
 
 
-def test_changing_live_provider_while_live_runs_prepares_live_again(qtbot, tmp_path):
-    from app.translate.providers import supports
-
+def test_changing_the_translator_while_live_runs_prepares_live_again(qtbot, tmp_path):
     app, backend, source = _selected_monitor_live(qtbot, tmp_path)
     worker = app.worker
     for job in [j for j in worker.jobs if j.mode == "prepare"]:
@@ -754,8 +757,8 @@ def test_changing_live_provider_while_live_runs_prepares_live_again(qtbot, tmp_p
     from app.secrets import KeyStore
 
     KeyStore(tmp_path).set("gemini", "AIza-1")  # a cloud translator that is ready: no download, no settings page
-    assert supports("gemini", "live") and app._window_profile().provider("live") != "gemini"
-    app._select_home_translation("live", "gemini", "")
+    assert app._window_profile().translator() == ("local", "")
+    app.select_translator("gemini", "")
     again = [j for j in worker.jobs if j.mode == "prepare" and j.id not in before]
     assert [j.payload for j in again] == [{"mode": "live"}]
     app.stop_live()
@@ -808,7 +811,7 @@ def test_full_source_batches_overlay_positions_and_skips_the_covered_text(qtbot,
     capture.shutdown()
 
 
-def test_home_switches_offline_and_online_models_independently(qtbot, tmp_path, monkeypatch):
+def test_home_switches_between_offline_and_online(qtbot, tmp_path, monkeypatch):
     from app.gui.models_dialog import ModelsDialog
     from app.gui.settings_dialog import load_settings
     from app.secrets import KeyStore
@@ -829,7 +832,7 @@ def test_home_switches_offline_and_online_models_independently(qtbot, tmp_path, 
     def rows(combo):
         return [combo.itemData(row) for row in range(combo.count())]
 
-    assert ("hy-mt", "") in rows(window.one_shot_model)  # listed before it is downloaded, with its status
+    assert ("hy-mt", "") in rows(window.translator_picker.combo)  # listed before it is downloaded, with its status
     app._models_factory = lambda *args, **kwargs: ModelsDialog(*args, **kwargs, fetch=lambda _: [], background=False)
     app.open_models()
     manager = window.pages()[-1]
@@ -845,24 +848,26 @@ def test_home_switches_offline_and_online_models_independently(qtbot, tmp_path, 
     assert not manager.get_button.isEnabled()
     manager.accept()
 
-    def choose(combo, provider, model):
-        index = rows(combo).index((provider, model))
-        combo.setCurrentIndex(index)
-        combo.activated.emit(index)
+    def choose(provider, model):
+        combo = window.translator_picker.combo
+        combo.activated.emit(rows(combo).index((provider, model)))
 
-    choose(window.one_shot_model, "hy-mt", "")
-    assert app._profile().provider("one_shot") == "hy-mt"
-    assert app._profile().provider("live") == "local"
-    choose(window.live_model, "hy-mt", "")
-    assert app._profile().provider("live") == "hy-mt"
+    assert app._profile().translator() == ("local", "")  # downloaded, not chosen
+    choose("hy-mt", "")
+    assert app._profile().translator() == ("hy-mt", "")
     from app.translate.remote import DEFAULT_MODELS
 
     KeyStore(tmp_path).set("gemini", "AIza-1")
-    choose(window.live_model, "gemini", DEFAULT_MODELS["gemini"])  # one row per suggested model (spec decision 1)
-    assert app._profile().provider("live") == "gemini"
+    app.refresh_window()
+    window.translator_picker.kinds.buttons["online"].click()
+    assert app._profile().translator() == ("gemini", "")
+    assert window.translator_picker.combo.currentData() == ("gemini", DEFAULT_MODELS["gemini"])
+    other = next(m for p, m in rows(window.translator_picker.combo) if p == "gemini" and m != DEFAULT_MODELS["gemini"])
+    choose("gemini", other)  # one row per suggested model (spec decision 1)
+    assert app._profile().translator() == ("gemini", other)
     assert "llm" not in load_settings(tmp_path)  # the game's choice, nothing app-wide
-    assert window.one_shot_model.currentData() == ("hy-mt", "")
-    assert window.live_model.currentData() == ("gemini", DEFAULT_MODELS["gemini"])
+    window.translator_picker.kinds.buttons["offline"].click()
+    assert app._profile().translator() == ("hy-mt", "")
     assert window.isVisible()
     app.selected_capture.shutdown()
 
@@ -1145,12 +1150,12 @@ def test_changing_style_keeps_default_monitor_live(qtbot, tmp_path):
     assert ProfileStore(tmp_path / "profiles").get(DEFAULT_ID).style == "match"
 
 
-def test_i3_switching_model_restarts_live_so_no_job_stays_stuck(qtbot, tmp_path):
+def test_i3_a_new_worker_restarts_live_so_no_job_stays_stuck(qtbot, tmp_path):
     _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
     app, factory, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
     hotkeys.triggered.emit("toggle_live")
     app.live.ocr_job = 900
-    app.switch_model("vinai-en2vi")  # any model other than the default (opus-mt-en-vi) forces a switch
+    app.restart_worker()
     assert app.live.running and app.live.ocr_job is None
     assert [j.mode for j in factory.workers[1].all_jobs] == ["set_game"]
 
@@ -1194,15 +1199,14 @@ def test_settings_window_applies_and_remembers(qtbot, tmp_path):
             return True
 
         def values(self):
-            return SettingsValues(1.25, "vinai-en2vi", self.shown.hotkeys, "rapid", opacity=1.0, ocr_scale=2.0)
+            return SettingsValues(1.25, self.shown.hotkeys, "rapid", opacity=1.0, ocr_scale=2.0)
 
     app._settings_factory = FakeSettings
     app.open_settings()
     assert (app.config.overlay.text_scale, app.config.overlay.opacity, app.config.ocr.upscale) == (1.25, 1.0, 2.0)
     saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
     assert (saved["opacity"], saved["ocr_scale"]) == (1.0, 2.0) and "long_text" not in saved
-    assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["model"] == "vinai-en2vi"
-    assert len(factory.workers) == 2 and app.config.translator.model == "vinai-en2vi"  # model switched
+    assert "model" not in saved and len(factory.workers) == 1  # the app-wide model is no setting any more
     assert app.live.running and app.live.style == "match"
     assert ProfileStore(tmp_path / "profiles").get("game.exe").ocr == "rapid"
     sets = [j for j in factory.workers[-1].all_jobs if j.mode == "set_game"]
@@ -1232,25 +1236,24 @@ def test_settings_window_saves_the_remote_engine_and_its_key_apart(qtbot, tmp_pa
 
         def values(self):
             v = shown[-1]
-            return SettingsValues(v.text_scale, v.model, v.hotkeys, v.ocr, engine="claude",
+            return SettingsValues(v.text_scale, v.hotkeys, v.ocr,
                                   llm_models={"claude": "claude-haiku-5-5"}, daily_limit=1000,
-                                  llm_live_models={"claude": "claude-haiku-5-5-fast"},
                                   keys={"claude": "sk-ant-SECRET"}, llm_notes="Vertin: nữ.")
 
     app._settings_factory = FakeSettings
+    app.profiles.save(app.profiles.get("game.exe").with_translator("claude"))  # chosen before its key was deleted
     app.open_settings()
-    assert ProfileStore(tmp_path / "profiles").get("game.exe").engine == "claude"
+    assert ProfileStore(tmp_path / "profiles").get("game.exe").translator() == ("claude", "")
     assert KeyStore(tmp_path).get("claude") == "sk-ant-SECRET"
     saved = (tmp_path / "settings.json").read_text(encoding="utf-8")
     assert "SECRET" not in saved and json.loads(saved)["llm"]["models"]["claude"] == "claude-haiku-5-5"
     job = [j for j in factory.workers[-1].all_jobs if j.mode == "set_game"][-1]
-    assert job.payload["engine"] == "claude" and "SECRET" not in str(job.payload)
+    assert job.payload["provider"] == "claude" and "SECRET" not in str(job.payload)
     assert job.payload["llm"] == {"model": "claude-haiku-5-5", "url": "", "daily_limit": 1000, "data_dir": str(tmp_path),
-                                  "notes": "Vertin: nữ.", "live_model": "claude-haiku-5-5-fast"}
-    assert json.loads(saved)["llm"]["live_models"] == {"claude": "claude-haiku-5-5-fast"}
+                                  "notes": "Vertin: nữ."}
     assert ProfileStore(tmp_path / "profiles").get("game.exe").llm_notes == "Vertin: nữ."
-    app.open_settings()  # shown again: the key is known to be saved, the engine is the game's
-    assert shown[-1].engine == "claude" and "claude" in shown[-1].saved_keys and shown[-1].daily_limit == 1000
+    app.open_settings()  # shown again: the key is known to be saved, the provider is the game's
+    assert shown[-1].key_provider == "claude" and "claude" in shown[-1].saved_keys and shown[-1].daily_limit == 1000
 
 
 def test_m2_a_corrupt_user_glossary_is_kept_aside_not_overwritten(qtbot, tmp_path):
@@ -1295,7 +1298,7 @@ def test_settings_window_deletes_a_saved_key(qtbot, tmp_path):
 
         def values(self):
             v = self.v
-            return SettingsValues(v.text_scale, v.model, v.hotkeys, v.ocr, engine="gemini",
+            return SettingsValues(v.text_scale, v.hotkeys, v.ocr, key_provider="gemini",
                                   delete_keys=("gemini",))
 
     app._settings_factory = FakeSettings
@@ -1372,7 +1375,7 @@ def test_terms_dialog_rows_are_cleaned(qtbot):
     assert d.rows() == [("vertin", "Vertin", True)]
 
 
-def test_manage_models_switches_to_a_new_model_and_lists_it_in_the_tray(qtbot, tmp_path):
+def test_manage_models_lists_a_new_model_in_the_tray(qtbot, tmp_path):
     app, factory, _, _, _, _ = _live_app(qtbot, tmp_path, game())
     seen = []
 
@@ -1388,9 +1391,10 @@ def test_manage_models_switches_to_a_new_model_and_lists_it_in_the_tray(qtbot, t
     app._models_factory = FakeModels
     app.open_models()
     assert "huggingface.co" in seen[0][0]
-    assert "screentrans-en-vi" in app.model_actions  # listed in the tray once the page closes
-    app.model_actions["screentrans-en-vi"].trigger()  # the tray still sets the app's default model
-    assert app.config.translator.model == "screentrans-en-vi" and app.model_actions["screentrans-en-vi"].isChecked()
+    choice = ("local", "screentrans-en-vi")
+    assert choice in app.model_actions  # listed in the tray once the page closes
+    app.model_actions[choice].trigger()  # the same single choice as on the home page
+    assert app._window_profile().translator() == choice and app.model_actions[choice].isChecked()
     assert "Quản lý model…" in [a.text() for a in app.models_menu.actions()]
 
 
@@ -1468,10 +1472,9 @@ def test_worker_and_dialog_changes_refresh_window(qtbot, tmp_path):
     factory.workers[0].progress.emit(120_000_000, 439_000_000)
     assert "120/439 MB" in app.window.status_label.text()
     factory.workers[0].ready.emit()
-    assert app._window_state().status == f"Sẵn sàng: {app.config.translator.model}"
+    assert app._window_state().status == "Sẵn sàng"
 
-    app.switch_model("opus-mt-en-vi")
-    assert app._window_state().model == "opus-mt-en-vi"
+    app.restart_worker()
     factory.workers[-1].failed.emit("boom")
     assert app.window.status_label.text() == "Lỗi: boom"
 
@@ -1494,7 +1497,7 @@ def test_worker_and_dialog_changes_refresh_window(qtbot, tmp_path):
             return True
 
         def values(self):
-            return SettingsValues(1.25, self.shown.model, self.shown.hotkeys, "rapid", opacity=0.8, ocr_scale=1.5,
+            return SettingsValues(1.25, self.shown.hotkeys, "rapid", opacity=0.8, ocr_scale=1.5,
                                   long_text_mode="shrink")
 
     app._settings_factory = FakeSettings
@@ -1734,8 +1737,7 @@ def test_window_full_settings_edits_live_profile_when_foreground_changes(qtbot, 
 
         def values(self):
             v = self.v
-            return SettingsValues(v.text_scale, v.model, v.hotkeys, v.ocr,
-                                  engine="claude", llm_models=v.llm_models, llm_live_models=v.llm_live_models,
+            return SettingsValues(v.text_scale, v.hotkeys, v.ocr, llm_models=v.llm_models,
                                   kaggle_url=v.kaggle_url, daily_limit=v.daily_limit, saved_keys=v.saved_keys,
                                   used_today=v.used_today, llm_notes="Live profile notes")
 
@@ -1743,10 +1745,8 @@ def test_window_full_settings_edits_live_profile_when_foreground_changes(qtbot, 
     app.open_window_settings()
 
     store = ProfileStore(tmp_path / "profiles")
-    assert store.get("a.exe").engine == "claude"
     assert store.get("a.exe").llm_notes == "Live profile notes"
-    assert store.get("b.exe").engine == "local" and store.get("b.exe").llm_notes == ""
-    assert shown[0].engine == "local"
+    assert store.get("b.exe").llm_notes == ""
     assert app.live.running and app._live_game == "a.exe" and selector.begun == 0
 
 

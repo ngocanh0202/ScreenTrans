@@ -25,10 +25,8 @@ class LlmTranslator:
 
     def __init__(self, engine: str, client: Client, local: Translator, usage: Usage, daily_limit: int,
                  notify: Callable[[str], None], clock: Callable[[], float] = time.monotonic,
-                 contexts: ContextStore | None = None, live_client: Client | None = None):
+                 contexts: ContextStore | None = None):
         self.engine, self.client, self.local = engine, client, local
-        self.live_client = live_client  # a faster / cheaper model for Live (None: the same model)
-        self.live = False               # the worker sets it per job
         self.usage, self.daily_limit = usage, daily_limit
         self._notify, self._clock = notify, clock
         self.timeout_s = 6.0
@@ -48,11 +46,8 @@ class LlmTranslator:
 
     @property
     def model_id(self) -> str:
-        """engine:model of the model used now (the cache namespace: Live and one-shot models never mix)."""
-        return f"{self.engine}:{self._active().model}"
-
-    def _active(self) -> Client:
-        return self.live_client if self.live and self.live_client is not None else self.client
+        """engine:model, the cache namespace."""
+        return f"{self.engine}:{self.client.model}"
 
     def set_game(self, game: str | None, notes: str, examples: list[tuple[str, str]]) -> None:
         """The game being translated: its notes, the user's corrections and its saved context. Applying the
@@ -67,7 +62,18 @@ class LlmTranslator:
 
     def available(self) -> bool:
         """Worth trying the remote engine now (not blocked, not backing off, today's limit not reached)."""
-        return not self._blocked and self._clock() >= self._retry_at and self.usage.allows(1, self.daily_limit)
+        return not self._blocked and self._clock() >= self._retry_at and self._within_limit(1)
+
+    def _within_limit(self, chars: int) -> bool:
+        if self.usage.allows(chars, self.daily_limit):
+            return True
+        self.fallback_reason = "đã tới giới hạn ký tự hôm nay"
+        today = self.usage.today()
+        if self._limit_day != today:
+            self._limit_day = today
+            self._notify(f"{self.client.name}: đã tới giới hạn {self.daily_limit} ký tự hôm nay — "
+                         f"dùng model trên máy.")
+        return False
 
     def set_speaker(self, name: str | None) -> None:
         self._speaker = name
@@ -82,13 +88,7 @@ class LlmTranslator:
         if self._blocked or self._clock() < self._retry_at:
             return None  # fallback_reason still says why
         chars = sum(len(t) for t in texts)
-        if not self.usage.allows(chars, self.daily_limit):
-            self.fallback_reason = "đã tới giới hạn ký tự hôm nay"
-            today = self.usage.today()
-            if self._limit_day != today:
-                self._limit_day = today
-                self._notify(f"{self.client.name}: đã tới giới hạn {self.daily_limit} ký tự hôm nay — "
-                             f"dùng model trên máy.")
+        if not self._within_limit(chars):
             return None
         system, user = build_messages(texts, self._context, self._speaker, glossary, self._notes, self._examples)
         game, speaker = self._game, self._speaker  # the reply belongs to this game even if it changes meanwhile
@@ -96,7 +96,7 @@ class LlmTranslator:
             self.usage.add(chars)  # before the call: a timed-out request is usually still processed (and billed)
         except OSError:
             pass  # usage.json locked (scanner / indexer): never fail the translation over the counter
-        future = self._pool.submit(self._active().complete, system, user, self.timeout_s)
+        future = self._pool.submit(self.client.complete, system, user, self.timeout_s)
         try:
             reply = future.result(timeout=self.timeout_s)
         except FutureTimeout:
@@ -110,6 +110,7 @@ class LlmTranslator:
             return None
         out = parse_reply(reply, len(texts))
         if out is None:
+            self.fallback_reason = REASONS["bad_reply"]
             return None  # this batch only: the next one tries the server again
         self._failing = False
         self.fallback_reason = ""

@@ -15,14 +15,11 @@ from app.translate.firefox import FirefoxTranslate
 from app.translate.hy_mt import HyMtTranslate
 
 
-def test_old_engine_fills_each_mode_and_hy_mt_can_be_saved_for_live():
+def test_an_old_engine_is_the_translator_and_hy_mt_can_be_saved():
     old = Profile.from_json({"id": "game.exe", "engine": "gemini"})
-    assert old.provider("one_shot") == old.provider("live") == "gemini"
-    old.one_shot_provider, old.live_provider = "hy-mt", "firefox"
-    restored = Profile.from_json(old.to_json())
-    assert restored.provider("one_shot") == "hy-mt" and restored.provider("live") == "firefox"
-    restored.live_provider = "hy-mt"
-    assert Profile.from_json(restored.to_json()).provider("live") == "hy-mt"
+    assert old.translator() == ("gemini", "")
+    for provider in ("hy-mt", "firefox"):
+        assert Profile.from_json(old.with_translator(provider).to_json()).translator() == (provider, "")
 
 
 def test_missing_offline_models_report_preparation(monkeypatch, tmp_path):

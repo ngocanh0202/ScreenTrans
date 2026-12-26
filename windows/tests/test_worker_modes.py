@@ -1,4 +1,4 @@
-"""The worker reads and translates per mode (one-shot / Live) and reports what it really used."""
+"""The worker reads per mode (one-shot / Live), translates both alike, and reports what it really used."""
 import pytest
 from PIL import Image
 
@@ -62,11 +62,10 @@ def run_worker(qtbot):
         assert thread.wait(5000)
 
 
-def _game(tmp_path, *, ocr_modes=None, providers=None, local_models=None):
+def _game(tmp_path, *, ocr_modes=None, provider="local", local_model=""):
     return {"game": "g", "glossaries": [], "overrides": {}, "data_dir": str(tmp_path), "ocr": "windows",
             "ocr_modes": ocr_modes or {"one_shot": "windows", "live": "windows"},
-            "providers": providers or {"one_shot": "local", "live": "local"},
-            "local_models": local_models or {"one_shot": "", "live": ""}, "llm": {"data_dir": str(tmp_path)}}
+            "provider": provider, "local_model": local_model, "llm": {"data_dir": str(tmp_path)}}
 
 
 def _wait(qtbot, rec, job_id):
@@ -147,7 +146,7 @@ def test_one_shot_ocr_failure_is_reported_as_a_fallback(qtbot, run_worker, monke
     assert fallback[1] == "one_shot" and "PP-OCRv6 Small" in fallback[2] and fallback[3] == "Windows OCR"
 
 
-def test_modes_use_their_own_local_model(qtbot, run_worker, tmp_path):
+def test_both_modes_use_the_games_local_model(qtbot, run_worker, tmp_path):
     made = []
 
     def local_factory(model_id):
@@ -155,27 +154,27 @@ def test_modes_use_their_own_local_model(qtbot, run_worker, tmp_path):
         return FakeTranslator(lambda s: "BIG " + s, model_id=model_id)
 
     w, rec = run_worker(local_factory)
-    w.submit(Job(1, "set_game", None, (0, 0), payload=_game(tmp_path, local_models={"one_shot": "",
-                                                                                     "live": "opus-mt-big"})))
-    w.submit(Job(2, "region", IMG, (0, 0)))
-    _wait(qtbot, rec, 2)
-    para = Paragraph("text", "Hello there.", ["Hello there."], 26, 78, 526, 109)
-    w.submit(Job(3, "live_translate", None, (0, 0), paragraphs=[[para]]))
+    w.submit(Job(1, "region", IMG, (0, 0)))
+    _wait(qtbot, rec, 1)
+    w.submit(Job(2, "set_game", None, (0, 0), payload=_game(tmp_path, local_model="opus-mt-big")))
+    w.submit(Job(3, "region", IMG, (0, 0)))
     _wait(qtbot, rec, 3)
+    para = Paragraph("text", "Hello there.", ["Hello there."], 26, 78, 526, 109)
     w.submit(Job(4, "live_translate", None, (0, 0), paragraphs=[[para]]))
     _wait(qtbot, rec, 4)
-    w.submit(Job(5, "region", IMG, (0, 0)))
-    _wait(qtbot, rec, 5)
-    assert [s.translation for s in rec.done(2)] == ["VI Hello there."]
-    assert [s.translation for s in rec.done(3)[0]] == ["BIG Hello there."]  # not the one-shot model's cached line
-    assert [s.translation for s in rec.done(5)] == ["VI Hello there."]
+    w.submit(Job(5, "set_game", None, (0, 0), payload=_game(tmp_path)))
+    w.submit(Job(6, "region", IMG, (0, 0)))
+    _wait(qtbot, rec, 6)
+    assert [s.translation for s in rec.done(1)] == ["VI Hello there."]
+    assert [s.translation for s in rec.done(3)] == ["BIG Hello there."]  # not the default model's cached line
+    assert [s.translation for s in rec.done(4)[0]] == ["BIG Hello there."]
+    assert [s.translation for s in rec.done(6)] == ["VI Hello there."]
     assert made == ["opus-mt-big"]  # loaded once
 
 
 def test_used_reports_each_mode(qtbot, run_worker, tmp_path):
     w, rec = run_worker(lambda model_id: FakeTranslator(lambda s: "BIG " + s, model_id=model_id))
-    w.submit(Job(1, "set_game", None, (0, 0), payload=_game(tmp_path, local_models={"one_shot": "",
-                                                                                     "live": "opus-mt-big"})))
+    w.submit(Job(1, "set_game", None, (0, 0), payload=_game(tmp_path, local_model="opus-mt-big")))
     w.submit(Job(2, "region", IMG, (0, 0)))
     _wait(qtbot, rec, 2)
     w.submit(Job(3, "live_ocr", None, (0, 0), images=[IMG]))
@@ -184,20 +183,19 @@ def test_used_reports_each_mode(qtbot, run_worker, tmp_path):
     w.submit(Job(4, "live_translate", None, (0, 0), paragraphs=[[para]]))
     _wait(qtbot, rec, 4)
     used = [e[1:] for e in rec.of("used")]
-    assert used[0] == ("one_shot", "Windows OCR", "opus-mt-en-vi")
-    assert used[1][:2] == ("live", "Windows OCR")
+    assert used[0] == ("one_shot", "Windows OCR", "opus-mt-big")
+    assert used[1] == ("live", "Windows OCR", "")  # it only read the screen: no word about the translator
     assert used[-1] == ("live", "Windows OCR", "opus-mt-big")
 
 
 def test_a_provider_without_a_key_is_reported_as_a_fallback(qtbot, run_worker, tmp_path):
     w, rec = run_worker()
-    w.submit(Job(1, "set_game", None, (0, 0), payload=_game(tmp_path, providers={"one_shot": "gemini",
-                                                                                  "live": "local"})))
+    w.submit(Job(1, "set_game", None, (0, 0), payload=_game(tmp_path, provider="gemini")))
     w.submit(Job(2, "region", IMG, (0, 0)))
     _wait(qtbot, rec, 2)
     w.submit(Job(3, "region", IMG, (0, 0)))
     _wait(qtbot, rec, 3)
-    assert [e[1:] for e in rec.of("fallback")] == [("one_shot", "Gemini", "opus-mt-en-vi", "Chưa có khóa API")]
+    assert [e[1:] for e in rec.of("fallback")] == [("one_shot", "Gemini", "opus-mt-en-vi", "chưa có khóa API")]
     assert rec.of("used")[-1][1:] == ("one_shot", "Windows OCR", "opus-mt-en-vi")
 
 
@@ -248,8 +246,7 @@ def test_a_failing_cloud_translator_is_reported_as_a_fallback(qtbot, run_worker,
     KeyStore(tmp_path).set("gemini", "k")
     monkeypatch.setattr(remote, "make_client", lambda *a, **kw: Down())
     w, rec = run_worker()
-    w.submit(Job(1, "set_game", None, (0, 0), payload=_game(tmp_path, providers={"one_shot": "gemini",
-                                                                                  "live": "local"})))
+    w.submit(Job(1, "set_game", None, (0, 0), payload=_game(tmp_path, provider="gemini")))
     w.submit(Job(2, "region", IMG, (0, 0)))
     _wait(qtbot, rec, 2)
     fell = [e[1:] for e in rec.of("fallback")]

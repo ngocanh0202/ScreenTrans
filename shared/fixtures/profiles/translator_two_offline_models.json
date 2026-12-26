@@ -1,0 +1,35 @@
+{
+ "name": "the same on-device translator with two models: the one-shot one, also when it names none",
+ "input": {
+  "id": "g",
+  "one_shot_provider": "local",
+  "one_shot_model": "",
+  "live_provider": "local",
+  "live_model": "vinai-en2vi",
+  "engine": "local"
+ },
+ "expected": {
+  "id": "g",
+  "name": "",
+  "live": {
+   "scope": "region",
+   "interval_ms": 300,
+   "settle_ms": 250,
+   "change_threshold": 5.0,
+   "style": "match"
+  },
+  "regions": [],
+  "ignore_regions": [],
+  "glossary": null,
+  "overrides": {},
+  "ocr": "auto",
+  "engine": "local",
+  "llm_notes": "",
+  "one_shot_ocr": "auto",
+  "live_ocr": "auto",
+  "one_shot_provider": "local",
+  "live_provider": "local",
+  "one_shot_model": "",
+  "live_model": ""
+ }
+}

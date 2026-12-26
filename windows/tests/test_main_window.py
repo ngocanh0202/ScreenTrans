@@ -10,13 +10,12 @@ from app.gui import theme
 from app.gui.main_window import MainWindow, MainWindowState
 from app.gui.settings_dialog import SettingsDialog, SettingsValues
 from app.translate.catalog import CatalogItem
+from app.translate.providers import TranslatorStatus
 
 
 BASE = MainWindowState(
-    status="Sẵn sàng: vinai-en2vi",
+    status="Sẵn sàng",
     game="Reverse: 1999",
-    model="vinai-en2vi",
-    engine="Gemini",
     live_running=True,
     live_scope="region",
     text_scale=1.25,
@@ -30,15 +29,14 @@ BASE = MainWindowState(
 )
 OCR_OPTIONS = [("windows", "Windows OCR", True), ("rapid", "RapidOCR", True), ("missing", "Missing OCR", False)]
 CATALOG = (
-    CatalogItem("local", "opus-mt-en-vi", "offline", "opus-mt-en-vi", "installed", "Đã tải · Đang dùng cho cả hai",
-                ("one_shot", "live")),
+    CatalogItem("local", "opus-mt-en-vi", "offline", "opus-mt-en-vi", "installed", "Đã tải · Đang dùng", True),
     CatalogItem("local", "vinai-en2vi", "offline", "vinai-en2vi", "missing", "Chưa tải · 300 MB"),
     CatalogItem("hy-mt", "", "offline", "Tencent Hy-MT2-1.8B", "downloading", "Đang tải 40%"),
-    CatalogItem("gemini", "", "online", "Gemini", "no_key", "Chưa có khóa API"),
+    CatalogItem("gemini", "gemini-3.8-flash", "online", "Gemini · gemini-3.8-flash", "no_key", "Chưa có khóa API"),
 )
-CAPTURE = replace(BASE, capture_enabled=True, catalog=CATALOG,
-                  in_use_ocr={"one_shot": "Windows OCR", "live": "Windows OCR — RapidOCR · PP-OCRv6 Small: no onnxruntime"},
-                  in_use_translator={"one_shot": "opus-mt-en-vi", "live": "opus-mt-en-vi"})
+CAPTURE = replace(BASE, capture_enabled=True, translators=CATALOG, translator=("local", "opus-mt-en-vi"),
+                  translator_status=TranslatorStatus("offline", "opus-mt-en-vi"),
+                  in_use_ocr={"one_shot": "Windows OCR", "live": "Windows OCR — RapidOCR · PP-OCRv6 Small: no onnxruntime"})
 SLOW = "Chậm khoảng 5 giây mỗi lượt đọc trên CPU, Live sẽ trễ so với lời thoại."
 
 
@@ -52,10 +50,8 @@ def _window(qtbot, state=BASE, data_dir=None):
 def test_render_populates_mobile_style_controls(qtbot):
     window = _window(qtbot)
 
-    assert window.status_label.text() == "Sẵn sàng: vinai-en2vi"
+    assert window.status_label.text() == "Sẵn sàng"
     assert window.game_label.text() == "Game: Reverse: 1999"
-    assert "vinai-en2vi" in window.model_button.full_text
-    assert "Gemini" in window.engine_button.full_text
     assert "Dừng Live" in window.live_button.text()
     assert "Vùng" in window.live_button.text()
     assert "Ctrl+Alt+T" in window.region_button.text()
@@ -100,9 +96,7 @@ def test_dashboard_group_order_and_keyboard_activation(qtbot):
     ("live_button", "toggle_live"),
     ("select_region_button", "select_live_region"),
     ("edit_button", "edit_last"),
-    ("engine_button", "open_settings"),
     ("terms_button", "edit_terms"),
-    ("model_button", "open_models"),
     ("data_button", "open_data_dir"),
     ("settings_button", "open_settings"),
     ("quit_button", "quit_requested"),
@@ -160,12 +154,12 @@ def test_an_opacity_from_a_hand_edited_config_shows_the_nearest_step(qtbot):
 def test_render_does_not_emit_change_signals(qtbot):
     window = _window(qtbot)
     emitted = []
-    for signal in (window.scale_changed, window.opacity_changed, window.ocr_changed, window.translation_changed,
+    for signal in (window.scale_changed, window.opacity_changed, window.ocr_changed, window.translator_chosen,
                    window.live_scope_changed):
         signal.connect(lambda *args: emitted.append(args))
 
     window.render(replace(CAPTURE, live_scope="region", text_scale=0.8, opacity=1.0, one_shot_ocr="rapid",
-                          live_ocr="rapid", in_use_translator={"one_shot": "Gemini", "live": "Gemini"}))
+                          live_ocr="rapid", translator=("gemini", "gemini-3.8-flash"), translator_kind="online"))
 
     assert emitted == []
 
@@ -240,8 +234,8 @@ def test_wheel_over_combo_popup_reaches_the_popup(qtbot):
 
 def test_wheel_over_settings_spinbox_scrolls_without_changing_its_value(qtbot):
     window = _window(qtbot)
-    page = SettingsDialog(SettingsValues(text_scale=1.0, model="opus-mt-en-vi", hotkeys={}, ocr="windows",
-                                         engine="gemini", daily_limit=50_000))  # a cloud engine: the limit is on
+    page = SettingsDialog(SettingsValues(text_scale=1.0, hotkeys={}, ocr="windows",
+                                         key_provider="gemini", daily_limit=50_000))  # a cloud engine: the limit is on
     qtbot.addWidget(page)
     window.push_page(page, "settings", "Cài đặt", lambda _: None)
     scroll = next(w for w in window.stack.currentWidget().findChildren(QScrollArea))
@@ -257,8 +251,8 @@ def test_wheel_over_settings_spinbox_scrolls_without_changing_its_value(qtbot):
 
 def test_wheel_over_editable_combo_scrolls_without_changing_the_model(qtbot):
     window = _window(qtbot)
-    page = SettingsDialog(SettingsValues(text_scale=1.0, model="opus-mt-en-vi", hotkeys={}, ocr="windows",
-                                         engine="gemini"))
+    page = SettingsDialog(SettingsValues(text_scale=1.0, hotkeys={}, ocr="windows",
+                                         key_provider="gemini"))
     qtbot.addWidget(page)
     window.push_page(page, "settings", "Cài đặt", lambda _: None)
     scroll = next(w for w in window.stack.currentWidget().findChildren(QScrollArea))
@@ -654,15 +648,18 @@ def test_long_status_and_subtitles_have_their_full_text_in_a_tooltip(qtbot):
 def test_long_names_never_overflow_the_smallest_window(qtbot, monkeypatch, state):
     _screen(monkeypatch, 1920, 1040)
     name = "MộtTênRấtDàiKhôngCóDấuCách" * 12
-    window = _window(qtbot, replace(state, game=name, capture_label=name, status=name, subtitles=name, model=name,
-                                    in_use_ocr={"one_shot": name, "live": name},
-                                    in_use_translator={"one_shot": name, "live": name}))
+    window = _window(qtbot, replace(state, game=name, capture_label=name, status=name, subtitles=name,
+                                    translators=(CatalogItem("local", name, "offline", name, "installed", name, True),),
+                                    translator=("local", name),
+                                    translator_status=TranslatorStatus("online", name, name, name),
+                                    in_use_ocr={"one_shot": name, "live": name}))
     window.resize(900, 600)
     window.show()
     qtbot.waitExposed(window)
     assert window.size() == QSize(900, 600)
     assert window.home.widget().width() == window.home.viewport().width()
     assert name in window.game_label.toolTip()
+    assert name in window.translator_picker.combo.toolTip()
 
 
 def test_at_most_one_filled_button(qtbot):
@@ -690,29 +687,46 @@ def _rows(combo):
     return [(combo.itemText(row), combo.itemData(row), combo.itemData(row, STATUS_ROLE)) for row in range(combo.count())]
 
 
-def test_two_rows_per_mode(qtbot):
+def test_one_translator_and_one_ocr_per_mode(qtbot):
     window = _window(qtbot, CAPTURE)
-    assert not hasattr(window, "translation_mode")  # no "Chế độ" switch: one row per mode
-    assert window.one_shot_model.currentData() == ("local", "opus-mt-en-vi")
-    assert window.live_model.currentData() == ("local", "opus-mt-en-vi")
-    row = next(row for row in range(window.live_model.count()) if window.live_model.itemData(row) == ("hy-mt", ""))
-    with qtbot.waitSignal(window.translation_changed) as chosen:
-        window.live_model.setCurrentIndex(row)
-        window.live_model.activated.emit(row)
-    assert chosen.args == ["live", "hy-mt", ""]
+    assert not hasattr(window, "live_model")  # one choice, with or without a capture source
+    picker = window.translator_picker
+    assert picker.combo.currentData() == ("local", "opus-mt-en-vi") and picker.isVisibleTo(window)
+    window.render(replace(CAPTURE, capture_enabled=False))
+    assert picker.isVisibleTo(window)
+    row = next(row for row in range(picker.combo.count()) if picker.combo.itemData(row) == ("hy-mt", ""))
+    with qtbot.waitSignal(window.translator_chosen) as chosen:  # not ready: the app is asked all the same
+        picker.combo.activated.emit(row)
+    assert chosen.args == ["hy-mt", ""]
     with qtbot.waitSignal(window.ocr_changed) as ocr:
         window.live_ocr_combo.setCurrentIndex(window.live_ocr_combo.findData("rapid"))
     assert ocr.args == ["live", "rapid"]
 
 
-def test_missing_items_are_listed_with_status(qtbot):
+def test_missing_translators_are_listed_with_status(qtbot):
     window = _window(qtbot, CAPTURE)
-    rows = _rows(window.one_shot_model)
-    assert [text for text, data, _ in rows if data is None] == ["Ngoại tuyến", "Trực tuyến"]
-    status = {data: line for _, data, line in rows if data is not None}
-    assert status[("local", "vinai-en2vi")] == "Chưa tải · 300 MB"
-    assert status[("hy-mt", "")] == "Đang tải 40%"
-    assert status[("gemini", "")] == "Chưa có khóa API"
+    status = {data: line for _, data, line in _rows(window.translator_picker.combo)}
+    assert status == {("local", "opus-mt-en-vi"): "Đã tải · Đang dùng", ("local", "vinai-en2vi"): "Chưa tải · 300 MB",
+                      ("hy-mt", ""): "Đang tải 40%"}
+    window.render(replace(CAPTURE, translator=("gemini", "gemini-3.8-flash"), translator_kind="online"))
+    assert _rows(window.translator_picker.combo) == [
+        ("Gemini · gemini-3.8-flash", ("gemini", "gemini-3.8-flash"), "Chưa có khóa API")]
+
+
+def test_the_badge_says_offline_online_or_offline_for_now(qtbot):
+    window = _window(qtbot, CAPTURE)
+    badge = window.translator_badge
+    seen = []
+    for status, label, note in (
+            (TranslatorStatus("offline", "opus-mt-en-vi"), "Ngoại tuyến", ""),
+            (TranslatorStatus("online", "Gemini"), "Trực tuyến · Gemini", ""),
+            (TranslatorStatus("online", "Gemini", "opus-mt-en-vi", "quá thời gian"), "Tạm dùng ngoại tuyến",
+             "Đang dùng opus-mt-en-vi. Gemini: quá thời gian.")):
+        window.render(replace(CAPTURE, translator_status=status))
+        assert (badge.label.text(), badge.note.text(), badge.note.isHidden()) == (label, note, not note)
+        assert label in badge.accessibleName() and note in badge.accessibleName()
+        seen.append(badge.icon.pixmap().toImage())
+    assert seen[0] != seen[1] and seen[1] != seen[2] and seen[0] != seen[2]  # not told by the words alone
 
 
 def test_rapid_for_live_shows_the_slow_warning(qtbot):
@@ -725,14 +739,8 @@ def test_rapid_for_live_shows_the_slow_warning(qtbot):
 def test_in_use_shows_under_each_choice(qtbot):
     window = _window(qtbot, CAPTURE)
     labels = window.in_use_labels
-    assert labels[("ocr", "one_shot")].text() == "Đang dùng: Windows OCR"
-    assert labels[("ocr", "live")].text() == "Đang dùng: Windows OCR — RapidOCR · PP-OCRv6 Small: no onnxruntime"
-    assert labels[("translator", "one_shot")].text() == "Đang dùng: opus-mt-en-vi"
-    moved = {"hy-mt": ("live",), "local": ("one_shot",)}  # Live now on Hy-MT, still downloading
-    window.render(replace(CAPTURE, catalog=tuple(replace(item, used_for=moved[item.provider]) if item.used_for or
-                                                 item.provider == "hy-mt" else item for item in CATALOG),
-                          in_use_translator={"one_shot": "opus-mt-en-vi", "live": "opus-mt-en-vi — Hy-MT chưa tải xong"}))
-    assert labels[("translator", "live")].text() == "Đang dùng: opus-mt-en-vi — Hy-MT chưa tải xong · Đang tải 40%"
+    assert labels["one_shot"].text() == "Đang dùng: Windows OCR"
+    assert labels["live"].text() == "Đang dùng: Windows OCR — RapidOCR · PP-OCRv6 Small: no onnxruntime"
 
 
 def test_home_has_no_ocr_scale(qtbot):
@@ -742,19 +750,6 @@ def test_home_has_no_ocr_scale(qtbot):
     assert not hasattr(window, "ocr_scale_combo")
     assert all("nhận diện" not in combo.accessibleName().lower() for combo in window.findChildren(QComboBox))
     assert any("Độ nhận diện chữ" in label.text() and "Cài đặt" in label.text() for label in window.findChildren(QLabel))
-
-
-def test_cloud_translators_list_their_models(qtbot):
-    opus = replace(CATALOG[0], status="Đã tải · Đang dùng cho Dịch một lần", used_for=("one_shot",))
-    catalog = (opus,) + CATALOG[1:3] + (CatalogItem("gemini", "", "online", "Gemini", "ready", "Đã có khóa · Đang dùng cho Live",
-                                         ("live",)),)
-    state = replace(CAPTURE, catalog=catalog, cloud_models={"gemini": ("gemini-2.5-flash", "gemini-2.5-pro")},
-                    translator_choice={"one_shot": ("local", "opus-mt-en-vi"), "live": ("gemini", "gemini-2.5-pro")})
-    window = _window(qtbot, state)
-    rows = [window.live_model.itemData(i) for i in range(window.live_model.count())]
-    assert ("gemini", "gemini-2.5-flash") in rows and ("gemini", "gemini-2.5-pro") in rows  # spec decision 1
-    assert window.live_model.currentData() == ("gemini", "gemini-2.5-pro")
-    assert window.one_shot_model.currentData() == ("local", "opus-mt-en-vi")
 
 
 def test_home_shows_the_games_subtitles_and_opens_their_page(qtbot):
@@ -791,7 +786,7 @@ def _content_margins(button):
     return xs[0] - edge, (w - edge) - xs[-1]
 
 
-@pytest.mark.parametrize("button_name", ["region_button", "live_button", "terms_button", "engine_button"])
+@pytest.mark.parametrize("button_name", ["region_button", "live_button", "terms_button", "edit_button"])
 def test_icon_and_label_are_centered_in_buttons(qtbot, button_name):
     """The user's rule: an icon button or a text button shows its icon + text together in the middle."""
     window = _window(qtbot)

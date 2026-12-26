@@ -5,20 +5,26 @@ from string import Template
 
 from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
-from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QLabel, QListView, QPushButton, QSizePolicy,
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QLabel, QListView, QPushButton, QSizePolicy,
                                QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
 
 from app.cache import normalize
 from app.gui.icons import ASSETS, outline_icon, tinted_icon
+from app.gui.model_choices import add_status_item, set_status_item
 from app.gui.settings_dialog import nearest
 from app.gui.theme import COLORS, RADIUS, SPACE, TYPE
 from app.history import Entry
+from app.translate.catalog import IN_USE, CatalogItem
+from app.translate.providers import NAMES, TranslatorStatus
 
 NAV_ICONS = {"home": "home", "history": "history", "terms": "terms", "subtitles": "notes", "models": "model",
              "settings": "settings"}
 NAV_WIDTH = 172
 NAV_ICON_SIZE = 20
 EMPTY_TEXT_WIDTH = 440  # a line of help stays short enough to read
+# where the text goes, the same icon everywhere: it stays on this computer, or it is sent out
+KIND_ICONS = {"offline": ("lock", "success_text"), "online": ("upload", "primary")}
+KIND_ICON_SIZE = 18
 
 
 def plain_tooltip(text: str) -> str:
@@ -233,6 +239,147 @@ class ElidedLabel(QLabel):
         shown = self.fontMetrics().elidedText(line, Qt.ElideRight, self.contentsRect().width())
         super().setText(shown)
         self.setToolTip(plain_tooltip(self._full) if shown != line else "")
+
+
+def _icon(label: QLabel, name: str, colour: str) -> None:
+    if label.property("shown") == [name, colour]:
+        return  # rendered from its SVG only when it changes: the page is drawn again with every download tick
+    label.setProperty("shown", [name, colour])
+    label.setPixmap(tinted_icon(name, COLORS[colour], COLORS[colour]).pixmap(KIND_ICON_SIZE, KIND_ICON_SIZE))
+
+
+def wrapped_label(name: str = "") -> QLabel:
+    """Plain text that wraps, and never widens its page when one word is wider than the page."""
+    label = QLabel()
+    label.setObjectName(name)
+    label.setTextFormat(Qt.PlainText)
+    label.setWordWrap(True)
+    label.setMinimumWidth(1)
+    return label
+
+
+class _OpenedSelect(QComboBox):
+    """A select whose choice acts at once: while it is closed the keys open the list instead of choosing the next item."""
+
+    def keyPressEvent(self, event) -> None:
+        opens = event.key() in (Qt.Key_Up, Qt.Key_Down, Qt.Key_PageUp, Qt.Key_PageDown, Qt.Key_Home, Qt.Key_End)
+        if opens or event.text().strip():  # a letter would jump to an item that starts with it
+            self.showPopup()
+        else:
+            super().keyPressEvent(event)
+
+    def wheelEvent(self, event) -> None:
+        event.ignore()
+
+
+class TranslatorPicker(QWidget):
+    """The one translator of a game: "Ngoại tuyến" | "Trực tuyến", the translators of that kind, and a line that says
+    where the text goes. It shows only what render() was given: a click asks (`chosen`, or `setup_requested` for a
+    translator that cannot be used yet), and the owner renders the answer."""
+
+    chosen = Signal(str, str)           # provider, model
+    setup_requested = Signal(str, str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._items: list[CatalogItem] = []
+        self._current, self._kind = ("", ""), "offline"
+        self._targets: dict[str, tuple[str, str]] = {}
+        self.kinds = Segmented([("offline", "Ngoại tuyến"), ("online", "Trực tuyến")])
+        self.kinds.setAccessibleName("Dịch ngoại tuyến hay trực tuyến")
+        self.kinds.changed.connect(self._choose_kind)
+        self.combo = _OpenedSelect()
+        self.combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)  # long names never widen
+        self.combo.setMinimumContentsLength(12)
+        self.combo.setAccessibleName("Bộ dịch")
+        self.combo.activated.connect(lambda row: self._ask(self.combo.itemData(row)))
+        self.line_icon, self.line = QLabel(), wrapped_label("muted")
+        line = QHBoxLayout()
+        line.setSpacing(SPACE["s"])
+        line.addWidget(self.line_icon, 0, Qt.AlignTop)
+        line.addWidget(self.line, 1)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(SPACE["s"])
+        box.addWidget(self.kinds)
+        box.addWidget(field("Model", self.combo))
+        box.addLayout(line)
+
+    def render(self, items: Iterable[CatalogItem], current: tuple[str, str], kind: str,
+               targets: dict[str, tuple[str, str]] | None = None) -> None:
+        """`items`: catalog.with_models; `current`: the game's (provider, model), of `kind`; `targets`: the translator
+        each kind leads to (its first one when left out)."""
+        self._items, self._current, self._kind = list(items), tuple(current), kind
+        self._targets = dict(targets or {})
+        rows = [item for item in self._items if item.group == kind]
+        keys = [(item.provider, item.model) for item in rows]
+        if keys != [self.combo.itemData(row) for row in range(self.combo.count())]:
+            self.combo.hidePopup()
+            self.combo.clear()
+            for item, key in zip(rows, keys):
+                add_status_item(self.combo, item.label, key, item.status)
+        else:
+            for row, item in enumerate(rows):
+                set_status_item(self.combo, row, item.label, item.status)
+        self.combo.setAccessibleName("Bộ dịch ngoại tuyến" if kind == "offline" else "Bộ dịch trực tuyến")
+        self._show_current()
+        self.combo.setToolTip(plain_tooltip(self.combo.currentText()))
+        _icon(self.line_icon, *KIND_ICONS[kind])
+        self.line.setText(self._where_text_goes(rows))
+
+    def _where_text_goes(self, rows: list[CatalogItem]) -> str:
+        if self._kind == "offline":
+            return "Dịch ngay trên máy, chữ không gửi đi đâu."
+        text = f"Chữ trong game được gửi tới {NAMES.get(self._current[0], self._current[0])}."
+        item = next((item for item in rows if (item.provider, item.model) == self._current), None)
+        if item is not None and not item.ready:
+            reason = item.status.removesuffix(f" · {IN_USE}")
+            text += f" Hiện chưa gửi: {reason[:1].lower()}{reason[1:]}."
+        return text
+
+    def _show_current(self) -> None:
+        self.kinds.set_value(self._kind)
+        keys = [self.combo.itemData(row) for row in range(self.combo.count())]
+        self.combo.setCurrentIndex(keys.index(self._current) if self._current in keys else -1)
+
+    def _choose_kind(self, kind: str) -> None:
+        first = next(((item.provider, item.model) for item in self._items if item.group == kind), None)
+        self._ask(self._targets.get(kind, first))
+
+    def _ask(self, choice: tuple[str, str] | None) -> None:
+        self._show_current()  # until the owner confirms it
+        if choice is None or choice == self._current:
+            return
+        ready = any(item.ready for item in self._items if (item.provider, item.model) == choice)
+        # the on-device model the app falls back to may still have to be downloaded: that happens by itself
+        usable = ready or (choice == self._targets.get("offline"))
+        (self.chosen if usable else self.setup_requested).emit(*choice)
+
+
+class TranslatorBadge(QFrame):
+    """What translates right now, next to the app's status: "Ngoại tuyến", "Trực tuyến · Gemini", or "Tạm dùng ngoại
+    tuyến" with the model that stands in and why."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("badge")
+        self.icon, self.label, self.note = QLabel(), wrapped_label("status"), wrapped_label("muted")
+        texts = QVBoxLayout()
+        texts.setSpacing(SPACE["xs"] // 2)
+        texts.addWidget(self.label)
+        texts.addWidget(self.note)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(SPACE["m"], SPACE["s"], SPACE["m"], SPACE["s"])
+        row.setSpacing(SPACE["s"])
+        row.addWidget(self.icon, 0, Qt.AlignTop)
+        row.addLayout(texts, 1)
+
+    def show_status(self, status: TranslatorStatus) -> None:
+        _icon(self.icon, *(("lock", "warning") if status.fallback else KIND_ICONS[status.kind]))
+        self.label.setText(status.label)
+        self.note.setText(status.note)
+        self.note.setVisible(bool(status.note))
+        self.setAccessibleName(" ".join(filter(None, ("Bộ dịch:", status.label + ".", status.note))))
 
 
 class _Sentences(QAbstractListModel):
@@ -458,6 +605,7 @@ _STYLE = Template("""
     QPushButton[role="live"][running="true"] { color: $success_text; border-color: $success_text; }
     QPushButton[role="live"][running="true"]:focus { border-color: $primary; }
     QPushButton[tool="true"] { text-align: center; padding: 0 10px; }
+    QFrame#badge { background: $bg_surface; border: 1px solid $border; border-radius: ${control}px; }
     QFrame#stepper { background: $bg_surface_elevated; border: 1px solid $border; border-radius: ${control}px; }
     QPushButton[step="true"] { background: transparent; border-color: transparent; padding: 0; }
     QPushButton[step="true"]:hover { background: $border; }

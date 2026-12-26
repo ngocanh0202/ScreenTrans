@@ -1,5 +1,5 @@
 {
- "name": "per-mode choices; the old fields are written for older builds",
+ "name": "one translator for both modes, OCR per mode; the old fields are written for older builds",
  "input": {
   "id": "g",
   "one_shot_provider": "hy-mt",
@@ -28,8 +28,8 @@
   "one_shot_ocr": "auto",
   "live_ocr": "rapid",
   "one_shot_provider": "hy-mt",
-  "live_provider": "gemini",
+  "live_provider": "hy-mt",
   "one_shot_model": "",
-  "live_model": "gemini-2.5-flash"
+  "live_model": ""
  }
 }

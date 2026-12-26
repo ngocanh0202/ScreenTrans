@@ -60,23 +60,17 @@
   ],
   "downloading": {},
   "failed": [],
-  "choices": {
-   "one_shot": [
-    "local",
-    "opus-mt-en-vi"
-   ],
-   "live": [
-    "claude",
-    "claude-haiku-5-5"
-   ]
-  },
+  "choices": [
+   "claude",
+   "claude-haiku-5-5"
+  ],
   "expected": [
    [
     "local",
     "opus-mt-en-vi",
     "offline",
     "opus-mt-en-vi",
-    "Đã tải · Đang dùng cho Dịch một lần"
+    "Đã tải"
    ],
    [
     "local",
@@ -118,7 +112,7 @@
     "",
     "online",
     "Claude",
-    "Đã có khóa · Đang dùng cho Live"
+    "Đã có khóa · Đang dùng"
    ],
    [
     "kaggle",
@@ -130,7 +124,7 @@
   ]
  },
  {
-  "name": "downloading, failed, used by both modes",
+  "name": "downloading, failed; an on-device model is in use only when its model matches",
   "model_rows": [
    {
     "id": "opus-mt-en-vi",
@@ -168,23 +162,17 @@
   "failed": [
    "hy-mt/"
   ],
-  "choices": {
-   "one_shot": [
-    "local",
-    "opus-mt-en-vi"
-   ],
-   "live": [
-    "local",
-    "opus-mt-en-vi"
-   ]
-  },
+  "choices": [
+   "local",
+   "opus-mt-en-vi"
+  ],
   "expected": [
    [
     "local",
     "opus-mt-en-vi",
     "offline",
     "opus-mt-en-vi",
-    "Đã tải · Đang dùng cho cả hai"
+    "Đã tải · Đang dùng"
    ],
    [
     "local",
@@ -264,23 +252,17 @@
    "hy-mt/": 5
   },
   "failed": [],
-  "choices": {
-   "one_shot": [
-    "local",
-    ""
-   ],
-   "live": [
-    "hy-mt",
-    ""
-   ]
-  },
+  "choices": [
+   "hy-mt",
+   ""
+  ],
   "expected": [
    [
     "hy-mt",
     "",
     "offline",
     "Tencent Hy-MT2-1.8B",
-    "Đang tải 5% · Đang dùng cho Live"
+    "Đang tải 5% · Đang dùng"
    ]
   ]
  }

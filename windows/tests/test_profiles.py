@@ -30,11 +30,10 @@ def test_round_trip():
 
 
 def test_choice_for_one_mode_leaves_the_other():
-    p = Profile("a.exe", engine="claude", ocr="rapid").with_choice("live", ocr="windows", provider="hy-mt", model="m")
-    assert (p.ocr_for("live"), p.provider("live"), p.model_for("live")) == ("windows", "hy-mt", "m")
-    assert (p.ocr_for("one_shot"), p.provider("one_shot"), p.model_for("one_shot")) == ("rapid", "claude", "")
+    p = Profile("a.exe", engine="claude", ocr="rapid").with_choice("live", ocr="windows")  # OCR: still one per mode
+    assert (p.ocr_for("live"), p.ocr_for("one_shot"), p.translator()) == ("windows", "rapid", ("claude", ""))
     again = Profile.parse(json.dumps(p.to_json()))
-    assert (again.provider("live"), again.provider("one_shot"), again.ocr_for("live")) == ("hy-mt", "claude", "windows")
+    assert (again.ocr_for("live"), again.ocr_for("one_shot"), again.translator()) == ("windows", "rapid", ("claude", ""))
 
 
 def test_store_saves_reads_and_quarantines_broken_files(tmp_path):
@@ -104,15 +103,3 @@ def test_store_lists_every_saved_profile(tmp_path):
     (tmp_path / "profiles" / "broken.json").write_text("{", encoding="utf-8")
     assert sorted(p.id for p in store.all()) == ["a.exe", "b.exe"]
     assert ProfileStore(tmp_path / "none").all() == []
-
-
-def test_changing_a_modes_provider_forgets_its_old_model():
-    from app.profiles import Profile
-
-    p = Profile("g", live_provider="local", live_model="vinai-en2vi", one_shot_provider="local",
-                one_shot_model="opus-mt-en-vi")
-    moved = p.with_choice("live", provider="gemini")
-    assert (moved.provider("live"), moved.model_for("live")) == ("gemini", "")  # no Marian id sent to Gemini
-    assert moved.model_for("one_shot") == "opus-mt-en-vi"                        # the other mode keeps its own
-    assert p.with_choice("live", provider="local").model_for("live") == "vinai-en2vi"  # same provider: kept
-    assert p.with_choice("live", provider="gemini", model="gemini-2.5-pro").model_for("live") == "gemini-2.5-pro"

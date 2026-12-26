@@ -57,8 +57,7 @@ def _main_window(qtbot):
 def _settings(qtbot):
     from app.gui.settings_dialog import SettingsDialog, SettingsValues
 
-    d = SettingsDialog(SettingsValues(1.0, "opus-mt-en-vi", one_shot_provider="gemini", live_provider="gemini",
-                                      engine="gemini", saved_keys=("gemini", "google")))
+    d = SettingsDialog(SettingsValues(1.0, key_provider="gemini", saved_keys=("gemini", "google")))
     qtbot.addWidget(d)
     return d
 

@@ -17,7 +17,7 @@ def _installed(tmp_path, model_id, version):
     (d / ".complete").write_text(version, encoding="utf-8")
 
 
-SOURCE = {"choices": {"one_shot": ("local", "opus-mt-en-vi"), "live": ("local", "opus-mt-en-vi")}, "has_source": True}
+SOURCE = {"choices": ("local", "opus-mt-en-vi"), "has_source": True}
 
 
 def _dialog(qtbot, tmp_path, used, fetch=lambda url: MANIFEST, download=None, pick=None, inputs=None, **kw):
@@ -44,21 +44,44 @@ def test_rows_show_status_and_the_active_model(qtbot, tmp_path):
     d = _dialog(qtbot, tmp_path, [])
     assert [(r.id, r.status, r.active) for r in d.rows] == [("opus-mt-en-vi", "installed", True),
                                                             ("screentrans-en-vi", "missing", False)]
-    assert ("opus-mt (nhanh)", "Đã tải · Đang dùng cho cả hai") in _lines(d)
+    assert ("opus-mt (nhanh)", "Đã tải · Đang dùng") in _lines(d)
     assert ("ScreenTrans", "Chưa tải · 80 MB") in _lines(d)
     d.select("local", "opus-mt-en-vi")
     assert not d.delete_button.isEnabled()  # the app's default model stays
-    assert not d.use_buttons["one_shot"].isEnabled() and not d.use_buttons["live"].isEnabled()  # already used
+    assert not d.use_button.isEnabled()  # already used
 
 
-def test_use_a_missing_model_downloads_it_then_switches(qtbot, tmp_path):
+def test_a_missing_model_is_downloaded_first_and_used_only_when_asked(qtbot, tmp_path):
     _installed(tmp_path, "opus-mt-en-vi", "1")
     used = []
     d = _dialog(qtbot, tmp_path, used)
     d.select("local", "screentrans-en-vi")
-    d.use_buttons["live"].click()
-    qtbot.waitUntil(lambda: used == [("live", "local", "screentrans-en-vi")], timeout=3000)
-    assert d.rows[1].status == "installed"
+    assert not d.use_button.isEnabled()  # not on this computer yet
+    d.get_button.click()
+    qtbot.waitUntil(lambda: d.rows[1].status == "installed", timeout=3000)
+    assert used == [] and d.use_button.isEnabled()
+    d.use_button.click()
+    assert used == [("local", "screentrans-en-vi")]
+
+
+def test_the_default_model_can_be_used_before_it_is_downloaded(qtbot, tmp_path):
+    used = []
+    d = _dialog(qtbot, tmp_path, used, inputs=_everything(("claude", "")))
+    d.select("local", "opus-mt-en-vi")
+    d.use_button.click()  # the app downloads it when it is needed
+    assert used == [("local", "opus-mt-en-vi")]
+
+
+def test_a_row_asked_for_before_the_lists_are_read_is_selected_when_it_comes(qtbot, tmp_path):
+    _installed(tmp_path, "opus-mt-en-vi", "1")
+    lists = [[], MANIFEST]
+    d = _dialog(qtbot, tmp_path, [], fetch=lambda url: lists.pop(0))
+    d.select("local", "screentrans-en-vi")
+    d.refresh()
+    assert d.selected_item().model == "screentrans-en-vi"
+    d.select("local", "opus-mt-en-vi")
+    d.update_catalog()
+    assert d.selected_item().model == "opus-mt-en-vi"  # what the user selects afterwards stays
 
 
 def test_delete_and_offline(qtbot, tmp_path):
@@ -247,15 +270,15 @@ def _everything(choices=SOURCE["choices"], has_source=True):
 
 def test_lists_offline_then_online_with_status(qtbot, tmp_path):
     _installed(tmp_path, "opus-mt-en-vi", "1")
-    d = _dialog(qtbot, tmp_path, [], inputs=_everything({"one_shot": ("local", "opus-mt-en-vi"), "live": ("claude", "")}))
+    d = _dialog(qtbot, tmp_path, [], inputs=_everything(("claude", "claude-haiku-5-5")))
     assert _lines(d) == [("Ngoại tuyến", None),
-                         ("opus-mt (nhanh)", "Đã tải · Đang dùng cho Dịch một lần"),
+                         ("opus-mt (nhanh)", "Đã tải"),
                          ("ScreenTrans", "Chưa tải · 80 MB"),
                          ("Tencent Hy-MT2-1.8B", "Chưa tải · 1,13 GB"),
                          ("Firefox Translations", "Đã tải"),
                          ("Trực tuyến", None),
                          ("Gemini", "Chưa có khóa API"),
-                         ("Claude", "Đã có khóa · Đang dùng cho Live")]
+                         ("Claude", "Đã có khóa · Đang dùng")]
     heading = d.list.item(0)
     assert not heading.flags() & Qt.ItemIsSelectable
 
@@ -275,12 +298,12 @@ def test_hy_mt_is_a_row_not_a_card(qtbot, tmp_path):
     assert configured == ["gemini"]
 
 
-def test_use_buttons_disabled_without_source(qtbot, tmp_path):
+def test_use_button_disabled_without_source(qtbot, tmp_path):
     _installed(tmp_path, "opus-mt-en-vi", "1")
     d = _dialog(qtbot, tmp_path, [], inputs=_everything(choices=None, has_source=False))
     for provider, model in (("local", "screentrans-en-vi"), ("hy-mt", ""), ("claude", "")):
         d.select(provider, model)
-        assert not d.use_buttons["one_shot"].isEnabled() and not d.use_buttons["live"].isEnabled()
+        assert not d.use_button.isEnabled()
     assert "Chọn nguồn chụp" in d.note.text()
 
 

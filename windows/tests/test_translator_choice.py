@@ -1,0 +1,512 @@
+"""One translator per game, for one-shot and Live alike, and always clear whether it works offline or online."""
+import json
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from PIL import Image
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QLabel
+
+from app.gui.worker import Job
+from app.profiles import Profile, ProfileStore
+from app.text.postprocess import Paragraph
+from app.translate.catalog import CatalogItem
+from app.translate.providers import NAMES, TranslatorStatus, kind
+from fakes import FakeTranslator
+from test_app import FakeCaptureBackend, _app, _committed_source, _selected_monitor_live, game
+from test_worker_modes import IMG, _wait, run_worker  # noqa: F401 (a fixture)
+
+FIXTURES = Path(__file__).resolve().parents[2] / "shared" / "fixtures"
+OFFLINE_LINE = "Dịch ngay trên máy, chữ không gửi đi đâu."
+DEFAULT = "opus-mt-en-vi"
+
+
+# ---- the profile --------------------------------------------------------------------------------------------
+def test_every_translator_is_offline_or_online():
+    assert {name for name in NAMES if kind(name) == "offline"} == {"local", "firefox", "hy-mt"}
+    assert kind("kaggle") == "online"  # Custom server: another computer, wherever it stands
+
+
+def test_with_translator_changes_both_modes_and_forgets_the_old_model():
+    p = Profile("g", engine="local", model="vinai-en2vi", live_ocr="rapid")
+    moved = p.with_translator("gemini")
+    assert moved.translator() == ("gemini", "")  # no Marian id sent to Gemini
+    assert p.translator() == ("local", "vinai-en2vi") and moved.ocr_for("live") == "rapid"
+    assert p.with_translator("gemini", "gemini-4-neon").translator() == ("gemini", "gemini-4-neon")
+    data = moved.to_json()
+    assert (data["one_shot_provider"], data["live_provider"], data["engine"]) == ("gemini",) * 3
+
+
+def test_reading_an_old_profile_does_not_rewrite_it(tmp_path):
+    path = tmp_path / "g.json"
+    text = json.dumps({"id": "g", "one_shot_provider": "gemini", "live_provider": "local", "live_model": "vinai-en2vi"})
+    path.write_text(text, encoding="utf-8")
+    store = ProfileStore(tmp_path)
+    assert store.get("g").translator() == ("local", "vinai-en2vi")
+    store.all()
+    assert path.read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize("case", json.loads((FIXTURES / "translator_catalog" / "status.json").read_text(encoding="utf-8")),
+                         ids=lambda c: c["name"])
+def test_status_label(case):
+    status = TranslatorStatus(case["kind"], case["translator"], case["fallback"], case["reason"])
+    assert (status.label, status.note) == (case["label"], case["note"])
+
+
+# ---- the picker ---------------------------------------------------------------------------------------------
+ITEMS = [
+    CatalogItem("local", DEFAULT, "offline", DEFAULT, "installed", "Đã tải · Đang dùng", True),
+    CatalogItem("local", "vinai-en2vi", "offline", "vinai-en2vi", "missing", "Chưa tải · 300 MB"),
+    CatalogItem("firefox", "", "offline", "Firefox Translations", "installed", "Đã tải"),
+    CatalogItem("gemini", "gemini-3.8-flash", "online", "Gemini · gemini-3.8-flash", "no_key", "Chưa có khóa API"),
+    CatalogItem("claude", "claude-opus-5-5", "online", "Claude · claude-opus-5-5", "ready", "Đã có khóa"),
+]
+TARGETS = {"offline": ("local", DEFAULT), "online": ("claude", "claude-opus-5-5")}
+
+
+@pytest.fixture
+def picker(qtbot):
+    from app.gui.widgets import TranslatorPicker
+
+    w = TranslatorPicker()
+    qtbot.addWidget(w)
+    w.events = []
+    w.chosen.connect(lambda *a: w.events.append(("chosen", *a)))
+    w.setup_requested.connect(lambda *a: w.events.append(("setup", *a)))
+    w.render(ITEMS, ("local", DEFAULT), "offline", TARGETS)
+    return w
+
+
+def _rows(picker):
+    return [picker.combo.itemData(i) for i in range(picker.combo.count())]
+
+
+def _pick(picker, choice):
+    row = _rows(picker).index(choice)
+    picker.combo.setCurrentIndex(row)
+    picker.combo.activated.emit(row)
+
+
+def test_picker_lists_one_kind_and_says_where_the_text_goes(picker):
+    assert _rows(picker) == [("local", DEFAULT), ("local", "vinai-en2vi"), ("firefox", "")]
+    assert picker.kinds.value() == "offline" and picker.combo.currentData() == ("local", DEFAULT)
+    assert picker.line.text() == OFFLINE_LINE and not picker.line_icon.pixmap().isNull()
+    picker.render(ITEMS, ("claude", "claude-opus-5-5"), "online", TARGETS)
+    assert [p for p, _ in _rows(picker)] == ["gemini", "claude"]
+    assert picker.line.text() == "Chữ trong game được gửi tới Claude."
+    assert picker.events == []  # render never chooses
+
+
+def test_picker_does_not_claim_text_is_sent_while_it_cannot_be(picker):
+    picker.render(ITEMS, ("gemini", "gemini-3.8-flash"), "online", TARGETS)
+    assert picker.line.text() == "Chữ trong game được gửi tới Gemini. Hiện chưa gửi: chưa có khóa API."
+
+
+def test_picker_reports_a_choice_and_shows_only_what_the_app_confirms(picker):
+    _pick(picker, ("firefox", ""))
+    assert picker.events == [("chosen", "firefox", "")]
+    assert picker.combo.currentData() == ("local", DEFAULT)  # until the app renders the new choice
+    _pick(picker, ("local", "vinai-en2vi"))
+    assert picker.events[-1] == ("setup", "local", "vinai-en2vi")
+    assert picker.combo.currentData() == ("local", DEFAULT)
+
+
+def test_the_segment_goes_to_its_target(picker, qtbot):
+    picker.show()
+    picker.kinds.buttons["online"].click()
+    assert picker.events == [("chosen", "claude", "claude-opus-5-5")] and picker.kinds.value() == "offline"
+    picker.render(ITEMS, ("local", DEFAULT), "offline", {**TARGETS, "online": ("gemini", "gemini-3.8-flash")})
+    qtbot.keyClick(picker.kinds.buttons["offline"], Qt.Key_Right)
+    assert picker.events[-1] == ("setup", "gemini", "gemini-3.8-flash") and picker.kinds.value() == "offline"
+    assert len(picker.events) == 2
+
+
+def test_a_closed_select_opens_with_the_arrow_keys_instead_of_choosing(picker, qtbot):
+    picker.show()
+    qtbot.keyClick(picker.combo, Qt.Key_Down)
+    assert picker.events == [] and picker.combo.view().isVisible()
+    picker.combo.hidePopup()
+
+
+def test_picker_names_and_status_lines_reach_a_screen_reader(picker):
+    assert picker.kinds.accessibleName() and "goại tuyến" in picker.combo.accessibleName()
+    assert "Chưa tải · 300 MB" in picker.combo.itemData(1, Qt.AccessibleTextRole)
+    captions = [label.text() for label in picker.findChildren(QLabel)]
+    assert "Model" in captions  # the caption above the select
+
+
+def test_a_download_tick_does_not_rebuild_the_open_list(picker):
+    model = picker.combo.model()
+    removed = []
+    model.rowsRemoved.connect(lambda *a: removed.append(a))
+    model.modelReset.connect(lambda: removed.append("reset"))
+    items = [replace(item, state="downloading", status="Đang tải 7%") if item.model == "vinai-en2vi" else item
+             for item in ITEMS]
+    picker.render(items, ("local", DEFAULT), "offline", TARGETS)
+    from app.gui.model_choices import STATUS_ROLE
+
+    assert picker.combo.itemData(1, STATUS_ROLE) == "Đang tải 7%" and removed == []
+
+
+# ---- the app ------------------------------------------------------------------------------------------------
+@pytest.fixture
+def app(qtbot, tmp_path):
+    app, factory, _, _, _ = _app(qtbot, tmp_path=tmp_path, capture_backend=FakeCaptureBackend())
+    factory.workers[0].ready.emit()
+    yield app
+    app.selected_capture.shutdown()
+
+
+def _key(tmp_path, provider, key="k-1"):
+    from app.secrets import KeyStore
+
+    KeyStore(tmp_path).set(provider, key)
+
+
+def _settings(tmp_path):
+    path = tmp_path / "settings.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def _set_games(app):
+    return [job.payload for job in app.worker.all_jobs if job.mode == "set_game"]
+
+
+def _choice(app):
+    return app._window_profile().translator()
+
+
+def test_one_choice_is_sent_for_both_modes(app, tmp_path):
+    _key(tmp_path, "gemini")
+    app.select_translator("gemini", "gemini-4-neon")
+    payload = _set_games(app)[-1]
+    assert payload["provider"] == "gemini" and payload["llm"]["model"] == "gemini-4-neon"
+    assert not {"providers", "local_models", "provider_llm", "engine"} & set(payload)
+    assert "live_model" not in payload["llm"]
+
+
+def test_saved_live_models_are_ignored_but_not_deleted(qtbot, tmp_path):
+    from app.gui.settings_dialog import save_settings
+
+    live = {"gemini": "gemini-3.5-flash-lite"}
+    save_settings(tmp_path, {"model": "vinai-en2vi", "llm": {"models": {}, "live_models": live, "later": 1}})
+    _key(tmp_path, "gemini")
+    app, *_ = _app(qtbot, tmp_path=tmp_path, capture_backend=FakeCaptureBackend())
+    app.select_translator("gemini", "")
+    assert "gemini-3.5-flash-lite" not in str(_set_games(app)[-1])
+    app.open_settings()
+    page = app.window.pages()[-1]
+    page.limit.setValue(2000)
+    page.accept()
+    saved = _settings(tmp_path)
+    assert saved["llm"]["live_models"] == live and saved["llm"]["later"] == 1 and saved["llm"]["daily_limit"] == 2000
+    assert saved["model"] == "vinai-en2vi"  # the default model is no setting any more: what was saved stays
+    app.selected_capture.shutdown()
+
+
+def test_online_without_any_key_stays_offline_and_opens_the_key_field(app, tmp_path):
+    app.window.translator_picker.kinds.buttons["online"].click()
+    assert _choice(app) == ("local", "") and app.window.translator_picker.kinds.value() == "offline"
+    page = app.window.pages()[-1]
+    assert page.key_provider.currentData() == "gemini" and not page.key.isHidden()
+    page.key.setText("AIza-1")
+    page.accept()
+    assert _choice(app) == ("local", "")  # set up, but never switched on silently
+    app.window.translator_picker.kinds.buttons["online"].click()
+    assert _choice(app)[0] == "gemini"
+
+
+def test_the_segment_returns_to_the_last_choice_of_each_kind(app, tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "_model_ready", lambda model_id: True)
+    _key(tmp_path, "gemini"), _key(tmp_path, "claude")
+    kinds = app.window.translator_picker.kinds
+    app.select_translator("local", "vinai-en2vi")
+    kinds.buttons["online"].click()
+    assert _choice(app)[0] == "gemini"  # none chosen before: the first with a key
+    app.select_translator("claude", "claude-haiku-5-5")
+    kinds.buttons["offline"].click()
+    assert _choice(app) == ("local", "vinai-en2vi")
+    kinds.buttons["online"].click()
+    assert _choice(app) == ("claude", "claude-haiku-5-5")
+    assert _settings(tmp_path)["last_translator"] == {"offline": ["local", "vinai-en2vi"],
+                                                      "online": ["claude", "claude-haiku-5-5"]}
+    kinds.buttons["offline"].click()
+    _key(tmp_path, "claude", "")  # its key is gone: the first that still has one
+    app.refresh_window()
+    kinds.buttons["online"].click()
+    assert _choice(app)[0] == "gemini"
+
+
+@pytest.mark.parametrize("broken", [5, {"offline": "local"}, {"offline": ["gemini", ""], "online": ["babelfish", 3]}])
+def test_a_broken_last_translator_is_ignored(app, tmp_path, broken):
+    from app.gui.settings_dialog import save_settings
+
+    save_settings(tmp_path, {"last_translator": broken})
+    _key(tmp_path, "openai")
+    app.refresh_window()
+    app.window.translator_picker.kinds.buttons["online"].click()
+    assert _choice(app)[0] == "openai"
+    app.window.translator_picker.kinds.buttons["offline"].click()
+    assert _choice(app)[0] == "local"
+
+
+def test_a_translator_that_is_not_downloaded_opens_the_model_page(app, monkeypatch):
+    from app.gui.models_dialog import ModelsDialog
+    from app.translate import assets
+
+    monkeypatch.setattr(assets, "hy_mt_ready", lambda data_dir: False)
+    app._models_factory = lambda *a, **kw: ModelsDialog(*a, **kw, fetch=lambda url, **_: [], background=False)
+    before = _choice(app)
+    app.select_translator("hy-mt", "")
+    page = app.window.pages()[-1]
+    assert isinstance(page, ModelsDialog) and page.selected_item().provider == "hy-mt"
+    assert _choice(app) == before and not app._downloads  # neither chosen nor downloaded without being asked
+
+
+def test_status_says_what_really_translates(app, tmp_path):
+    worker = app.worker
+    assert app.translator_status() == TranslatorStatus("offline", DEFAULT)
+    _key(tmp_path, "gemini")
+    app.select_translator("gemini", "")
+    assert app.translator_status() == TranslatorStatus("online", "Gemini")
+    worker.fallback.emit("live", "Gemini", DEFAULT, "không kết nối được")
+    worker.used.emit("live", "Windows OCR", DEFAULT)
+    assert app.translator_status() == TranslatorStatus("online", "Gemini", DEFAULT, "không kết nối được")
+    badge = app.window.translator_badge
+    assert badge.label.text() == "Tạm dùng ngoại tuyến"
+    assert badge.note.text() == f"Đang dùng {DEFAULT}. Gemini: không kết nối được."
+    worker.used.emit("live", "Windows OCR", "")  # Live read the screen: says nothing about the translator
+    assert app.translator_status().fallback == DEFAULT
+    worker.used.emit("one_shot", "Windows OCR", "Gemini")  # the other mode: the same translator works again
+    assert app.translator_status() == TranslatorStatus("online", "Gemini")
+    assert badge.label.text() == "Trực tuyến · Gemini" and badge.note.isHidden()
+
+
+def test_a_choice_without_its_key_says_so_before_anything_ran(app):
+    app.profiles.save(app._window_profile().with_translator("claude"))
+    app.refresh_window()
+    assert app.translator_status() == TranslatorStatus("online", "Claude", DEFAULT, "chưa có khóa API")
+
+
+def test_reports_of_the_translator_before_the_choice_are_ignored(app, tmp_path):
+    _key(tmp_path, "gemini")
+    app.worker.answers = False  # the worker is still busy with a job of the old choice
+    app.select_translator("gemini", "")
+    app.worker.fallback.emit("live", "Gemini", DEFAULT, "quá thời gian")
+    app.worker.used.emit("live", "Windows OCR", "Old")
+    assert app.translator_status() == TranslatorStatus("online", "Gemini") and app._translator_used == ""
+    app.worker.job_done.emit(app._set_game_job, [])
+    app.worker.used.emit("live", "Windows OCR", "Gemini")
+    assert app._translator_used == "Gemini"
+
+
+def test_changing_the_translator_while_live_runs(qtbot, tmp_path):
+    app, _, source = _selected_monitor_live(qtbot, tmp_path)
+    _key(tmp_path, "gemini")
+    first, played = app.live, app._live_game
+    app.select_translator("gemini", "")
+    assert app.live is not first and app.live.running and not first.running and app._live_game == played
+    assert _set_games(app)[-1]["provider"] == "gemini" and _set_games(app)[-1]["game"] == played
+    assert app.profiles.get(played).translator() == ("gemini", "")
+    recorded = []
+    app.history.add = lambda *row: recorded.append(row)
+    app.live._on_sentence("Hi.", "Chào.", "text")
+    assert (recorded[0][0], recorded[0][3]) == (played, "Gemini")
+    app.stop_live()
+    source.shutdown()
+
+
+def test_fallback_model_is_the_last_on_device_choice_when_it_is_ready(app, tmp_path, monkeypatch):
+    ready = {DEFAULT, "vinai-en2vi"}
+    monkeypatch.setattr(app, "_model_ready", lambda model_id: model_id in ready)
+    _key(tmp_path, "gemini")
+    app.select_translator("local", "vinai-en2vi")
+    app.select_translator("gemini", "")
+    assert _set_games(app)[-1]["local_model"] == "vinai-en2vi"
+    ready.remove("vinai-en2vi")
+    app._worker_game = None
+    app._send_set_game(app._window_profile())
+    assert _set_games(app)[-1]["local_model"] == ""  # "" = the default model
+
+
+def test_tray_home_models_and_settings_show_the_same_choice(app, tmp_path):
+    from app.gui.models_dialog import ModelsDialog
+
+    app.selected_capture.source = FakeCaptureBackend().sources[0]
+    listed = [{"id": DEFAULT, "version": "1", "files": []}]
+    app._models_factory = lambda *a, **kw: ModelsDialog(*a, **kw, fetch=lambda url, **_: listed, background=False)
+    _key(tmp_path, "claude")
+    app.refresh_window()
+    app.open_settings()
+    settings = app.window.pages()[-1]
+    app.open_models()
+    models = app.window.pages()[-1]
+    choice = ("claude", "claude-haiku-5-5")
+    app.model_actions[choice].trigger()
+
+    def shown():
+        checked = [key for key, action in app.model_actions.items() if action.isChecked()]
+        return (_choice(app), checked, app.window.translator_picker.combo.currentData(),
+                settings.translator_picker.combo.currentData(), [i.provider for i in models.items if i.in_use])
+
+    assert shown() == (choice, [choice], choice, choice, ["claude"])
+    models.select("local", DEFAULT)
+    models.use_button.click()
+    local = ("local", DEFAULT)
+    assert shown() == (local, [local], local, local, ["local"])
+    settings.translator_picker.kinds.buttons["online"].click()
+    assert shown() == (choice, [choice], choice, choice, ["claude"])
+    settings.accept()  # saving the page keeps what was chosen while it was open
+    assert _choice(app) == choice
+    assert "Quản lý model…" in [action.text() for action in app.models_menu.actions()]
+
+
+def test_a_tray_entry_that_is_not_usable_keeps_its_check_mark_off(app):
+    row = next(key for key in app.model_actions if key[0] == "gemini")
+    app.model_actions[row].trigger()
+    assert not app.model_actions[row].isChecked()
+    assert [key for key, action in app.model_actions.items() if action.isChecked()] == [("local", DEFAULT)]
+    assert app.window.pages()[-1].key_provider.currentData() == "gemini"
+
+
+def test_the_open_settings_page_comes_back_with_the_key_when_the_window_was_hidden(app):
+    app.open_settings()
+    page = app.window.pages()[-1]
+    app.window.close()
+    app.select_translator("claude", "")  # from the tray
+    assert app.window.isVisible() and app.window.pages() == [page] and page.key_provider.currentData() == "claude"
+
+
+def test_configure_from_the_model_page_inside_settings_returns_to_the_key(app):
+    from app.gui.models_dialog import ModelsDialog
+    from app.gui.settings_dialog import SettingsDialog
+
+    app._models_factory = lambda *a, **kw: ModelsDialog(*a, **kw, fetch=lambda url, **_: [], background=False)
+    app.open_settings()
+    app.open_models()
+    models = app.window.pages()[-1]
+    models.select("claude", "")
+    models.configure_button.click()
+    (page,) = app.window.pages()
+    assert isinstance(page, SettingsDialog) and page.key_provider.currentData() == "claude"
+
+
+# ---- the worker ---------------------------------------------------------------------------------------------
+def _payload(tmp_path, provider, local_model=""):
+    return {"game": "g", "glossaries": [], "overrides": {}, "data_dir": str(tmp_path), "provider": provider,
+            "local_model": local_model, "llm": {"model": "m1", "url": "", "daily_limit": 50000, "data_dir": str(tmp_path)}}
+
+
+PARA = Paragraph("text", "Hello there.", ["Hello there."], 26, 78, 526, 109)
+
+
+class _Client:
+    name = "Gemini"
+
+    def __init__(self, model):
+        self.model, self.error, self.calls = model, None, 0
+
+    def complete(self, system, user, timeout_s):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        sentences = json.loads(user.rsplit("\n", 1)[1])
+        return json.dumps({"translations": [f"LLM {s}" for s in sentences]})
+
+
+def _live(job_id, text):
+    return Job(job_id, "live_translate", None, (0, 0), paragraphs=[[replace(PARA, text=text, sentences=[text])]])
+
+
+def test_both_modes_use_the_same_client_and_model(qtbot, run_worker, monkeypatch, tmp_path):  # noqa: F811
+    from app.translate import remote
+
+    made = []
+    monkeypatch.setattr(remote, "make_client", lambda engine, key, model="", url="", **kw: made.append(_Client(model))
+                        or made[-1])
+    _key(tmp_path, "gemini")
+    w, rec = run_worker()
+    payload = _payload(tmp_path, "gemini")
+    payload["llm"]["live_model"] = "lite"  # from an older build: means nothing now
+    w.submit(Job(1, "set_game", None, (0, 0), payload=payload))
+    w.submit(Job(2, "region", IMG, (0, 0)))
+    _wait(qtbot, rec, 2)
+    w.submit(_live(3, "New line."))
+    _wait(qtbot, rec, 3)
+    assert [client.model for client in made] == ["m1"] and made[0].calls == 2
+    assert [e[3] for e in rec.of("used")] == ["Gemini", "Gemini"]
+
+
+def test_the_reason_follows_the_last_failure_and_ends_with_it(qtbot, run_worker, monkeypatch, tmp_path):  # noqa: F811
+    from app.translate import remote
+
+    client = _Client("m1")
+    monkeypatch.setattr(remote, "make_client", lambda *a, **kw: client)
+    _key(tmp_path, "gemini")
+    w, rec = run_worker()
+    w.submit(Job(1, "set_game", None, (0, 0), payload=_payload(tmp_path, "gemini")))
+    for job_id, error in enumerate((remote.RemoteError("network", "Gemini", "https://x/?key=SECRET"),
+                                    remote.RemoteError("quota", "Gemini"), None,
+                                    remote.RemoteError("quota", "Gemini")), 2):
+        client.error = error
+        w.submit(_live(job_id, f"Line {job_id}."))
+        _wait(qtbot, rec, job_id)
+    reasons = [e[4] for e in rec.of("fallback")]
+    assert reasons == ["không kết nối được", "hết hạn mức / quá nhiều yêu cầu", "hết hạn mức / quá nhiều yêu cầu"]
+    assert "SECRET" not in str(rec.events)
+    assert rec.of("used")[-1][3] == DEFAULT
+
+
+def test_an_unusable_reply_is_a_fallback_too(qtbot, run_worker, monkeypatch, tmp_path):  # noqa: F811
+    from app.translate import remote
+
+    client = _Client("m1")
+    client.complete = lambda *a: "no json, and it quotes the game"
+    monkeypatch.setattr(remote, "make_client", lambda *a, **kw: client)
+    _key(tmp_path, "gemini")
+    w, rec = run_worker()
+    w.submit(Job(1, "set_game", None, (0, 0), payload=_payload(tmp_path, "gemini")))
+    w.submit(_live(2, "Line."))
+    _wait(qtbot, rec, 2)
+    assert [e[1:] for e in rec.of("fallback")] == [("live", "Gemini", DEFAULT, "trả lời không hợp lệ")]
+    assert rec.of("used")[-1][3] == DEFAULT
+
+
+def test_the_daily_limit_is_a_fallback_in_live_too(qtbot, run_worker, monkeypatch, tmp_path):  # noqa: F811
+    from app.translate import remote
+
+    client = _Client("m1")
+    monkeypatch.setattr(remote, "make_client", lambda *a, **kw: client)
+    _key(tmp_path, "gemini")
+    w, rec = run_worker()
+    payload = _payload(tmp_path, "gemini")
+    payload["llm"]["daily_limit"] = 5
+    w.submit(Job(1, "set_game", None, (0, 0), payload=payload))
+    w.submit(_live(2, "Exit."))  # 5 characters: the whole day
+    _wait(qtbot, rec, 2)
+    w.submit(_live(3, "More."))
+    _wait(qtbot, rec, 3)
+    assert client.calls == 1 and [e[3] for e in rec.of("used")] == ["Gemini", DEFAULT]
+    assert [e[4] for e in rec.of("fallback")] == ["đã tới giới hạn ký tự hôm nay"]
+
+
+def test_the_fallback_uses_the_model_the_app_named(qtbot, run_worker, tmp_path):  # noqa: F811
+    w, rec = run_worker(lambda model_id: FakeTranslator(lambda s: "BIG " + s, model_id=model_id))
+    w.submit(Job(1, "set_game", None, (0, 0), payload=_payload(tmp_path, "gemini", "opus-mt-big")))  # no key
+    w.submit(Job(2, "region", IMG, (0, 0)))
+    _wait(qtbot, rec, 2)
+    assert [s.translation for s in rec.done(2)] == ["BIG Hello there."]
+    assert [e[1:] for e in rec.of("fallback")] == [("one_shot", "Gemini", "opus-mt-big", "chưa có khóa API")]
+
+
+def test_a_live_batch_names_its_translator_before_its_first_sentence(qtbot, run_worker, tmp_path):  # noqa: F811
+    """History writes a row when the sentence is shown: the translator must be known by then."""
+    w, rec = run_worker()
+    w.partial.connect(lambda i, per: rec.events.append(("partial", i)))
+    w.submit(Job(1, "set_game", None, (0, 0), payload=_payload(tmp_path, "local")))
+    w.submit(_live(2, "Line."))
+    _wait(qtbot, rec, 2)
+    names = [e[0] for e in rec.events if e[0] in ("used", "partial")]
+    assert names[0] == "used"

@@ -67,7 +67,7 @@ SHAPE_TAGS = {"path", "rect", "polygon", "circle", "ellipse", "line", "polyline"
 ROOT = Path(__file__).resolve().parents[2]
 EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿⬀-⯿️]")
 STATE = MainWindowState(
-    status="Sẵn sàng", game="Reverse: 1999", model="vinai-en2vi", engine="Gemini",
+    status="Sẵn sàng", game="Reverse: 1999",
     live_running=True, live_scope="region", text_scale=1.0, opacity=0.9,
     ocr="windows", ocr_scale=1.0, region_hotkey="Ctrl+Alt+T",
     fullscreen_hotkey="Ctrl+Alt+F", live_hotkey="Ctrl+Alt+L", edit_hotkey="Ctrl+Alt+E",
@@ -163,7 +163,7 @@ def test_main_window_buttons_all_have_icons(qtbot):
     for button in (window.region_button, window.fullscreen_button, window.live_button,
                    window.select_region_button, window.source_button, window.translate_button,
                    window.terms_button, window.edit_button,
-                   window.model_button, window.engine_button, window.data_button,
+                   window.data_button,
                    window.settings_button, window.quit_button,
                    window.scale_stepper.up, window.scale_stepper.down,
                    window.opacity_stepper.up, window.opacity_stepper.down):
@@ -184,8 +184,7 @@ def test_button_labels_have_no_emoji_or_glyph_icons(qtbot):
     window = MainWindow(QIcon(), OCR_OPTIONS)
     qtbot.addWidget(window)
     window.render(STATE)
-    values = SettingsValues(1.0, "opus-mt-en-vi", one_shot_provider="hy-mt", live_provider="google")
-    dialog = SettingsDialog(values)
+    dialog = SettingsDialog(SettingsValues(1.0, key_provider="google"))
     qtbot.addWidget(dialog)
     for widget in (window, dialog):
         for button in widget.findChildren(QPushButton):
@@ -215,7 +214,7 @@ def test_primary_action_buttons_use_a_dark_icon(qtbot):
     window.render(STATE)
     for button in (window.region_button, window.translate_button):
         assert _dominant_opaque_colour(_image(button.icon())) == "#121212", button.text()
-    dialog = SettingsDialog(SettingsValues(1.0, "opus-mt-en-vi"))
+    dialog = SettingsDialog(SettingsValues(1.0))
     qtbot.addWidget(dialog)
     save = next(b for b in dialog.findChildren(QPushButton) if b.property("role") == "primary")
     assert _dominant_opaque_colour(_image(save.icon())) == "#121212"

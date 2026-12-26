@@ -1,0 +1,35 @@
+{
+ "name": "two on-device choices: the one-shot one",
+ "input": {
+  "id": "g",
+  "one_shot_provider": "local",
+  "one_shot_model": "opus-mt-en-vi",
+  "live_provider": "hy-mt",
+  "live_model": "",
+  "engine": "local"
+ },
+ "expected": {
+  "id": "g",
+  "name": "",
+  "live": {
+   "scope": "region",
+   "interval_ms": 300,
+   "settle_ms": 250,
+   "change_threshold": 5.0,
+   "style": "match"
+  },
+  "regions": [],
+  "ignore_regions": [],
+  "glossary": null,
+  "overrides": {},
+  "ocr": "auto",
+  "engine": "local",
+  "llm_notes": "",
+  "one_shot_ocr": "auto",
+  "live_ocr": "auto",
+  "one_shot_provider": "local",
+  "live_provider": "local",
+  "one_shot_model": "opus-mt-en-vi",
+  "live_model": "opus-mt-en-vi"
+ }
+}

@@ -1,10 +1,10 @@
 """One list of translators with their state, for the home selectors and "Quản lý model"
 (rules: shared/fixtures/translator_catalog; Kotlin TranslatorCatalog passes the same cases)."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.model_catalog import ModelRow
 
-MODES = ("one_shot", "live")
+IN_USE = "Đang dùng"
 
 
 @dataclass(frozen=True)
@@ -27,12 +27,12 @@ class OnlineProvider:
 @dataclass(frozen=True)
 class CatalogItem:
     provider: str
-    model: str            # Marian model id for "local", "" otherwise
+    model: str            # Marian model id for "local", "" otherwise (with_models: also an online model's name)
     group: str            # "offline" | "online"
     label: str
     state: str            # missing | downloading | installed | update | failed | no_key | no_url | ready
     status: str           # the line under the name
-    used_for: tuple[str, ...] = ()
+    in_use: bool = False  # the game's translator
 
     @property
     def ready(self) -> bool:
@@ -47,22 +47,10 @@ def size_text(size: int) -> str:
     return f"{size / 1e9:.2f}".replace(".", ",") + " GB"
 
 
-def _used(provider: str, model: str, choices: dict[str, tuple[str, str]] | None) -> tuple[str, ...]:
-    if not choices:
-        return ()
-    return tuple(mode for mode in MODES if mode in choices and choices[mode][0] == provider
-                 and (provider != "local" or choices[mode][1] == model))
-
-
-_USED = {("one_shot",): "Đang dùng cho Dịch một lần", ("live",): "Đang dùng cho Live",
-         ("one_shot", "live"): "Đang dùng cho cả hai"}
-
-
 def _item(provider: str, model: str, group: str, label: str, state: str, first: str,
-          choices: dict[str, tuple[str, str]] | None) -> CatalogItem:
-    used = _used(provider, model, choices)
-    status = " · ".join(part for part in (first, _USED.get(used, "")) if part)
-    return CatalogItem(provider, model, group, label, state, status, used)
+          choices: tuple[str, str] | None) -> CatalogItem:
+    in_use = choices is not None and choices[0] == provider and (provider != "local" or choices[1] == model)
+    return CatalogItem(provider, model, group, label, state, f"{first} · {IN_USE}" if in_use else first, in_use)
 
 
 def _offline_state(key: str, installed_state: str, size: int, downloading: dict[str, int],
@@ -80,9 +68,9 @@ def _offline_state(key: str, installed_state: str, size: int, downloading: dict[
 
 def build_catalog(*, model_rows: list[ModelRow], offline: list[OfflineProvider], online: list[OnlineProvider],
                   downloading: dict[str, int], failed: set[str],
-                  choices: dict[str, tuple[str, str]] | None) -> list[CatalogItem]:
-    """`downloading` / `failed` keys are "<provider>/<model>" (model "" except for "local"); `choices` maps each mode
-    to (provider, model), None when no source is chosen (nothing is in use)."""
+                  choices: tuple[str, str] | None) -> list[CatalogItem]:
+    """`downloading` / `failed` keys are "<provider>/<model>" (model "" except for "local"); `choices` is the game's
+    (provider, model), None when no source is chosen (nothing is in use)."""
     items = []
     for row in model_rows:
         state, first = _offline_state(f"local/{row.id}", row.status, row.download, downloading, failed)
@@ -100,3 +88,21 @@ def build_catalog(*, model_rows: list[ModelRow], offline: list[OfflineProvider],
             state, first = "ready", "Đã có khóa"
         items.append(_item(remote.provider, "", "online", remote.label, state, first, choices))
     return items
+
+
+def with_models(items: list[CatalogItem], models: dict[str, tuple[str, ...]], current: tuple[str, str]) -> list[CatalogItem]:
+    """The rows of a translator select: an online translator that is ready has one row for each of its `models`, one
+    that is not has a single row. `current`: the game's (provider, model)."""
+    rows = []
+    for item in items:
+        names = models.get(item.provider)
+        if item.group != "online" or not names:
+            rows.append(item)
+            continue
+        chosen = current[1] if current[0] == item.provider else ""
+        first = item.status.removesuffix(f" · {IN_USE}")
+        for name in dict.fromkeys(filter(None, (*names, chosen))) if item.ready else (chosen or names[0],):
+            in_use = item.in_use and name == chosen
+            rows.append(replace(item, model=name, label=f"{item.label} · {name}", in_use=in_use,
+                                status=f"{first} · {IN_USE}" if in_use else first))
+    return rows

@@ -21,5 +21,5 @@ def test_catalog(case):
         online=[OnlineProvider(o["provider"], o["label"], o["has_key"], o["needs_url"], o["has_url"])
                 for o in case["online"]],
         downloading=case["downloading"], failed=set(case["failed"]),
-        choices={mode: tuple(choice) for mode, choice in case["choices"].items()} if case["choices"] else None)
+        choices=tuple(case["choices"]) if case["choices"] else None)
     assert [[i.provider, i.model, i.group, i.label, i.status] for i in items] == case["expected"]

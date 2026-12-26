@@ -1,0 +1,35 @@
+{
+ "name": "an unknown provider follows `engine` first, then the two are merged",
+ "input": {
+  "id": "g",
+  "one_shot_provider": "firefox",
+  "one_shot_model": "",
+  "live_provider": "babelfish",
+  "live_model": "",
+  "engine": "gemini"
+ },
+ "expected": {
+  "id": "g",
+  "name": "",
+  "live": {
+   "scope": "region",
+   "interval_ms": 300,
+   "settle_ms": 250,
+   "change_threshold": 5.0,
+   "style": "match"
+  },
+  "regions": [],
+  "ignore_regions": [],
+  "glossary": null,
+  "overrides": {},
+  "ocr": "auto",
+  "engine": "local",
+  "llm_notes": "",
+  "one_shot_ocr": "auto",
+  "live_ocr": "auto",
+  "one_shot_provider": "firefox",
+  "live_provider": "firefox",
+  "one_shot_model": "",
+  "live_model": ""
+ }
+}

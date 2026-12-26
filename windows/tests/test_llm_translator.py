@@ -332,21 +332,18 @@ def test_live_sentences_send_the_given_speaker(tmp_path):  # review #5
     assert "Người nói: Vertin" in c.calls[-1][1]
 
 
-# ---- 5c: a separate model for Live --------------------------------------------------------------------------
-def test_live_jobs_use_the_live_model_and_cache_apart(tmp_path):
-    main, live = FakeClient(), FakeClient()
-    main.model, live.model = "gemini-pro", "gemini-lite"
-    notes = []
-    tr = LlmTranslator("gemini", main, FakeTranslator(lambda t: t, "vinai"), Usage(tmp_path), 50_000, notes.append,
-                       clock=Clock(), live_client=live)
-    assert tr.model_id == "gemini:gemini-pro"
-    tr.live = True
-    assert tr.model_id == "gemini:gemini-lite"  # a different cache namespace: Live and one-shot never mix
-    tr.translate_ctx(["Hi."], {})
-    assert len(live.calls) == 1 and not main.calls
-    tr.live = False
-    tr.translate_ctx(["Yo."], {})
-    assert len(main.calls) == 1 and "- Hi." in main.calls[0][1]  # one shared context
+def test_live_and_one_shot_share_the_model_the_cache_and_the_context(tmp_path):
+    client = FakeClient()
+    client.model = "gemini-pro"
+    tr = LlmTranslator("gemini", client, FakeTranslator(lambda t: t, "vinai"), Usage(tmp_path), 50_000, lambda m: None,
+                       clock=Clock())
+    names = []
+    for live, text in ((True, "Hi."), (False, "Yo.")):
+        tr.live = live
+        names.append(tr.model_id)  # the cache namespace
+        tr.translate_ctx([text], {})
+    assert names == ["gemini:gemini-pro"] * 2 and len(client.calls) == 2
+    assert "- Hi." in client.calls[1][1]  # what Live translated is context for the one-shot
 
 
 def test_suggested_models_per_engine():

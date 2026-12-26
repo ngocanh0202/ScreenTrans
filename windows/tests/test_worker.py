@@ -176,7 +176,7 @@ def test_hy_mt_live_runs_one_sentence_at_a_time_and_ends_when_live_stops(qtbot, 
     monkeypatch.setattr(providers, "construct", lambda provider, *_: tr if provider == "hy-mt" else None)
     w, rec = run_worker()
     w.submit(Job(1, "set_game", None, (0, 0), payload={"data_dir": str(tmp_path),
-                                                     "providers": {"live": "hy-mt"}}))
+                                                     "provider": "hy-mt"}))
     qtbot.waitUntil(lambda: any(e[1] == 1 for e in rec.of("done")))
     first = Paragraph("text", "First.", ["First."], 0, 0, 100, 20)
     second = Paragraph("text", "Second.", ["Second."], 0, 30, 100, 50)
@@ -336,8 +336,8 @@ class FakeLlm:
         return json.dumps({"translations": [f"LLM {s}" for s in sentences]})
 
 
-def _llm_game(tmp_path, engine="gemini"):
-    return {"game": "g", "glossaries": [], "overrides": {}, "engine": engine,
+def _llm_game(tmp_path, provider="gemini"):
+    return {"game": "g", "glossaries": [], "overrides": {}, "provider": provider,
             "llm": {"model": "m1", "url": "", "daily_limit": 50000, "data_dir": str(tmp_path)}}
 
 
@@ -478,7 +478,7 @@ def test_live_ocr_is_not_held_up_by_a_slow_translation(qtbot):  # review #8
         assert thread.wait(5000)
 
 
-def test_live_jobs_use_the_live_model(qtbot, run_worker, monkeypatch, tmp_path):  # 5c
+def test_both_modes_share_the_client_with_their_own_time_limits(qtbot, run_worker, monkeypatch, tmp_path):
     from app.secrets import KeyStore
     from app.text.postprocess import Paragraph
     from app.translate import remote
@@ -487,17 +487,15 @@ def test_live_jobs_use_the_live_model(qtbot, run_worker, monkeypatch, tmp_path):
     monkeypatch.setattr(remote, "make_client", lambda engine, key, model="", url="", **kw: clients.setdefault(
         model, FakeLlm(model)))
     KeyStore(tmp_path).set("gemini", "AIza-1")
-    payload = _llm_game(tmp_path)
-    payload["llm"]["live_model"] = "lite"
     w, rec = run_worker()
     qtbot.waitUntil(lambda: w.is_ready, timeout=5000)
-    w.submit(Job(1, "set_game", None, (0, 0), payload=payload))
+    w.submit(Job(1, "set_game", None, (0, 0), payload=_llm_game(tmp_path)))
     w.submit(Job(2, "region", IMG, (0, 0)))
     qtbot.waitUntil(lambda: any(e[1] == 2 for e in rec.of("done")), timeout=5000)
     para = Paragraph("text", "New line.", ["New line."], 0, 0, 100, 20)
     w.submit(Job(3, "live_translate", None, (0, 0), paragraphs=[[para]]))
     qtbot.waitUntil(lambda: any(e[1] == 3 for e in rec.of("done")), timeout=5000)
-    assert clients["m1"].timeouts == [6.0] and clients["lite"].timeouts == [2.5]
+    assert list(clients) == ["m1"] and clients["m1"].timeouts == [6.0, 2.5]
 
 
 def test_ocr_scale_reaches_both_windows_ocr_engines_before_and_after_start():
@@ -545,8 +543,8 @@ def _warm_factory(translator, ocr):
     return lambda progress: Pipeline(ocr, translator, Glossary([]), TranslationCache(100, None))
 
 
-@pytest.mark.parametrize("with_context", [True, False])  # no mode context: warm the active translator
-def test_prepare_loads_the_mode_translator_and_ocr_with_stages(qtbot, run_worker, tmp_path, with_context):
+@pytest.mark.parametrize("with_context", [True, False])  # no game yet: warm the active translator
+def test_prepare_loads_the_translator_and_the_modes_ocr_with_stages(qtbot, run_worker, tmp_path, with_context):
     from app import loading
 
     fake, ocr = _WarmTranslator(), _ThreadOcr()
@@ -555,7 +553,7 @@ def test_prepare_loads_the_mode_translator_and_ocr_with_stages(qtbot, run_worker
     assert fake.warmed == 0  # a lazy model waits for prepare
     if with_context:
         w.submit(Job(1, "set_game", None, (0, 0), payload={"data_dir": str(tmp_path),
-                                                         "providers": {"live": "local"}}))
+                                                         "provider": "local"}))
     w.submit(Job(2, "prepare", None, (0, 0), payload={"mode": "live"}))
     qtbot.waitUntil(lambda: ("prepared", "live") in rec.events, timeout=5000)
     assert [e[1] for e in rec.of("stage")] == [loading.MODEL, loading.OCR, loading.READY]
@@ -621,7 +619,7 @@ def test_prepare_with_an_online_provider_downloads_nothing(qtbot, run_worker, mo
     cfg.paths.data_dir = str(tmp_path)
     w, rec = run_worker(factory=_warm_factory(factory.LazyCt2(cfg, None, None), _ThreadOcr()))
     w.submit(Job(1, "set_game", None, (0, 0), payload={
-        "game": "g", "data_dir": str(tmp_path), "providers": {"live": "gemini"},
+        "game": "g", "data_dir": str(tmp_path), "provider": "gemini",
         "llm": {"model": "m1", "url": "", "daily_limit": 50000, "data_dir": str(tmp_path)}}))
     w.submit(Job(2, "prepare", None, (0, 0), payload={"mode": "live"}))
     qtbot.waitUntil(lambda: ("prepared", "live") in rec.events, timeout=5000)
@@ -656,7 +654,7 @@ def test_prepare_starts_an_on_device_helper_before_ready(qtbot, run_worker, monk
     monkeypatch.setattr(providers, "construct", lambda name, *_: tr if name == provider else None)
     w, rec = run_worker(factory=_warm_factory(_WarmTranslator(), _ThreadOcr()))
     w.submit(Job(1, "set_game", None, (0, 0), payload={"data_dir": str(tmp_path),
-                                                     "providers": {"live": provider}}))
+                                                     "provider": provider}))
     w.submit(Job(2, "prepare", None, (0, 0), payload={"mode": "live"}))
     qtbot.waitUntil(lambda: ("prepared", "live") in rec.events, timeout=5000)
     assert rec.of("helper") == [("helper",)]

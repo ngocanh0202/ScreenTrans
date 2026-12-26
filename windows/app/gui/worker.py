@@ -24,7 +24,10 @@ class Job:
     images: list | None = None       # live_ocr: one image per watched region
     paragraphs: list | None = None   # live_translate: list of paragraphs per region
     payload: dict | None = None      # correct: {"corrections": [[src, machine, fixed]], "terms": [[src, target|None]]}
-                                     # set_game: {"game": id, "glossaries": [paths], "overrides": {src: fixed}}
+                                     # set_game: {"game": id, "glossaries": [paths], "overrides": {src: fixed},
+                                     #  "provider": its translator, "local_model": Marian model ("" = the default):
+                                     #  that translator's own, or what works when an online one cannot,
+                                     #  "llm": {model, url, daily_limit, data_dir, notes} of an online one}
                                      # prepare: {"mode": "live" | "one_shot"}
     desktop: bool = False
     live_active: Callable[[], bool] | None = None
@@ -62,8 +65,10 @@ class TranslationWorker(QObject):
     provider_used = Signal(int, str)
     stage = Signal(str)              # prepare: app.loading.MODEL, then OCR, then READY
     prepared = Signal(str)           # prepare: the mode ("live" | "one_shot") is ready
-    used = Signal(str, str, str)     # (mode, OCR label, translator label) after a job of that mode that gave text
-    fallback = Signal(str, str, str, str)  # (mode, wanted label, used label, reason): once per (mode, wanted, used)
+    # (mode, OCR label, translator label) after a job of that mode that gave text; "" = that job says nothing about it
+    used = Signal(str, str, str)
+    # (mode, wanted label, used label, reason): once until the reason changes or the wanted one works again
+    fallback = Signal(str, str, str, str)
     _wake = Signal()
 
     def __init__(self, factory: PipelineFactory):
@@ -76,13 +81,14 @@ class TranslationWorker(QObject):
         self._control: list[Job] = []
         self._closed = threading.Event()
         self.helpers = None
-        self._mode_context = None
+        self._game: dict | None = None  # the last set_game payload
         self._subtitles = None  # app.subtitles.Index of the game (set_game), or None
         self.local_factory: Callable[[str], object] | None = None  # model id -> a Marian translator (TrayApp)
         self._ocr_modes = {"one_shot": "auto", "live": "auto"}  # set_game; the Live one is read by the OCR thread
         self._live_engines: dict = {}  # OCR thread only: engine name -> engine, None when it could not load
         self._fell_back: set[tuple[str, str, str]] = set()
-        self._used = {mode: ["", ""] for mode in MODES}  # the last OCR / translator label of each mode
+        self._used_ocr = {mode: "" for mode in MODES}  # the last OCR label of each mode
+        self._translator_fallback: tuple[str, str, str] | None = None  # (wanted, used, reason) as last reported
         self.is_ready = False
         self.error: str | None = None
         self._wake.connect(self._process)
@@ -320,12 +326,12 @@ class TranslationWorker(QObject):
             raise result[0]
 
     def _prepare(self, job: Job) -> None:
-        """Load the mode's translator and OCR now, telling the user each step."""
+        """Load the game's translator and the mode's OCR now, telling the user each step."""
         from app import loading
 
         mode = (job.payload or {}).get("mode", "live")
         self.stage.emit(loading.MODEL)
-        self._select_mode_translator(mode)  # no mode context: keeps (and warms) the active translator
+        self._select_translator(mode)  # no game yet: keeps (and warms) the active translator
         warm_up = getattr(self._pipeline.translator, "warm_up", None)  # an online client has none: no download
         if callable(warm_up):
             warm_up()
@@ -371,8 +377,10 @@ class TranslationWorker(QObject):
     def _forget_fallbacks(self) -> None:
         """A new game / new settings: the user may have fixed the cause, so a fallback is reported again."""
         self._fell_back.clear()
+        self._translator_fallback = None
 
     def _report_fallback(self, mode: str, wanted: str, got: str, reason: str) -> bool:
+        """An OCR engine: once per (mode, engine)."""
         key = (mode, wanted, got)
         if key in self._fell_back:
             return False
@@ -380,11 +388,15 @@ class TranslationWorker(QObject):
         self.fallback.emit(mode, wanted, got, reason)
         return True
 
-    def _report_used(self, mode: str, *, ocr: str | None = None, translator: str | None = None) -> None:
-        used = self._used[mode]
-        used[0] = ocr if ocr is not None else used[0]
-        used[1] = translator if translator is not None else used[1]
-        self.used.emit(mode, used[0], used[1])
+    def _translator_fell_back(self, mode: str, wanted: str, got: str, reason: str) -> None:
+        """The game's translator: the same for both modes, told again when the reason changes."""
+        if self._translator_fallback != (wanted, got, reason):
+            self._translator_fallback = (wanted, got, reason)
+            self.fallback.emit(mode, wanted, got, reason)
+
+    def _report_used(self, mode: str, *, ocr: str = "", translator: str = "") -> None:
+        self._used_ocr[mode] = ocr or self._used_ocr[mode]
+        self.used.emit(mode, self._used_ocr[mode], translator)
 
     @staticmethod
     def _ocr_label(ocr) -> str:
@@ -400,8 +412,10 @@ class TranslationWorker(QObject):
         why = getattr(translator, "fallback_reason", "")
         if why:
             local = getattr(getattr(translator, "local", None), "model_id", "") or label
-            self._report_fallback(mode, label, local, why)
+            self._translator_fell_back(mode, label, local, why)
             return local
+        if self._translator_fallback is not None and self._translator_fallback[0] == label:
+            self._translator_fallback = None  # it works again: the next failure is news
         return label
 
     def _translator_label(self, provider: str | None) -> str:
@@ -422,29 +436,25 @@ class TranslationWorker(QObject):
             self._ocr_failed(error)
             return _recognize(self._fast_ocr, image, desktop)
 
-    def _use_engine(self, engine: str, llm: dict, game: str | None = None) -> str | None:
-        """The game's translation engine: the local model, or a remote LLM that falls back to it.
-        Returns why it fell back to the local model, None when it did not."""
+    def _use_remote(self, engine: str, llm: dict, game: str | None, local) -> str:
+        """Translate with a remote LLM, and with `local` whenever it cannot. Returns why only `local` can be used
+        now, "" when the LLM is ready."""
         from app.translate import remote
 
         try:
-            return self._switch_engine(engine, llm, game)
+            return self._switch_remote(engine, llm, game, local)
         except Exception:  # e.g. a package missing from the build: never block the game, never show the error
             traceback.print_exc()
-            self._pipeline.translator = self._local
-            self.notice.emit(f"Không bật được {remote.NAMES.get(engine, engine)} — dùng model trên máy.")
-            return "Không bật được"
+            self._pipeline.translator = local
+            self.notice.emit(f"Không bật được {remote.NAMES[engine]} — dùng model trên máy.")
+            return "không bật được"
 
-    def _switch_engine(self, engine: str, llm: dict, game: str | None) -> str | None:
-        from app.translate import remote
-
-        if engine not in remote.NAMES:
-            self._pipeline.translator = self._local
-            return None
+    def _switch_remote(self, engine: str, llm: dict, game: str | None, local) -> str:
         import hashlib
         from pathlib import Path
 
         from app.secrets import KeyStore
+        from app.translate import remote
         from app.translate.context_store import ContextStore
         from app.translate.llm import LlmTranslator
         from app.usage import Usage
@@ -452,26 +462,23 @@ class TranslationWorker(QObject):
         data_dir = Path(llm.get("data_dir") or ".")
         key = KeyStore(data_dir).get(engine)
         if not key:
-            self._pipeline.translator = self._local
+            self._pipeline.translator = local
             if engine not in self._no_key_noticed:
                 self._no_key_noticed.add(engine)
                 self.notice.emit(f"Chưa nhập key cho {remote.NAMES[engine]} — dùng model trên máy.")
-            return "Chưa có khóa API"
+            return "chưa có khóa API"
         self._no_key_noticed.discard(engine)
         model, url = llm.get("model", ""), llm.get("url", "")
-        live_model = llm.get("live_model", "") or ""
         limit = int(llm.get("daily_limit") or 50000)
-        cache_key = (engine, model, live_model, url, hashlib.sha256(key.encode()).hexdigest(), limit, str(data_dir))
+        cache_key = (engine, model, url, hashlib.sha256(key.encode()).hexdigest(), limit, str(data_dir), id(local))
         tr = self._translators.get(cache_key)
         if tr is None:
-            live = remote.make_client(engine, key, model=live_model, url=url) if live_model and live_model != model else None
-            tr = LlmTranslator(engine, remote.make_client(engine, key, model=model, url=url), self._local,
-                               Usage(data_dir), limit, self.notice.emit, contexts=ContextStore(data_dir),
-                               live_client=live)
+            tr = LlmTranslator(engine, remote.make_client(engine, key, model=model, url=url), local,
+                               Usage(data_dir), limit, self.notice.emit, contexts=ContextStore(data_dir))
             self._translators[cache_key] = tr
         tr.set_game(game, str(llm.get("notes") or ""), self._pipeline.examples())
         self._pipeline.translator = tr
-        return None
+        return ""
 
     def _run(self, job: Job) -> None:
         self.job_started.emit(job.id)
@@ -502,10 +509,7 @@ class TranslationWorker(QObject):
                                                              "live": "auto"}
                 self._ocr_modes = {mode: ocr_modes.get(mode, "auto") for mode in MODES}
                 self._use_ocr(self._ocr_modes["one_shot"])
-                self._mode_context = job.payload if "providers" in job.payload else None
-                if self._mode_context is None:
-                    self._use_engine(job.payload.get("engine", "local"), job.payload.get("llm") or {},
-                                     job.payload.get("game"))
+                self._game = job.payload
                 self.job_done.emit(job.id, [])
                 return
             if job.mode == "live_ocr":
@@ -514,7 +518,7 @@ class TranslationWorker(QObject):
                               for img in job.images or []]  # None: that region could not be captured
                 self.ocr_done.emit(job.id, per_region)
                 return
-            provider = self._select_mode_translator("live" if job.mode == "live_translate" else "one_shot")
+            provider = self._select_translator("live" if job.mode == "live_translate" else "one_shot")
             if hasattr(self._pipeline.translator, "timeout_s"):
                 self._pipeline.translator.timeout_s = 2.5 if job.mode == "live_translate" else 6.0
             if hasattr(self._pipeline.translator, "live"):
@@ -531,7 +535,7 @@ class TranslationWorker(QObject):
                         i += n
                     return out
 
-                last = [[] for _ in groups]
+                last, reported = [[] for _ in groups], False
                 translations = iter(self._pipeline.iter_sentences(flat, speaker=(job.payload or {}).get("speaker")))
                 while True:
                     if provider == "hy-mt" and (self._closed.is_set() or (job.live_active and not job.live_active())):
@@ -541,11 +545,12 @@ class TranslationWorker(QObject):
                     if segs is None:
                         break
                     last = regroup(segs)
+                    if any(last) and not reported:  # before the first sentence is shown (and goes to the history)
+                        reported = True
+                        self._report_used("live", translator=self._report_translator("live", provider))
                     self.partial.emit(job.id, last)
                 if provider and any(last):
                     self.provider_used.emit(job.id, provider)
-                if any(last):
-                    self._report_used("live", translator=self._report_translator("live", provider))
                 self.job_done.emit(job.id, last)
                 return
             lines = self._recognize_once(job.image, job.desktop)
@@ -587,21 +592,19 @@ class TranslationWorker(QObject):
                               translator=self._report_translator("one_shot", provider))
         self.job_done.emit(job.id, segments)
 
-    def _select_mode_translator(self, mode: str) -> str | None:
-        if self._mode_context is None:
+    def _select_translator(self, mode: str) -> str | None:
+        """The translator of the current game (the same for every mode; `mode` only names the job in a report)."""
+        game = self._game
+        if game is None:
             return None
         from pathlib import Path
         from app.process_lifecycle import HelperProcesses
         from app.translate import providers
 
-        context = self._mode_context
-        requested = context["providers"].get(mode, "local")
-        provider = requested if providers.supports(requested, mode) else "local"
-        reason = None if provider == requested else "Không dùng được cho chế độ này"
-        if provider == "local":
-            self._pipeline.translator = self._local_for(mode)
-        elif provider in providers.NEW:
-            data_dir = Path(context["data_dir"])
+        provider = game.get("provider") or "local"
+        local = self._local_for(mode, game.get("local_model") or "")
+        if provider in providers.NEW:
+            data_dir = Path(game["data_dir"])
             cache_key = ("offline", provider, data_dir)
             # Read Google credentials on each job so the Settings page can replace or remove them.
             translator = self._translators.get(cache_key) if provider in providers.ON_DEVICE else None
@@ -612,29 +615,27 @@ class TranslationWorker(QObject):
                 if provider in providers.ON_DEVICE:
                     self._translators[cache_key] = translator
             self._pipeline.translator = translator
+        elif provider != "local" and provider in providers.NAMES:
+            reason = self._use_remote(provider, game.get("llm") or {}, game.get("game"), local)
+            if reason:
+                self._translator_fell_back(mode, providers.NAMES[provider], getattr(local, "model_id", ""), reason)
+                return "local"
         else:
-            llm = context.get("provider_llm", {}).get(provider) or context.get("llm") or {}
-            reason = self._use_engine(provider, llm, context.get("game"))
-            if self._pipeline.translator is self._local:
-                self._pipeline.translator = self._local_for(mode)
-                provider = "local"
-        if provider != requested:
-            self._report_fallback(mode, providers.NAMES.get(requested, requested), self._translator_label(provider),
-                                  reason or "Không dùng được")
+            self._pipeline.translator = local
+            return "local"
         return provider
 
-    def _local_for(self, mode: str):
-        """The Marian model chosen for `mode` ("" = the app's default), loaded once; the default if none can be made."""
-        model_id = ((self._mode_context or {}).get("local_models") or {}).get(mode) or ""
+    def _local_for(self, mode: str, model_id: str):
+        """That Marian model ("" = the app's default), loaded once; the default if it cannot be made."""
         if not model_id or model_id in self._locals:
             return self._locals.get(model_id, self._local)
         if self.local_factory is None:
             return self._local
         try:
             translator = self.local_factory(model_id)
-        except Exception as error:
+        except Exception:
             traceback.print_exc()
-            self._report_fallback(mode, model_id, getattr(self._local, "model_id", ""), str(error) or "Không nạp được")
+            self._translator_fell_back(mode, model_id, getattr(self._local, "model_id", ""), "không nạp được")
             return self._local
         self._locals[model_id] = translator
         return translator

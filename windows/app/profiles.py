@@ -6,8 +6,10 @@ Regions are relative (0-1) to the game window's client area (Windows) / the scre
 import json
 import math
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+
+from app.translate.providers import kind
 
 Rel = tuple[float, float, float, float]
 SCOPES = ("region", "screen")
@@ -53,7 +55,21 @@ def _positive(v, default, kind=float):
 ENGINES = ("local", "gemini", "openai", "claude", "kaggle")
 # every translator a profile may name (shared/fixtures/profiles); a platform without one uses "local"
 PROVIDERS = (*ENGINES, "firefox", "google", "hy-mt")
-MODES = ("one_shot", "live")
+
+
+def _merged_translator(d: dict) -> tuple[str, str]:
+    """The one translator of a saved profile (older builds kept one per mode). Two different ones: the one-shot
+    choice, except that an on-device one always wins over an online one: the user never agreed to send the text of
+    that mode anywhere."""
+    engine = d["engine"] if d.get("engine") in ENGINES else "local"
+
+    def saved(mode: str) -> tuple[str, str]:
+        provider, model = d.get(f"{mode}_provider"), d.get(f"{mode}_model")
+        return provider if provider in PROVIDERS else engine, model if isinstance(model, str) else ""
+
+    once, live = saved("one_shot"), saved("live")
+    return live if kind(live[0]) == "offline" and kind(once[0]) == "online" else once
+
 
 @dataclass
 class Profile:
@@ -62,7 +78,8 @@ class Profile:
     scope: str = "region"
     style: str = "match"
     llm_notes: str = ""  # about the game / characters / how they address each other, sent with LLM requests
-    engine: str = "local"  # translation engine for this game: local | gemini | openai | claude | kaggle
+    engine: str = "local"  # the game's translator, for one-shot and Live alike: one of PROVIDERS
+    model: str = ""        # its model; "" = the usual one of that translator (settings.json)
     ocr: str = "auto"  # OCR engine for this game: "auto" = the platform default (Windows: windows | rapid)
     regions: list[Rel] = field(default_factory=list)
     ignore: list[Rel] = field(default_factory=list)
@@ -71,43 +88,23 @@ class Profile:
     change_threshold: float = 5.0
     glossary: str | None = None
     overrides: dict[str, str] = field(default_factory=dict)
-    one_shot_provider: str | None = None  # None: the `engine` field
-    live_provider: str | None = None
     one_shot_ocr: str | None = None       # None: the `ocr` field
     live_ocr: str = "auto"
-    one_shot_model: str = ""              # "" = the global choice of that translator (settings model / llm models)
-    live_model: str = ""
 
     def ocr_for(self, mode: str) -> str:
         return self.live_ocr if mode == "live" else (self.one_shot_ocr or self.ocr)
 
-    def model_for(self, mode: str) -> str:
-        return self.live_model if mode == "live" else self.one_shot_model
+    def with_choice(self, mode: str, *, ocr: str) -> "Profile":
+        """A copy with one mode's OCR changed; the other mode keeps its own."""
+        return replace(self, **{"live_ocr" if mode == "live" else "one_shot_ocr": ocr})
 
-    def with_choice(self, mode: str, *, ocr: str | None = None, provider: str | None = None,
-                    model: str | None = None) -> "Profile":
-        """A copy with one mode's OCR / translator / model changed; the other mode keeps its own."""
-        from dataclasses import replace
+    def translator(self) -> tuple[str, str]:
+        """(provider, model) of the game, for one-shot and Live alike; model "": that translator's usual one."""
+        return (self.engine, self.model) if self.engine in PROVIDERS else ("local", "")
 
-        live = mode == "live"
-        changes = {}
-        if ocr is not None:
-            changes["live_ocr" if live else "one_shot_ocr"] = ocr
-        if provider is not None:
-            changes["live_provider" if live else "one_shot_provider"] = provider
-            current = (self.live_provider if live else self.one_shot_provider) or self.engine
-            if model is None and provider != current:
-                model = ""  # another translator: the old one's model (a Marian id, a Gemini name) means nothing to it
-        if model is not None:
-            changes["live_model" if live else "one_shot_model"] = model
-        return replace(self, **changes)
-
-    def provider(self, mode: str) -> str:
-        from app.translate.providers import supports
-
-        explicit = self.live_provider if mode == "live" else self.one_shot_provider
-        selected = self.engine if explicit is None else explicit
-        return selected if supports(selected, mode) else "local"
+    def with_translator(self, provider: str, model: str = "") -> "Profile":
+        """A copy with another translator. The old model goes with the old one: a Marian id means nothing to Gemini."""
+        return replace(self, engine=provider, model=model)
 
     @classmethod
     def parse(cls, text: str) -> "Profile | None":
@@ -123,11 +120,13 @@ class Profile:
             return None
         live = d.get("live") if isinstance(d.get("live"), dict) else {}
         overrides = d.get("overrides") if isinstance(d.get("overrides"), dict) else {}
+        engine, model = _merged_translator(d)
         return cls(
             id=d["id"],
             name=d["name"] if isinstance(d.get("name"), str) else "",
             ocr=d["ocr"] if isinstance(d.get("ocr"), str) and d["ocr"] else "auto",
-            engine=d["engine"] if d.get("engine") in ENGINES else "local",
+            engine=engine,
+            model=model,
             llm_notes=d["llm_notes"] if isinstance(d.get("llm_notes"), str) else "",
             scope=live.get("scope") if live.get("scope") in SCOPES else "region",
             style=live.get("style") if live.get("style") in STYLES else "match",
@@ -139,27 +138,23 @@ class Profile:
             glossary=d["glossary"] if isinstance(d.get("glossary"), str) else None,
             overrides={_norm(k): v for k, v in overrides.items() if isinstance(k, str) and _norm(k)
                        and isinstance(v, str)},
-            one_shot_provider=d["one_shot_provider"] if d.get("one_shot_provider") in PROVIDERS else None,
-            live_provider=d["live_provider"] if d.get("live_provider") in PROVIDERS else None,
             one_shot_ocr=d["one_shot_ocr"] if isinstance(d.get("one_shot_ocr"), str) and d["one_shot_ocr"] else None,
             live_ocr=d["live_ocr"] if isinstance(d.get("live_ocr"), str) and d["live_ocr"] else "auto",
-            one_shot_model=d["one_shot_model"] if isinstance(d.get("one_shot_model"), str) else "",
-            live_model=d["live_model"] if isinstance(d.get("live_model"), str) else "",
         )
 
     def to_json(self) -> dict:
-        once = self.provider("one_shot")
+        provider, model = self.translator()
         data = {
             "id": self.id, "name": self.name, "ocr": self.ocr_for("one_shot"),
-            "engine": once if once in ENGINES else "local",  # older builds read these two
+            "engine": provider if provider in ENGINES else "local",  # older builds read these two
             "llm_notes": self.llm_notes,
             "live": {"scope": self.scope, "style": self.style, "interval_ms": self.interval_ms, "settle_ms": self.settle_ms,
                      "change_threshold": self.change_threshold},
             "regions": [list(r) for r in self.regions], "ignore_regions": [list(r) for r in self.ignore],
             "glossary": self.glossary, "overrides": dict(self.overrides),
         }
-        data.update(one_shot_ocr=self.ocr_for("one_shot"), live_ocr=self.live_ocr, one_shot_provider=once,
-                    live_provider=self.provider("live"), one_shot_model=self.one_shot_model, live_model=self.live_model)
+        data.update(one_shot_ocr=self.ocr_for("one_shot"), live_ocr=self.live_ocr, one_shot_provider=provider,
+                    live_provider=provider, one_shot_model=model, live_model=model)  # older builds: one per mode
         return data
 
 
