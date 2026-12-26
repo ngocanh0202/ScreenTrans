@@ -40,4 +40,13 @@ class ProfileLogicTest {
         val all = ProfileLogic.ignoreMask(intArrayOf(0, 0, 640, 160), listOf(intArrayOf(0, 0, 640, 160)), 4, 1)
         assertContentEquals(BooleanArray(4), all)
     }
+
+    @Test
+    fun `the home page follows Live, then the manual choice, then the last translated game`() {
+        assertEquals("live", ProfileLogic.homeGame("live", "manual", "last"))
+        assertEquals("manual", ProfileLogic.homeGame(null, "manual", "last"))
+        assertEquals("last", ProfileLogic.homeGame("", "", "last"))
+        assertEquals(Profile.DEFAULT_ID, ProfileLogic.homeGame(null, "", ""))
+        assertEquals(Profile.DEFAULT_ID, ProfileLogic.homeGame(null, null, null))
+    }
 }

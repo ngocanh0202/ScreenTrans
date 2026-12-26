@@ -4,6 +4,7 @@ import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.content.Intent
 
 import android.os.Process
 import dev.screentrans.core.profile.Profile
@@ -103,6 +104,12 @@ class GameDetector(private val context: Context) {
         return ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName) ==
             AppOpsManager.MODE_ALLOWED
     }
+
+    /** Is [id] a home screen? (The manifest's <queries> lets Android 11+ answer.) */
+    @Suppress("DEPRECATION")  // the flags overload needs API 33; minSdk is 29
+    fun isHome(id: String): Boolean = context.packageManager
+        .queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
+        .any { it.activityInfo?.packageName == id }
 
     fun current(): String? {
         if (!hasAccess()) return null

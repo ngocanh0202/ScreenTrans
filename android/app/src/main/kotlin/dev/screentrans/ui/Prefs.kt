@@ -115,6 +115,16 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("save_pairs", false)
         set(v) = sp.edit().putBoolean("save_pairs", v).apply()
 
+    /** "Lưu lịch sử": keep translated sentences on the device. Change it with AppHistory.setSaving (the open store). */
+    var saveHistory: Boolean
+        get() = sp.getBoolean("save_history", true)
+        set(v) = sp.edit().putBoolean("save_history", v).apply()
+
+    /** The game translated last ("" = none yet), never the home screen. */
+    var lastGame: String
+        get() = sp.getString("last_game", "") ?: ""
+        set(v) = sp.edit().putString("last_game", v).apply()
+
     /** Characters sent to remote engines per day. */
     var dailyLimit: Int
         get() = sp.getInt("llm_daily_limit", 50_000)

@@ -8,6 +8,9 @@ import android.view.View
 import android.widget.PopupMenu
 import android.widget.Toast
 import dev.screentrans.core.Layout
+import dev.screentrans.core.backup.BackupError
+import dev.screentrans.core.backup.flushForBackup
+import dev.screentrans.core.backup.restoreBackup
 import dev.screentrans.core.llm.DEFAULT_MODELS
 import dev.screentrans.core.llm.NAMES
 import dev.screentrans.core.llm.SUGGESTED_MODELS
@@ -39,6 +42,7 @@ import dev.screentrans.ui.SettingsValues
 import dev.screentrans.ui.TermsPanel
 import dev.screentrans.ui.addConnectionHeading
 import dev.screentrans.ui.choiceText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -224,6 +228,15 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             ?: CatalogItem("local", model, "offline", modelName(model), "missing", "")  // not in any list read yet
         val (shown, reason) = InUse.resolve(item, chosen, defaultModelId())
         return InUse.line(translatorDisplay(shown), reason)
+    }
+
+    /** What the engine will call [p]'s translator for [mode] (EngineEvent.Used), before it has run it. Any thread. */
+    fun translatorLabel(p: Profile, mode: String): String {
+        val (provider, model) = choice(p, mode)
+        return when {
+            provider == "local" -> model.takeIf { it == AppEngine.MODEL_ID || modelStore.dirFor(it) != null }
+            else -> NAMES[provider]?.takeIf { keyVault.has(provider) && (provider != "kaggle" || prefs.kaggleUrl.isNotBlank()) }
+        } ?: defaultModelId()
     }
 
     /** The home page's translator menu for [mode]: every catalog item under its group heading, with its status. */
@@ -575,22 +588,24 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             return true
         }
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    if (requestCode == REQ_BACKUP) {
-                        context.contentResolver.openOutputStream(uri)!!.use { backupStore().writeZip(it) }
-                    } else {
-                        context.contentResolver.openInputStream(uri)!!.use { backupStore().restore(it) }
-                    }
+            dataMessage = try {
+                if (requestCode == REQ_BACKUP) {
+                    withContext(AppHistory.dispatcher) { flushForBackup(AppHistory.store(context)) }
+                    withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri)!!.use { backupStore().writeZip(it) } }
+                    "Đã sao lưu. Giữ file zip này để khôi phục khi cài lại app."
+                } else {
+                    // read first: the history waits while its files are replaced, and the zip may come from the network
+                    val zip = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }
+                    withContext(AppHistory.dispatcher) { restoreBackup(AppHistory.store(context), backupStore(), zip.inputStream()) }
+                    "Đã khôi phục xong — hãy đóng và mở lại app (khóa LLM cần nhập lại)."
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: BackupError) {
+                "Lỗi: ${e.message}"
+            } catch (e: Throwable) {  // not its message: it can hold a file name, which can be a game
+                if (requestCode == REQ_BACKUP) "Lỗi: không sao lưu được." else "Lỗi: không khôi phục được."
             }
-            dataMessage = result.fold(
-                onSuccess = {
-                    if (requestCode == REQ_BACKUP) "Đã sao lưu. Giữ file zip này để khôi phục khi cài lại app."
-                    else "Đã khôi phục xong — hãy đóng và mở lại app (khóa LLM cần nhập lại)."
-                },
-                onFailure = { "Lỗi: ${it.message}" },
-            )
             renderData()
         }
         return true

@@ -1,7 +1,6 @@
 package dev.screentrans.core.backup
 
 import java.io.File
-import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipEntry
@@ -45,14 +44,14 @@ class Backup(private val filesDir: File, private val sharedPrefsFile: File) {
             while (e != null) {
                 if (!e.isDirectory) {
                     val name = e.name
-                    if (!safe(name)) throw IOException("Entry không hợp lệ: $name")
+                    if (!safe(name)) throw BackupError("File zip không hợp lệ.")  // not the name: it can be a game
                     entries += name to zip.readBytes()
                 }
                 e = zip.nextEntry
             }
         }
         if (entries.none { it.first == "shared_prefs/${sharedPrefsFile.name}" || it.first.startsWith("profiles/") }) {
-            throw IOException("File zip không phải bản sao lưu ScreenTrans.")
+            throw BackupError("File zip không phải bản sao lưu ScreenTrans.")
         }
         for ((name, bytes) in entries) {
             val target = if (name.startsWith("shared_prefs/")) {

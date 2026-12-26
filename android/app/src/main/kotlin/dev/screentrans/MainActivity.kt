@@ -279,6 +279,7 @@ class MainActivity : Activity() {
         super.onStop()
         actionAfterBackground?.let(CaptureService::runDashboard)
         actionAfterBackground = null
+        AppHistory.flushSoon()
     }
 
     override fun onDestroy() {

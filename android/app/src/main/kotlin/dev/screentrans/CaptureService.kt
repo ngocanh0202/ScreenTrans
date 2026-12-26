@@ -96,6 +96,8 @@ class CaptureService : Service() {
         if (current === this) current = null
         controller?.stop()
         controller = null
+        _lastCapture.value = null  // after the controller: nothing can set it again
+        AppHistory.flushSoon()
         projection?.unregisterCallback(projectionCallback)
         projection?.stop()
         projection = null
@@ -119,6 +121,14 @@ class CaptureService : Service() {
         private val _inUse = MutableStateFlow(InUseState())
         /** What each mode's last run really used, and why it fell back (the home page's "Đang dùng" lines). */
         val inUse: StateFlow<InUseState> = _inUse
+
+        private val _lastCapture = MutableStateFlow<LastCapture?>(null)
+        /** The frame translated last in this capture session, with its translations; null when capture is off. */
+        val lastCapture: StateFlow<LastCapture?> = _lastCapture
+
+        internal fun keepCapture(capture: LastCapture) {
+            _lastCapture.value = capture
+        }
 
         internal fun reportUsed(mode: String, ocr: String, translator: String) = _inUse.update { s ->
             s.copy(used = s.used + listOfNotNull(

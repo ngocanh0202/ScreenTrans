@@ -32,6 +32,7 @@ interface LiveHost {
 const val KEPT_FINAL_MS = 1500
 /** The block of a region showing a passage of the game's subtitles (phụ đề dịch sẵn). */
 const val SUBS = "subs"
+const val TOLD_MAX = 200   // reported sentences a block remembers before it forgets those it no longer shows
 const val KNOWN_MAX = 500  // translations remembered by source sentence (shown again at once, no engine job)
 
 class LiveSession(
@@ -41,6 +42,8 @@ class LiveSession(
     areaMinIntervalMs: Int = 1000,
     areaMaxBlocks: Int = 30,
     private val host: LiveHost,
+    /** (source, translation, "text" | "subtitle"): a finished sentence is shown, once per block. Main thread. */
+    private val onSentence: (String, String, String) -> Unit = { _, _, _ -> },
 ) {
     private class BlockState {
         var kind = Kind.TEXT
@@ -56,6 +59,8 @@ class LiveSession(
         var angle = 0f       // tilted text
         var subs = false     // a passage of the game's subtitles (drawn as it is, never translated)
         var entry = -1       // which passage (subs only)
+        val told = HashSet<Pair<Int, String>>()  // (index, source) given to onSentence
+        var passage: Pair<String, String>? = null  // the whole passage (en, vi), given to onSentence (subs only)
     }
 
     private data class Item(val region: Int, val key: String, val index: Int, val source: String)
@@ -143,15 +148,21 @@ class LiveSession(
             dropSubtitle(i)
             val d = trackers[i].update(seen)
             val carry = HashMap<String, String>()  // translations of blocks that only got a new key
+            val told = HashSet<String>()  // those of them already reported
             for (b in d.removed) {
-                blocks.remove(i to b.key)?.shown?.values?.forEach { (src, tr) -> carry[src] = tr }
+                blocks.remove(i to b.key)?.let { old ->
+                    for ((k, shown) in old.shown) {
+                        carry[shown.first] = shown.second
+                        if (k to shown.first in old.told) told += shown.first
+                    }
+                }
                 host.removeBlock(i, b.key)
                 changedOverlay()
             }
             // same text for KEPT_FINAL_MS: stopped typing, even while the screen animates (and not just faded in)
             val kept = d.kept.filter { b -> blocks[i to b.key]?.let { nowMs - it.stableSince >= KEPT_FINAL_MS } == true }
                 .map { it.key }.toSet()
-            for (b in d.added + d.grown + d.kept) request += updateBlock(i, b.key, b.paragraph, final || b.key in kept, carry, nowMs)
+            for (b in d.added + d.grown + d.kept) request += updateBlock(i, b.key, b.paragraph, final || b.key in kept, carry, told, nowMs)
         }
         request(request)
     }
@@ -179,6 +190,12 @@ class LiveSession(
         st.sentences = listOf(found.match.text)
         st.done = 1
         draw(i, SUBS)
+        val entry = subtitles?.file?.entries?.getOrNull(found.match.entry) ?: return
+        val passage = entry.en to entry.vi  // the texts, not the entry number: another file may be attached meanwhile
+        if (st.passage != passage) {
+            st.passage = passage
+            onSentence(passage.first, passage.second, "subtitle")
+        }
     }
 
     private fun dropSubtitle(i: Int) {
@@ -241,7 +258,8 @@ class LiveSession(
         request(m + newest.filter { it !in m && (it.region to it.key) in blocks })
     }
 
-    private fun updateBlock(i: Int, key: String, p: Paragraph, final: Boolean, carry: Map<String, String>, nowMs: Int): List<Item> {
+    private fun updateBlock(i: Int, key: String, p: Paragraph, final: Boolean, carry: Map<String, String>,
+                            told: Set<String>, nowMs: Int): List<Item> {
         val st = blocks.getOrPut(i to key) { BlockState() }
         st.kind = p.kind
         // OCR line heights / boxes jitter between reads: translations jumped up and down and changed size
@@ -263,10 +281,15 @@ class LiveSession(
             k >= st.sentences.size || SentenceGate.ocrKey(st.sentences[k]) != SentenceGate.ocrKey(st.shown.getValue(k).first)
         }
         for (k in 0 until st.done) {
-            val tr = carry[st.sentences[k]] ?: known[st.sentences[k]]
-            if (k !in st.shown && tr != null) st.shown[k] = st.sentences[k] to tr
+            val src = st.sentences[k]
+            val tr = carry[src] ?: known[src]
+            if (k !in st.shown && tr != null) {
+                st.shown[k] = src to tr
+                if (src in told) st.told += k to src
+            }
         }
         draw(i, key)
+        report(st)
         return (0 until st.done).map { Item(i, key, it, st.sentences[it]) }
             .filter { it.index !in st.shown && it !in inflight }
     }
@@ -281,6 +304,16 @@ class LiveSession(
         st.drawnBox = st.box.copyOf()
         if (text.isEmpty()) host.removeBlock(i, key) else host.setBlock(i, key, text, st.box, st.kind, st.lineHeight, st.angle, st.linePitch)
         changedOverlay()
+    }
+
+    /** Tell onSentence about the sentences [draw] shows, once per (block, index, source). Runs on every read. */
+    private fun report(st: BlockState) {
+        if (st.kind != Kind.TEXT || st.subs) return  // a name may have been read as text before
+        for (k in 0 until st.done) {
+            val (source, translation) = st.shown[k] ?: continue
+            if (st.told.add(k to source)) onSentence(source, translation, "text")
+        }
+        if (st.told.size > TOLD_MAX) st.told.retainAll(st.shown.map { (k, v) -> k to v.first }.toSet())
     }
 
     private fun changedOverlay() {
@@ -301,7 +334,10 @@ class LiveSession(
             remember(item.source, st.shown.getValue(item.index).second)
             touched += item.region to item.key
         }
-        touched.forEach { (i, key) -> draw(i, key) }
+        touched.forEach { (i, key) ->
+            draw(i, key)
+            blocks[i to key]?.let(::report)
+        }
         lastSegments = flat
     }
 
@@ -311,6 +347,17 @@ class LiveSession(
             st.shown[k]?.let { (src, tr) -> Segment(Kind.TEXT, src, tr, st.box[0], st.box[1], st.box[2], st.box[3]) }
         }
     }
+
+    /** What is drawn over the frame now: one segment per block, names without a translation (as in a one-shot result). */
+    fun drawnSegments(): List<Segment> = blocks.values.filter { it.drawn.isNotEmpty() }.map { st ->
+        val name = st.kind == Kind.NAME
+        val shown = if (name || st.subs) emptyList() else (0 until st.done).mapNotNull { st.shown[it] }
+        Segment(st.kind, st.sentences.joinToString(" "), st.drawn.takeIf { !name }, st.box[0], st.box[1], st.box[2], st.box[3],
+            st.angle, st.lineHeight, st.linePitch, shown, st.passage.takeIf { st.subs })
+    }
+
+    /** Tests only: the most sentences one block remembers as reported. */
+    internal fun toldMax(): Int = blocks.values.maxOfOrNull { it.told.size } ?: 0
 
     /** The user fixed a sentence: redraw every block showing it. */
     fun applyCorrection(source: String, corrected: String) {

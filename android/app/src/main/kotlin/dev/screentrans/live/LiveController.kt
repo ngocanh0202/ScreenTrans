@@ -67,6 +67,7 @@ class LiveController(
     private var style = "match"
     private val frames = HashMap<Int, Bitmap>()      // OCR job -> the frame it reads (to sample colours)
     private var lastOcrFrame: Bitmap? = null
+    private var shown: (Bitmap) -> Unit = {}
     private val styles = HashMap<String, BlockStyle>()
     private val drawnStyles = HashMap<String, BlockStyle>()
     private val regionStyles = HashMap<Int, BlockStyle>()
@@ -121,12 +122,15 @@ class LiveController(
 
     /**
      * [scopeName]: "screen" ([regionsPx] = the whole screen) or "region"; [ignorePx]: parts left out of the
-     * change detection (blinking arrow, animated HUD); [params]: from the game profile.
+     * change detection (blinking arrow, animated HUD); [params]: from the game profile; [onSentence]: see
+     * [LiveSession]; [onShown]: the frame read last (nobody changes it) and what is drawn over it, after every change.
      */
     fun start(regionsPx: List<IntArray>, scopeName: String, ignorePx: List<IntArray> = emptyList(),
               params: LiveParams = LiveParams(partialIntervalMs = 500), styleName: String = "match",
               textScale: Float = 1f, growLong: Boolean = true, dim: Float = dev.screentrans.core.Layout.DEFAULT_DIM,
-              subtitles: dev.screentrans.core.subtitles.SubtitleIndex? = null) {
+              subtitles: dev.screentrans.core.subtitles.SubtitleIndex? = null,
+              onSentence: (source: String, translation: String, kind: String) -> Unit = { _, _, _ -> },
+              onShown: (frame: Bitmap, segments: List<Segment>, regions: List<IntArray>) -> Unit = { _, _, _ -> }) {
         stop()
         style = styleName
         regions = regionsPx
@@ -137,9 +141,13 @@ class LiveController(
         blackReported = false
         sawGame = false
         startedAt = SystemClock.uptimeMillis()
-        val s = LiveSession(params, scopeName, regionsPx.size, host = this)
+        val s = LiveSession(params, scopeName, regionsPx.size, host = this, onSentence = onSentence)
         s.subtitles = subtitles  // phụ đề dịch sẵn: passages of the game's subtitles are drawn, not translated
         session = s
+        shown = { frame ->
+            val drawn = s.drawnSegments()
+            if (drawn.any { it.translation != null }) onShown(frame, drawn, if (scopeName == "screen") emptyList() else regionsPx)
+        }
         val l = LiveAreaLayer(context)
         overlays.add(l, overlays.params(MATCH_PARENT, MATCH_PARENT, touchable = false))
         l.scale = textScale
@@ -182,6 +190,7 @@ class LiveController(
         regionStyles.clear()
         cellFonts.clear()
         lastOcrFrame = null
+        shown = {}
         if (capturing) hideOthers(false)
         capturing = false
     }
@@ -357,11 +366,14 @@ class LiveController(
                     r.joinToString(" / ") { "${it.kind} \"${it.text}\" @${it.left.toInt()},${it.top.toInt()}-${it.right.toInt()},${it.bottom.toInt()} h${it.lineHeight.toInt()}" }
                 })
                 frames.remove(e.jobId)?.let { lastOcrFrame = it }
+                val mine = s.owns(e.jobId)
                 s.onOcrDone(e.jobId, e.paragraphs)
+                if (mine) lastOcrFrame?.let(shown)
             }
             is EngineEvent.Partial -> {
                 if (s.owns(e.jobId)) log("partial ${e.jobId}: " + e.segments.flatten().joinToString(" | ") { "\"${it.source}\" → \"${it.translation}\"" })
                 s.onPartial(e.jobId, e.segments)
+                if (s.owns(e.jobId)) lastOcrFrame?.let(shown)
             }
             is EngineEvent.Done -> s.onJobEnded(e.jobId)
             is EngineEvent.JobFailed -> {

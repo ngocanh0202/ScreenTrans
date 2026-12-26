@@ -427,8 +427,8 @@ class TranslationEngine<I>(
             } else {
                 b.pipeline.translateParagraphs(paragraphs)
             }
+            if (segments.isNotEmpty() && ocrLabel != null) reportUsed(b, ONE_SHOT, ocrLabel)  // first: Done records it
             _events.tryEmit(EngineEvent.Done(job.id, segments))
-            if (segments.isNotEmpty() && ocrLabel != null) reportUsed(b, ONE_SHOT, ocrLabel)
         } catch (e: Throwable) {
             _events.tryEmit(EngineEvent.JobFailed(job.id, e.message ?: e.javaClass.simpleName))
         }

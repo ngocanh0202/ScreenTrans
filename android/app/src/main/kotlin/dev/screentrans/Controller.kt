@@ -21,11 +21,13 @@ import dev.screentrans.core.EngineJob
 import dev.screentrans.core.EngineState
 import dev.screentrans.core.CaptureProbe
 import dev.screentrans.core.Frames
+import dev.screentrans.core.LatestOnly
 import dev.screentrans.core.Layout
 import dev.screentrans.core.RelRect
 import dev.screentrans.core.SUPERSEDED
 import dev.screentrans.core.TranslationEngine
 import dev.screentrans.engine.AppEngine
+import dev.screentrans.core.history.HistoryRecorder
 import dev.screentrans.core.live.LiveParams
 import dev.screentrans.core.profile.Profile
 import dev.screentrans.core.profile.ProfileLogic
@@ -56,6 +58,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import screentrans.text.Kind
 import screentrans.text.Segment
 import screentrans.text.normalizeText
@@ -67,6 +70,7 @@ import java.util.concurrent.Executors
  * Everything the service shows: bubble -> menu -> capture (overlays hidden) -> engine -> results.
  * Lives on the main thread; OCR + translation run on the engine's single thread.
  */
+private const val KEEP_CAPTURE_MS = 2_000L
 private const val BLOCKED = "Game này chặn chụp màn hình (FLAG_SECURE), không dịch được."
 
 class Controller(
@@ -101,6 +105,19 @@ class Controller(
     private var liveGame: String? = null
     private val subtitles = dev.screentrans.core.subtitles.SubtitleStore(java.io.File(context.filesDir, "subtitles"))
     private var lastSegments: List<Segment> = emptyList()  // last one-shot result, for "Sửa"
+    private var lastSegmentsGame: String? = null           // the game it belongs to
+    private var layerGame: String? = null                  // the same for the full-screen layer
+    /** A one-shot job until it ends: the game it was sent for, and what the home page's picture is made of. */
+    private class OneShot(val game: String, val frame: Bitmap, val regions: List<IntArray>) {
+        val shown = mutableListOf<Segment>()  // full screen: what the layer shows so far
+    }
+    private val oneShots = HashMap<Int, OneShot>()
+    private val history = HistoryRecorder(AppHistory::post, { AppHistory.store(context) },
+        used = { mode -> CaptureService.inUse.value.used[mode to "translator"] }, translated = ::rememberGame)
+    /** Full-size frames offered here are shrunk off the main thread; Live offers one after every read. */
+    private val captures = LatestOnly<LastCapture>(scope, KEEP_CAPTURE_MS, SystemClock::uptimeMillis) { full ->
+        withContext(Dispatchers.Default) { full.shrunk() }?.let { CaptureService.keepCapture(it) }
+    }
     private var correctView: View? = null
     // Live notices are toasts: a result card would pause Live until it is closed.
     private val live = LiveController(context, scope, capturer, engine, overlays, newId = { nextId++ },
@@ -451,6 +468,7 @@ class Controller(
             regionsPx = px
             regionJob = nextId++
             if (cap.looksBlack) maybeBlocked.add(regionJob)
+            sent(regionJob, p, OneShot(p.id, frame, px))
             engine.submit(EngineJob(regionJob, fullScreen = false, image = frame, regions = px))
             when (val s = engine.state.value) {
                 is EngineState.Failed -> showCard(px.first(), s.message, true)
@@ -464,13 +482,14 @@ class Controller(
         }
     }
 
-    private fun showRegionResults(segments: List<Segment>) {
+    private fun showRegionResults(segments: List<Segment>, game: String?) {
         fun inside(seg: Segment, r: IntArray): Boolean {
             val cx = (seg.left + seg.right) / 2
             val cy = (seg.top + seg.bottom) / 2
             return cx >= r[0] && cx < r[2] && cy >= r[1] && cy < r[3]
         }
         lastSegments = segments
+        lastSegmentsGame = game
         var first = true
         for (r in regionsPx) {
             val mine = segments.filter { inside(it, r) }
@@ -479,6 +498,25 @@ class Controller(
             first = false
         }
         if (first) showCard(regionsPx.firstOrNull(), null, segments = emptyList())  // no text anywhere
+    }
+
+    // ---- history --------------------------------------------------------------------------------
+    private fun sent(jobId: Int, p: Profile, job: OneShot) {
+        oneShots[jobId] = job
+        history.sent(jobId, p.id) { screens.translatorLabel(p, Profile.ONE_SHOT) }
+    }
+
+    /** The one-shot result [segments] is on screen: into the history and the home page's picture. */
+    private fun shown(jobId: Int, job: OneShot?, segments: List<Segment>) {
+        history.done(jobId, segments)
+        if (job != null && segments.any { !it.translation.isNullOrEmpty() }) {
+            captures.offer(LastCapture(job.game, job.frame, segments, job.regions))
+        }
+    }
+
+    /** History thread. */
+    private fun rememberGame(game: String) {
+        if (game != prefs.lastGame && !detector.isHome(game)) prefs.lastGame = game
     }
 
     // ---- live -----------------------------------------------------------------------------------
@@ -541,9 +579,13 @@ class Controller(
         val params = LiveParams(intervalMs = p.intervalMs, settleMs = p.settleMs,
             changeThreshold = p.changeThreshold.toFloat(), partialIntervalMs = 500)
         val ignorePx = ProfileLogic.ignoreOf(p).map { it.toPx(capturer.width, capturer.height) }
+        val onSentence = history.live(p.id) { screens.translatorLabel(p, Profile.LIVE) }
+        val onShown = { frame: Bitmap, segments: List<Segment>, regions: List<IntArray> ->
+            captures.offer(LastCapture(p.id, frame, segments, regions))
+        }
         if (p.scope == "screen") {
             live.start(listOf(intArrayOf(0, 0, capturer.width, capturer.height)), "screen", ignorePx, params, p.style,
-                prefs.textScale, prefs.longText != "shrink", prefs.dim, subtitles.index(p.id))
+                prefs.textScale, prefs.longText != "shrink", prefs.dim, subtitles.index(p.id), onSentence, onShown)
             bubble.live = true
             onLiveChanged(true)
             return
@@ -557,7 +599,7 @@ class Controller(
             return
         }
         live.start(px, "region", ignorePx, params, p.style, prefs.textScale, prefs.longText != "shrink", prefs.dim,
-            subtitles.index(p.id))
+            subtitles.index(p.id), onSentence, onShown)
         bubble.live = true
         onLiveChanged(true)
     }
@@ -581,11 +623,12 @@ class Controller(
     }
 
     private fun editLast() {
-        val segments = live.shownSegments().ifEmpty { lastSegments }
-        openCorrect(segments)
+        val segments = live.shownSegments()
+        if (segments.isNotEmpty()) openCorrect(segments, liveGame) else openCorrect(lastSegments, lastSegmentsGame)
     }
 
-    private fun openCorrect(segments: List<Segment>) {
+    /** [game]: the one the sentences belong to; another may be in front when the user saves. */
+    private fun openCorrect(segments: List<Segment>, game: String?) {
         val editable = sentenceSegments(segments)  // both ways in (Sửa bản dịch, the card's button) come through here
         if (editable.none { !it.translation.isNullOrEmpty() }) {
             showCard(null, "Chưa có bản dịch nào để sửa.")
@@ -596,7 +639,7 @@ class Controller(
         lateinit var v: CorrectView
         v = CorrectView(context, editable, commonWords, knownTerms(profile().id), onDone = { fixes, terms ->
             overlays.remove(v); correctView = null; syncLivePause()
-            saveCorrections(fixes, terms)
+            saveCorrections(fixes, terms, game)
         }, onCancel = { overlays.remove(v); correctView = null; syncLivePause() })
         val w = (capturer.width * 0.9f).toInt()
         val h = (capturer.height * 0.8f).toInt()
@@ -607,7 +650,7 @@ class Controller(
         syncLivePause()
     }
 
-    private fun saveCorrections(fixes: List<Fix>, terms: List<Pair<String, String?>>) {
+    private fun saveCorrections(fixes: List<Fix>, terms: List<Pair<String, String?>>, game: String?) {
         if (fixes.isEmpty() && terms.isEmpty()) return
         val id = if (live.running) liveGame ?: gameId() else gameId()
         val p = profile(id)
@@ -619,6 +662,7 @@ class Controller(
             control = EngineControl.Correct(fixes.map { it.source to it.corrected }, terms)))
         fixes.forEach { live.applyCorrection(it.source, it.corrected) }
         val fixed = fixes.associate { it.source to it.corrected }
+        history.edited(game ?: id, fixed)
         lastSegments = lastSegments.map { replaceTranslation(it, fixed) }
         showCard(null, "Đã lưu ${fixes.size} câu sửa" + if (terms.isEmpty()) "." else " và ${terms.size} thuật ngữ.")
     }
@@ -725,16 +769,18 @@ class Controller(
                 styleFrame = frame.takeIf { profile.style == "match" }, dim = prefs.dim)
             overlays.add(l, overlays.params(MATCH_PARENT, MATCH_PARENT))
             layer = l
+            layerGame = profile.id
             syncLivePause()
             (engine.state.value as? EngineState.Failed)?.let { l.finish(); showCard(null, it.message, true) }
             showLoadingStages()
+            sent(fullJob, profile, OneShot(profile.id, frame, emptyList()))
             engine.submit(EngineJob(fullJob, fullScreen = true, image = frame))
         }
     }
 
     private fun showDetail(seg: Segment) {
         val r = intArrayOf(seg.left.toInt(), seg.top.toInt(), seg.right.toInt(), seg.bottom.toInt())
-        showCard(r, null, false, listOf(seg), showSource = true)
+        showCard(r, null, false, listOf(seg), showSource = true, game = layerGame)
     }
 
     // ---- capture --------------------------------------------------------------------------------
@@ -765,11 +811,12 @@ class Controller(
     private fun showCard(
         region: IntArray?, message: String?, error: Boolean = false,
         segments: List<Segment>? = null, showSource: Boolean = false, replace: Boolean = true,
+        game: String? = lastSegmentsGame,
     ) {
         if (replace) closeCards()
         lateinit var c: ResultCard
         c = ResultCard(context, dim = prefs.dim, onClose = { overlays.remove(c); cards.remove(c); syncLivePause() },
-            onEdit = if (segments.isNullOrEmpty()) null else { segs -> openCorrect(segs) })
+            onEdit = if (segments.isNullOrEmpty()) null else { segs -> openCorrect(segs, game) })
         if (segments != null) c.showSegments(segments, showSource) else c.showMessage(message ?: "", error)
         val maxW = (capturer.width * 0.9f).toInt()
         val maxH = (capturer.height * 0.8f).toInt()  // long text scrolls inside the card
@@ -796,28 +843,43 @@ class Controller(
 
     private fun onEvent(e: EngineEvent) {
         when (e) {
-            is EngineEvent.SegmentReady -> if (e.jobId == fullJob) layer?.add(e.segment)
+            is EngineEvent.SegmentReady -> if (e.jobId == fullJob) {
+                layer?.add(e.segment)
+                oneShots[e.jobId]?.shown?.add(e.segment)
+            }
             is EngineEvent.Done -> {
+                val job = oneShots.remove(e.jobId)
                 val blocked = Frames.reportBlocked(
                     mostlyBlack = maybeBlocked.remove(e.jobId), textFound = e.segments.any { it.kind == Kind.TEXT },
                 )
                 when (e.jobId) {
                     regionJob -> {
                         regionJob = -1
-                        if (blocked) showCard(regionsPx.firstOrNull(), BLOCKED, true) else showRegionResults(e.segments)
+                        if (blocked) showCard(regionsPx.firstOrNull(), BLOCKED, true) else showRegionResults(e.segments, job?.game)
+                        shown(e.jobId, job, e.segments)
                     }
                     fullJob -> {
                         fullJob = -1
                         lastSegments = e.segments
+                        lastSegmentsGame = job?.game
                         layer?.finish()
                         if (blocked) showCard(null, BLOCKED, true)
+                        shown(e.jobId, job, e.segments)
                     }
+                    else -> history.dropped(e.jobId)  // a newer press replaced it: not shown
                 }
             }
-            is EngineEvent.JobFailed -> when {
-                e.why == SUPERSEDED -> Unit
-                e.jobId == regionJob -> { regionJob = -1; showCard(regionsPx.firstOrNull(), e.why, true) }
-                e.jobId == fullJob -> { fullJob = -1; layer?.finish(); showCard(null, e.why, true) }
+            is EngineEvent.JobFailed -> {
+                val job = oneShots.remove(e.jobId)
+                when {
+                    e.why == SUPERSEDED -> Unit
+                    e.jobId == regionJob -> { regionJob = -1; showCard(regionsPx.firstOrNull(), e.why, true) }
+                    e.jobId == fullJob -> {
+                        fullJob = -1; layer?.finish(); showCard(null, e.why, true)
+                        shown(e.jobId, job, job?.shown.orEmpty())  // what was translated before stays on screen
+                    }
+                }
+                history.dropped(e.jobId)
             }
             is EngineEvent.Notice -> android.widget.Toast.makeText(context, e.message, android.widget.Toast.LENGTH_LONG).show()
             is EngineEvent.Used -> CaptureService.reportUsed(e.mode, e.ocr, e.translator)

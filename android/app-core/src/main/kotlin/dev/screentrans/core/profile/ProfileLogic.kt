@@ -12,6 +12,10 @@ object ProfileLogic {
             ?: foreground?.takeIf { it.isNotEmpty() && it != own }
             ?: Profile.DEFAULT_ID
 
+    /** The home page's game: the running Live's, else the one picked by hand, else the one translated last. */
+    fun homeGame(liveGame: String?, manual: String?, last: String?): String =
+        listOf(liveGame, manual, last).firstOrNull { !it.isNullOrEmpty() } ?: Profile.DEFAULT_ID
+
     /** Phase 3-4a kept the regions and the Live mode in SharedPreferences: they become the default profile. */
     fun migratePrefs(regions: List<RelRect>, liveScope: String): Profile =
         withRegions(Profile(Profile.DEFAULT_ID, "Mặc định", scope = if (liveScope == "screen") "screen" else "region"), regions)

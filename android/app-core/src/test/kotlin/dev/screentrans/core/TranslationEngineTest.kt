@@ -486,6 +486,8 @@ class TranslationEngineTest {
         assertEquals(EngineEvent.Used("one_shot", "PP-OCRv5", "fake"), used.first())
         assertEquals(EngineEvent.Used("live", "ML Kit", "big"), used.last())
         assertTrue(used.any { it.mode == "live" && it.ocr == "ML Kit" })
+        // the history names the translator of a one-shot result: it must be known when the result arrives
+        assertTrue(events.indexOf(used.first()) < events.indexOfFirst { it is EngineEvent.Done && it.jobId == 2 })
     }
 
     @Test

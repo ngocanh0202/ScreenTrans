@@ -563,4 +563,171 @@ class LiveSessionTest {
         read(s, h, 100, para("He never missed a single evening."))  // a shorter passage in the same place
         assertEquals(listOf(0f, 0f, 300f, 20f), h.boxes.getValue("0:subs").toList())
     }
+
+    // ---- history: every finished sentence that is shown is reported once ---------------------------------------
+    /** A running session, `read(paragraphs)` for one OCR result, and the reported sentences. */
+    private inner class Reporting(regions: Int = 1) {
+        val h = Host()
+        val told = mutableListOf<Triple<String, String, String>>()
+        val s = LiveSession(params, "region", regions, host = h, onSentence = { a, b, c -> told += Triple(a, b, c) })
+        private var ids = 900
+
+        fun read(vararg paras: Paragraph, final: Boolean = true) {
+            s.debugExpectOcr(++ids, final)
+            s.onOcrDone(ids, listOf(paras.toList()))
+        }
+
+        fun translateLast() = translate(s, h.translate.last())
+        val sources get() = told.map { it.first }
+    }
+
+    private fun name(text: String) = Paragraph(Kind.NAME, text, listOf(text), 0f, 0f, 300f, 20f)
+
+    @Test
+    fun `shown sentences are reported once in reading order`() = with(Reporting()) {
+        read(para("Hello there. Go north."), para("Mind the gap.", 40f))
+        assertTrue(told.isEmpty())  // nothing is shown yet
+        translateLast()
+        assertEquals(listOf(Triple("Hello there.", "VI Hello there.", "text"), Triple("Go north.", "VI Go north.", "text"),
+            Triple("Mind the gap.", "VI Mind the gap.", "text")), told)
+        repeat(5) { read(para("Hello there. Go north."), para("Mind the gap.", 40f)) }
+        assertEquals(3, told.size)
+    }
+
+    @Test
+    fun `a sentence still typing is not reported`() = with(Reporting()) {
+        read(para("Hello there. Go nor"), final = false)
+        translateLast()
+        assertEquals(listOf("Hello there."), sources)
+        read(para("Hello there. Go north."))
+        translateLast()
+        assertEquals(listOf("Hello there.", "Go north."), sources)
+    }
+
+    @Test
+    fun `a translation that arrives while its sentence is unfinished again waits`() = with(Reporting()) {
+        read(para("Hello there. Go north"))
+        val first = h.translate.last()
+        read(para("Hello there. Go north"), final = false)  // the last sentence counts as typing again
+        translate(s, first)
+        assertEquals(listOf("VI Hello there."), h.blocks.values.toList())
+        assertEquals(listOf("Hello there."), sources)
+        read(para("Hello there. Go north"))
+        assertEquals(listOf("Hello there.", "Go north"), sources)
+    }
+
+    @Test
+    fun `a sentence known from before is reported too`() = with(Reporting()) {
+        read(para("Hello there."))
+        translateLast()
+        read(para("Mind the gap."))
+        translateLast()
+        val sent = h.translate.size
+        read(para("Hello there."))  // the line is back: shown from memory, no job
+        assertEquals(sent, h.translate.size)
+        assertEquals(listOf("Hello there.", "Mind the gap.", "Hello there."), sources)
+    }
+
+    @Test
+    fun `a block that moved is not reported again`() = with(Reporting()) {
+        read(para("Hello there. Go north."))
+        translateLast()
+        read(para("Hello there. Go north.", 200f))  // too far for the tracker: the same text under a new key
+        assertEquals(listOf("VI Hello there. VI Go north."), h.blocks.values.toList())
+        assertEquals(2, told.size)
+    }
+
+    @Test
+    fun `a sentence that returns in a new block is reported again`() = with(Reporting()) {
+        for (text in listOf("Hello there. Go north.", "Hello there. Go south.")) {  // one block, its last word changes
+            read(para(text))
+            translateLast()
+        }
+        assertEquals(1, h.blocks.size)
+        assertEquals(3, told.size)
+        read(para("Go north."))  // the block goes; what it showed two reads ago is back under a new key
+        assertEquals(listOf("VI Go north."), h.blocks.values.toList())
+        assertEquals(listOf("Go north."), sources.drop(3))
+    }
+
+    @Test
+    fun `the memory of reported sentences stays bounded`() = with(Reporting()) {
+        for (i in 0 until 2 * TOLD_MAX + 50) {  // one block whose last sentence keeps changing
+            read(para("Hello there my good old friend. Step ${i}x."))
+            translateLast()
+        }
+        assertEquals(1, h.blocks.size)
+        assertEquals(2 * TOLD_MAX + 51, told.size)
+        assertEquals(told.toSet().size, told.size)
+        assertTrue(s.toldMax() in 1..TOLD_MAX, "told ${s.toldMax()}")
+    }
+
+    @Test
+    fun `names are not reported, also when first read as text`() = with(Reporting()) {
+        read(para("Old Keeper"))  // alone on screen it looks like a line of dialogue
+        val first = h.translate.last()
+        read(name("Old Keeper"), para("Hello there.", 30f))
+        translate(s, first)  // late: the block is a name by now
+        translateLast()
+        assertEquals(listOf("Hello there."), sources)
+    }
+
+    @Test
+    fun `a correction is not a new sentence`() = with(Reporting()) {
+        read(para("Hello there."))
+        translateLast()
+        s.applyCorrection("Hello there.", "Chào bạn.")
+        read(para("Hello there."))
+        assertEquals(1, told.size)
+    }
+
+    @Test
+    fun `a late translation is reported with the users fix`() = with(Reporting()) {
+        read(para("Hello there."))
+        s.applyCorrection("Hello there.", "Chào bạn.")
+        translateLast()
+        assertEquals(listOf(Triple("Hello there.", "Chào bạn.", "text")), told)
+    }
+
+    @Test
+    fun `nothing is reported after Live stopped`() = with(Reporting()) {
+        read(para("Hello there."))
+        val late = h.translate.last()
+        s.stop()
+        translate(s, late)
+        assertTrue(told.isEmpty())
+    }
+
+    @Test
+    fun `a subtitle passage is reported whole and once while it scrolls`() = with(Reporting()) {
+        s.subtitles = subs()
+        val entry = s.subtitles!!.file.entries.single()
+        read(para("The lighthouse keeper climbed the stairs every night."))
+        read(para("He never missed a single evening, even in the storm."))  // scrolled
+        read(para("The lighthouse keeper climbed the stairs every night."))
+        assertEquals(listOf(Triple(entry.en, entry.vi, "subtitle")), told)
+        assertTrue(h.translate.isEmpty())
+        // the user attached another file: its first passage is another text
+        s.subtitles = dev.screentrans.core.subtitles.SubtitleIndex(dev.screentrans.core.subtitles.SubtitleFile("", "", "", listOf(
+            dev.screentrans.core.subtitles.SubtitleEntry("Nobody walked along the quiet harbour today.", "Hôm nay bến cảng vắng."))))
+        read(para("Nobody walked along the quiet harbour today."))
+        assertEquals(listOf(Triple("Nobody walked along the quiet harbour today.", "Hôm nay bến cảng vắng.", "subtitle")), told.drop(1))
+    }
+
+    @Test
+    fun `drawn segments are one per block with their place, names untranslated`() = with(Reporting()) {
+        read(name("Keeper"), para("Hello there. Go north.", 30f).copy(lineHeight = 18f, angle = 5f))
+        assertEquals(listOf("Keeper" to null), s.drawnSegments().map { it.source to it.translation })  // not translated yet
+        translateLast()
+        val text = s.drawnSegments().single { it.kind == Kind.TEXT }
+        assertEquals(Segment(Kind.TEXT, "Hello there. Go north.", "VI Hello there. VI Go north.", 0f, 30f, 300f, 50f, 5f, 18f, 0f,
+            listOf("Hello there." to "VI Hello there.", "Go north." to "VI Go north.")), text)
+        s.subtitles = subs()
+        read(para("He never missed a single evening, even in the storm."))
+        val sub = s.drawnSegments().single()
+        assertEquals("Ông chưa từng bỏ lỡ buổi tối nào, kể cả trong bão.", sub.translation)
+        assertEquals(s.subtitles!!.file.entries.single().let { it.en to it.vi }, sub.passage)
+        s.clearBlocks()
+        assertTrue(s.drawnSegments().isEmpty())
+    }
 }
