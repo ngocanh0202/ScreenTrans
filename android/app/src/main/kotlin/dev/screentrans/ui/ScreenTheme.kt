@@ -2,23 +2,26 @@ package dev.screentrans.ui
 
 import android.content.Context
 import android.graphics.drawable.GradientDrawable
+import dev.screentrans.core.ui.Tokens
 
 /** The same palette as the Windows control window. */
 internal object ScreenTheme {
-    val primary = 0xFFFF9800.toInt()
-    val secondary = 0xFFCC5500.toInt()
-    val accentHover = 0xFFFF5722.toInt()
-    val glow = 0x26FF9800
-    val page = 0xFF121212.toInt()
-    val surface = 0xFF212121.toInt()
-    val elevated = 0xFF2C2C2C.toInt()
-    val border = 0xFF424242.toInt()
-    val text = 0xFFE0E0E0.toInt()
-    val muted = 0xFF9E9E9E.toInt()
-    val onPrimary = page
-    val success = 0xFF2E7D32.toInt()
-    val warning = 0xFFFBC02D.toInt()
-    val error = 0xFFD32F2F.toInt()
+    val primary = color("primary")
+    val secondary = color("secondary")
+    val accentHover = color("accent_hover")
+    val glow = color("bg_glow")
+    val page = color("bg_page")
+    val surface = color("bg_surface")
+    val elevated = color("bg_surface_elevated")
+    val border = color("border")
+    val text = color("text_primary")
+    val muted = color("text_secondary")
+    val onPrimary = color("text_on_primary")
+    val success = color("success")
+    val warning = color("warning")
+    val error = color("error")
+
+    private fun color(name: String): Int = Tokens.COLORS.getValue(name).toInt()
 
     fun textOn(background: Int): Int = if (background == primary || background == warning) onPrimary else text
 
