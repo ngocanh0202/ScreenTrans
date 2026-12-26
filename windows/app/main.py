@@ -15,7 +15,7 @@ from typing import Callable
 
 from PySide6.QtCore import QObject, QProcess, QRect, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QGuiApplication, QIcon
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QMenu, QSystemTrayIcon, QVBoxLayout, QWidget
 
 from app import factory, loading
 from app.capture import capture_region
@@ -28,7 +28,7 @@ from app.gui.subtitles_page import summary as subtitle_summary
 from app.gui.live_overlay import AreaOverlay, DesktopAreaOverlay
 from app.gui.main_window import MainWindow, MainWindowState
 from app.gui.overlay import ResultOverlay, physical_to_logical, screen_for_physical, source_is_covered
-from app.gui.theme import MENU_STYLE
+from app.gui.theme import MENU_STYLE, SPACE
 from app.gui.selector import RegionSelector
 from app.gui.source_picker import READABLE, SelectedCapture
 from app.gui.win32 import cursor_pos_physical, monitor_rect_at
@@ -40,6 +40,7 @@ from app.gui.correct_dialog import CorrectDialog
 from app.gui.models_dialog import ModelsDialog
 from app.gui.terms_dialog import TermsDialog
 from app.gui.update_dialog import UpdateDialog
+from app.gui.widgets import ElidedLabel, EmptyState, SentenceList
 from app.gui.settings_dialog import (
     LONG_TEXT_MODES, OPACITIES, SCALES, SettingsDialog, SettingsValues, load_settings, save_settings,
 )
@@ -301,7 +302,7 @@ class TrayApp(QObject):
 
         options = [(e.name, e.label + ("" if engines.available(e.name) else " — chưa cài"), engines.available(e.name))
                    for e in engines.WINDOWS]
-        self.window = MainWindow(app_icon(), options)
+        self.window = MainWindow(app_icon(), options, data_dir=self._data_dir())
         self.window.translate_region.connect(lambda: self._run_from_window(self.translate_region))
         self.window.translate_fullscreen.connect(lambda: self._run_from_window(self.translate_fullscreen))
         self.window.select_source.connect(self._choose_source)
@@ -322,6 +323,8 @@ class TrayApp(QObject):
         self.window.opacity_changed.connect(self.set_opacity)
         self.window.style_changed.connect(self.set_style)
         self.window.ocr_changed.connect(self.select_ocr)
+        self.window.page_requested.connect(self._on_page_requested)
+        self._build_history()
         self.window.visibilityChanged.connect(self._on_window_visibility_changed)
         self._floating_button: FloatingButton | None = None
         if getattr(self.config, "floating_button", True):
@@ -331,11 +334,48 @@ class TrayApp(QObject):
         QApplication.instance().applicationStateChanged.connect(self._on_application_state)
         self.refresh_window()
 
+    def _build_history(self) -> None:
+        """The history of the current game, read-only for now."""
+        self._history_list = SentenceList()
+        self._history_empty = EmptyState("Chưa có câu nào", "Câu đã dịch của game này sẽ hiện ở đây. "
+                                         "Lịch sử chỉ nằm trên máy này.", "Về Trang chính")
+        self._history_empty.clicked.connect(lambda: self.window.show_page("home"))
+        self._history_game = ElidedLabel()
+        self._history_game.setObjectName("muted")
+        title = QLabel("Lịch sử")
+        title.setObjectName("title")
+        page = QWidget()
+        box = QVBoxLayout(page)
+        box.setContentsMargins(SPACE["xl"], SPACE["l"], SPACE["xl"], SPACE["l"])
+        box.setSpacing(SPACE["s"])
+        for widget in (title, self._history_game):
+            box.addWidget(widget)
+        box.addWidget(self._history_list, 1)
+        box.addWidget(self._history_empty, 1)
+        self.window.set_page("history", page)
+        self.history_changed.connect(lambda game: self._refresh_history())
+        self.window.visibilityChanged.connect(lambda visible: self._refresh_history())
+
+    def _refresh_history(self) -> None:
+        if not self.window.isVisible() or self.window.current_page() != "history":
+            return  # Live adds sentences all the time: only a list somebody sees is worth filling
+        p = self._window_profile()
+        entries = self.history.entries(p.id)
+        self._history_game.setText(p.name or p.id)
+        self._history_list.set_entries(entries)
+        self._history_list.setVisible(bool(entries))
+        self._history_empty.setVisible(not entries)
+
+    def _on_page_requested(self, page: str) -> None:
+        """A menu entry was chosen: its page is filled, or (until it has one) its dialog opens."""
+        handlers = {"history": self._refresh_history, "terms": self.edit_terms, "subtitles": self.open_subtitles,
+                    "models": self.open_models, "settings": self.open_window_settings}
+        if page in handlers:
+            handlers[page]()
+
     def show_window(self) -> None:
         self.refresh_window()
-        self.window.showNormal()
-        self.window.raise_()
-        self.window.activateWindow()
+        self.window.bring_up()
         if self._floating_button is not None:
             self._floating_button.hide()
 
@@ -587,6 +627,7 @@ class TrayApp(QObject):
 
     def refresh_window(self) -> None:
         self.window.render(self._window_state())
+        self._refresh_history()
         for page in self.window.pages():
             if isinstance(page, ModelsDialog):  # a download or a new choice changes its status lines too
                 page.update_catalog()
@@ -922,6 +963,7 @@ class TrayApp(QObject):
                 on_accept()
             if on_close is not None:
                 on_close()
+            self._refresh_history()  # it may be the page below, and was not kept up to date behind this one
 
         if isinstance(dialog, QWidget):
             self.window.push_page(dialog, key, title, finished)

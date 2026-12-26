@@ -2572,3 +2572,66 @@ def test_quit_writes_the_history(qtbot, tmp_path):
     app.quit()
     assert not app.history._thread.is_alive()
     assert [e.source for e in HistoryStore(tmp_path / "history").entries("game.exe")] == ["Hello."]
+
+
+# ---- the menu of the main window --------------------------------------------------------------------------------
+def test_the_menu_opens_the_existing_pages(qtbot, tmp_path):
+    from PySide6.QtWidgets import QDialog
+
+    from app.gui.settings_dialog import SettingsDialog
+
+    app, *_ = _live_app(qtbot, tmp_path, game())
+    app._models_factory = lambda *args, **kw: QDialog()  # no network in tests
+    app._subtitles_factory = lambda *args, **kw: QDialog()
+    app.show_window()
+    window = app.window
+    for name in ("terms", "subtitles", "models", "settings"):
+        window.nav.buttons[name].click()
+        assert len(window.pages()) == 1 and window.current_page() == name  # the page before it was closed
+    assert isinstance(window.pages()[0], SettingsDialog)
+    window.nav.buttons["home"].click()
+    assert window.pages() == [] and window.stack.currentWidget() is window.home
+
+
+def test_the_history_page_follows_the_current_game(qtbot, tmp_path):
+    from PySide6.QtWidgets import QPushButton
+
+    app, _, _, _, _, fg = _live_app(qtbot, tmp_path, game())
+    app.show_window()
+    app._remember_game()
+    window = app.window
+    window.nav.buttons["history"].click()
+    page = window.stack.currentWidget()
+    back = next(b for b in page.findChildren(QPushButton) if b.isVisibleTo(page))
+    assert back.text() == "Về Trang chính" and not app._history_list.isVisibleTo(page)
+    app._record("game.exe", "one_shot", [("Hello.", "Xin chào.", "text")], lambda: "opus-mt")
+    app._record("other.exe", "one_shot", [("Bye.", "Tạm biệt.", "text")], lambda: "opus-mt")
+    rows = app._history_list.entries()
+    assert [(e.game, e.translation) for e in rows] == [("game.exe", "Xin chào.")]
+    assert app._history_list.isVisibleTo(page) and not back.isVisibleTo(page)
+    window.hide()
+    app._record("game.exe", "one_shot", [("Again.", "Lại nữa.", "text")], lambda: "opus-mt")
+    assert app._history_list.entries() == rows  # hidden: Live does not pay for a list nobody sees
+    app.show_window()
+    assert [e.translation for e in app._history_list.entries()] == ["Lại nữa.", "Xin chào."]
+    app.edit_terms()  # a page over the list: it catches up when that page closes
+    app._record("game.exe", "one_shot", [("Third.", "Thứ ba.", "text")], lambda: "opus-mt")
+    window.pages()[0].reject()
+    assert app._history_list.entries()[0].translation == "Thứ ba."
+    app.history.clear("game.exe")
+    window.show_page("history")
+    back.click()
+    assert window.current_page() == "home"
+
+
+def test_the_window_size_goes_to_the_apps_settings(qtbot, tmp_path):
+    import json
+
+    app, *_ = _live_app(qtbot, tmp_path, game())
+    app.set_opacity(1.0)
+    app.show_window()
+    app.window.resize(app.window.width() + 20, app.window.height() + 10)
+    size = [app.window.width(), app.window.height()]
+    app.window.hide()
+    saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    assert saved["window_size"] == size and saved["opacity"] == 1.0

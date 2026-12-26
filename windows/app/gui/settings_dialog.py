@@ -171,7 +171,7 @@ class SettingsDialog(QDialog):
         layout.setSpacing(10)
 
         def card(title: str, hint: str = "") -> QVBoxLayout:
-            # the main window's dark theme (main_window._stylesheet): QFrame#card, QLabel#section / #muted / #field
+            # the main window's dark theme (widgets.stylesheet): QFrame#card, QLabel#section / #muted / #field
             box = QFrame()
             box.setObjectName("card")
             v = QVBoxLayout(box)
@@ -312,7 +312,7 @@ class SettingsDialog(QDialog):
         self.update_button.setMinimumHeight(40)
         self.update_button.clicked.connect(self.update_clicked.emit)
         layout.addWidget(self.update_button)
-        # no fixed size: shown as a page of the 520 px main window, which scrolls it (a 520 px dialog was cut off)
+        # no fixed size: shown as a page of the main window, which scrolls it
         self.setMinimumWidth(0)
 
     def set_update(self, text: str | None, enabled: bool = True) -> None:

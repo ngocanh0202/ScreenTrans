@@ -14,6 +14,7 @@ from app.gui import icons
 from app.gui.icons import outline_icon
 from app.gui.main_window import MainWindow, MainWindowState
 from app.gui.settings_dialog import SettingsDialog, SettingsValues
+from app.gui.theme import COLORS
 
 
 EXPECTED_SHAPES = {
@@ -33,8 +34,11 @@ EXPECTED_SHAPES = {
     "download": "8e4777ee66ad8b54def0085c086769bab40e75bc750db8e4f11bade37edae4fc",
     "edit": "8398ea21561735391e17c9933ca82b1982fa8c1a8708068b59d41cee283f69e0",
     "edit_note": "f2848d9d2f37e16425df478d320e98b4dc1e0362b71dfea0d65bb6383ec69bf9",
+    "expand_more": "e3b03709619a994212faa7dda15f9c5bbf1662076df9fb1a7742b338fbe2f532",
     "folder": "b4e72e477ab36c8e257c865277b1045ce8845a2458809cabcc64b6e04a8c5659",
     "game": "c21b0662f621d916f30ff0ae57f3e50329fee71c783c4002fbebf02009935802",
+    "history": "32b9c9af9be1ecd0b87a437584b8be4cd3997037e6e16151cf74c87fb0980507",
+    "home": "93428134424173ce9007e2080b54891c71f69ea8535d4cb4468e8f1588bb945f",
     "key": "2e5590df889def5499abc30965441d92031df36663c3aed2e6126bbe9cac0731",
     "live": "2a00e32a6a37c860685cfe55773d4082628df69f0a814db8f2a0a8852174769d",
     "lock": "dfc7227bcc8625fa5ce38d5fd40cc7b54d49d926e10d5255c8e0384ccb7ad6fc",
@@ -157,7 +161,6 @@ def test_main_window_buttons_all_have_icons(qtbot):
     qtbot.addWidget(window)
     window.render(STATE)
     for button in (window.region_button, window.fullscreen_button, window.live_button,
-                   window.scope_region_button, window.scope_screen_button,
                    window.select_region_button, window.source_button, window.translate_button,
                    window.terms_button, window.edit_button,
                    window.model_button, window.engine_button, window.data_button,
@@ -217,17 +220,15 @@ def test_primary_action_buttons_use_a_dark_icon(qtbot):
     assert _dominant_opaque_colour(_image(save.icon())) == "#121212"
 
 
-def test_segment_icons_have_a_dark_checked_state_and_a_light_idle_state(qtbot):
-    """A checked segment paints the accent fill: Qt then asks for the QIcon.On glyph."""
+def test_menu_icons_follow_the_selection(qtbot):
     window = MainWindow(QIcon(), OCR_OPTIONS)
     qtbot.addWidget(window)
-    window.render(STATE)
-    for button in (window.scope_region_button, window.scope_screen_button):
+    for name, button in window.nav.buttons.items():
+        expected = COLORS["primary"] if name == "home" else COLORS["text_secondary"]
         size = button.iconSize().width()
-        checked = button.icon().pixmap(size, size, QIcon.Mode.Normal, QIcon.State.On).toImage()
-        idle = button.icon().pixmap(size, size, QIcon.Mode.Normal, QIcon.State.Off).toImage()
-        assert _dominant_opaque_colour(checked) == "#121212", button.text()
-        assert _dominant_opaque_colour(idle) == "#e0e0e0", button.text()
+        state = QIcon.State.On if button.isChecked() else QIcon.State.Off
+        shown = button.icon().pixmap(size, size, QIcon.Mode.Normal, state).toImage()
+        assert _dominant_opaque_colour(shown) == expected.lower(), name
 
 
 def test_qt_renders_the_on_state_icon_of_a_checked_button(qtbot):

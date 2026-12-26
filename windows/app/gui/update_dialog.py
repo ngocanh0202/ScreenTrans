@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QPushButton,
 from app.gui.icons import outline_icon
 from app.gui.overlay import FONT
 from app.gui.theme import COLORS
+from app.gui.widgets import stylesheet
 
 
 class UpdateDialog(QDialog):
@@ -18,10 +19,8 @@ class UpdateDialog(QDialog):
         self.setFont(QFont(FONT, 10))
         self.setFixedWidth(400)
         self.choice = ""  # "confirm" / "defer" / "" (closed)
-        from app.gui.main_window import MainWindow
-
         # its own window: the same dark theme as the main window, whatever the system theme is
-        self.setStyleSheet(MainWindow._stylesheet() + f" QDialog {{ background: {COLORS['bg_page']}; }}")
+        self.setStyleSheet(stylesheet() + f" QDialog {{ background: {COLORS['bg_page']}; }}")
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)

@@ -1,28 +1,31 @@
-"""Desktop main window: a compact control surface over TrayApp's real state.
+"""Desktop main window: a side menu (theme.NAV) and the page it shows, over TrayApp's real state.
 
-Sections, most used first: Dịch (one-shot + Live, with the Live region right there), Hiển thị (text size,
-background darkness), Nhận diện chữ (OCR engine and how hard it looks at small text), Công cụ.
-
-The app has one window: settings, terms, models and corrections open as pages inside it (Quay lại), never as
-windows stacked on top of each other (push_page).
+A menu entry either has a page of its own (set_page) or is opened by TrayApp (page_requested). The app has one
+window: dialogs open as child pages inside it (push_page), never as windows stacked on top of each other.
 """
-from typing import Callable
-from string import Template
-
+import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QFont, QGuiApplication, QIcon
-from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QMainWindow, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
-                               QVBoxLayout, QWidget)
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QFont, QIcon
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
+                               QLineEdit, QMainWindow, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
+                               QStackedWidget, QVBoxLayout, QWidget)
 
 from app.gui.icons import outline_icon
 from app.build_info import BUILD_VERSION
 from app.gui.overlay import FONT
-from app.gui.settings_dialog import OPACITIES, OVERLAY_STYLES, SCALES, nearest
-from app.gui.theme import COLORS
+from app.gui.settings_dialog import FILE as SETTINGS_FILE, OPACITIES, OVERLAY_STYLES, SCALES, save_settings
+from app.gui.theme import NAV, SPACE
+from app.gui.widgets import ElidedLabel, NavRail, Segmented, Stepper, plain_tooltip, stylesheet
+from app.gui.widgets import field as form_row
 from app.gui.win32 import exclude_from_capture
+
+FIRST_SIZE = QSize(1120, 720)  # logical pixels, like every size here: Qt applies the screen's scaling
+SMALLEST_SIZE = QSize(900, 600)
+LARGEST_SIDE = 16384  # a saved side above this is a broken file, not a screen
 
 
 @dataclass(frozen=True)
@@ -57,46 +60,6 @@ class MainWindowState:
     subtitles: str = ""    # the game's ready subtitles in one line ("" = none: everything goes to the translator)
 
 
-class _Stepper(QWidget):
-    """[giảm] value [tăng] over a fixed list of (value, label); emits the neighbouring value, never past the ends."""
-
-    def __init__(self, options: list[tuple[float, str]], emit, parent=None):
-        super().__init__(parent)
-        self._options = options
-        self._emit = emit
-        self._index = 0
-        row = QHBoxLayout(self)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(6)
-        self.down = QPushButton()
-        self.down.setIcon(outline_icon("remove"))
-        self.down.setAccessibleName("Giảm")
-        self.up = QPushButton()
-        self.up.setIcon(outline_icon("add"))
-        self.up.setAccessibleName("Tăng")
-        self.label = QLabel()
-        self.label.setAlignment(Qt.AlignCenter)
-        self.label.setObjectName("value")
-        for button, step in ((self.down, -1), (self.up, 1)):
-            button.setFixedSize(38, 34)
-            button.setProperty("step", True)
-            button.clicked.connect(lambda checked=False, s=step: self._step(s))
-        row.addWidget(self.down)
-        row.addWidget(self.label, 1)
-        row.addWidget(self.up)
-
-    def set_value(self, value: float) -> None:
-        self._index = nearest(self._options, value)
-        self.label.setText(self._options[self._index][1])
-        self.down.setEnabled(self._index > 0)
-        self.up.setEnabled(self._index < len(self._options) - 1)
-
-    def _step(self, direction: int) -> None:
-        new = max(0, min(len(self._options) - 1, self._index + direction))
-        if new != self._index:
-            self._emit(self._options[new][0])
-
-
 class _ToolButton(QPushButton):
     """A tool button whose label is elided to its width (a long model name never widens the window)."""
 
@@ -115,6 +78,16 @@ class _ToolButton(QPushButton):
     def _elide(self) -> None:
         width = max(self.width() - 24, 40)
         self.setText(self.fontMetrics().elidedText(self.full_text, Qt.ElideRight, width))
+
+
+def _wrapped(name: str = "") -> QLabel:
+    """A text that wraps, and never widens its page when one word is wider than the page."""
+    label = QLabel()
+    label.setObjectName(name)
+    label.setTextFormat(Qt.PlainText)
+    label.setWordWrap(True)
+    label.setMinimumWidth(1)
+    return label
 
 
 class MainWindow(QMainWindow):
@@ -139,19 +112,43 @@ class MainWindow(QMainWindow):
     translate_selected = Signal()
     translation_changed = Signal(str, str, str)
     visibilityChanged = Signal(bool)
+    page_requested = Signal(str)      # a menu entry (theme.NAV id) was chosen: fill its page, or open it
 
-    def __init__(self, icon: QIcon, ocr_options: list[tuple[str, str, bool]], parent=None):
+    def __init__(self, icon: QIcon, ocr_options: list[tuple[str, str, bool]], parent=None,
+                 data_dir: Path | None = None):
         super().__init__(parent)
         self._visible = False
         self._capture_enabled = False
         self.setWindowTitle("ScreenTrans")
         self.setWindowIcon(icon)
         self.setFont(QFont(FONT, 10))
-        self.setFixedSize(520, 740)
+        self._data_dir = data_dir                # where settings.json keeps the window's size; None: not kept
+        self.setMinimumSize(SMALLEST_SIZE)
+        self.resize((self.load_window_size() or FIRST_SIZE).expandedTo(SMALLEST_SIZE))
+        self._known_size = self.size()           # the size the user did not choose just now
+        self._placed = False
 
-        self._pages: list[QWidget] = []          # open pages, the top one shown; [] = the home screen
-        self.stack = QStackedWidget(self)
-        self.setCentralWidget(self.stack)
+        self._pages: list[QWidget] = []          # open child pages, the top one shown; [] = the menu's page
+        self._tabs: dict[str, QWidget] = {}      # menu entry -> its own page
+        self._current = "home"
+        self.nav = NavRail(NAV)
+        self.nav.selected.connect(self.show_page)
+        self.stack = QStackedWidget()
+        frame = QWidget()
+        columns = QHBoxLayout(frame)
+        columns.setContentsMargins(0, 0, 0, 0)
+        columns.setSpacing(0)
+        columns.addWidget(self.nav)
+        columns.addWidget(self.stack, 1)
+        self.setCentralWidget(frame)
+        self.home = self._build_home(ocr_options)
+        self.set_page("home", self.home)
+        self._show_top()
+        self.setStyleSheet(stylesheet())
+        QApplication.instance().installEventFilter(self)
+
+    def _build_home(self, ocr_options: list[tuple[str, str, bool]]) -> QScrollArea:
+        """The controls of the old window, as they were, until the new home page takes their place."""
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
@@ -159,11 +156,9 @@ class MainWindow(QMainWindow):
         content = QWidget()
         content.setObjectName("content")
         scroll.setWidget(content)
-        self.stack.addWidget(scroll)
-        self.home = scroll
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(16, 14, 16, 12)
-        layout.setSpacing(10)
+        layout.setContentsMargins(SPACE["xl"], SPACE["l"], SPACE["xl"], SPACE["l"])
+        layout.setSpacing(SPACE["l"])
 
         # ---- header: what the app is doing, for which game -------------------------------------------
         header = QHBoxLayout()
@@ -176,12 +171,9 @@ class MainWindow(QMainWindow):
         header.addWidget(title)
         header.addStretch(1)
         header.addWidget(self.version_label)
-        self.status_label = QLabel()
-        self.status_label.setObjectName("status")
-        self.status_label.setWordWrap(True)
-        self.game_label = QLabel()
+        self.status_label = _wrapped("status")
+        self.game_label = ElidedLabel()
         self.game_label.setObjectName("muted")
-        self.game_label.setWordWrap(True)
         layout.addLayout(header)
         layout.addWidget(self.status_label)
         self.loading_bar = QProgressBar()  # model download, model load, OCR start: right under the status line
@@ -198,24 +190,13 @@ class MainWindow(QMainWindow):
         self.source_button.clicked.connect(self.select_source.emit)
         capture.addWidget(self.source_button)
         self.source_button.hide()
-        self.scope_region_button = self._segment("Vùng", lambda: self.live_scope_changed.emit("region"), outline_icon("region"))
-        self.scope_screen_button = self._segment("Cả màn hình", lambda: self.live_scope_changed.emit("screen"), outline_icon("screen"))
-        group = QButtonGroup(self)
-        group.setExclusive(True)
-        group.addButton(self.scope_region_button)
-        group.addButton(self.scope_screen_button)
+        self.scope_choice = Segmented([("region", "Vùng"), ("screen", "Cả màn hình")])
+        self.scope_choice.changed.connect(self.live_scope_changed.emit)
         self.select_region_button = QPushButton("Chọn vùng Live…")
         self.select_region_button.setIcon(outline_icon("region"))
-        self.select_region_button.setProperty("segment", True)
         self.select_region_button.setMinimumHeight(34)
         self.select_region_button.clicked.connect(self.select_live_region.emit)
-        scope_row = QHBoxLayout()
-        scope_row.setSpacing(5)
-        self.scope_caption = self._label("Phạm vi dịch")
-        scope_row.addWidget(self.scope_caption)
-        scope_row.addWidget(self.scope_region_button, 1)
-        scope_row.addWidget(self.scope_screen_button, 1)
-        capture.addLayout(scope_row)
+        capture.addWidget(form_row("Phạm vi dịch", self.scope_choice))
         capture.addWidget(self.select_region_button)
 
         translation = self._card(layout, "Dịch màn hình")
@@ -240,21 +221,17 @@ class MainWindow(QMainWindow):
         self.one_shot_model, self.live_model = QComboBox(), QComboBox()
         self._catalog = None
         self._cloud_models = None
-        grid = self._mode_grid()
         for mode, combo, caption in (("one_shot", self.one_shot_model, "Dịch một lần"), ("live", self.live_model, "Live")):
             combo.setAccessibleName(f"Bộ dịch cho {caption}")
             combo.activated.connect(lambda index, mode=mode, combo=combo: self._translation_selected(mode, combo, index))
-            self._mode_row(grid, caption, combo, self._in_use("translator", mode))
-        quick.addLayout(grid)
+            quick.addWidget(form_row(caption, combo, self._in_use("translator", mode)))
 
         ocr = self._card(layout, "Nhận diện chữ (OCR)", "Bỏ sót chữ nhỏ? Tăng “Độ nhận diện chữ” trong Cài đặt.")
         self.engine_group = ocr.parentWidget()
         self.one_shot_ocr_combo, self.live_ocr_combo = QComboBox(), QComboBox()
-        self.live_ocr_warning = QLabel("Chậm khoảng 5 giây mỗi lượt đọc trên CPU, Live sẽ trễ so với lời thoại.")
-        self.live_ocr_warning.setWordWrap(True)
-        self.live_ocr_warning.setStyleSheet(f"color: {COLORS['warning']}; font-size: 11px;")
+        self.live_ocr_warning = _wrapped("warning")
+        self.live_ocr_warning.setText("Chậm khoảng 5 giây mỗi lượt đọc trên CPU, Live sẽ trễ so với lời thoại.")
         self.live_ocr_warning.hide()
-        grid = self._mode_grid()
         for mode, combo, caption in (("one_shot", self.one_shot_ocr_combo, "Dịch một lần"),
                                      ("live", self.live_ocr_combo, "Live")):
             combo.setAccessibleName(f"Bộ OCR cho {caption}")
@@ -263,16 +240,14 @@ class MainWindow(QMainWindow):
                 combo.model().item(combo.count() - 1).setEnabled(ok)
             combo.currentIndexChanged.connect(lambda index, mode=mode, combo=combo: self._ocr_selected(mode, combo, index))
             notes = (self.live_ocr_warning,) if mode == "live" else ()
-            self._mode_row(grid, caption, combo, *notes, self._in_use("ocr", mode))
-        ocr.addLayout(grid)
+            ocr.addWidget(form_row(caption, combo, *notes, self._in_use("ocr", mode)))
         for combo in (self.one_shot_model, self.live_model, self.one_shot_ocr_combo, self.live_ocr_combo):
             combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)  # long names never widen
             combo.setMinimumContentsLength(12)
 
         subs = self._card(layout, "Phụ đề dịch sẵn", "Đoạn có trong file phụ đề của game hiện bản dịch sẵn, "
                                                        "không gọi bộ dịch.")
-        self.subtitles_label = QLabel()
-        self.subtitles_label.setWordWrap(True)
+        self.subtitles_label = _wrapped()
         self.subtitles_button = self._tool(self.open_subtitles.emit)
         self._set_tool(self.subtitles_button, "Phụ đề…", icon=outline_icon("notes"))
         subs.addWidget(self.subtitles_label)
@@ -293,14 +268,15 @@ class MainWindow(QMainWindow):
         tools_box.addLayout(tools)
 
         display = self._card(layout, "Hiển thị", "100% theo cỡ chữ gốc. Chọn cách xử lý bản dịch dài trong Cài đặt.")
-        self.scale_stepper = _Stepper(SCALES, self.scale_changed.emit)
-        self.opacity_stepper = _Stepper(OPACITIES, self.opacity_changed.emit)
+        self.scale_stepper = Stepper(SCALES, self.scale_changed.emit)
+        self.opacity_stepper = Stepper(OPACITIES, self.opacity_changed.emit)
         self.style_combo = QComboBox()
         for value, label in OVERLAY_STYLES:
             self.style_combo.addItem(label, value)
         self.style_combo.activated.connect(lambda index: self.style_changed.emit(self.style_combo.itemData(index)))
-        display.addLayout(self._rows([("Kiểu bản dịch", self.style_combo), ("Cỡ chữ", self.scale_stepper),
-                                      ("Độ tối nền", self.opacity_stepper)]))
+        for caption, control in (("Kiểu bản dịch", self.style_combo), ("Cỡ chữ", self.scale_stepper),
+                                 ("Độ tối nền", self.opacity_stepper)):
+            display.addWidget(form_row(caption, control))
 
         layout.addStretch(1)
         footer = QHBoxLayout()
@@ -319,17 +295,19 @@ class MainWindow(QMainWindow):
             footer.addWidget(button)
         self.quit_button.setProperty("danger", True)
         layout.addLayout(footer)
-        self.setStyleSheet(self._stylesheet())
-        QApplication.instance().installEventFilter(self)
+        return scroll
 
     def eventFilter(self, watched, event):
         """Wheel over a value control scrolls its page instead of silently changing the setting."""
-        if (event.type() == QEvent.KeyPress and event.key() in (Qt.Key_Return, Qt.Key_Enter)
+        kind = event.type()
+        if kind != QEvent.KeyPress and kind != QEvent.Wheel:  # every event of the app comes through here
+            return False
+        if (kind == QEvent.KeyPress and event.key() in (Qt.Key_Return, Qt.Key_Enter)
                 and isinstance(watched, QPushButton) and self.isAncestorOf(watched) and watched.isEnabled()):
             if not event.isAutoRepeat():
                 watched.click()
             return True
-        if event.type() == QEvent.Wheel:
+        if kind == QEvent.Wheel:
             control = watched
             if isinstance(watched, QLineEdit):
                 control = watched.parentWidget()  # editable combo / spin box: their line edit receives the wheel
@@ -340,10 +318,12 @@ class MainWindow(QMainWindow):
                 if area is not None:
                     QApplication.sendEvent(area.viewport(), event)
                     return True
-        return super().eventFilter(watched, event)
+        return False
 
     def showEvent(self, event) -> None:
         self.capture_excluded = exclude_from_capture(int(self.winId()))
+        if not event.spontaneous():
+            self._fit_to_screen()
         if not self._visible:
             self._visible = True
             self.visibilityChanged.emit(True)
@@ -351,6 +331,7 @@ class MainWindow(QMainWindow):
     def hideEvent(self, event) -> None:
         if self._visible:
             self._visible = False
+            self.save_window_size()
             self.visibilityChanged.emit(False)
 
     def closeEvent(self, event) -> None:
@@ -361,18 +342,90 @@ class MainWindow(QMainWindow):
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
         if event.type() == QEvent.WindowStateChange and self.isMinimized():
-            # minimize hides to the floating "T" button / tray, like X (spec 2026-11-22); show_window's showNormal
-            # brings it back. Hidden after Windows has finished minimizing: hidden during it, Windows showed it again
+            # minimize hides to the floating "T" button / tray, like X (spec 2026-11-22); bring_up() shows it
+            # again. Hidden after Windows has finished minimizing: hidden during it, Windows showed it again
             QTimer.singleShot(0, self._hide_if_minimized)
 
     def _hide_if_minimized(self) -> None:
         if self.isMinimized():
             self.hide()
 
+    def keyPressEvent(self, event) -> None:
+        """Esc closes the open child page also while the focus is on the menu (inside the page it does so itself)."""
+        if event.key() == Qt.Key_Escape and self._pages:
+            self._pages[-1].page.reject()
+        else:
+            super().keyPressEvent(event)
+
+    def bring_up(self) -> None:
+        """Show the window in front, as large as it was: a maximised one stays maximised."""
+        self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    # ---- size: remembered in settings.json, always inside the screen ---------------------------------------
+    def load_window_size(self) -> QSize | None:
+        """The size the user left the window at; None when there is none, or it makes no sense."""
+        saved = (self._settings() or {}).get("window_size")
+        if (isinstance(saved, list) and len(saved) == 2
+                and all(type(side) is int and 0 < side <= LARGEST_SIDE for side in saved)):
+            return QSize(*saved)
+        return None
+
+    def save_window_size(self) -> None:
+        """Keep a size the user chose. Of a maximised window this is the size it goes back to."""
+        if self.isMaximized() or self.isMinimized() or self.isFullScreen():
+            size = self.normalGeometry().size()
+        else:
+            size = self.size()
+        if self._data_dir is None or size.isEmpty() or size == self._known_size:
+            return
+        settings = self._settings()
+        if settings is None:  # unreadable now: the user may still repair it
+            return
+        self._known_size = size
+        try:
+            save_settings(self._data_dir, {**settings, "window_size": [size.width(), size.height()]})
+        except OSError:
+            pass  # only a size: not worth a message
+
+    def _settings(self) -> dict | None:
+        """settings.json; {} when there is none yet, None when it cannot be read."""
+        if self._data_dir is None:
+            return {}
+        try:
+            data = json.loads((Path(self._data_dir) / SETTINGS_FILE).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _available(self) -> QRect:
+        """The screen without its task bar, in logical pixels."""
+        return self.screen().availableGeometry()
+
+    def _fit_to_screen(self) -> None:
+        """The screen can be smaller than last time, or (small laptop, 150 %) than the smallest size."""
+        if self.isMaximized() or self.isFullScreen():
+            return
+        area = self._available()
+        room = area.size() - (self.frameGeometry().size() - self.size())
+        too_big = self.width() > room.width() or self.height() > room.height()
+        self.setMinimumSize(SMALLEST_SIZE.boundedTo(room))
+        if too_big:
+            self.resize(self.size().boundedTo(room))
+            self._known_size = self.size()  # not the user's choice: the larger size stays saved
+        if too_big or not self._placed:
+            frame = self.frameGeometry()
+            frame.moveCenter(area.center())
+            self.move(max(area.left(), frame.left()), max(area.top(), frame.top()))
+        self._placed = True
+
     def render(self, state: MainWindowState) -> None:
         """Replace every visible value from the controller's snapshot, without echoing change signals."""
-        watched = (self, self.one_shot_ocr_combo, self.live_ocr_combo, self.one_shot_model, self.live_model,
-                   self.scope_region_button, self.scope_screen_button)
+        watched = (self, self.one_shot_ocr_combo, self.live_ocr_combo, self.one_shot_model, self.live_model)
         previous = [widget.blockSignals(True) for widget in watched]
         try:
             self._capture_enabled = state.capture_enabled
@@ -394,8 +447,8 @@ class MainWindow(QMainWindow):
             self.region_button.setVisible(not state.capture_enabled)
             self.fullscreen_button.setVisible(not state.capture_enabled)
             whole = {"window": "Toàn cửa sổ", "monitor": "Toàn màn hình"}.get(state.capture_kind, "Dịch toàn bộ")
-            self.scope_screen_button.setText(whole if state.capture_enabled else "Cả màn hình")
-            self.scope_region_button.setText("Dịch vùng" if state.capture_enabled else "Vùng")
+            self.scope_choice.buttons["screen"].setText(whole if state.capture_enabled else "Cả màn hình")
+            self.scope_choice.buttons["region"].setText("Dịch vùng" if state.capture_enabled else "Vùng")
             self.select_region_button.setText("Chọn vùng dịch…" if state.capture_enabled else "Chọn vùng Live…")
             self.region_button.setText(f"Dịch vùng\n{state.region_hotkey}")
             self.fullscreen_button.setText(f"Toàn màn hình\n{state.fullscreen_hotkey}")
@@ -404,8 +457,7 @@ class MainWindow(QMainWindow):
             self.live_button.setText(f"{live_action} · {live_scope}\n{state.live_hotkey}")
             self.live_button.setIcon(outline_icon("stop" if state.live_running else "live"))
             self.live_button.setProperty("running", state.live_running)
-            self.scope_region_button.setChecked(state.live_scope != "screen")
-            self.scope_screen_button.setChecked(state.live_scope == "screen")
+            self.scope_choice.set_value("screen" if state.live_scope == "screen" else "region")
             # Disable "Chọn vùng Live" when live scope is "screen" (full screen)
             self.select_region_button.setEnabled(state.capture_enabled or state.live_scope != "screen")
             self.scale_stepper.set_value(state.text_scale)
@@ -421,9 +473,8 @@ class MainWindow(QMainWindow):
             self._set_tool(self.model_button, f"Live: {state.live_engine}" if state.capture_enabled
                            else f"Model: {state.model}", icon=outline_icon("model"))
             self._set_tool(self.edit_button, "Sửa bản dịch", state.edit_hotkey, icon=outline_icon("edit"))
-            for widget in (self.live_button, self.scope_region_button, self.scope_screen_button, self.select_region_button):
-                widget.style().unpolish(widget)
-                widget.style().polish(widget)
+            self.live_button.style().unpolish(self.live_button)  # its look depends on "running"
+            self.live_button.style().polish(self.live_button)
         finally:
             for widget, blocked in zip(watched, previous):
                 widget.blockSignals(blocked)
@@ -464,9 +515,7 @@ class MainWindow(QMainWindow):
             self.translation_changed.emit(mode, *choice)
 
     def _in_use(self, kind: str, mode: str) -> QLabel:
-        label = QLabel()
-        label.setObjectName("muted")
-        label.setWordWrap(True)
+        label = _wrapped("muted")
         label.hide()
         self.in_use_labels[(kind, mode)] = label
         return label
@@ -474,6 +523,7 @@ class MainWindow(QMainWindow):
     def _show_in_use(self, key: tuple[str, str], text: str) -> None:
         label = self.in_use_labels[key]
         label.setText(f"Đang dùng: {text}" if text else "")
+        label.setToolTip(plain_tooltip(text))
         label.setVisible(bool(text))
 
     def _open_model_or_live(self) -> None:
@@ -482,7 +532,46 @@ class MainWindow(QMainWindow):
         else:
             self.open_models.emit()
 
-    # ---- pages: one window, no stacked dialogs -------------------------------------------------------------
+    # ---- the menu and its pages ----------------------------------------------------------------------------
+    def set_page(self, page: str, widget: QWidget) -> None:
+        """Give a menu entry its own page (instead of the one it had)."""
+        old = self._tabs.get(page)
+        self._tabs[page] = widget
+        self.stack.addWidget(widget)
+        if old is not None:
+            self._show_top()
+            self.stack.removeWidget(old)
+            old.deleteLater()
+
+    def current_page(self) -> str:
+        """The menu entry that is highlighted: the open child page's, else the one of the page below it."""
+        for container in reversed(self._pages):
+            if container.property("page_key") in self.nav.buttons:
+                return container.property("page_key")
+        return self._current
+
+    def show_page(self, page: str) -> None:
+        """What a click on the menu does: child pages close like Hủy, then the page is shown or asked for. Nothing
+        else happens when that page is already open as a child page, or a child page refuses to close."""
+        if page not in self.nav.buttons:
+            raise ValueError(f"Unknown page: {page}")
+        while self._pages:
+            top = self._pages[-1]
+            if top.property("page_key") == page:
+                return
+            top.page.reject()
+            if top in self._pages:  # e.g. a model is being downloaded
+                return
+        if page in self._tabs:
+            self._current = page
+        self._show_top()
+        self.page_requested.emit(page)
+
+    def _show_top(self) -> None:
+        self.stack.setCurrentWidget(self._pages[-1] if self._pages else self._tabs[self._current])
+        self.nav.set_current(self.current_page())
+
+    # ---- child pages: one window, no stacked dialogs -------------------------------------------------------
     def push_page(self, page: QWidget, key: str, title: str, on_finished: Callable[[int], None]) -> None:
         """Show `page` (a QDialog) inside this window with a ← Quay lại header. Its accept/reject (Save, Cancel,
         Đóng, Esc, ←) closes the page and calls on_finished(result). A page with the same key already open is
@@ -490,21 +579,21 @@ class MainWindow(QMainWindow):
         for open_page in self._pages:
             if open_page.property("page_key") == key:
                 page.deleteLater()
-                self._show_for_page()
+                self.bring_up()
                 return
         page.setWindowFlags(Qt.Widget)  # a QDialog drawn inside the window, not a window of its own
         container = QWidget()
         container.setObjectName("page")
         container.setProperty("page_key", key)
         box = QVBoxLayout(container)
-        box.setContentsMargins(12, 10, 12, 10)
-        box.setSpacing(8)
+        box.setContentsMargins(SPACE["l"], SPACE["m"], SPACE["l"], SPACE["m"])
+        box.setSpacing(SPACE["s"])
         header = QHBoxLayout()
         back = QPushButton("Quay lại")
         back.setIcon(outline_icon("arrow_back"))
         back.setObjectName("back")
         back.clicked.connect(page.reject)
-        heading = QLabel(title)
+        heading = ElidedLabel(title)
         heading.setObjectName("section")
         header.addWidget(back)
         header.addWidget(heading, 1)
@@ -516,13 +605,10 @@ class MainWindow(QMainWindow):
         box.addWidget(area, 1)
         container.page = page
         page.finished.connect(lambda result, c=container: self._page_finished(c, result, on_finished))
-        if not self._pages:
-            pass  # fixed-size window: no need to remember home size
         self._pages.append(container)
         self.stack.addWidget(container)
-        self.stack.setCurrentWidget(container)
-        self._fit_page(page)
-        self._show_for_page()
+        self._show_top()
+        self.bring_up()
 
     def pages(self) -> list[QWidget]:
         """The dialogs shown as pages, bottom to top (for tests and the tray)."""
@@ -533,16 +619,8 @@ class MainWindow(QMainWindow):
             self._pages.remove(container)
             self.stack.removeWidget(container)
             container.deleteLater()
-        self.stack.setCurrentWidget(self._pages[-1] if self._pages else self.home)
+        self._show_top()
         on_finished(result)
-
-    def _fit_page(self, page: QWidget) -> None:
-        """Pages scroll inside the fixed-size window; nothing to fit."""
-
-    def _show_for_page(self) -> None:
-        self.showNormal()
-        self.raise_()
-        self.activateWindow()
 
     def show_update(self, text: str | None) -> None:
         """Update button lives in Settings now; kept for caller compatibility."""
@@ -553,15 +631,14 @@ class MainWindow(QMainWindow):
         card = QFrame()
         card.setObjectName("card")
         box = QVBoxLayout(card)
-        box.setContentsMargins(12, 10, 12, 12)
-        box.setSpacing(7)
+        box.setContentsMargins(0, SPACE["m"], 0, 0)
+        box.setSpacing(SPACE["s"])
         heading = QLabel(title)
         heading.setObjectName("section")
         box.addWidget(heading)
         if hint:
-            note = QLabel(hint)
-            note.setObjectName("muted")
-            note.setWordWrap(True)
+            note = _wrapped("muted")
+            note.setText(hint)
             box.addWidget(note)
         parent_layout.addWidget(card)
         return box
@@ -571,16 +648,6 @@ class MainWindow(QMainWindow):
         button.setProperty("action", True)
         button.setProperty("role", role)
         button.setMinimumHeight(52)
-        button.clicked.connect(slot)
-        return button
-
-    def _segment(self, text: str, slot, icon=None) -> QPushButton:
-        button = QPushButton(text)
-        button.setCheckable(True)
-        button.setProperty("segment", True)
-        button.setMinimumHeight(34)
-        if icon is not None:
-            button.setIcon(icon)
         button.clicked.connect(slot)
         return button
 
@@ -600,34 +667,6 @@ class MainWindow(QMainWindow):
             button.setIcon(icon)
 
     @staticmethod
-    def _label(text: str) -> QLabel:
-        label = QLabel(text)
-        label.setObjectName("field")
-        return label
-
-    def _rows(self, rows: list[tuple[str, QWidget]]) -> QVBoxLayout:
-        """Each caption above its control: an input always has the full row (the user's rule for forms)."""
-        box = self._mode_grid()
-        for text, widget in rows:
-            self._mode_row(box, text, widget)
-        return box
-
-    @staticmethod
-    def _mode_grid() -> QVBoxLayout:
-        box = QVBoxLayout()
-        box.setSpacing(3)
-        return box
-
-    def _mode_row(self, box: QVBoxLayout, caption: str, combo: QWidget, *notes: QWidget) -> None:
-        """A caption, its box on a full row under it, then each note (warning, "Đang dùng: …") under the box."""
-        if box.count():
-            box.addSpacing(8)  # a gap between two fields
-        box.addWidget(self._label(caption))
-        box.addWidget(combo)
-        for note in notes:
-            box.addWidget(note)
-
-    @staticmethod
     def _pair(first: QWidget, second: QWidget) -> QHBoxLayout:
         row = QHBoxLayout()
         row.setSpacing(6)
@@ -638,64 +677,3 @@ class MainWindow(QMainWindow):
     def _ocr_selected(self, mode: str, combo: QComboBox, index: int) -> None:
         if index >= 0:
             self.ocr_changed.emit(mode, str(combo.itemData(index)))
-
-    @staticmethod
-    def _stylesheet() -> str:
-        return Template("""
-            QMainWindow, QScrollArea, QWidget#content { background: $bg_page; color: $text_primary; }
-            QFrame#card { background: $bg_surface; border: 1px solid $border; border-radius: 12px; }
-            QLabel { color: $text_primary; background: transparent; }
-            QLabel#title { font-size: 22px; font-weight: 700; }
-            QLabel#status { font-size: 13px; font-weight: 600; color: $primary; }
-            QLabel#muted { color: $text_secondary; font-size: 11px; }
-            QLabel#field { color: $text_primary; }
-            QLabel#value { font-weight: 700; }
-            QLabel#section { font-size: 14px; font-weight: 700; }
-            QPushButton { background: $bg_surface_elevated; color: $text_primary; border: 1px solid $border;
-                          border-radius: 8px; padding: 7px 10px; }
-            QPushButton:hover { background: $bg_glow; border-color: $secondary; }
-            QPushButton:focus, QComboBox:focus { border: 1px solid $primary; }
-            QPushButton:disabled { color: $text_secondary; background: $bg_surface; }
-            QPushButton[action="true"] { font-size: 13px; font-weight: 600; text-align: center; padding: 0 14px; }
-            QPushButton[role="primary"], QPushButton[segment="true"]:checked {
-                background: $primary; color: $text_on_primary; border-color: $primary; font-weight: 700; }
-            QPushButton[role="primary"]:hover, QPushButton[segment="true"]:checked:hover {
-                background: $accent_hover; border-color: $accent_hover; }
-            QPushButton[role="primary"]:pressed { background: $secondary; border-color: $secondary; }
-            QPushButton[role="live"][running="true"] { background: $success; border-color: $success; }
-            QPushButton[tool="true"] { text-align: center; padding: 0 10px; }
-            QPushButton[step="true"] { font-size: 16px; font-weight: 700; padding: 0; }
-            QPushButton#link { background: transparent; color: $text_secondary; border-color: transparent; padding: 6px 2px; }
-            QPushButton#link:hover { color: $text_primary; }
-            QPushButton#link:focus { border-color: $primary; }
-            QPushButton#link[danger="true"]:hover { color: $error; }
-            QComboBox { background: $bg_surface_elevated; color: $text_primary; border: 1px solid $border;
-                        border-radius: 8px; padding: 7px 10px; }
-            QComboBox QAbstractItemView { background: $bg_surface_elevated; color: $text_primary;
-                                         selection-background-color: $primary; selection-color: $text_on_primary; }
-            QWidget#page, QWidget#page QScrollArea, QWidget#page QDialog { background: $bg_page; color: $text_primary; }
-            QPushButton#back { background: transparent; color: $primary; border-color: transparent;
-                               font-weight: 600; padding: 6px 4px; }
-            QPushButton#back:hover { color: $accent_hover; }
-            QLineEdit, QPlainTextEdit, QSpinBox { background: $bg_surface; color: $text_primary; border: 1px solid $border;
-                                                  border-radius: 6px; padding: 5px 7px;
-                                                  selection-background-color: $primary; selection-color: $text_on_primary; }
-            QLineEdit:disabled, QPlainTextEdit:disabled, QSpinBox:disabled, QComboBox:disabled { color: $text_secondary; }
-            QTableWidget, QListWidget { background: $bg_surface; color: $text_primary; alternate-background-color: $bg_page;
-                                        gridline-color: $border; border: 1px solid $border; border-radius: 6px;
-                                        selection-background-color: $primary; selection-color: $text_on_primary; }
-            QHeaderView::section { background: $bg_surface_elevated; color: $text_primary; border: 0; padding: 5px; }
-            QTableCornerButton::section { background: $bg_surface_elevated; border: 0; }
-            QCheckBox, QRadioButton { color: $text_primary; }
-            QProgressBar { background: $bg_surface; color: $text_primary; border: 0; border-radius: 6px; text-align: center; }
-            QProgressBar::chunk { background: $primary; border-radius: 6px; }
-            QScrollBar:vertical { background: transparent; width: 10px; margin: 2px 2px 2px 0; border: 0; }
-            QScrollBar::handle:vertical { background: $border; border-radius: 3px; min-height: 32px; margin: 0 2px; }
-            QScrollBar::handle:vertical:hover { background: $secondary; margin: 0; border-radius: 4px; }
-            QScrollBar::handle:vertical:pressed { background: $primary; margin: 0; border-radius: 4px; }
-            QScrollBar:horizontal { background: transparent; height: 10px; margin: 0 2px 2px 2px; border: 0; }
-            QScrollBar::handle:horizontal { background: $border; border-radius: 3px; min-width: 32px; margin: 2px 0; }
-            QScrollBar::handle:horizontal:hover { background: $secondary; }
-            QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: 0; background: none; }
-            QScrollBar::add-page, QScrollBar::sub-page { background: none; }
-        """).substitute(COLORS)

@@ -10,8 +10,8 @@ ICON_NAMES = (
     "add", "analytics", "arrow_back",
     "backup", "block", "camera", "capture",
     "check", "close", "copy", "data",
-    "delete", "download", "edit", "edit_note",
-    "folder", "game", "key", "live",
+    "delete", "download", "edit", "edit_note", "expand_more",
+    "folder", "game", "history", "home", "key", "live",
     "lock", "model", "notes", "ocr",
     "play", "power", "refresh", "region",
     "remove", "restore", "save", "screen",
@@ -21,12 +21,12 @@ ICON_NAMES = (
 )
 
 
-def _on_primary(source: QIcon, size: int) -> QPixmap:
-    """The same glyph in the dark label colour used on the bright accent fill."""
+def _tinted(source: QIcon, size: int, color: str) -> QPixmap:
+    """The same glyph in another colour."""
     pixmap = QPixmap(source.pixmap(size, size))
     painter = QPainter(pixmap)
     painter.setCompositionMode(QPainter.CompositionMode_SourceIn)
-    painter.fillRect(pixmap.rect(), QColor(COLORS["text_on_primary"]))
+    painter.fillRect(pixmap.rect(), QColor(color))
     painter.end()
     return pixmap
 
@@ -40,10 +40,20 @@ def outline_icon(name: str, on_primary: bool = False) -> QIcon:
     source = QIcon(str(ASSETS / f"{name}.svg"))
     icon = QIcon() if on_primary else QIcon(source)
     for size in (16, 24, 32, 48):
-        dark = _on_primary(source, size)
+        dark = _tinted(source, size, COLORS["text_on_primary"])
         icon.addPixmap(dark, QIcon.Mode.Normal, QIcon.State.On)
         if on_primary:
             icon.addPixmap(dark, QIcon.Mode.Normal, QIcon.State.Off)
+    return icon
+
+
+def tinted_icon(name: str, color: str, checked: str) -> QIcon:
+    """An icon in `color`, and in `checked` while its button is checked (a menu entry)."""
+    source = QIcon(str(ASSETS / f"{name}.svg"))
+    icon = QIcon()
+    for size in (16, 24, 32, 48):
+        icon.addPixmap(_tinted(source, size, color), QIcon.Mode.Normal, QIcon.State.Off)
+        icon.addPixmap(_tinted(source, size, checked), QIcon.Mode.Normal, QIcon.State.On)
     return icon
 
 

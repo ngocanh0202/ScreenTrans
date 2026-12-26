@@ -1,0 +1,525 @@
+"""Reusable widgets of the main window and its pages, and the one stylesheet they share (values: theme.py)."""
+from collections.abc import Callable, Collection, Iterable
+from html import escape
+from string import Template
+
+from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QLabel, QListView, QPushButton, QSizePolicy,
+                               QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
+
+from app.gui.icons import ASSETS, outline_icon, tinted_icon
+from app.gui.settings_dialog import nearest
+from app.gui.theme import COLORS, RADIUS, SPACE, TYPE
+from app.history import Entry
+
+NAV_ICONS = {"home": "home", "history": "history", "terms": "terms", "subtitles": "notes", "models": "model",
+             "settings": "settings"}
+NAV_WIDTH = 172
+NAV_ICON_SIZE = 20
+EMPTY_TEXT_WIDTH = 440  # a line of help stays short enough to read
+
+
+def plain_tooltip(text: str) -> str:
+    """Qt guesses whether a tooltip is rich text: escaped, the text of a game or a window title is never markup.
+    (Rich text also wraps, so a long name does not make a tooltip as wide as the screen.)"""
+    return "<qt>" + escape(text).replace("\n", "<br>") + "</qt>" if text else ""
+
+
+class _Choice(QPushButton):
+    """One entry of a menu or a segmented choice: its owner decides when it is checked, not the click."""
+
+    def __init__(self, text: str, move: Callable[[QPushButton, int], None], keys: dict[int, int]):
+        super().__init__(text)
+        self._move, self._keys = move, keys
+        self.setCheckable(True)
+
+    def nextCheckState(self) -> None:
+        pass
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in self._keys and event.modifiers() in (Qt.NoModifier, Qt.KeypadModifier):
+            self._move(self, self._keys[event.key()])
+        else:
+            super().keyPressEvent(event)
+
+
+_FIRST, _LAST = -1000, 1000
+
+
+def _neighbour(buttons: Iterable[QPushButton], button: QPushButton, step: int) -> QPushButton:
+    row = list(buttons)
+    return row[max(0, min(len(row) - 1, row.index(button) + step))]
+
+
+class NavRail(QFrame):
+    """The side menu. `selected` tells which entry was chosen; the highlight moves only with set_current(), because
+    the page in front may refuse to close. Tab and the arrow keys move the focus, Enter / Space choose."""
+
+    selected = Signal(str)
+
+    def __init__(self, items: Iterable[tuple[str, str]], bottom: Collection[str] = ("settings",), parent=None):
+        super().__init__(parent)
+        self.setObjectName("nav")
+        self.setAccessibleName("Menu")
+        self.setFixedWidth(NAV_WIDTH)
+        self.buttons: dict[str, QPushButton] = {}
+        box = QVBoxLayout(self)
+        box.setContentsMargins(SPACE["s"], SPACE["m"], SPACE["s"], SPACE["m"])
+        box.setSpacing(SPACE["xs"])
+        keys = {Qt.Key_Up: -1, Qt.Key_Down: 1, Qt.Key_Home: _FIRST, Qt.Key_End: _LAST}
+        stretched = False
+        for page, label in items:
+            button = _Choice(label, self._move, keys)
+            button.setProperty("nav", True)
+            if page in NAV_ICONS:
+                button.setIcon(tinted_icon(NAV_ICONS[page], COLORS["text_secondary"], checked=COLORS["primary"]))
+                button.setIconSize(QSize(NAV_ICON_SIZE, NAV_ICON_SIZE))
+            button.clicked.connect(lambda checked=False, page=page: self.selected.emit(page))
+            if page in bottom and not stretched:
+                box.addStretch(1)
+                stretched = True
+            box.addWidget(button)
+            self.buttons[page] = button
+        if not stretched:
+            box.addStretch(1)
+
+    def set_current(self, page: str) -> None:
+        for name, button in self.buttons.items():
+            button.setChecked(name == page)
+
+    def _move(self, button: QPushButton, step: int) -> None:
+        _neighbour(self.buttons.values(), button, step).setFocus(Qt.TabFocusReason)
+
+
+class Segmented(QFrame):
+    """A choice between a few short options side by side. One Tab stop; Left / Right choose the neighbour.
+    `changed` is emitted for the user's changes only."""
+
+    changed = Signal(str)
+
+    def __init__(self, options: Iterable[tuple[str, str]], parent=None):
+        super().__init__(parent)
+        self.setObjectName("segmented")
+        self.buttons: dict[str, QPushButton] = {}
+        self._value = ""
+        row = QHBoxLayout(self)
+        row.setContentsMargins(SPACE["xs"], SPACE["xs"], SPACE["xs"], SPACE["xs"])
+        row.setSpacing(SPACE["xs"])
+        keys = {Qt.Key_Left: -1, Qt.Key_Up: -1, Qt.Key_Right: 1, Qt.Key_Down: 1, Qt.Key_Home: _FIRST, Qt.Key_End: _LAST}
+        for value, label in options:
+            button = _Choice(label, self._move, keys)
+            button.setProperty("choice", True)
+            button.clicked.connect(lambda checked=False, value=value: self._choose(value))
+            row.addWidget(button, 1)
+            self.buttons[value] = button
+        self.set_value("")
+
+    def value(self) -> str:
+        return self._value
+
+    def set_value(self, value: str) -> None:
+        self._value = value if value in self.buttons else ""
+        stop = self._value or next(iter(self.buttons), "")  # nothing chosen yet: the first one can be reached
+        for name, button in self.buttons.items():
+            button.setChecked(name == self._value)
+            button.setFocusPolicy(Qt.StrongFocus if name == stop else Qt.ClickFocus)
+        if stop:
+            self.setFocusProxy(self.buttons[stop])
+
+    def _choose(self, value: str) -> None:
+        if value != self._value:
+            self.set_value(value)
+            self.changed.emit(value)
+
+    def _move(self, button: QPushButton, step: int) -> None:
+        target = _neighbour(self.buttons.values(), button, step)
+        target.setFocus(Qt.TabFocusReason)
+        target.click()
+
+
+class Stepper(QFrame):
+    """[giảm] value [tăng] over a fixed list of (value, label); emits the neighbouring value, never past the ends."""
+
+    def __init__(self, options: list[tuple[float, str]], emit: Callable[[float], None], parent=None):
+        super().__init__(parent)
+        self.setObjectName("stepper")
+        self._options = options
+        self._emit = emit
+        self._index = 0
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(SPACE["s"])
+        self.down = QPushButton()
+        self.down.setIcon(outline_icon("remove"))
+        self.up = QPushButton()
+        self.up.setIcon(outline_icon("add"))
+        self.label = QLabel()
+        self.label.setAlignment(Qt.AlignCenter)
+        self.label.setObjectName("value")
+        for button, step in ((self.down, -1), (self.up, 1)):
+            button.setFixedSize(38, 34)
+            button.setProperty("step", True)
+            button.clicked.connect(lambda checked=False, s=step: self._step(s))
+        row.addWidget(self.down)
+        row.addWidget(self.label, 1)
+        row.addWidget(self.up)
+        self.setAccessibleName("")
+
+    def setAccessibleName(self, name: str) -> None:
+        """The buttons only show an icon: each says what it changes."""
+        super().setAccessibleName(name)
+        self.down.setAccessibleName(f"Giảm: {name}" if name else "Giảm")
+        self.up.setAccessibleName(f"Tăng: {name}" if name else "Tăng")
+
+    def set_value(self, value: float) -> None:
+        self._index = nearest(self._options, value)
+        self.label.setText(self._options[self._index][1])
+        self.down.setEnabled(self._index > 0)
+        self.up.setEnabled(self._index < len(self._options) - 1)
+
+    def _step(self, direction: int) -> None:
+        new = max(0, min(len(self._options) - 1, self._index + direction))
+        if new != self._index:
+            self._emit(self._options[new][0])
+
+
+def field(label: str, control: QWidget, *notes: QWidget) -> QWidget:
+    """A form row: the label, the control on a full row under it, then its notes (warning, "Đang dùng: …")."""
+    row = QWidget()
+    box = QVBoxLayout(row)
+    box.setContentsMargins(0, 0, 0, 0)
+    box.setSpacing(SPACE["xs"])
+    caption = QLabel(label)
+    caption.setObjectName("field")
+    caption.setBuddy(control)
+    if not control.accessibleName():
+        control.setAccessibleName(label)
+    for widget in (caption, control, *notes):
+        box.addWidget(widget)
+    return row
+
+
+class ElidedLabel(QLabel):
+    """One line of plain text, cut with "…" at the label's width; the full text is in the tooltip and in text()."""
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(parent)
+        self._full = ""
+        self.setTextFormat(Qt.PlainText)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.setText(text)
+
+    def text(self) -> str:
+        return self._full
+
+    def setText(self, text: str) -> None:
+        self._full = text
+        self.setAccessibleName(text)
+        self._elide()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._elide()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() in (QEvent.FontChange, QEvent.StyleChange):
+            self._elide()
+
+    def _elide(self) -> None:
+        line = " ".join(self._full.split())
+        shown = self.fontMetrics().elidedText(line, Qt.ElideRight, self.contentsRect().width())
+        super().setText(shown)
+        self.setToolTip(plain_tooltip(self._full) if shown != line else "")
+
+
+class _Sentences(QAbstractListModel):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.rows: list[Entry] = []
+
+    def rowCount(self, parent=QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(self.rows)
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        entry = self.rows[index.row()]
+        if role == Qt.UserRole:
+            return entry
+        if role == Qt.DisplayRole:
+            return entry.translation
+        if role == Qt.AccessibleTextRole:
+            return " ".join(filter(None, (entry.translation, entry.source, _tag(entry))))
+        if role == Qt.ToolTipRole:
+            return plain_tooltip(f"{entry.source}\n{entry.translation}")
+        return None
+
+    def replace(self, rows: list[Entry]) -> None:
+        self.beginResetModel()
+        self.rows = rows
+        self.endResetModel()
+
+
+def _tag(entry: Entry) -> str:
+    return "Phụ đề" if entry.kind == "subtitle" else "Đã sửa" if entry.edited else ""
+
+
+class _SentenceDelegate(QStyledItemDelegate):
+    """Translation over source, or source | translation in two columns; a tag at the right; a line under each row."""
+
+    def __init__(self, columns: bool, parent=None):
+        super().__init__(parent)
+        self._columns = columns
+
+    @staticmethod
+    def _fonts(option) -> tuple[QFont, QFont]:
+        body, caption = QFont(option.font), QFont(option.font)
+        body.setPixelSize(TYPE["body"])
+        caption.setPixelSize(TYPE["caption"])
+        return body, caption
+
+    def sizeHint(self, option, index) -> QSize:
+        heights = [QFontMetrics(font).height() for font in self._fonts(option)]
+        lines = max(heights) if self._columns else sum(heights) + SPACE["xs"] // 2
+        return QSize(0, lines + 2 * SPACE["s"])
+
+    def paint(self, painter: QPainter, option, index) -> None:
+        entry: Entry = index.data(Qt.UserRole)
+        body, caption = self._fonts(option)
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        box = option.rect
+        ground = ("bg_surface_elevated" if option.state & QStyle.State_Selected else
+                  "bg_surface" if option.state & QStyle.State_MouseOver else "")
+        focused = option.state & QStyle.State_HasFocus
+        if ground or focused:
+            painter.setBrush(QColor(COLORS[ground]) if ground else Qt.NoBrush)
+            painter.setPen(QPen(QColor(COLORS["primary"])) if focused else Qt.NoPen)
+            painter.drawRoundedRect(box.adjusted(1, 1, -1, -2), RADIUS["control"], RADIUS["control"])
+        painter.fillRect(QRect(box.left(), box.bottom(), box.width(), 1), QColor(COLORS["border"]))
+        area = box.adjusted(SPACE["s"], SPACE["s"], -SPACE["s"], -SPACE["s"])
+        half = (area.width() - SPACE["l"]) // 2  # before the tag: the columns of all rows line up
+        tag = _tag(entry)
+        if tag:
+            painter.setFont(caption)
+            painter.setPen(QColor(COLORS["text_secondary"]))
+            painter.drawText(area, Qt.AlignRight | (Qt.AlignVCenter if self._columns else Qt.AlignTop), tag)
+            area.setRight(area.right() - painter.fontMetrics().horizontalAdvance(tag) - SPACE["m"])
+        if self._columns:
+            source = QRect(area.left(), area.top(), half, area.height())
+            target = QRect(area)
+            target.setLeft(area.left() + half + SPACE["l"])
+        else:
+            target, source = QRect(area), QRect(area)
+        for text, font, colour, rect, align in (
+                (entry.translation, body, "text_primary", target, Qt.AlignTop),
+                (entry.source, body if self._columns else caption, "text_secondary", source, Qt.AlignBottom)):
+            painter.setFont(font)
+            painter.setPen(QColor(COLORS[colour]))
+            line = painter.fontMetrics().elidedText(" ".join(text.split()), Qt.ElideRight, rect.width())
+            painter.drawText(rect, Qt.AlignLeft | (Qt.AlignVCenter if self._columns else align) | Qt.TextSingleLine, line)
+        painter.restore()
+
+
+class _SentenceView(QListView):
+    chosen = Signal(object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.clicked.connect(self._choose)
+
+    def _choose(self, index) -> None:
+        if index.isValid():
+            self.chosen.emit(index.data(Qt.UserRole))
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            if not event.isAutoRepeat():
+                self._choose(self.currentIndex())
+        else:
+            super().keyPressEvent(event)
+
+
+class SentenceList(QWidget):
+    """Translated sentences (history.Entry), in the given order. `activated` gives the entry the user clicked, or
+    chose with Enter / Space. `columns`: source and translation side by side, for a short list on a wide page."""
+
+    activated = Signal(object)
+
+    def __init__(self, columns: bool = False, parent=None):
+        super().__init__(parent)
+        self.view = _SentenceView()
+        self.view.setObjectName("sentences")
+        self.view.setAccessibleName("Danh sách câu đã dịch")
+        self.view.setFrameShape(QFrame.NoFrame)
+        self.view.setUniformItemSizes(True)
+        self.view.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.view.viewport().setAttribute(Qt.WA_Hover)
+        self._model = _Sentences(self)
+        self.view.setModel(self._model)
+        self.view.setItemDelegate(_SentenceDelegate(columns, self.view))
+        self.view.chosen.connect(self.activated)
+        self.setFocusProxy(self.view)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.addWidget(self.view)
+
+    def entries(self) -> list[Entry]:
+        return list(self._model.rows)
+
+    def set_entries(self, entries: list[Entry]) -> None:
+        """Show other rows; the chosen sentence and the place the user scrolled to stay."""
+        entries = list(entries)
+        if entries == self._model.rows:
+            return
+        view, bar = self.view, self.view.verticalScrollBar()
+        chosen = view.currentIndex().data(Qt.UserRole)
+        anchor = None
+        if bar.value() > 0:
+            rows = {entry: row for row, entry in enumerate(entries)}
+            first = view.indexAt(view.viewport().rect().topLeft()).row()
+            for entry in self._model.rows[max(first, 0):]:  # a sentence met again has moved to the top: not that one
+                if entry in rows:
+                    old = self._model.index(self._model.rows.index(entry), 0)
+                    anchor = rows[entry], view.visualRect(old).top()
+                    break
+        self._model.replace(entries)
+        if chosen is not None:
+            key = (chosen.game, chosen.kind, chosen.source)
+            row = next((r for r, e in enumerate(entries) if (e.game, e.kind, e.source) == key), -1)
+            if row >= 0:
+                view.setCurrentIndex(self._model.index(row, 0))
+        if anchor is None:
+            view.scrollToTop()
+        else:
+            view.scrollTo(self._model.index(anchor[0], 0), QAbstractItemView.PositionAtTop)
+            bar.setValue(bar.value() - anchor[1])
+
+
+class EmptyState(QWidget):
+    """What a page shows while it has no data: what is missing, what to do next, and (with `action`) its button."""
+
+    clicked = Signal()
+
+    def __init__(self, title: str, text: str, action: str = "", parent=None):
+        super().__init__(parent)
+        self.title, self.text, self.button = QLabel(title), QLabel(text), QPushButton(action)
+        self.title.setObjectName("section")
+        self.text.setObjectName("muted")
+        self.button.setProperty("role", "primary")
+        self.button.clicked.connect(self.clicked)
+        box = QVBoxLayout(self)
+        box.setSpacing(SPACE["s"])
+        box.addStretch(1)
+        for label in (self.title, self.text):
+            label.setAlignment(Qt.AlignCenter)
+            label.setWordWrap(True)
+            label.setTextFormat(Qt.PlainText)
+            label.setMaximumWidth(EMPTY_TEXT_WIDTH)
+            row = QHBoxLayout()  # centred, and as wide as the page allows up to that width
+            row.addStretch(1)
+            row.addWidget(label, 100)
+            row.addStretch(1)
+            box.addLayout(row)
+        box.addSpacing(SPACE["s"])
+        box.addWidget(self.button, 0, Qt.AlignHCenter)
+        box.addStretch(1)
+        self.button.setVisible(bool(action))
+
+
+_STYLE = Template("""
+    QMainWindow, QScrollArea, QWidget#content { background: $bg_page; color: $text_primary; }
+    QFrame#card { background: transparent; border: 0; border-top: 1px solid $border; }
+    QLabel { color: $text_primary; background: transparent; }
+    QLabel#title { font-size: ${title}px; font-weight: 700; }
+    QLabel#status { font-size: ${body}px; font-weight: 600; }
+    QLabel#muted { color: $text_secondary; font-size: ${caption}px; }
+    QLabel#warning { color: $warning; font-size: ${caption}px; }
+    QLabel#field { color: $text_primary; }
+    QLabel#value { font-weight: 700; }
+    QLabel#section { font-size: ${section}px; font-weight: 700; }
+
+    QPushButton { background: $bg_surface_elevated; color: $text_primary; border: 1px solid $border;
+                  border-radius: ${control}px; padding: 7px 10px; }
+    QPushButton:hover { background: $bg_glow; border-color: $secondary; }
+    QPushButton:focus, QComboBox:focus { border-color: $primary; }
+    QPushButton:disabled { color: $text_secondary; background: $bg_surface; }
+    QPushButton[action="true"] { font-size: ${body}px; font-weight: 600; text-align: center; padding: 0 14px; }
+    QPushButton[role="primary"] { background: $primary; color: $text_on_primary; border-color: $primary;
+                                  font-weight: 700; }
+    QPushButton[role="primary"]:hover { background: $accent_hover; border-color: $accent_hover; }
+    QPushButton[role="primary"]:focus { border: 2px solid $text_primary; }
+    QPushButton[role="primary"]:pressed { background: $primary; border-color: $secondary; }
+    QPushButton[role="primary"]:disabled { background: $bg_surface; color: $text_secondary; border-color: $border; }
+    QPushButton[role="live"][running="true"] { color: $success_text; border-color: $success_text; }
+    QPushButton[role="live"][running="true"]:focus { border-color: $primary; }
+    QPushButton[tool="true"] { text-align: center; padding: 0 10px; }
+    QFrame#stepper { background: $bg_surface_elevated; border: 1px solid $border; border-radius: ${control}px; }
+    QPushButton[step="true"] { background: transparent; border-color: transparent; padding: 0; }
+    QPushButton[step="true"]:hover { background: $border; }
+    QPushButton[step="true"]:focus { border-color: $primary; }
+    QPushButton#link { background: transparent; color: $text_secondary; border-color: transparent; padding: 6px 2px; }
+    QPushButton#link:hover { color: $text_primary; }
+    QPushButton#link:focus { border-color: $primary; }
+    QPushButton#back { background: transparent; color: $text_primary; border-color: transparent; font-weight: 600;
+                       padding: 6px 4px; }
+    QPushButton#back:hover { background: $bg_surface; }
+    QPushButton#back:focus { border-color: $primary; }
+
+    QFrame#nav { background: $bg_page; border: 0; border-right: 1px solid $border; }
+    QPushButton[nav="true"] { background: transparent; color: $text_secondary; border: 1px solid transparent;
+                              text-align: left; padding: ${s}px; font-size: ${body}px; }
+    QPushButton[nav="true"]:hover { background: $bg_surface; color: $text_primary; }
+    QPushButton[nav="true"]:checked { background: $bg_glow; color: $primary; font-weight: 600; }
+    QPushButton[nav="true"]:focus { border-color: $text_secondary; }
+
+    QFrame#segmented { background: $bg_surface; border: 1px solid $border; border-radius: ${control}px; }
+    QPushButton[choice="true"] { background: transparent; color: $text_secondary; border: 1px solid transparent;
+                                 padding: 5px ${s}px; }
+    QPushButton[choice="true"]:hover { color: $text_primary; }
+    QPushButton[choice="true"]:checked { background: $border; color: $text_primary; font-weight: 600; }
+    QPushButton[choice="true"]:focus { border-color: $text_secondary; }
+
+    QComboBox { background: $bg_surface_elevated; color: $text_primary; border: 1px solid $border;
+                border-radius: ${control}px; padding: 7px 10px; }
+    QComboBox::drop-down { background: transparent; border: 0; width: 28px; }
+    QComboBox::down-arrow { image: url("$arrow"); width: 18px; height: 18px; }
+    QComboBox QAbstractItemView { background: $bg_surface_elevated; color: $text_primary;
+                                  selection-background-color: $primary; selection-color: $text_on_primary; }
+    QLineEdit, QPlainTextEdit, QSpinBox { background: $bg_surface; color: $text_primary; border: 1px solid $border;
+                                          border-radius: ${control}px; padding: 5px 7px;
+                                          selection-background-color: $primary; selection-color: $text_on_primary; }
+    QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus { border-color: $primary; }
+    QLineEdit:disabled, QPlainTextEdit:disabled, QSpinBox:disabled, QComboBox:disabled { color: $text_secondary; }
+    QCheckBox, QRadioButton { color: $text_primary; }
+    QCheckBox:focus, QRadioButton:focus { color: $primary; }
+
+    QListView#sentences { background: transparent; border: 0; outline: 0; }
+    QTableWidget, QListWidget { background: $bg_surface; color: $text_primary; alternate-background-color: $bg_page;
+                                gridline-color: $border; border: 1px solid $border; border-radius: ${control}px;
+                                selection-background-color: $primary; selection-color: $text_on_primary; }
+    QTableWidget:focus, QListWidget:focus { border-color: $primary; }
+    QHeaderView::section { background: $bg_surface_elevated; color: $text_primary; border: 0; padding: 5px; }
+    QTableCornerButton::section { background: $bg_surface_elevated; border: 0; }
+    QProgressBar { background: $bg_surface; color: $text_primary; border: 0; border-radius: 3px; text-align: center; }
+    QProgressBar::chunk { background: $primary; border-radius: 3px; }
+    QWidget#page, QWidget#page QScrollArea, QWidget#page QDialog { background: $bg_page; color: $text_primary; }
+
+    QScrollBar:vertical { background: transparent; width: 10px; margin: 2px 2px 2px 0; border: 0; }
+    QScrollBar::handle:vertical { background: $border; border-radius: 3px; min-height: 32px; margin: 0 2px; }
+    QScrollBar::handle:vertical:hover { background: $secondary; margin: 0; border-radius: 4px; }
+    QScrollBar::handle:vertical:pressed { background: $primary; margin: 0; border-radius: 4px; }
+    QScrollBar:horizontal { background: transparent; height: 10px; margin: 0 2px 2px 2px; border: 0; }
+    QScrollBar::handle:horizontal { background: $border; border-radius: 3px; min-width: 32px; margin: 2px 0; }
+    QScrollBar::handle:horizontal:hover { background: $secondary; }
+    QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: 0; background: none; }
+    QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+""")
+
+
+def stylesheet() -> str:
+    """The dark theme of the main window and of our own dialogs."""
+    return _STYLE.substitute(COLORS, arrow=(ASSETS / "expand_more.svg").as_posix(), **TYPE, **SPACE, **RADIUS)

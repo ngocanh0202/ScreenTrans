@@ -98,4 +98,6 @@ def test_every_input_box_has_a_row_of_its_own(qtbot, tmp_path, window):
              "models": lambda: _models(qtbot, tmp_path), "correct": lambda: _correct(qtbot),
              "source_picker": lambda: _source_picker(qtbot), "subtitles": lambda: _subtitles(qtbot)}[window]
     top = _show(qtbot, build())
+    if window == "main_window":
+        top = top.stack  # the menu runs down the side of every page
     assert _row_mates(top) == []
