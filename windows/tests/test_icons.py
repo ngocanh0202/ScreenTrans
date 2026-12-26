@@ -11,7 +11,7 @@ from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import QPushButton
 
 from app.gui import icons
-from app.gui.icons import outline_icon
+from app.gui.icons import outline_icon, tinted_icon
 from app.gui.main_window import MainWindow, MainWindowState
 from app.gui.settings_dialog import SettingsDialog, SettingsValues
 from app.gui.theme import COLORS
@@ -174,7 +174,8 @@ def test_live_button_switches_between_play_and_stop(qtbot):
     window = MainWindow(QIcon(), OCR_OPTIONS)
     qtbot.addWidget(window)
     window.render(STATE)
-    assert _image(window.live_button.icon()) == _image(outline_icon("stop"))
+    assert _image(window.live_button.icon()) == _image(
+        tinted_icon("stop", COLORS["success_text"], COLORS["success_text"]))  # as green as its label
     window.render(MainWindowState(**{**STATE.__dict__, "live_running": False}))
     assert _image(window.live_button.icon()) == _image(outline_icon("live"))
 

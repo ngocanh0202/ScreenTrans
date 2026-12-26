@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QLabel, QListView, QPushButton, QSizePolicy,
                                QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
 
+from app.cache import normalize
 from app.gui.icons import ASSETS, outline_icon, tinted_icon
 from app.gui.settings_dialog import nearest
 from app.gui.theme import COLORS, RADIUS, SPACE, TYPE
@@ -296,7 +297,7 @@ class _SentenceDelegate(QStyledItemDelegate):
         focused = option.state & QStyle.State_HasFocus
         if ground or focused:
             painter.setBrush(QColor(COLORS[ground]) if ground else Qt.NoBrush)
-            painter.setPen(QPen(QColor(COLORS["primary"])) if focused else Qt.NoPen)
+            painter.setPen(QPen(QColor(COLORS["text_secondary"])) if focused else Qt.NoPen)
             painter.drawRoundedRect(box.adjusted(1, 1, -1, -2), RADIUS["control"], RADIUS["control"])
         painter.fillRect(QRect(box.left(), box.bottom(), box.width(), 1), QColor(COLORS["border"]))
         area = box.adjusted(SPACE["s"], SPACE["s"], -SPACE["s"], -SPACE["s"])
@@ -388,8 +389,8 @@ class SentenceList(QWidget):
                     break
         self._model.replace(entries)
         if chosen is not None:
-            key = (chosen.game, chosen.kind, chosen.source)
-            row = next((r for r, e in enumerate(entries) if (e.game, e.kind, e.source) == key), -1)
+            key = (chosen.game, chosen.kind, normalize(chosen.source))  # what the history store matches on
+            row = next((r for r, e in enumerate(entries) if (e.game, e.kind, normalize(e.source)) == key), -1)
             if row >= 0:
                 view.setCurrentIndex(self._model.index(row, 0))
         if anchor is None:
@@ -494,8 +495,8 @@ _STYLE = Template("""
                                           selection-background-color: $primary; selection-color: $text_on_primary; }
     QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus { border-color: $primary; }
     QLineEdit:disabled, QPlainTextEdit:disabled, QSpinBox:disabled, QComboBox:disabled { color: $text_secondary; }
-    QCheckBox, QRadioButton { color: $text_primary; }
-    QCheckBox:focus, QRadioButton:focus { color: $primary; }
+    QCheckBox, QRadioButton { color: $text_primary; border: 1px solid transparent; border-radius: ${control}px; padding: 2px; }
+    QCheckBox:focus, QRadioButton:focus { border-color: $text_secondary; }
 
     QListView#sentences { background: transparent; border: 0; outline: 0; }
     QTableWidget, QListWidget { background: $bg_surface; color: $text_primary; alternate-background-color: $bg_page;

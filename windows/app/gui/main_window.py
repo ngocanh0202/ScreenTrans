@@ -14,11 +14,11 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QFrame
                                QLineEdit, QMainWindow, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
                                QStackedWidget, QVBoxLayout, QWidget)
 
-from app.gui.icons import outline_icon
+from app.gui.icons import outline_icon, tinted_icon
 from app.build_info import BUILD_VERSION
 from app.gui.overlay import FONT
 from app.gui.settings_dialog import FILE as SETTINGS_FILE, OPACITIES, OVERLAY_STYLES, SCALES, save_settings
-from app.gui.theme import NAV, SPACE
+from app.gui.theme import COLORS, NAV, SPACE
 from app.gui.widgets import ElidedLabel, NavRail, Segmented, Stepper, plain_tooltip, stylesheet
 from app.gui.widgets import field as form_row
 from app.gui.win32 import exclude_from_capture
@@ -26,6 +26,7 @@ from app.gui.win32 import exclude_from_capture
 FIRST_SIZE = QSize(1120, 720)  # logical pixels, like every size here: Qt applies the screen's scaling
 SMALLEST_SIZE = QSize(900, 600)
 LARGEST_SIDE = 16384  # a saved side above this is a broken file, not a screen
+OVERHANG = 8  # the invisible borders of a snapped window may reach this far outside the screen
 
 
 @dataclass(frozen=True)
@@ -127,6 +128,7 @@ class MainWindow(QMainWindow):
         self.resize((self.load_window_size() or FIRST_SIZE).expandedTo(SMALLEST_SIZE))
         self._known_size = self.size()           # the size the user did not choose just now
         self._placed = False
+        self._place = self.geometry()            # where the last show put it
 
         self._pages: list[QWidget] = []          # open child pages, the top one shown; [] = the menu's page
         self._tabs: dict[str, QWidget] = {}      # menu entry -> its own page
@@ -324,6 +326,7 @@ class MainWindow(QMainWindow):
         self.capture_excluded = exclude_from_capture(int(self.winId()))
         if not event.spontaneous():
             self._fit_to_screen()
+            self._place = self.geometry()
         if not self._visible:
             self._visible = True
             self.visibilityChanged.emit(True)
@@ -359,8 +362,13 @@ class MainWindow(QMainWindow):
 
     def bring_up(self) -> None:
         """Show the window in front, as large as it was: a maximised one stays maximised."""
+        hidden = not self.isVisible()
         self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
         self.show()
+        if hidden and not (self.isMaximized() or self.isFullScreen()):
+            # Windows shows a snapped window where it was before the snap. Through the handle: the widget still
+            # believes it is in its place, and would do nothing
+            self.windowHandle().setGeometry(self._place)
         self.raise_()
         self.activateWindow()
 
@@ -384,11 +392,11 @@ class MainWindow(QMainWindow):
         settings = self._settings()
         if settings is None:  # unreadable now: the user may still repair it
             return
-        self._known_size = size
         try:
             save_settings(self._data_dir, {**settings, "window_size": [size.width(), size.height()]})
         except OSError:
-            pass  # only a size: not worth a message
+            return  # only a size: not worth a message, the next hide tries again
+        self._known_size = size
 
     def _settings(self) -> dict | None:
         """settings.json; {} when there is none yet, None when it cannot be read."""
@@ -407,20 +415,23 @@ class MainWindow(QMainWindow):
         return self.screen().availableGeometry()
 
     def _fit_to_screen(self) -> None:
-        """The screen can be smaller than last time, or (small laptop, 150 %) than the smallest size."""
+        """The screen can be smaller than last time, elsewhere, or (small laptop, 150 %) below the smallest size."""
         if self.isMaximized() or self.isFullScreen():
             return
         area = self._available()
-        room = area.size() - (self.frameGeometry().size() - self.size())
-        too_big = self.width() > room.width() or self.height() > room.height()
+        frame = self.frameGeometry()
+        room = area.size() - (frame.size() - self.size())
         self.setMinimumSize(SMALLEST_SIZE.boundedTo(room))
-        if too_big:
+        if self._placed and area.adjusted(-OVERHANG, -OVERHANG, OVERHANG, OVERHANG).contains(frame):
+            return
+        if self.width() > room.width() or self.height() > room.height():
             self.resize(self.size().boundedTo(room))
             self._known_size = self.size()  # not the user's choice: the larger size stays saved
-        if too_big or not self._placed:
-            frame = self.frameGeometry()
+            frame.setSize(frame.size().boundedTo(area.size()))
+        if not self._placed:
             frame.moveCenter(area.center())
-            self.move(max(area.left(), frame.left()), max(area.top(), frame.top()))
+        self.move(max(area.left(), min(frame.left(), area.right() + 1 - frame.width())),
+                  max(area.top(), min(frame.top(), area.bottom() + 1 - frame.height())))
         self._placed = True
 
     def render(self, state: MainWindowState) -> None:
@@ -435,7 +446,9 @@ class MainWindow(QMainWindow):
             if state.capture_enabled:
                 self._render_translation_models(state)
             self.status_label.setText(state.status)
+            self.status_label.setToolTip(plain_tooltip(state.status))
             self.subtitles_label.setText(state.subtitles or "Chưa có (dùng bộ dịch)")
+            self.subtitles_label.setToolTip(plain_tooltip(state.subtitles))
             if state.loading is not None:
                 done, total = state.loading
                 self.loading_bar.setRange(0, max(total, 0))  # 0..0: Qt's busy indicator
@@ -455,7 +468,8 @@ class MainWindow(QMainWindow):
             live_action = "Dừng Live" if state.live_running else "Bật Live"
             live_scope = (whole if state.capture_enabled else "Cả màn hình") if state.live_scope == "screen" else "Vùng"
             self.live_button.setText(f"{live_action} · {live_scope}\n{state.live_hotkey}")
-            self.live_button.setIcon(outline_icon("stop" if state.live_running else "live"))
+            green = COLORS["success_text"]  # like the label beside it
+            self.live_button.setIcon(tinted_icon("stop", green, green) if state.live_running else outline_icon("live"))
             self.live_button.setProperty("running", state.live_running)
             self.scope_choice.set_value("screen" if state.live_scope == "screen" else "region")
             # Disable "Chọn vùng Live" when live scope is "screen" (full screen)

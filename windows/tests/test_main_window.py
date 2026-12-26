@@ -457,8 +457,10 @@ def test_escape_closes_the_open_page_also_from_the_menu(qtbot):
 
 
 # ---- the size of the window -------------------------------------------------------------------------------------
-def _screen(monkeypatch, width, height):
-    monkeypatch.setattr(MainWindow, "_available", lambda self: QRect(0, 0, width, height))
+def _screen(monkeypatch, width, height, left=0, top=0):
+    area = QRect(left, top, width, height)
+    monkeypatch.setattr(MainWindow, "_available", lambda self: area)
+    return area
 
 
 def _saved(folder, value):
@@ -539,6 +541,113 @@ def test_a_screen_smaller_than_the_smallest_size(qtbot, tmp_path, monkeypatch):
     window = _window(qtbot, data_dir=tmp_path)
     window.show()
     assert QRect(0, 0, 853, 440).contains(window.frameGeometry())
+
+
+@pytest.mark.parametrize("left, top, width, height", [
+    (0, 0, 1366, 728),        # undocked, or a lower resolution
+    (-1920, 0, 1920, 1040),   # a second monitor on the left
+    (0, 48, 1920, 1032),      # the task bar at the top
+    (62, 0, 1858, 1080),      # the task bar on the left
+])
+@pytest.mark.parametrize("place", [(1900, 500), (-4000, -900), (0, 0)])
+def test_a_window_outside_the_screen_comes_back(qtbot, monkeypatch, place, left, top, width, height):
+    _screen(monkeypatch, 2560, 1400)
+    window = _window(qtbot)
+    window.bring_up()
+    window.move(*place)
+    window.hide()
+    area = _screen(monkeypatch, width, height, left, top)
+    window.bring_up()
+    assert area.contains(window.frameGeometry())
+    assert window.size() == QSize(1120, 720)
+
+
+def test_a_window_inside_the_screen_stays_where_it_is(qtbot, monkeypatch):
+    _screen(monkeypatch, 1920, 1040, left=-1920)
+    window = _window(qtbot)
+    window.bring_up()
+    window.move(-1800, 90)
+    window.hide()
+    window.bring_up()
+    assert window.pos() == QPoint(-1800, 90)
+
+
+def test_a_window_that_only_overhangs_by_its_borders_keeps_its_place(qtbot, monkeypatch):
+    _screen(monkeypatch, 1920, 1040)
+    window = _window(qtbot)
+    window.bring_up()
+    borders = window.frameGeometry().size() - window.size()
+    window.resize(QSize(974, 1047) - borders)  # half of the screen with the invisible borders of Windows
+    window.move(-5, 0)
+    window.hide()
+    window.bring_up()
+    assert window.frameGeometry() == QRect(-5, 0, 974, 1047)
+
+
+def test_a_window_too_large_for_the_screen_shrinks_without_being_centred(qtbot, monkeypatch):
+    _screen(monkeypatch, 2560, 1400)
+    window = _window(qtbot)
+    window.bring_up()
+    window.resize(1000, 1200)
+    window.move(100, 50)
+    window.hide()
+    area = _screen(monkeypatch, 1920, 1040)
+    window.bring_up()
+    assert area.contains(window.frameGeometry())
+    assert window.frameGeometry().left() == 100
+
+
+def test_the_place_survives_windows_ending_the_snap_on_show(qtbot, monkeypatch):
+    """Showing a snapped window, Windows puts it back where it was before the snap."""
+    _screen(monkeypatch, 1920, 1040)
+    window = _window(qtbot)
+    window.bring_up()
+    window.setGeometry(0, 40, 958, 1000)
+    window.hide()
+    show = MainWindow.show
+
+    def unsnapped(self):
+        show(self)
+        self.windowHandle().setGeometry(400, 200, 1120, 720)
+
+    monkeypatch.setattr(MainWindow, "show", unsnapped)
+    window.bring_up()
+    assert window.geometry() == QRect(0, 40, 958, 1000)
+
+
+def test_a_maximised_window_is_still_maximised_after_a_hide(qtbot, monkeypatch):
+    _screen(monkeypatch, 1920, 1040)
+    window = _window(qtbot)
+    window.bring_up()
+    window.showMaximized()
+    qtbot.waitUntil(window.isMaximized)
+    before = window.geometry()
+    window.hide()
+    window.bring_up()
+    assert window.isMaximized() and window.geometry() == before
+
+
+def test_a_size_that_could_not_be_written_is_tried_again(qtbot, tmp_path, monkeypatch):
+    _screen(monkeypatch, 1920, 1040)
+    window = _window(qtbot, data_dir=tmp_path)
+    window.show()
+    window.resize(1000, 650)
+
+    def refused(*args):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as broken:
+        broken.setattr("app.gui.main_window.save_settings", refused)
+        window.hide()
+    window.show()
+    window.hide()
+    assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["window_size"] == [1000, 650]
+
+
+def test_long_status_and_subtitles_have_their_full_text_in_a_tooltip(qtbot):
+    window = _window(qtbot, replace(BASE, status="Lỗi <b> " * 40, subtitles="Tệp phụ đề " * 40))
+    assert "Lỗi &lt;b&gt;" in window.status_label.toolTip()
+    assert "Tệp phụ đề" in window.subtitles_label.toolTip()
 
 
 @pytest.mark.parametrize("state", [BASE, CAPTURE])

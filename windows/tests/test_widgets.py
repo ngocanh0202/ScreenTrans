@@ -274,3 +274,12 @@ def _luminance(colour):
 def test_text_contrast(text, ground):
     a, b = sorted((_luminance(theme.COLORS[text]), _luminance(theme.COLORS[ground])), reverse=True)
     assert (a + 0.05) / (b + 0.05) >= 4.5
+
+
+def test_the_selection_survives_other_spacing_of_the_same_sentence(qtbot):
+    sentences = SentenceList()
+    _shown(qtbot, sentences)
+    sentences.set_entries(ROWS)
+    sentences.view.setCurrentIndex(sentences.view.model().index(1, 0))
+    sentences.set_entries([Entry(9.0, "g", "The  second line. ", "Câu thứ hai.", edited=True), ROWS[0], ROWS[2]])
+    assert sentences.view.currentIndex().row() == 0
