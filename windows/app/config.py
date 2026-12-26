@@ -68,6 +68,7 @@ class Cache:
 class Logging:
     save_pairs: bool = True
     save_corrections: bool = True
+    save_history: bool = True  # history/<game>.jsonl, on this device only
 
 
 @dataclass

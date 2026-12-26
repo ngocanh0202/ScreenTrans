@@ -696,3 +696,39 @@ def test_one_shot_shows_the_subtitle_passage_without_translating(qtbot, run_work
     w.submit(Job(5, "region", IMG, (0, 0)))
     qtbot.waitUntil(lambda: any(e[1] == 5 for e in rec.of("done")), timeout=5000)
     assert [e for e in rec.of("done") if e[1] == 5][0][2][1].translation == "VI Hello there."  # another game
+
+
+@pytest.mark.parametrize("before_start", [True, False])
+def test_turning_pair_logging_off_and_on_while_running(tmp_path, before_start):
+    from app.datalog import PairLogger
+
+    path, texts = tmp_path / "translations.jsonl", iter(["One.", "Two.", "Three."])
+    ocr = FakeOcr([])
+
+    def factory(progress):
+        return Pipeline(ocr, FakeTranslator(lambda s: "VI " + s), Glossary([]), TranslationCache(100, None),
+                        pair_logger=PairLogger(path, True))
+
+    def translate():
+        ocr.lines = [Line(next(texts), 26, 78, 500, 31)]
+        w._run(Job(1, "region", IMG, (0, 0)))
+
+    def logged():
+        return len(path.read_text(encoding="utf-8").splitlines()) if path.exists() else 0
+
+    w = TranslationWorker(factory)
+    if before_start:  # the pipeline is still being built
+        w.set_save_pairs(False)
+        w.start()
+    else:
+        w.start()
+        translate()
+        assert logged() == 1
+        w.set_save_pairs(False)
+    size = logged()
+    translate()
+    assert logged() == size
+    w.set_save_pairs(True)
+    translate()
+    assert logged() == size + 1
+    w.shutdown()

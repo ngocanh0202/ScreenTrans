@@ -30,6 +30,7 @@ cache:
 logging:
   save_pairs: true
   save_corrections: true      # ghi corrections.jsonl khi bạn sửa bản dịch
+  save_history: true          # lưu lịch sử dịch (history/), chỉ trên máy này
 models:
   manifest_url: "https://huggingface.co/anhbui02/screentrans-models/resolve/main/manifest.json"
 paths:

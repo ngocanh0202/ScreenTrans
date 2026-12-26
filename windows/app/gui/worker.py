@@ -93,6 +93,7 @@ class TranslationWorker(QObject):
         self._ocr_warm: list[tuple[threading.Event, list]] = []  # prepare("live"): warm-ups for the OCR thread
         self._live_ocr = None
         self._ocr_scale: float | None = None  # set_ocr_scale before the pipeline exists: applied in start()
+        self._save_pairs: bool | None = None  # set_save_pairs, the same
         threading.Thread(target=self._ocr_loop, name="live-ocr", daemon=True).start()
 
     @Slot()
@@ -115,6 +116,8 @@ class TranslationWorker(QObject):
         self._live_ocr = self._own_ocr(pipeline.ocr)
         if self._ocr_scale is not None:
             self.set_ocr_scale(self._ocr_scale)
+        if self._save_pairs is not None:
+            self.set_save_pairs(self._save_pairs)
         self._local = pipeline.translator  # the local model: default engine and fallback of the remote ones
         self._locals = {getattr(self._local, "model_id", ""): self._local}  # Marian models by id (per mode)
         self._translators: dict = {}
@@ -197,6 +200,13 @@ class TranslationWorker(QObject):
                     *self._live_engines.values()):
             if ocr is not None and hasattr(ocr, "upscale"):
                 ocr.upscale = self._ocr_scale
+
+    def set_save_pairs(self, on: bool) -> None:
+        """Thread-safe ("Ghi dữ liệu dịch"): the pair logger reads its switch at every sentence."""
+        self._save_pairs = on
+        pair_logger = getattr(self._pipeline, "pair_logger", None)
+        if pair_logger is not None:
+            pair_logger.enabled = on
 
     @staticmethod
     def _own_ocr(ocr):

@@ -214,6 +214,7 @@ cache:
   persist: true
 logging:
   save_pairs: true
+  save_history: true           # lịch sử dịch (history/), chỉ trên máy
 models:
   manifest_url: "https://huggingface.co/<owner>/screentrans-models/resolve/main/manifest.json"
 ```

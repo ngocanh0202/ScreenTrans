@@ -58,7 +58,7 @@ class Clock:
         return self.now
 
 
-def make(frames, scope="region", regions=(REGION,), params=PARAMS, clock=None):
+def make(frames, scope="region", regions=(REGION,), params=PARAMS, clock=None, on_sentence=None):
     jobs, notes, overlays = [], [], []
     ids = iter(range(1, 1000))
 
@@ -69,7 +69,7 @@ def make(frames, scope="region", regions=(REGION,), params=PARAMS, clock=None):
 
     c = LiveController(params, capture=Script(frames), submit=jobs.append, next_id=lambda: next(ids),
                        notify=notes.append, overlay_factory=overlay_factory, scope=scope, use_timer=False,
-                       clock=clock or Clock())
+                       clock=clock or Clock(), on_sentence=on_sentence)
     c.start(list(regions))
     return c, jobs, notes, overlays
 
@@ -809,3 +809,129 @@ def test_the_subtitle_box_fits_the_next_passage():
     c._ocr_final[900] = True
     c.on_ocr_done(900, [[para("He never missed a single evening.", 0)]])  # a shorter passage in the same place
     assert overlays[0].boxes["subs"] == (0, 0, 300, 20)
+
+
+# ---- history: every finished sentence that is shown is reported once ---------------------------------------------
+def _reporting(**kw):
+    """A running controller, `read(*paragraphs, final=True)` for one OCR result, and the reported sentences."""
+    told = []
+    c, jobs, _, overlays = make([BLACK], on_sentence=lambda *row: told.append(row), **kw)
+    ids = iter(range(900, 2000))
+
+    def read(*paragraphs, final=True):
+        job_id = next(ids)
+        c._ocr_final[job_id] = final
+        c.on_ocr_done(job_id, [list(paragraphs)])
+
+    return c, jobs, overlays, told, read
+
+
+def test_shown_sentences_are_reported_once_in_reading_order():
+    c, jobs, _, told, read = _reporting()
+    read(para("Hello there. Go north."), para("Mind the gap.", 40))
+    assert told == []  # nothing is shown yet
+    translate(c, translate_jobs(jobs)[-1])
+    assert told == [("Hello there.", "VI Hello there.", "text"), ("Go north.", "VI Go north.", "text"),
+                    ("Mind the gap.", "VI Mind the gap.", "text")]
+    for _ in range(5):
+        read(para("Hello there. Go north."), para("Mind the gap.", 40))
+    assert len(told) == 3
+
+
+def test_a_sentence_still_typing_is_not_reported():
+    c, jobs, _, told, read = _reporting()
+    read(para("Hello there. Go nor"), final=False)
+    translate(c, translate_jobs(jobs)[-1])
+    assert told == [("Hello there.", "VI Hello there.", "text")]
+    read(para("Hello there. Go north."))
+    translate(c, translate_jobs(jobs)[-1])
+    assert told[1:] == [("Go north.", "VI Go north.", "text")]
+
+
+def test_a_translation_that_arrives_while_its_sentence_is_unfinished_again_waits():
+    c, jobs, overlays, told, read = _reporting()
+    read(para("Hello there. Go north"))
+    first = translate_jobs(jobs)[-1]
+    read(para("Hello there. Go north"), final=False)  # the last sentence counts as typing again
+    translate(c, first)
+    assert list(overlays[0].blocks.values()) == ["VI Hello there."]
+    assert [row[0] for row in told] == ["Hello there."]
+    read(para("Hello there. Go north"))
+    assert [row[0] for row in told] == ["Hello there.", "Go north"]
+
+
+def test_a_sentence_known_from_before_is_reported_too():
+    c, jobs, _, told, read = _reporting()
+    read(para("Hello there."))
+    translate(c, translate_jobs(jobs)[-1])
+    read(para("Mind the gap."))
+    translate(c, translate_jobs(jobs)[-1])
+    sent = len(translate_jobs(jobs))
+    read(para("Hello there."))  # the line is back: shown from memory, no job
+    assert len(translate_jobs(jobs)) == sent
+    assert [row[0] for row in told] == ["Hello there.", "Mind the gap.", "Hello there."]
+
+
+def test_a_block_that_moved_is_not_reported_again():
+    c, jobs, overlays, told, read = _reporting()
+    read(para("Hello there. Go north."))
+    translate(c, translate_jobs(jobs)[-1])
+    read(para("Hello there. Go north.", 200))  # too far for the tracker: the same text under a new key
+    assert list(overlays[0].blocks.values()) == ["VI Hello there. VI Go north."]
+    assert len(told) == 2
+
+
+def test_two_flickering_reads_are_reported_once_each_and_memory_stays_bounded(monkeypatch):
+    from app.live import controller
+
+    monkeypatch.setattr(controller, "TOLD_MAX", 10)
+    c, jobs, _, told, read = _reporting()
+    for text in ("Hello there. Go north.", "Hello there. Go north. Or", "Hello there. Go north."):
+        read(para(text))
+        if len(translate_jobs(jobs)) and c.translate_job is not None:
+            translate(c, translate_jobs(jobs)[-1])
+    assert [row[0] for row in told] == ["Hello there.", "Go north.", "Or"]
+    text = "Hello there."
+    for i in range(100):  # one block that keeps growing
+        text += f" Step {i}x."
+        read(para(text))
+        translate(c, translate_jobs(jobs)[-1])
+    assert len(told) == len(set(told)) == 103  # dropping old ones never reports a sentence again
+    assert all(len(st.told) <= 102 for st in c._blocks.values())
+
+
+def test_names_are_not_reported():
+    c, jobs, _, told, read = _reporting()
+    read(Paragraph("name", "Keeper", ["Keeper"], 0, 0, 80, 20), para("Hello there.", 30))
+    translate(c, translate_jobs(jobs)[-1])
+    assert [row[0] for row in told] == ["Hello there."]
+
+
+def test_a_correction_is_not_a_new_sentence():
+    c, jobs, _, told, read = _reporting()
+    read(para("Hello there."))
+    translate(c, translate_jobs(jobs)[-1])
+    c.apply_correction("Hello there.", "Chào bạn.")
+    read(para("Hello there."))
+    assert len(told) == 1
+
+
+def test_a_subtitle_passage_is_reported_whole_and_once_while_it_scrolls():
+    from app.subtitles import Entry, Index, SubtitleFile
+
+    first = ("The lighthouse keeper climbed the stairs every night.\n\nHe never missed a single evening, even in the storm.",
+             "Người gác hải đăng leo cầu thang mỗi đêm.\n\nÔng chưa từng bỏ lỡ buổi tối nào, kể cả trong bão.")
+    second = ("The village slept while the lamp turned above the sea.", "Ngôi làng ngủ yên dưới ngọn đèn xoay trên biển.")
+    c, jobs, _, told, read = _reporting()
+    c.subtitles = Index(SubtitleFile("", "", "", [Entry(*first), Entry(*second)]))
+    read(para("The lighthouse keeper climbed the stairs every night."))
+    read(para("He never missed a single evening, even in the storm."))  # scrolled
+    read(para("The lighthouse keeper climbed the stairs every night."))
+    assert told == [(*first, "subtitle")]
+    read(para(second[0]))
+    assert told[1:] == [(*second, "subtitle")]
+    assert translate_jobs(jobs) == []
+    # the user attached another file: its first passage is another text
+    c.subtitles = Index(SubtitleFile("", "", "", [Entry("x y z w", "không"), Entry("Nobody walked along the quiet harbour today.", "Hôm nay bến cảng vắng.")]))
+    read(para("Nobody walked along the quiet harbour today."))
+    assert told[2:] == [("Nobody walked along the quiet harbour today.", "Hôm nay bến cảng vắng.", "subtitle")]

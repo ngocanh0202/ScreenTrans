@@ -4,6 +4,7 @@ import argparse
 import copy
 import itertools
 import json
+import logging
 import os
 import sys
 import threading
@@ -43,6 +44,7 @@ from app.gui.settings_dialog import (
     LONG_TEXT_MODES, OPACITIES, SCALES, SettingsDialog, SettingsValues, load_settings, save_settings,
 )
 from app.gui.foreground import current_game, game_window, window_at as window_at_point
+from app.history import HistoryStore
 from app.pipeline import sentence_segments
 from app.profiles import DEFAULT_ID, Profile, ProfileStore, _rel, to_rel
 from app.process_lifecycle import HelperProcesses, remaining_ms
@@ -52,6 +54,8 @@ from app.paths import default_config_path
 from app.build_info import BUILD_SHA, BUILD_VERSION
 from app.update import (UpdateError, UpdateState, check_for_update, cleanup_after_update, download_update, prepare_apply,
                         should_check)
+
+log = logging.getLogger(__name__)
 
 MODELS = ["vinai-en2vi", "opus-mt-en-vi"]
 MODES = ("one_shot", "live")
@@ -113,6 +117,7 @@ class TrayApp(QObject):
     provider_prepared = Signal(str, str)
     download_progress = Signal(str, int)  # "<provider>/<model>", percent
     download_done = Signal(str, str)      # "<provider>/<model>", error ("" = ok)
+    history_changed = Signal(str)         # game id: sentences of that game were added or corrected
 
     def __init__(
         self,
@@ -198,6 +203,9 @@ class TrayApp(QObject):
         self._worker_game: str | None = None  # profile whose glossary/overrides the worker uses
         self._select_ctx = None
         self._last_segments: list = []   # last one-shot result, for "edit the last translation"
+        self._last_game: str | None = None  # the game it belongs to
+        self._one_shot_games: dict[int, str] = {}  # one-shot job -> the game it was sent for
+        self._early_fixes: dict[str, str] = {}  # corrections made while a full-screen job runs: its rows come later
         self._subtitle_cache: dict = {}  # game id -> ((mtime, size), app.subtitles.Index | None)
         self._dialog_factory = CorrectDialog
         self._settings_dialog_game = ""
@@ -221,6 +229,7 @@ class TrayApp(QObject):
         self.update_notice.connect(self._on_update_notice)
         self.manual_check_done.connect(self._on_manual_check_done)
         self._apply_saved_settings()
+        self.history = HistoryStore(self._data_dir() / "history", enabled=self.config.logging.save_history)
         self._build_tray()
         self._build_window()
         if self.selected_capture is not None:
@@ -516,7 +525,7 @@ class TrayApp(QObject):
             else:
                 ocr_lines[mode] = used or wanted
             provider, model, reason = self._resolve(p, mode)
-            chosen = (model or self.config.translator.model) if provider == "local" else NAMES.get(provider, provider)
+            chosen = self._translator_name(provider, model)
             wanted = NAMES.get(p.provider(mode), p.provider(mode))
             used, fallback = self._in_use[mode]["translator"], self._fell_back.get((mode, "translator"))
             if reason:  # resolved before running: the choice is not usable yet
@@ -526,6 +535,15 @@ class TrayApp(QObject):
             else:
                 translator_lines[mode] = used or chosen
         return {"in_use_ocr": ocr_lines, "in_use_translator": translator_lines}
+
+    def _translator_name(self, provider: str, model: str) -> str:
+        from app.translate.providers import NAMES
+
+        return (model or self.config.translator.model) if provider == "local" else NAMES.get(provider, provider)
+
+    def _profile_translator(self, p: Profile, mode: str) -> str:
+        provider, model, _ = self._resolve(p, mode)
+        return self._translator_name(provider, model)
 
     def _available_provider(self, profile, mode: str) -> str:
         return self._resolve(profile, mode)[0]
@@ -976,6 +994,7 @@ class TrayApp(QObject):
         # Destroying a running QThread aborts the process: wait, and if a thread is stuck in a
         # download or model load, end the process directly instead of crashing on exit.
         stuck = [thread for thread, _ in threads if not thread.wait(remaining_ms(deadline))]
+        self.history.close()  # before the hard exit below: it writes what is still queued
         if stuck:
             self._exit(0)
             return
@@ -1106,15 +1125,17 @@ class TrayApp(QObject):
             self._prepared.add(self._prepare_jobs.pop(job_id))
             return
         self._end_download()  # a download this job started (e.g. a local fallback) is over with it
+        game = self._one_shot_games.pop(job_id, None)
         if self._selected_accepts(job_id):
             self._finish_selected(segments)
+            self._record_one_shot(game, segments)
             return
         if self.live is not None and self.live.owns(job_id):
             self.live.on_job_done(job_id, segments)
             return
         if job_id == self._region_job:
             self._region_job = None
-            self._last_segments = list(segments)
+            self._last_segments, self._last_game = list(segments), game
             if any(segment.translation for segment in self._last_segments):
                 self.region_overlay.close()
                 left, top, width, height = self._region_rect
@@ -1127,9 +1148,11 @@ class TrayApp(QObject):
             else:
                 self.region_overlay.show_segments(self._last_segments, self.config.overlay.show_source)
                 self._present_region()
+            self._record_one_shot(game, segments)
         elif job_id == self._fullscreen_job and self.fullscreen_overlay is not None:
             self._fullscreen_job = None
             self.fullscreen_overlay.finish()
+            self._record_one_shot(game, segments)
 
     @Slot(int, str)
     def _on_job_failed(self, job_id: int, why: str) -> None:
@@ -1140,6 +1163,7 @@ class TrayApp(QObject):
             self._on_prepare_failed(why)
             return
         self._end_download()
+        game = self._one_shot_games.pop(job_id, None)
         if self._selected_accepts(job_id):
             self._close_overlays()
             if why != SUPERSEDED:
@@ -1167,6 +1191,7 @@ class TrayApp(QObject):
         elif job_id == self._fullscreen_job and self.fullscreen_overlay is not None:
             self._fullscreen_job = None
             self.fullscreen_overlay.finish()
+            self._record_one_shot(game, self._last_segments)  # what was translated before stays on screen
             self.notify(why)
 
     # ---- hotkeys --------------------------------------------------------------------------------
@@ -1185,6 +1210,8 @@ class TrayApp(QObject):
     def _close_overlays(self) -> None:
         """Results from the previous press must not grab input or end up in the next capture."""
         self._region_job = self._fullscreen_job = None
+        self._one_shot_games.clear()
+        self._early_fixes.clear()
         self._selected_one_shot = self._selected_ticket = None
         self._selected_style_image = None
         for overlay in self._selected_overlays.values():
@@ -1282,7 +1309,8 @@ class TrayApp(QObject):
         self._selected_one_shot, self._selected_ticket = session, session.issue(job.id)
         self._selected_style_image = image if profile.style == "match" else None
         self._fullscreen_origin = origin
-        self._last_segments = []
+        self._last_segments, self._last_game = [], profile.id
+        self._one_shot_games[job.id] = profile.id
         self._send_set_game(profile)
         self._capture_status(TRANSLATING)
         self.worker.submit(job)
@@ -1365,7 +1393,7 @@ class TrayApp(QObject):
             next_id=lambda: next(self._ids), notify=self.notify, overlay_factory=self._live_overlay,
             scope="screen" if source.scope == "whole" else "region", area_min_interval_ms=lc.area_min_interval_ms,
             area_max_blocks=lc.area_max_blocks, use_timer=self._live_timer_enabled, on_screen=self._on_screen,
-            style=profile.style, desktop=source.scope == "whole",
+            style=profile.style, desktop=source.scope == "whole", on_sentence=self._live_recorder(profile),
         )
         rel = [(r.left, r.top, r.right - r.left, r.bottom - r.top) for r in source.regions]
         ignore = [(r.left, r.top, r.right - r.left, r.bottom - r.top) for r in source.ignore]
@@ -1398,8 +1426,10 @@ class TrayApp(QObject):
 
     def _run_region(self, rect: tuple[int, int, int, int]) -> None:
         image = self._capture(*rect)
-        self._send_set_game(self._profile())  # the game's glossary and the user's corrections
+        profile = self._profile()
+        self._send_set_game(profile)  # the game's glossary and the user's corrections
         job = Job(next(self._ids), "region", image, (rect[0], rect[1]))
+        self._one_shot_games[job.id] = profile.id
         self._region_job, self._region_rect = job.id, rect
         if not isinstance(self.region_overlay, ResultOverlay):
             self.region_overlay = ResultOverlay(self.config.overlay)
@@ -1439,12 +1469,14 @@ class TrayApp(QObject):
         mon = self._monitor_at(*self._cursor())
         image = self._capture(*mon)
         screen = screen_for_physical(mon[0] + mon[2] // 2, mon[1] + mon[3] // 2)
-        style_image = image if self._profile().style == "match" else None
+        profile = self._profile()
+        style_image = image if profile.style == "match" else None
         self.fullscreen_overlay = self._new_translation_overlay(screen, style_image=style_image)
         self.fullscreen_overlay.present()
-        self._last_segments = []
-        self._send_set_game(self._profile())
+        self._last_segments, self._last_game = [], profile.id
+        self._send_set_game(profile)
         job = Job(next(self._ids), "fullscreen", image, (mon[0], mon[1]))
+        self._one_shot_games[job.id] = profile.id
         self._fullscreen_job, self._fullscreen_origin = job.id, job.origin
         if self.error is not None:
             self.fullscreen_overlay.finish()
@@ -1662,7 +1694,7 @@ class TrayApp(QObject):
             next_id=lambda: next(self._ids), notify=self.notify, overlay_factory=self._live_overlay,
             scope=p.scope, area_min_interval_ms=lc.area_min_interval_ms,
             area_max_blocks=lc.area_max_blocks, use_timer=self._live_timer_enabled, on_screen=self._on_screen,
-            style=p.style)
+            style=p.style, on_sentence=self._live_recorder(p))
         rel = p.regions if p.scope == "region" else [(0.0, 0.0, 1.0, 1.0)]
         self.live.start_relative(rel, frame, p.ignore)
         self._live_game = p.id
@@ -1744,6 +1776,26 @@ class TrayApp(QObject):
             self._send_set_game(p)
         self.refresh_window()
 
+    def set_save_history(self, on: bool) -> None:
+        """Off: new sentences stay in memory for this session; what is on the disk stays until the user deletes it."""
+        self.config.logging.save_history = on
+        self.history.set_enabled(on)
+        self._save_setting("save_history", on)
+
+    def set_save_pairs(self, on: bool) -> None:
+        """translations.jsonl ("Ghi dữ liệu dịch"), also for a replaced worker that is still finishing a job."""
+        self.config.logging.save_pairs = on
+        for worker in [self.worker, *(worker for _, worker in self._retired)]:
+            setter = getattr(worker, "set_save_pairs", None)  # test fakes may not have it
+            if callable(setter):
+                setter(on)
+        self._save_setting("save_pairs", on)
+
+    def _save_setting(self, key: str, value) -> None:
+        values = load_settings(self._data_dir())
+        values[key] = value
+        save_settings(self._data_dir(), values)
+
     def _apply_saved_settings(self) -> None:
         """data_dir/settings.json (written by the settings window) overrides config.yaml."""
         s = load_settings(self._data_dir())
@@ -1760,6 +1812,9 @@ class TrayApp(QObject):
             self.config.ocr.upscale = 0.0 if scale == 1 and not s.get("ocr_scale_version") else float(scale)
         if isinstance(s.get("model"), str) and s["model"] in self._model_ids():
             self.config.translator.model = s["model"]
+        for key in ("save_history", "save_pairs"):
+            if isinstance(s.get(key), bool):
+                setattr(self.config.logging, key, s[key])
 
     def _llm_settings(self) -> dict:
         """Non-secret remote-engine settings from settings.json: models, Custom server URL, daily limit."""
@@ -2146,19 +2201,65 @@ class TrayApp(QObject):
         screen = screen_for_physical(x + w // 2, y + h // 2)
         return AreaOverlay(self.config.overlay, QRect(screen.geometry()), screen.devicePixelRatio())
 
+    # ---- history --------------------------------------------------------------------------------------
+    def _record(self, game: str, mode: str, rows: list[tuple[str, str, str]], translator: Callable[[], str]) -> None:
+        """Add (source, translation, kind) rows; `translator` names the engine until the worker has reported one.
+        Whatever goes wrong here must not stop a translation, and the log must not say which text it was."""
+        if not rows:
+            return
+        try:
+            engine = self._in_use[mode]["translator"] or translator()
+            for source, translation, kind in rows:
+                self.history.add(game, source, translation, engine, mode, kind)
+        except Exception as e:
+            log.warning("history: could not add (%s)", type(e).__name__)
+            return
+        self.history_changed.emit(game)
+
+    def _edit_history(self, game: str, fixes: dict[str, str]) -> None:
+        try:
+            edited = [self.history.edit(game, source, text) for source, text in fixes.items()]
+        except Exception as e:
+            log.warning("history: could not edit (%s)", type(e).__name__)
+            return
+        if any(edited):
+            self.history_changed.emit(game)
+
+    def _record_one_shot(self, game: str | None, segments: list) -> None:
+        if game is None:
+            return
+        rows = []
+        for seg in segments:
+            if seg.passage is not None:
+                rows.append((*seg.passage, "subtitle"))
+            else:  # names are dropped here
+                rows += [(s.source, s.translation, "text") for s in sentence_segments([seg]) if s.translation]
+        self._record(game, "one_shot", rows,
+                     lambda: self._profile_translator(self.profiles.get_or_default(game), "one_shot"))
+        fixes, self._early_fixes = self._early_fixes, {}
+        self._edit_history(game, fixes)
+
+    def _live_recorder(self, p: Profile) -> Callable[[str, str, str], None]:
+        """on_sentence of one Live run: bound to its game, whatever Live or the user turns to later."""
+        game, translator = p.id, self._profile_translator(p, "live")
+        return lambda source, translation, kind: self._record(game, "live", [(source, translation, kind)],
+                                                              lambda: translator)
+
     # ---- corrections ------------------------------------------------------------------------------
     def edit_last(self) -> None:
         live_on = self.live is not None and self.live.running
-        segments = self.live.shown_segments() if live_on else []
-        segments = sentence_segments(segments or self._last_segments)
+        shown = self.live.shown_segments() if live_on else []
+        segments = sentence_segments(shown or self._last_segments)
         if not [s for s in segments if s.translation]:
             self.notify("Chưa có bản dịch nào để sửa.")
             return
         p_now = self._live_profile() if live_on else self._profile()
+        game = (self._live_game if shown else self._last_game) or p_now.id  # another may be in front when it closes
         dialog = self._dialog_factory(segments, known=self._known_terms(p_now.id))
-        self._present(dialog, "correct", "Sửa bản dịch", lambda: self._apply_corrections(dialog, live_on))
+        self._present(dialog, "correct", "Sửa bản dịch", lambda: self._apply_corrections(dialog, live_on, game))
 
-    def _apply_corrections(self, dialog, live_on: bool) -> None:
+    def _apply_corrections(self, dialog, live_on: bool, game: str) -> None:
+        """`game`: the one the corrected sentences belong to."""
         fixes, terms = dialog.corrections(), dialog.parsed_terms()
         if not fixes and not terms:
             return
@@ -2172,6 +2273,9 @@ class TrayApp(QObject):
             "corrections": [[f.source, f.machine, f.corrected] for f in fixes],
             "terms": [[src, target] for src, target in terms]}))
         fixed = {f.source: f.corrected for f in fixes}
+        self._edit_history(game, fixed)
+        if self._one_shot_games.get(self._fullscreen_job) == game:
+            self._early_fixes.update(fixed)
         if live_on:
             for src, text in fixed.items():
                 self.live.apply_correction(src, text)

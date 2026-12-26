@@ -26,6 +26,7 @@ Region = tuple[int, int, int, int]  # x, y, w, h in physical pixels
 MOVE_SETTLE_MS = 300  # after the game window moved, wait this long without moves before reading
 KEPT_FINAL_MS = 1500  # a block whose text did not change for this long has stopped typing / fading in
 KNOWN_MAX = 500       # translations remembered by source sentence (shown again at once, no worker job)
+TOLD_MAX = 200        # reported sentences a block remembers before it forgets those it no longer shows
 SUBS = "subs"         # the block of a region showing a passage of the game's subtitles (phụ đề dịch sẵn)
 
 
@@ -44,6 +45,8 @@ class _BlockState:
     angle: float = 0.0                  # tilted text
     pitch: float = 0.0                  # distance between the source rows (0: one row)
     entry: int = -1                     # the subtitle passage it shows (SUBS block only)
+    told: set[tuple[int, str]] = field(default_factory=set)  # (index, source) given to on_sentence
+    told_passage: tuple[str, str] | None = None              # the same for the passage of the SUBS block
 
 
 class LiveController(QObject):
@@ -63,6 +66,7 @@ class LiveController(QObject):
         on_screen: Callable[[Region], bool] = lambda r: True,
         style: str = "match",
         desktop: bool = False,
+        on_sentence: Callable[[str, str, str], None] | None = None,
     ):
         super().__init__()
         self.params = params
@@ -79,6 +83,7 @@ class LiveController(QObject):
         self._on_screen = on_screen
         self.style = style
         self.desktop = desktop
+        self._on_sentence = on_sentence  # (source, translation, kind) of each finished sentence shown; must not raise
         self._ocr_images: dict[int, list] = {}  # OCR job -> region images, to sample the source colours
         self._rel: list[Rel] | None = None          # regions relative to the game window (4b)
         self._ignore_rel: list[Rel] = []
@@ -282,10 +287,12 @@ class LiveController(QObject):
             self._drop_subtitle(i)
             d = self._trackers[i].update(seen)
             carry: dict[str, str] = {}  # translations of blocks that only got a new key (moved / re-read)
+            told: set[str] = set()  # those of them already reported
             for b in d.removed:
                 old = self._blocks.pop((i, b.key), None)
                 if old is not None:
                     carry.update({src: vi for src, vi in old.shown.values()})
+                    told.update(src for _, src in old.told)
                 self._overlays[i].remove_block(b.key)
             now = self._clock()
             # same text for KEPT_FINAL_MS: stopped typing, even while the screen animates (and not just faded in)
@@ -294,7 +301,7 @@ class LiveController(QObject):
             for b in d.added + d.grown + d.kept:
                 self._style_block(i, b.key, b.paragraph, images[i] if i < len(images) else None)
                 # a block read twice with the same text has stopped typing, even while the screen animates
-                request += self._update_block(i, b.key, b.paragraph, final or b.key in kept, carry)
+                request += self._update_block(i, b.key, b.paragraph, final or b.key in kept, carry, told)
         self._request(request)
 
     def _show_subtitle(self, i: int, found, image) -> None:
@@ -315,6 +322,11 @@ class LiveController(QObject):
         st.pitch = steady_font(st.pitch or None, found.line_pitch or None) or 0.0
         st.sentences, st.done = [found.match.text], 1
         self._draw(i, SUBS)
+        entry = self.subtitles.file.entries[found.match.entry]
+        passage = (entry.en, entry.vi)  # the texts, not the entry number: another file may be attached meanwhile
+        if self._on_sentence is not None and st.told_passage != passage:
+            st.told_passage = passage
+            self._on_sentence(*passage, "subtitle")
 
     def _drop_subtitle(self, i: int) -> None:
         if self._blocks.pop((i, SUBS), None) is not None:
@@ -385,7 +397,8 @@ class LiveController(QObject):
                 st.colors = next((color for (region, _), color in reversed(self._cell_styles.items())
                                   if region == i), None)
 
-    def _update_block(self, i: int, key: str, p: Paragraph, final: bool, carry: dict | None = None) -> list:
+    def _update_block(self, i: int, key: str, p: Paragraph, final: bool, carry: dict | None = None,
+                      told: set[str] = frozenset()) -> list:
         st = self._blocks.setdefault((i, key), _BlockState())
         st.kind = p.kind
         box = (p.left, p.top, p.right, p.bottom)
@@ -406,7 +419,10 @@ class LiveController(QObject):
             src = st.sentences[k]
             if k not in st.shown and (carry and src in carry or src in self._known):
                 st.shown[k] = (src, carry[src] if carry and src in carry else self._known[src])
+                if src in told:
+                    st.told.add((k, src))
         self._draw(i, key)
+        self._report(st)
         return [(i, key, k, st.sentences[k]) for k in range(st.done)
                 if k not in st.shown and (i, key, k, st.sentences[k]) not in self._inflight]
 
@@ -431,12 +447,24 @@ class LiveController(QObject):
         else:
             self._overlays[i].remove_block(key)
 
+    def _report(self, st: _BlockState) -> None:
+        """Tell on_sentence about the sentences _draw shows, once per (block, index, source). Runs on every read."""
+        if self._on_sentence is None:
+            return
+        for k in range(st.done):
+            if k in st.shown and (k, st.shown[k][0]) not in st.told:
+                source, translation = st.shown[k]
+                st.told.add((k, source))
+                self._on_sentence(source, translation, "text")
+        if len(st.told) > TOLD_MAX:
+            st.told.intersection_update([(k, source) for k, (source, _) in st.shown.items()])
+
     def on_partial(self, job_id: int, segments_per_region: list) -> None:
         request = self._requests.get(job_id)
         if not self.running or request is None:
             return
         flat = [s for g in segments_per_region for s in g]
-        touched = set()
+        touched = {}  # in reading order
         for (i, key, k, src), seg in zip(request, flat):
             st = self._blocks.get((i, key))
             if st is None or not seg.translation or seg.translation == "…" or k >= len(st.sentences) \
@@ -444,9 +472,10 @@ class LiveController(QObject):
                 continue
             st.shown[k] = (src, self._fixed.get(src, seg.translation))
             self._remember(src, st.shown[k][1])
-            touched.add((i, key))
-        for i, key in touched:
+            touched[(i, key)] = st
+        for (i, key), st in touched.items():
             self._draw(i, key)
+            self._report(st)
         self.last_segments = flat
 
     def _remember(self, source: str, translation: str) -> None:

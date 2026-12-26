@@ -1954,12 +1954,12 @@ def test_dev_build_never_starts_a_manual_update_check(qtbot, tmp_path, monkeypat
         def start(self):
             started.append(self.target)
 
-    monkeypatch.setattr(main_mod.threading, "Thread", RecordingThread)
     app, *_ = _app(qtbot, tmp_path=tmp_path)
+    monkeypatch.setattr(main_mod.threading, "Thread", RecordingThread)
 
     app._on_update_clicked()
 
-    assert [t for t in started if t is not main_mod.cleanup_after_update] == []  # startup cleanup is no check
+    assert started == []
 
 
 def test_repeated_manual_clicks_share_the_in_flight_check(qtbot, tmp_path, monkeypatch):
@@ -2201,3 +2201,323 @@ def test_startup_cleans_what_an_update_left(qtbot, tmp_path, monkeypatch):
     _app(qtbot, tmp_path=tmp_path)
     qtbot.waitUntil(lambda: bool(calls))
     assert calls == [(None, tmp_path)]  # not a packaged app: only the data folder's leftovers
+
+
+# ---- history (docs/superpowers/specs/2026-12-26-ui-redesign-design.md, "Lịch sử") --------------------------------
+PARAGRAPH = Segment("text", "Hello there. Go north.", "Xin chào. Đi bắc.", (0, 20, 100, 40),
+                    sentences=(("Hello there.", "Xin chào."), ("Go north.", "Đi bắc.")))
+PASSAGE = Segment("text", "The lamp turned", "Ngọn đèn xoay", (0, 50, 100, 70),
+                  passage=("The lamp turned above the sea.", "Ngọn đèn xoay trên biển."))
+
+
+def _rows(app, game_id="game.exe"):
+    """Oldest first."""
+    return [(e.source, e.translation, e.kind) for e in reversed(app.history.entries(game_id))]
+
+
+def _region_job(qtbot, worker, hotkeys, selector):
+    before = len(worker.jobs)
+    hotkeys.triggered.emit("translate_region")
+    selector.selected.emit((10, 10, 200, 100))
+    qtbot.waitUntil(lambda: len(worker.jobs) > before, timeout=2000)
+    return worker.jobs[-1]
+
+
+def _live_translation(app, worker, text="Hello.", translation="Xin chào."):
+    """Live reads one line: returns the translate job and what the worker answers."""
+    from app.text.postprocess import Paragraph
+
+    app.live._ocr_final[9000] = True
+    worker.ocr_done.emit(9000, [[Paragraph("text", text, [text], 0, 0, 300, 40)]])
+    return worker.jobs[-1], [[Segment("text", text, translation, (0, 0, 300, 40))]]
+
+
+def test_region_result_is_recorded_one_row_per_sentence(qtbot, tmp_path):
+    app, factory, hotkeys, selector, _, _ = _live_app(qtbot, tmp_path, game())
+    worker, changed = factory.workers[0], []
+    app.history_changed.connect(changed.append)
+    worker.ready.emit()
+    app._check_foreground()
+    job = _region_job(qtbot, worker, hotkeys, selector)
+    worker.used.emit("one_shot", "Windows OCR", "Firefox Translations")
+    assert _rows(app) == []
+    worker.job_done.emit(job.id, [SEGS[0], PARAGRAPH, PASSAGE])  # SEGS[0]: a name standing alone
+    assert _rows(app) == [("Hello there.", "Xin chào.", "text"), ("Go north.", "Đi bắc.", "text"),
+                          ("The lamp turned above the sea.", "Ngọn đèn xoay trên biển.", "subtitle")]
+    assert {(e.engine, e.mode) for e in app.history.entries("game.exe")} == {("Firefox Translations", "one_shot")}
+    assert changed == ["game.exe"]
+    app.history.flush()
+    assert [p.name for p in (tmp_path / "history").iterdir()] == ["game.exe.jsonl"]
+
+
+def test_result_without_text_changes_no_history(qtbot, tmp_path):
+    app, factory, hotkeys, selector, _, _ = _live_app(qtbot, tmp_path, game())
+    changed = []
+    app.history_changed.connect(changed.append)
+    factory.workers[0].ready.emit()
+    job = _region_job(qtbot, factory.workers[0], hotkeys, selector)
+    factory.workers[0].job_done.emit(job.id, [SEGS[0]])
+    assert changed == [] and app.history.games() == []
+
+
+def test_fullscreen_result_is_recorded_when_the_job_is_done(qtbot, tmp_path):
+    app, factory, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
+    worker = factory.workers[0]
+    worker.ready.emit()
+    app._check_foreground()
+    hotkeys.triggered.emit("translate_fullscreen")
+    job = worker.jobs[-1]
+    worker.segment.emit(job.id, PARAGRAPH)
+    assert _rows(app) == []
+    worker.job_done.emit(job.id, [PARAGRAPH, SEGS[1]])
+    assert [row[0] for row in _rows(app)] == ["Hello there.", "Go north.", "Hello."]
+    assert app.history.entries("game.exe")[0].engine == app.config.translator.model  # not reported: the profile's
+
+
+def test_fullscreen_sentences_shown_before_a_failure_are_recorded(qtbot, tmp_path):
+    app, factory, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
+    worker = factory.workers[0]
+    worker.ready.emit()
+    app._check_foreground()
+    hotkeys.triggered.emit("translate_fullscreen")
+    worker.segment.emit(worker.jobs[-1].id, SEGS[1])
+    worker.job_failed.emit(worker.jobs[-1].id, "boom")
+    assert [row[0] for row in _rows(app)] == ["Hello."]
+
+
+def test_selected_source_result_is_recorded(qtbot, tmp_path):
+    from dataclasses import replace
+
+    backend = FakeCaptureBackend()
+    app, factory, _, _, _ = _app(qtbot, tmp_path=tmp_path, capture_backend=backend)
+    capture, worker = app.selected_capture, factory.workers[0]
+    worker.ready.emit()
+    candidate = backend.sources[0]
+    selected = replace(candidate, source_id=backend.open(candidate.source_id), app_id="game.exe")
+    status, frame = backend.read(selected.source_id)
+    capture._commit(selected, status, frame, "whole", None, None)
+    app._translate_selected()
+    qtbot.waitUntil(lambda: any(job.mode == "fullscreen" for job in worker.jobs))
+    job = next(job for job in worker.jobs if job.mode == "fullscreen")
+    worker.job_done.emit(job.id, [PARAGRAPH, PASSAGE])
+    assert [row[0] for row in _rows(app)] == ["Hello there.", "Go north.", "The lamp turned above the sea."]
+    app._close_overlays()
+    capture.shutdown()
+
+
+@pytest.mark.parametrize("mode", ["region", "fullscreen"])
+def test_one_shot_belongs_to_the_game_it_was_sent_for(qtbot, tmp_path, mode):
+    app, factory, hotkeys, selector, _, fg = _live_app(qtbot, tmp_path, game())
+    worker = factory.workers[0]
+    worker.ready.emit()
+    app._check_foreground()
+    if mode == "region":
+        job = _region_job(qtbot, worker, hotkeys, selector)
+    else:
+        hotkeys.triggered.emit("translate_fullscreen")
+        job = worker.jobs[-1]
+    fg.game = game(exe="other.exe")
+    app._check_foreground()
+    worker.job_done.emit(job.id, SEGS)
+    assert app.history.games() == ["game.exe"] and _rows(app) == [("Hello.", "Xin chào.", "text")]
+
+
+def test_live_sentences_are_recorded_for_the_live_game(qtbot, tmp_path):
+    _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
+    app, factory, hotkeys, _, _, fg = _live_app(qtbot, tmp_path, game())
+    worker, changed = factory.workers[0], []
+    app.history_changed.connect(changed.append)
+    worker.ready.emit()
+    app._check_foreground()
+    hotkeys.triggered.emit("toggle_live")
+    job, answer = _live_translation(app, worker)
+    fg.game = game(exe="other.exe")  # another window comes to the front (no profile: Live stays)
+    app._check_foreground()
+    worker.partial.emit(job.id, answer)
+    worker.used.emit("live", "Windows OCR", "Firefox Translations")
+    worker.job_done.emit(job.id, answer)
+    assert app.history.games() == ["game.exe"] and changed == ["game.exe"]
+    entry, = app.history.entries("game.exe")
+    assert (entry.source, entry.mode, entry.engine) == ("Hello.", "live", app.config.translator.model)
+    job, answer = _live_translation(app, worker, "Go north.", "Đi bắc.")
+    worker.partial.emit(job.id, answer)
+    assert app.history.entries("game.exe")[0].engine == "Firefox Translations"
+
+
+def test_live_switching_games_records_each_sentence_for_its_own_game(qtbot, tmp_path):
+    _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
+    _saved(tmp_path, exe="other.exe", regions=[(0.0, 0.0, 0.5, 0.5)])
+    app, factory, hotkeys, _, _, fg = _live_app(qtbot, tmp_path, game())
+    worker = factory.workers[0]
+    worker.ready.emit()
+    app._check_foreground()
+    hotkeys.triggered.emit("toggle_live")
+    job, answer = _live_translation(app, worker)
+    worker.partial.emit(job.id, answer)
+    late, late_answer = _live_translation(app, worker, "Too late.", "Muộn.")
+    fg.game = fg.windows["other.exe"] = game(exe="other.exe")
+    app._check_foreground()
+    assert app._live_game == "other.exe"
+    worker.partial.emit(late.id, late_answer)  # never shown
+    job, answer = _live_translation(app, worker, "Go north.", "Đi bắc.")
+    worker.partial.emit(job.id, answer)
+    app.stop_live()
+    assert [r[0] for r in _rows(app)] == ["Hello."] and [r[0] for r in _rows(app, "other.exe")] == ["Go north."]
+
+
+class _Fixes:
+    """A correction window that is accepted when the test says so."""
+
+    def __init__(self, source, corrected):
+        self.source, self.corrected = source, corrected
+
+    def corrections(self):
+        from app.gui.correct_dialog import Correction
+
+        return [Correction(self.source, "", self.corrected)]
+
+    def parsed_terms(self):
+        return []
+
+
+def _corrections_window(app, monkeypatch, source, corrected):
+    accepts = []
+    app._dialog_factory = lambda segments, known=frozenset(): _Fixes(source, corrected)
+    monkeypatch.setattr(app, "_present", lambda dialog, key, title, on_accept=None, **kw: accepts.append(on_accept))
+    app.edit_last()
+    return accepts[0]
+
+
+def test_one_shot_correction_changes_the_row_of_its_own_game(qtbot, tmp_path, monkeypatch):
+    app, factory, hotkeys, selector, _, fg = _live_app(qtbot, tmp_path, game())
+    worker = factory.workers[0]
+    worker.ready.emit()
+    app._check_foreground()
+    app.history.add("other.exe", "Hello.", "Chào.", "", "one_shot")
+    job = _region_job(qtbot, worker, hotkeys, selector)
+    worker.job_done.emit(job.id, SEGS)
+    fg.game = game(exe="other.exe")  # in front before the window is even opened
+    app._check_foreground()
+    accept, changed = _corrections_window(app, monkeypatch, "Hello.", "Chào cậu."), []
+    app.history_changed.connect(changed.append)
+    accept()
+    entry, = app.history.entries("game.exe")
+    assert (entry.translation, entry.edited) == ("Chào cậu.", True) and changed == ["game.exe"]
+    assert _rows(app, "other.exe") == [("Hello.", "Chào.", "text")]
+
+
+def test_live_correction_changes_the_row_of_its_own_game(qtbot, tmp_path, monkeypatch):
+    for exe in ("game.exe", "other.exe"):
+        _saved(tmp_path, exe=exe, regions=[(0.0, 0.0, 0.5, 0.5)])
+    app, factory, hotkeys, _, _, fg = _live_app(qtbot, tmp_path, game())
+    worker = factory.workers[0]
+    worker.ready.emit()
+    app._check_foreground()
+    app.history.add("other.exe", "Hello.", "Chào.", "", "live")
+    hotkeys.triggered.emit("toggle_live")
+    job, answer = _live_translation(app, worker)
+    worker.partial.emit(job.id, answer)
+    accept = _corrections_window(app, monkeypatch, "Hello.", "Chào cậu.")
+    fg.game = fg.windows["other.exe"] = game(exe="other.exe")
+    app._check_foreground()  # Live moves on while the window is open
+    assert app._live_game == "other.exe"
+    accept()
+    assert _rows(app) == [("Hello.", "Chào cậu.", "text")] and _rows(app, "other.exe") == [("Hello.", "Chào.", "text")]
+
+
+@pytest.mark.parametrize("known", [False, True])
+def test_a_sentence_corrected_while_the_full_screen_is_still_translating(qtbot, tmp_path, monkeypatch, known):
+    app, factory, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
+    worker = factory.workers[0]
+    worker.ready.emit()
+    app._check_foreground()
+    if known:  # an older row must not hide that the job's own row is still to come
+        app.history.add("game.exe", "Hello.", "Chào.", "", "one_shot")
+    hotkeys.triggered.emit("translate_fullscreen")
+    job = worker.jobs[-1]
+    worker.segment.emit(job.id, SEGS[1])
+    _corrections_window(app, monkeypatch, "Hello.", "Chào cậu.")()
+    worker.job_done.emit(job.id, [SEGS[1], PARAGRAPH])
+    rows = {e.source: (e.translation, e.edited) for e in app.history.entries("game.exe")}
+    assert rows == {"Hello.": ("Chào cậu.", True), "Hello there.": ("Xin chào.", False), "Go north.": ("Đi bắc.", False)}
+
+
+def test_history_failure_never_breaks_a_translation_or_leaks_text(qtbot, tmp_path, monkeypatch, caplog, capfd):
+    _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
+    app, factory, hotkeys, selector, _, _ = _live_app(qtbot, tmp_path, game())
+    worker = factory.workers[0]
+    worker.ready.emit()
+    app._check_foreground()
+
+    def broken(game_id, source, *args, **kw):
+        raise RuntimeError(f"{game_id}: {source}")
+
+    monkeypatch.setattr(app.history, "add", broken)
+    monkeypatch.setattr(app.history, "edit", broken)
+    job = _region_job(qtbot, worker, hotkeys, selector)
+    worker.job_done.emit(job.id, SEGS)
+    assert "Xin chào." in app.region_overlay.text()
+    _corrections_window(app, monkeypatch, "Hello.", "Chào cậu.")()
+    assert "Chào cậu." in app.region_overlay.text()
+    hotkeys.triggered.emit("toggle_live")
+    job, answer = _live_translation(app, worker)
+    worker.partial.emit(job.id, answer)
+    assert [b.text for b in app.live._overlays[0].blocks.values()] == ["Xin chào."]
+    out, err = capfd.readouterr()
+    assert "RuntimeError" in caplog.text
+    assert not [s for s in ("Hello.", "game.exe") if s in caplog.text + out + err]
+
+
+def test_history_turned_off_keeps_new_sentences_in_this_session_only(qtbot, tmp_path):
+    app, factory, hotkeys, selector, _, _ = _live_app(qtbot, tmp_path, game())
+    worker = factory.workers[0]
+    worker.ready.emit()
+    app._check_foreground()
+    worker.job_done.emit(_region_job(qtbot, worker, hotkeys, selector).id, SEGS)
+    app.set_text_scale(1.25)
+    app.set_save_history(False)
+    worker.job_done.emit(_region_job(qtbot, worker, hotkeys, selector).id, [PARAGRAPH])
+    assert [r[0] for r in _rows(app)] == ["Hello.", "Hello there.", "Go north."]
+    app._exit = lambda code: None
+    app.quit()
+    again, _, _, _, _, _ = _live_app(qtbot, tmp_path, game())
+    assert [r[0] for r in _rows(again)] == ["Hello."]
+    assert again.config.logging.save_history is False and again.config.overlay.text_scale == 1.25
+    again.history.add("game.exe", "New.", "Mới.", "", "one_shot")
+    again.set_save_history(True)
+    again.history.add("game.exe", "Newer.", "Mới hơn.", "", "one_shot")
+    again.quit()
+    last, _, _, _, _, _ = _live_app(qtbot, tmp_path, game())
+    assert [r[0] for r in _rows(last)] == ["Hello.", "Newer."] and last.config.logging.save_history is True
+
+
+@pytest.mark.parametrize("values", [{}, {"save_history": None, "save_pairs": "no"}, {"text_scale": 1.0}])
+def test_both_logs_are_on_by_default(qtbot, tmp_path, values):
+    from app.gui.settings_dialog import save_settings
+
+    save_settings(tmp_path, values)
+    app, _, _, _, _ = _app(qtbot, tmp_path=tmp_path)
+    assert app.config.logging.save_history is True and app.config.logging.save_pairs is True
+
+
+def test_save_pairs_reaches_every_running_worker_and_is_remembered(qtbot, tmp_path):
+    app, factory, _, _, _ = _app(qtbot, tmp_path=tmp_path)
+    app.restart_worker()  # the old worker may still finish a job
+    seen = []
+    for i, worker in enumerate(factory.workers):
+        worker.set_save_pairs = lambda on, i=i: seen.append((i, on))
+    app.set_save_pairs(False)
+    assert sorted(seen) == [(0, False), (1, False)] and app.config.logging.save_pairs is False
+    again, _, _, _, _ = _app(qtbot, tmp_path=tmp_path)
+    assert again.config.logging.save_pairs is False and again.config.logging.save_history is True
+
+
+def test_quit_writes_the_history(qtbot, tmp_path):
+    from app.history import HistoryStore
+
+    app, _, _, _, _ = _app(qtbot, tmp_path=tmp_path)
+    app._exit = lambda code: None
+    app.history.add("game.exe", "Hello.", "Xin chào.", "", "one_shot")
+    app.quit()
+    assert not app.history._thread.is_alive()
+    assert [e.source for e in HistoryStore(tmp_path / "history").entries("game.exe")] == ["Hello."]
