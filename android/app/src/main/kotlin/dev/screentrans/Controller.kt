@@ -59,6 +59,8 @@ import kotlinx.coroutines.launch
 import screentrans.text.Kind
 import screentrans.text.Segment
 import screentrans.text.normalizeText
+import screentrans.text.replaceTranslation
+import screentrans.text.sentenceSegments
 import java.util.concurrent.Executors
 
 /**
@@ -584,14 +586,15 @@ class Controller(
     }
 
     private fun openCorrect(segments: List<Segment>) {
-        if (segments.none { it.kind == Kind.TEXT && !it.translation.isNullOrEmpty() }) {
+        val editable = sentenceSegments(segments)  // both ways in (Sửa bản dịch, the card's button) come through here
+        if (editable.none { !it.translation.isNullOrEmpty() }) {
             showCard(null, "Chưa có bản dịch nào để sửa.")
             return
         }
         closeResults()
         overlays.remove(correctView)
         lateinit var v: CorrectView
-        v = CorrectView(context, segments, commonWords, knownTerms(profile().id), onDone = { fixes, terms ->
+        v = CorrectView(context, editable, commonWords, knownTerms(profile().id), onDone = { fixes, terms ->
             overlays.remove(v); correctView = null; syncLivePause()
             saveCorrections(fixes, terms)
         }, onCancel = { overlays.remove(v); correctView = null; syncLivePause() })
@@ -616,7 +619,7 @@ class Controller(
             control = EngineControl.Correct(fixes.map { it.source to it.corrected }, terms)))
         fixes.forEach { live.applyCorrection(it.source, it.corrected) }
         val fixed = fixes.associate { it.source to it.corrected }
-        lastSegments = lastSegments.map { s -> fixed[s.source]?.let { s.copy(translation = it) } ?: s }
+        lastSegments = lastSegments.map { replaceTranslation(it, fixed) }
         showCard(null, "Đã lưu ${fixes.size} câu sửa" + if (terms.isEmpty()) "." else " và ${terms.size} thuật ngữ.")
     }
 

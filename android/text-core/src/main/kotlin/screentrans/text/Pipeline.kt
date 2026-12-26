@@ -109,7 +109,30 @@ data class Segment(
     val lineHeight: Float = 0f,
     /** Distance between the source rows (0: one row); the translation follows these rows. */
     val linePitch: Float = 0f,
+    /** (source, translation) in reading order: corrections go by sentence. */
+    val sentences: List<Pair<String, String>> = emptyList(),
+    /** A ready-made subtitle: the whole entry (en, vi), not the visible slice. */
+    val passage: Pair<String, String>? = null,
 )
+
+/**
+ * What can be edited: one segment per sentence. Names and subtitles are dropped (subtitles are drawn before any
+ * override is looked up); Live's segments, already one sentence, stay as they are.
+ */
+fun sentenceSegments(segments: List<Segment>): List<Segment> =
+    segments.filter { it.kind == Kind.TEXT && it.passage == null }.flatMap { seg ->
+        if (seg.sentences.isEmpty()) listOf(seg)
+        else seg.sentences.map { seg.copy(source = it.first, translation = it.second, sentences = listOf(it)) }
+    }
+
+/** A shown segment after the user corrected some of its sentences. */
+fun replaceTranslation(seg: Segment, fixed: Map<String, String>): Segment {
+    if (seg.kind != Kind.TEXT) return seg
+    if (seg.sentences.isEmpty()) return fixed[seg.source]?.let { seg.copy(translation = it) } ?: seg  // one sentence
+    if (seg.sentences.none { it.first in fixed }) return seg
+    val sentences = seg.sentences.map { (source, text) -> source to (fixed[source] ?: text) }
+    return seg.copy(translation = sentences.joinToString(" ") { it.second }, sentences = sentences)
+}
 
 /** Training data: every freshly translated sentence (never cache hits or the user's own fixes). */
 fun interface PairLogger {
@@ -258,7 +281,8 @@ class Pipeline(
 
     private fun segment(p: Paragraph, translated: Map<String, String>) =
         if (p.kind == Kind.NAME) Segment(Kind.NAME, p.text, null, p.left, p.top, p.right, p.bottom, p.angle, p.lineHeight, p.linePitch)
-        else Segment(Kind.TEXT, p.text, p.sentences.joinToString(" ") { translated.getValue(it) }, p.left, p.top, p.right, p.bottom, p.angle, p.lineHeight, p.linePitch)
+        else Segment(Kind.TEXT, p.text, p.sentences.joinToString(" ") { translated.getValue(it) }, p.left, p.top, p.right, p.bottom, p.angle, p.lineHeight, p.linePitch,
+            p.sentences.map { it to translated.getValue(it) })
 
     /** One translator batch for every sentence (region mode). */
     fun translateParagraphs(paragraphs: List<Paragraph>): List<Segment> {
@@ -276,7 +300,8 @@ class Pipeline(
         val done = HashMap<String, String>()
         fun snapshot() = paragraphs.map { p ->
             if (p.kind == Kind.NAME) Segment(Kind.NAME, p.text, null, p.left, p.top, p.right, p.bottom, p.angle, p.lineHeight, p.linePitch)
-            else Segment(Kind.TEXT, p.text, p.sentences.joinToString(" ") { done[it] ?: "…" }, p.left, p.top, p.right, p.bottom, p.angle, p.lineHeight, p.linePitch)
+            else Segment(Kind.TEXT, p.text, p.sentences.joinToString(" ") { done[it] ?: "…" }, p.left, p.top, p.right, p.bottom, p.angle, p.lineHeight, p.linePitch,
+                p.sentences.mapNotNull { s -> done[s]?.let { s to it } })
         }
         val order = textSentences.distinct()
         if (order.isEmpty()) {

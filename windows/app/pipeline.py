@@ -1,6 +1,6 @@
 """OCR -> postprocess -> cache -> glossary -> translator -> segments."""
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterator, Literal
 
 from PIL import Image
@@ -22,6 +22,22 @@ class Segment:
     angle: float = 0.0  # tilted text: the box is in the frame rotated by -angle (ocr/deskew.py)
     line_height: float = 0.0
     line_pitch: float = 0.0  # distance between source rows (0: one row); the translation follows these rows
+    sentences: tuple[tuple[str, str], ...] = ()  # (source, translation) in reading order: corrections go by sentence
+    passage: tuple[str, str] | None = None  # a ready-made subtitle: the whole entry (en, vi), not the visible slice
+
+
+def sentence_segments(segments: list[Segment]) -> list[Segment]:
+    """What can be edited: one segment per sentence. Names and subtitles are dropped (subtitles are drawn before
+    any override is looked up); Live's segments, already one sentence, stay as they are."""
+    out = []
+    for seg in segments:
+        if seg.kind != "text" or seg.passage is not None:
+            continue
+        if not seg.sentences:
+            out.append(seg)
+            continue
+        out.extend(replace(seg, source=s, translation=t, sentences=((s, t),)) for s, t in seg.sentences)
+    return out
 
 
 @dataclass
@@ -229,7 +245,7 @@ class Pipeline:
             return Segment("name", p.text, None, box, p.angle, p.line_height,
                            getattr(p, "line_pitch", 0.0))
         return Segment("text", p.text, " ".join(translated[s] for s in p.sentences), box, p.angle, p.line_height,
-                           getattr(p, "line_pitch", 0.0))
+                       getattr(p, "line_pitch", 0.0), tuple((s, translated[s]) for s in p.sentences))
 
     def translate_paragraphs(self, paragraphs: list[Paragraph]) -> list[Segment]:
         """One translator batch for every sentence (one-shot region mode)."""
@@ -258,8 +274,8 @@ class Pipeline:
                            getattr(p, "line_pitch", 0.0)))
                 else:
                     out.append(Segment("text", p.text, " ".join(done.get(s, "…") for s in p.sentences),
-                                       box, p.angle, p.line_height,
-                           getattr(p, "line_pitch", 0.0)))
+                                       box, p.angle, p.line_height, getattr(p, "line_pitch", 0.0),
+                                       tuple((s, done[s]) for s in p.sentences if s in done)))
             return out
 
         if not order:

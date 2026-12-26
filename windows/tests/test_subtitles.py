@@ -80,5 +80,7 @@ def test_prebuilt_segments_cover_the_text_blocks_and_keep_names():
         ("name", None), ("text", "Ông chưa từng bỏ lỡ buổi tối nào, kể cả trong bão.")]
     assert segs[1].box == (10, 30, 400, 75) and segs[1].line_height == 18.0
     assert segs[1].source == "He never missed a single evening,\neven in the storm."
+    entry = index.file.entries[0]
+    assert segs[1].passage == (entry.en, entry.vi) and segs[0].passage is None
     assert prebuilt_segments(index, paragraphs[:1]) is None
     assert prebuilt_segments(None, paragraphs) is None

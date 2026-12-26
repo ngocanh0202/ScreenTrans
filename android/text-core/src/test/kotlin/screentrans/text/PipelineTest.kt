@@ -204,4 +204,50 @@ class PipelineTest {
         assertEquals(-12f, pipeline(FakeTranslator { it }).translateParagraphs(listOf(p))[0].angle)
         assertEquals(-12f, pipeline(FakeTranslator { it }).iterSentences(listOf(p)).last()[0].angle)
     }
+
+    @Test
+    fun `correcting one sentence of a paragraph is used next time`() {
+        val p = pipeline(FakeTranslator { "VI:$it" })
+        val para = text("Hello there. Go north.")
+        val first = p.translateParagraphs(listOf(para))
+        val second = sentenceSegments(first)[1]
+        assertEquals("Go north." to "VI:Go north.", second.source to second.translation)
+        assertEquals(first[0].bottom, second.bottom)
+        assertEquals(listOf("Go north." to "VI:Go north."), second.sentences)
+        p.correct(second.source, "Đi về phía bắc.")
+        assertEquals("VI:Hello there. Đi về phía bắc.", p.translateParagraphs(listOf(para))[0].translation)
+    }
+
+    @Test
+    fun `sentence segments drop names and subtitles and keep live ones`() {
+        val name = Segment(Kind.NAME, "Keeper", null, 0f, 0f, 10f, 10f)
+        val subtitle = Segment(Kind.TEXT, "A. B.", "Một. Hai.", 0f, 0f, 10f, 10f, passage = "A. B. C." to "Một. Hai. Ba.")
+        val live = Segment(Kind.TEXT, "Hi.", "Chào.", 0f, 0f, 10f, 10f)
+        assertEquals(listOf(live), sentenceSegments(listOf(name, subtitle, live)))
+    }
+
+    @Test
+    fun `untranslated sentences are not listed`() {
+        val p = pipeline(FakeTranslator { "VI:$it" })
+        val para = text("Hello there. Go north.")
+        val first = p.iterSentences(listOf(para)).first()[0]
+        assertEquals("VI:Hello there. …", first.translation)
+        assertEquals(listOf("Hello there." to "VI:Hello there."), first.sentences)
+        val both = listOf("Hello there." to "VI:Hello there.", "Go north." to "VI:Go north.")
+        assertEquals(both, p.translateParagraphs(listOf(para))[0].sentences)
+        assertEquals(both, p.iterSegments(listOf(para)).single().sentences)
+    }
+
+    @Test
+    fun `replacing one sentence rebuilds the paragraph`() {
+        val box = floatArrayOf(0f, 0f, 10f, 10f)
+        val shown = Segment(Kind.TEXT, "Hello there. Go north.", "Xin chào. Đi bắc.", box[0], box[1], box[2], box[3],
+            sentences = listOf("Hello there." to "Xin chào.", "Go north." to "Đi bắc."))
+        val fixed = replaceTranslation(shown, mapOf("Go north." to "Đi về phía bắc."))
+        assertEquals("Xin chào. Đi về phía bắc.", fixed.translation)
+        assertEquals(listOf("Hello there." to "Xin chào.", "Go north." to "Đi về phía bắc."), fixed.sentences)
+        assertEquals(shown, replaceTranslation(shown, mapOf("Other." to "Khác.")))
+        val live = Segment(Kind.TEXT, "Hi.", "Chào.", 0f, 0f, 10f, 10f)
+        assertEquals("Chào cậu.", replaceTranslation(live, mapOf("Hi." to "Chào cậu.")).translation)
+    }
 }

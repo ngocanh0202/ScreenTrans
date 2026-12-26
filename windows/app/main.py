@@ -43,6 +43,7 @@ from app.gui.settings_dialog import (
     LONG_TEXT_MODES, OPACITIES, SCALES, SettingsDialog, SettingsValues, load_settings, save_settings,
 )
 from app.gui.foreground import current_game, game_window, window_at as window_at_point
+from app.pipeline import sentence_segments
 from app.profiles import DEFAULT_ID, Profile, ProfileStore, _rel, to_rel
 from app.process_lifecycle import HelperProcesses, remaining_ms
 from app.screen_session import ScreenSession
@@ -2149,8 +2150,8 @@ class TrayApp(QObject):
     def edit_last(self) -> None:
         live_on = self.live is not None and self.live.running
         segments = self.live.shown_segments() if live_on else []
-        segments = segments or self._last_segments
-        if not [s for s in segments if s.kind == "text" and s.translation]:
+        segments = sentence_segments(segments or self._last_segments)
+        if not [s for s in segments if s.translation]:
             self.notify("Chưa có bản dịch nào để sửa.")
             return
         p_now = self._live_profile() if live_on else self._profile()
@@ -2259,10 +2260,15 @@ class TrayApp(QObject):
 
 
 def replace_translation(seg, fixed: dict[str, str]):
-    """A one-shot segment after the user corrected some of its sentences (whole-segment match)."""
-    if seg.kind != "text" or seg.source not in fixed:
+    """A one-shot segment after the user corrected some of its sentences."""
+    if seg.kind != "text":
         return seg
-    return replace(seg, translation=fixed[seg.source])
+    if not seg.sentences:  # one sentence as a whole
+        return replace(seg, translation=fixed[seg.source]) if seg.source in fixed else seg
+    if not any(source in fixed for source, _ in seg.sentences):
+        return seg
+    sentences = tuple((source, fixed.get(source, text)) for source, text in seg.sentences)
+    return replace(seg, translation=" ".join(text for _, text in sentences), sentences=sentences)
 
 
 def self_test(model_dir: Path | None = None) -> int:

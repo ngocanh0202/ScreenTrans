@@ -5,7 +5,8 @@ from PIL import Image
 from app.cache import TranslationCache
 from app.glossary import PLACEHOLDER, Glossary, ProperNounTracker
 from app.ocr.base import Line
-from app.pipeline import Pipeline
+from app.pipeline import Pipeline, Segment, sentence_segments
+from app.text.postprocess import Paragraph
 from fakes import FakeOcr, FakeTranslator
 
 SHARED = Path(__file__).parents[2] / "shared" / "glossary"
@@ -219,3 +220,37 @@ def test_examples_only_user_overrides():
     assert p.examples() == [("A.", "a.")]
 
 
+
+
+def _paragraph(text="Hello there. Go north.", sentences=("Hello there.", "Go north.")):
+    return Paragraph("text", text, list(sentences), 0, 0, 100, 20, 18.0)
+
+
+def test_correcting_one_sentence_of_a_paragraph_is_used_next_time():
+    pipeline = _pipeline([], FakeTranslator(lambda s: "VI:" + s))
+    para = _paragraph()
+    first = pipeline.translate_paragraphs([para])
+    second = sentence_segments(first)[1]
+    assert second.source == "Go north." and second.translation == "VI:Go north."
+    assert second.box == first[0].box and second.sentences == (("Go north.", "VI:Go north."),)
+    pipeline.correct(second.source, second.translation, "Đi về phía bắc.")
+    assert pipeline.translate_paragraphs([para])[0].translation == "VI:Hello there. Đi về phía bắc."
+
+
+def test_sentence_segments_drop_names_and_subtitles_and_keep_live_ones():
+    box = (0, 0, 10, 10)
+    name = Segment("name", "Keeper", None, box)
+    subtitle = Segment("text", "A. B.", "Một. Hai.", box, passage=("A. B. C.", "Một. Hai. Ba."))
+    live = Segment("text", "Hi.", "Chào.", box)
+    assert sentence_segments([name, subtitle, live]) == [live]
+
+
+def test_untranslated_sentences_are_not_listed():
+    pipeline = _pipeline([], FakeTranslator(lambda s: "VI:" + s))
+    first = next(pipeline.iter_sentences([_paragraph()]))[0]
+    assert first.translation == "VI:Hello there. …"
+    assert first.sentences == (("Hello there.", "VI:Hello there."),)
+    assert pipeline.translate_paragraphs([_paragraph()])[0].sentences == (
+        ("Hello there.", "VI:Hello there."), ("Go north.", "VI:Go north."))
+    assert [s.sentences for s in pipeline.iter_segments([_paragraph()])] == [
+        (("Hello there.", "VI:Hello there."), ("Go north.", "VI:Go north."))]

@@ -1074,6 +1074,46 @@ def test_edit_last_saves_overrides_terms_and_tells_the_worker(qtbot, tmp_path):
     assert opened[0] == set() and "Arcanist" in opened[-1]
 
 
+def test_edit_last_corrects_one_sentence_of_a_paragraph(qtbot, tmp_path):
+    from app.gui.correct_dialog import Correction
+    from app.profiles import ProfileStore
+
+    app, factory, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
+    offered = []
+
+    class FakeDialog:
+        def __init__(self, segments, known=frozenset()):
+            offered.append([(s.source, s.translation) for s in segments])
+
+        def exec(self):
+            return True
+
+        def corrections(self):
+            return [Correction("Go north.", "Đi bắc.", "Đi về phía bắc.")]
+
+        def parsed_terms(self):
+            return []
+
+    app._dialog_factory = FakeDialog
+    app._last_segments = [Segment("text", "Hello there. Go north.", "Xin chào. Đi bắc.", (0, 0, 10, 10),
+                                  sentences=(("Hello there.", "Xin chào."), ("Go north.", "Đi bắc.")))]
+    hotkeys.triggered.emit("edit_last")
+    assert offered == [[("Hello there.", "Xin chào."), ("Go north.", "Đi bắc.")]]
+    assert ProfileStore(tmp_path / "profiles").get("game.exe").overrides == {"Go north.": "Đi về phía bắc."}
+    shown = app._last_segments[0]
+    assert shown.translation == "Xin chào. Đi về phía bắc." and shown.source == "Hello there. Go north."
+    assert shown.sentences == (("Hello there.", "Xin chào."), ("Go north.", "Đi về phía bắc."))
+
+
+def test_edit_last_with_only_subtitles_and_names_says_so(qtbot, tmp_path):
+    app, _, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
+    app._dialog_factory = lambda *a, **k: pytest.fail("an empty dialog was opened")
+    app._last_segments = [Segment("name", "Keeper", None, (0, 0, 10, 10)),
+                          Segment("text", "A.", "Một.", (0, 0, 10, 10), passage=("A. B.", "Một. Hai."))]
+    hotkeys.triggered.emit("edit_last")
+    assert app.last_message == "Chưa có bản dịch nào để sửa."
+
+
 @pytest.mark.parametrize("style", ["match", "classic"])
 def test_live_uses_the_profile_style(qtbot, tmp_path, style):
     from app.profiles import ProfileStore

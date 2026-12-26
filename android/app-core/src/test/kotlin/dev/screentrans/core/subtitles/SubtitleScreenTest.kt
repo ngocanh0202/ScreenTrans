@@ -22,6 +22,8 @@ class SubtitleScreenTest {
             segs.map { it.kind to it.translation })
         assertEquals(listOf(10f, 30f, 400f, 75f, 18f), with(segs[1]) { listOf(left, top, right, bottom, lineHeight) })
         assertEquals("He never missed a single evening,\neven in the storm.", segs[1].source)
+        val entry = index.file.entries[0]
+        assertEquals(listOf(null, entry.en to entry.vi), segs.map { it.passage })
         assertNull(prebuiltSegments(index, paragraphs.take(1)))
         assertNull(prebuiltSegments(null, paragraphs))
     }

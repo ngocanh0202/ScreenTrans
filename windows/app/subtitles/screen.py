@@ -39,7 +39,8 @@ def prebuilt_segments(index: Index | None, paragraphs) -> list | None:
         return None
     from app.pipeline import Segment
 
+    entry = index.file.entries[found.match.entry]
     names = [Segment("name", p.text, None, (p.left, p.top, p.right, p.bottom), p.angle, p.line_height,
                      getattr(p, "line_pitch", 0.0)) for p in paragraphs if p.kind == "name"]
     return names + [Segment("text", found.source, found.match.text, found.box, found.angle, found.line_height,
-                            found.line_pitch)]
+                            found.line_pitch, passage=(entry.en, entry.vi))]

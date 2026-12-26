@@ -32,6 +32,7 @@ fun prebuiltSegments(index: SubtitleIndex?, paragraphs: List<Paragraph>): List<S
     val names = paragraphs.filter { it.kind == Kind.NAME }
         .map { Segment(Kind.NAME, it.text, null, it.left, it.top, it.right, it.bottom, it.angle, it.lineHeight, it.linePitch) }
     val b = found.box
+    val entry = index!!.file.entries[found.match.entry]  // found != null: there is an index
     return names + Segment(Kind.TEXT, found.source, found.match.text, b[0], b[1], b[2], b[3], found.angle,
-        found.lineHeight, found.linePitch)
+        found.lineHeight, found.linePitch, passage = entry.en to entry.vi)
 }
