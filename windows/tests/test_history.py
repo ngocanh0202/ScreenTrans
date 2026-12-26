@@ -3,6 +3,7 @@ import itertools
 import json
 import logging
 import os
+import re
 import threading
 from pathlib import Path
 
@@ -640,3 +641,68 @@ def test_clear_pending_until_the_disk_is_clean(open_store, monkeypatch):
         assert store.clear_pending()
     store.flush()
     assert not store.clear_pending()
+
+
+class _SpyLock:
+    """The store's file lock; tells when the writer thread is about to wait for it."""
+
+    def __init__(self, store, reached):
+        self.lock, self.store, self.reached = threading.Lock(), store, reached
+
+    def __enter__(self):
+        if threading.current_thread() is self.store._thread:
+            self.reached.set()
+        self.lock.acquire()
+
+    def __exit__(self, *exc):
+        self.lock.release()
+
+
+@pytest.mark.parametrize("cleared", [None, "other.exe"])
+def test_clear_works_while_games_holds_the_file_open(open_store, tmp_path, monkeypatch, cleared):
+    """On Windows an open file can be neither deleted nor replaced: the writer waits for the reader."""
+    _seed(open_store, "other.exe")
+    store = open_store()
+    opened, release, writer_done, pending = threading.Event(), threading.Event(), threading.Event(), []
+    monkeypatch.setattr(store, "_disk", _SpyLock(store, writer_done), raising=False)
+    real = Path.read_bytes
+
+    def held(path):
+        if opened.is_set():  # only the read of games() stays open
+            return real(path)
+        with path.open("rb") as f:
+            data = f.read()
+            opened.set()
+            assert release.wait(WAIT)
+        return data
+
+    def flush():
+        store.flush()
+        pending.append(store.clear_pending())
+        writer_done.set()
+
+    monkeypatch.setattr(Path, "read_bytes", held)
+    lister = threading.Thread(target=store.games, daemon=True)
+    flusher = threading.Thread(target=flush, daemon=True)
+    lister.start()
+    try:
+        assert opened.wait(WAIT)
+        store.clear(cleared)
+        flusher.start()
+        assert writer_done.wait(WAIT)  # it waits for the file, or it tried and failed
+    finally:
+        release.set()
+    flusher.join(WAIT)
+    lister.join(WAIT)
+    assert pending == [False]
+    assert not _file(tmp_path, "other.exe.jsonl").exists() and store.games() == []
+
+
+@pytest.mark.parametrize("ts", ["1e999", "-1e999"])
+def test_games_skips_rows_with_an_infinite_time(open_store, tmp_path, ts):
+    _seed(open_store, GAME)
+    path = _file(tmp_path)
+    path.write_bytes(re.sub(rb'"ts": [\d.]+', b'"ts": ' + ts.encode(), path.read_bytes()))
+    assert ts.encode() in path.read_bytes()
+    store = open_store()
+    assert store.games() == [] and store.entries(GAME) == []

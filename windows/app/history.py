@@ -140,7 +140,10 @@ class HistoryStore:
         self._clear_all = False  # clear() still has to find the files not loaded yet; until then they count as gone
         self._queued = self._written = 0  # flush() waits until _written catches up
         self._closed = False
-        self._warned = False
+        # One file at a time is read by games() or replaced / deleted by the writer: on Windows neither replacing nor
+        # deleting works on an open file. Never held together with _cond: add() must not wait for the disk.
+        self._disk = threading.Lock()
+        self._warned = threading.Lock()  # taken for good by the first disk error
         self._thread = threading.Thread(target=self._run, name="history", daemon=True)
         self._thread.start()
 
@@ -193,7 +196,8 @@ class HistoryStore:
             paths = {key: p for key, p in paths.items() if key not in self._listed and not self._is_loaded(key)}
         found = {}
         for key, path in paths.items():  # without the lock: many files take long, and add() must not wait
-            data = self._read(path)
+            with self._disk:
+                data = self._read(path)
             if data is not None:
                 found[key] = self._list_games(path, data)
         newest: dict[str, float] = {}
@@ -371,13 +375,13 @@ class HistoryStore:
                     ts, game = entry.ts, entry.game
             except ValueError:
                 continue
+            if not math.isfinite(ts):  # e.g. 1e999: _parse skips such a row too
+                continue
             newest[game] = max(ts, newest.get(game, ts))
         return {game: ts for game, ts in newest.items() if self._belongs(game, path)}
 
     def _warn(self, error: Exception) -> None:
-        with self._cond:
-            first, self._warned = not self._warned, True
-        if first:  # once: a full disk would log every sentence
+        if self._warned.acquire(blocking=False):  # once: a full disk would log every sentence
             # not the message: it can hold the path, or (encoding errors) the text itself
             log.warning("history: disk error (%s, errno %s)", type(error).__name__, getattr(error, "errno", None))
 
@@ -450,7 +454,8 @@ class HistoryStore:
         if not (loaded and (rewrite or compact)):
             return
         try:
-            _replace(f.path, snapshot)
+            with self._disk:
+                _replace(f.path, snapshot)
             with self._cond:
                 f.lines = len(snapshot)
                 f.cleared = max(f.cleared, clears)
