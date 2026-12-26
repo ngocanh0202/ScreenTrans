@@ -12,9 +12,9 @@
 
 ## Global Constraints
 
-- Không thêm thư viện giao diện. Android minSdk 29. Không đổi cách chụp, OCR, dịch, Live, hay hình thức lớp phủ trong game.
+- Không thêm thư viện giao diện. Android minSdk 29. Mỗi game một bộ dịch cho cả hai chế độ. Ngoài việc đó, không đổi cách chụp, OCR, dịch, Live, hay hình thức lớp phủ trong game.
 - Phím tắt, khay, nút tròn **T**, việc ẩn cửa sổ khi sang app khác, `exclude_from_capture`: giữ như cũ.
-- Hồ sơ, thuật ngữ, bản sửa, khóa, cấu hình cũ dùng tiếp được, không chuyển đổi.
+- Hồ sơ, thuật ngữ, bản sửa, khóa, cấu hình cũ dùng tiếp được, không chuyển đổi. Riêng bộ dịch: hai lựa chọn cũ được hợp nhất khi đọc (Task 7b).
 - Chữ giao diện là tiếng Việt. Icon và chữ nằm cùng nhau giữa nút. **Mỗi ô nhập / ô chọn một hàng riêng, nhãn ở trên** (thắng hình mẫu).
 - Tối đa một nút nền cam mỗi màn hình. Cam chỉ cho hành động chính, mục đang chọn, biểu tượng.
 - Phân chia bằng khoảng cách và đường kẻ, không bọc mỗi nhóm trong một thẻ.
@@ -214,6 +214,35 @@ Luật: khung lấy từ ảnh **đã chụp cho OCR** (không chụp thêm), th
 - [ ] **Step 3:** Cài đặt. Nội dung trang chính cũ tạm đặt trong trang `home`, để app chạy được sau task này. Bỏ `setFixedSize`. Giữ `eventFilter`, `closeEvent`, `changeEvent`, `showEvent`.
 - [ ] **Step 4:** Chạy nhóm 1 và 3 song song, đạt. Commit `feat: resizable window with a side menu (Windows)`.
 
+### Task 7b: Một bộ dịch cho mỗi game (luật chung và Windows)
+
+Thêm ngày 2026-12-26 theo quyết định 7 của người dùng. Đọc phần "Bộ dịch: một lựa chọn…" của spec. Task này đi trước Task 8.
+
+**Files:** Modify `windows/app/profiles.py`, `translate/catalog.py`, `translate/providers.py`, `gui/worker.py`, `gui/widgets.py`, `gui/main_window.py`, `gui/settings_dialog.py`, `gui/models_dialog.py`, `main.py`; `shared/fixtures/profiles/*`, `shared/fixtures/translator_catalog/*`; `ui-parity.md`; test tương ứng.
+
+**Interfaces — Produces:**
+- `Profile.translator() -> tuple[str, str]` (provider, model) và `Profile.with_translator(provider: str, model: str = "") -> Profile`. `with_choice` chỉ còn `ocr`. `Profile.from_json` hợp nhất hai lựa chọn cũ; `to_json` ghi hai bộ trường cũ cùng giá trị.
+- `translate/providers.py`: `kind(provider: str) -> str` (`"offline" | "online"`). `kaggle` (Custom server) là `online`.
+- Danh mục: `choices` thành một cặp `[provider, model]` hoặc `null`; nhãn "Đang dùng" thay ba nhãn theo chế độ.
+- `widgets.py`: `TranslatorPicker` với `render(items, current, kind)`, signal `chosen(str, str)` (provider, model) và `setup_requested(str, str)` (mục chưa dùng được).
+- `TrayApp.translator_status() -> TranslatorStatus(kind: str, name: str, fallback: str, reason: str)`; `fallback` rỗng khi bộ dịch đã chọn đang chạy.
+- `settings.json`: `last_translator: {"offline": [provider, model], "online": [provider, model]}`.
+
+- [ ] **Step 1:** Fixture hồ sơ cho bảng hợp nhất: hai bên giống nhau; cùng ngoại tuyến khác model; cùng trực tuyến khác nhà cung cấp; ngoại tuyến + trực tuyến theo cả hai chiều; chỉ có trường `engine` cũ. Fixture danh mục cho nhãn "Đang dùng".
+- [ ] **Step 2:** Test: hai chế độ dùng cùng client và cùng model; `live_models` cũ bị bỏ qua nhưng không bị xóa khỏi file; bấm Trực tuyến khi chưa có khóa thì vẫn ngoại tuyến và mở chỗ nhập khóa; nhớ lựa chọn gần nhất của từng loại; lỗi trực tuyến đổi trạng thái kèm lý do và trở về khi chạy lại được; đổi bộ dịch khi Live đang chạy có hiệu lực mà không ghi nhầm game; `render` không phát signal; khay, trang Model và Cài đặt cùng nói về một lựa chọn.
+- [ ] **Step 3:** Cài đặt. Trang chính cũ, hộp thoại Cài đặt và trang Model hiện nay dùng `TranslatorPicker` hoặc một nút "Dùng".
+- [ ] **Step 4:** Chạy ba nhóm song song, đạt. Commit `feat: one translator per game, clearly offline or online (Windows)`.
+
+### Task 7c: Một bộ dịch cho mỗi game (Android)
+
+**Files:** Modify `core/profile/Profile.kt`, `core/model/TranslatorCatalog.kt`, `core/TranslationEngine.kt`, `core/llm/LlmEngines.kt`, `core/ui/TermPick.kt` (`LlmPrefsLogic`), `Controller.kt`, `SettingsScreens.kt`, `ui/LlmPanel.kt`, `ui/ModelsPanel.kt`, `MainActivity.kt`; test tương ứng.
+
+**Interfaces — Produces:** `Profile.translator()`, `Profile.withTranslator(provider, model)`, `translatorKind(provider)`, `TranslatorStatus` trong `app-core`, cùng luật và cùng fixture với Task 7b. `Prefs.lastTranslator`.
+
+- [ ] **Step 1:** Test JVM: fixture chung của Task 7b; trạng thái dự phòng và trở về; nhớ lựa chọn gần nhất.
+- [ ] **Step 2:** Cài đặt. Màn hình chính, bảng nổi và trang Model hiện nay dùng một lựa chọn; bỏ ô "Model cho Live".
+- [ ] **Step 3:** `:app-core:test` đạt, `:app` biên dịch trên CI. Commit `feat: one translator per game, clearly offline or online (Android)`.
+
 ### Task 8: Trang chính, phần điều khiển và Vừa dịch
 
 **Files:** Create `windows/app/gui/home_page.py`, `windows/tests/test_home_page.py`. Modify `main_window.py`, `main.py` (`_window_state`), `test_main_window.py`.
@@ -221,6 +250,7 @@ Luật: khung lấy từ ảnh **đã chụp cho OCR** (không chụp thêm), th
 **Interfaces — Produces:**
 - `HomePage(ocr_options)` có `render(state: MainWindowState)`, và các signal đang có của `MainWindow` mà trang này dùng (tên không đổi, `MainWindow` chuyển tiếp để `_build_window` ít đổi), thêm `open_entry = Signal(object)`.
 - `MainWindowState` thêm: `recent: tuple[Entry, ...] = ()` (5 câu), `recent_game: str = ""`, `needs_region: bool = False`, `source_state: str = ""` (`"" | "waiting" | "live" | "lost"`).
+- Bộ dịch: `TranslatorPicker` và nhãn ngoại tuyến / trực tuyến cạnh tên game, theo `TranslatorStatus` của Task 7b. Trạng thái lỗi khi nạp model có nút **Thử lại**.
 
 Nội dung và thứ tự theo spec, phần "Trang chính". Cột phải rộng 280, dưới 1040 px thì chuyển xuống dưới. Chế độ không có backend chụp chỉ còn trong test: bỏ các nút riêng của nó (`region_button`, `fullscreen_button`, `model_button`, `engine_button`), phím tắt vẫn gọi hàm của `TrayApp`. "Độ tối nền" chuyển hẳn sang Cài đặt. Khi chưa có nguồn, "Vừa dịch" thành "Lần chơi trước" và lấy `history.games()[0]`; chưa có lịch sử thì ba dòng: "Chọn cửa sổ game.", "Chọn vùng có lời thoại, hoặc dịch toàn bộ.", "Bấm Dịch một lần, hoặc bật Live để tự dịch."
 
@@ -274,7 +304,7 @@ Phần chọn chữ và gợi ý thuật ngữ tách từ `CorrectDialog` thành
 **Files:** Create `windows/app/gui/settings_page.py`, `windows/tests/test_settings_page.py`. Modify `settings_dialog.py` (còn `SettingsValues`, hằng số, `load_settings`, `save_settings`), `main.py`.
 
 **Interfaces — Produces:** `SettingsPage(values: SettingsValues, game: str, ...)`, `show_group(id: str)`, và signal:
-- Có hiệu lực ngay: `scale_changed`, `opacity_changed`, `style_changed`, `long_text_changed(str)`, `ocr_changed(str, str)`, `ocr_scale_changed(float)`, `floating_button_changed(bool)`, `translation_changed(str, str, str)`, `save_history_changed(bool)`, `save_pairs_changed(bool)`.
+- Có hiệu lực ngay: `scale_changed`, `opacity_changed`, `style_changed`, `long_text_changed(str)`, `ocr_changed(str, str)`, `ocr_scale_changed(float)`, `floating_button_changed(bool)`, `translator_chosen(str, str)` (từ `TranslatorPicker`), `save_history_changed(bool)`, `save_pairs_changed(bool)`.
 - `credentials_saved(object)`: `SettingsValues` khi bấm **Lưu** ở nhóm Khóa API (khóa, URL, giới hạn, tên model) hoặc ở ghi chú game; đi vào `_apply_settings` với hồ sơ đã nạp trang.
 - `clear_history(object)` (mã game hoặc `None`), `open_data_dir`, `update_clicked`, `quit_requested`.
 
@@ -287,7 +317,7 @@ Thứ tự nhóm theo `theme.SETTINGS_GROUPS`; **Thoát** ở đáy danh sách. 
 
 **Files:** Modify `terms_dialog.py`, `models_dialog.py`, `subtitles_page.py`, `source_picker.py` (`_style_dialog`), `update_dialog.py`, `main.py`; test tương ứng. Create `windows/scripts/ui_screenshots.py`.
 
-- [ ] **Step 1:** Thuật ngữ, Phụ đề, Model thành trang của menu, nhận `stylesheet()` và `field()`. Chức năng không đổi. Trạng thái trống: "Game này chưa có thuật ngữ. Thêm tên riêng để giữ nguyên khi dịch." / "Game này chưa có phụ đề. Nhập file hoặc tải từ danh sách." Rời Thuật ngữ khi chưa lưu thì hỏi lại.
+- [ ] **Step 1:** Thuật ngữ, Phụ đề, Model thành trang của menu, nhận `stylesheet()` và `field()`. Chức năng không đổi. Trang Model chia hai phần Ngoại tuyến và Trực tuyến, mỗi mục một nút **Dùng**. Trạng thái trống: "Game này chưa có thuật ngữ. Thêm tên riêng để giữ nguyên khi dịch." / "Game này chưa có phụ đề. Nhập file hoặc tải từ danh sách." Rời Thuật ngữ khi chưa lưu thì hỏi lại.
 - [ ] **Step 2:** `ui_screenshots.py`: dựng cửa sổ với dữ liệu mẫu (thư mục tạm, không đụng dữ liệu thật), chụp mọi trang ở 900×600 và 1120×720, thêm trạng thái trống, đang tải, lỗi; chạy lại với `QT_SCALE_FACTOR=1.5`. Các cỡ chạy song song.
 - [ ] **Step 3:** Xem từng ảnh, so với hình mẫu và Global Constraints, sửa chỗ tràn, lệch, trống. Mở app thật: chọn nguồn, dịch một lần, bật Live, sửa câu, phím tắt, ẩn/hiện qua nút **T** và khay.
 - [ ] **Step 4:** Đánh dấu hết phần Windows trong bảng đối chiếu; mục nào chưa có chỗ là lỗi của task này. Gỡ code và style không còn dùng. Kiểm `screentrans.spec` không thiếu file.
@@ -319,7 +349,7 @@ Thứ tự nhóm theo `theme.SETTINGS_GROUPS`; **Thoát** ở đáy danh sách. 
 - Consumes: `CaptureService.lastCapture`, `AppHistory`, `ProfileLogic.homeGame`, `Components`.
 - Produces: `HomeView.render(HomeState)`, `PreviewView.show(LastCapture?)`; `HomeState` là data class trong `core/ui/HomeState.kt`, gồm hàm thuần `homeSteps(step: Step): List<SetupStep>`. `SettingsScreens.showGameChoices(anchor: View)`: tự nhận, cấp quyền Usage Access, danh sách hồ sơ.
 
-Nội dung theo spec. `SettingsHost.gameId()` của Activity dùng `homeGame`, nên cài đặt và Lịch sử cùng nói về một game. Chưa dịch lần nào: "Mở game rồi bấm nút nổi ScreenTrans để dịch. Hình của lần dịch sẽ hiện ở đây."
+Nội dung theo spec, gồm chỗ chọn bộ dịch và nhãn ngoại tuyến / trực tuyến theo `TranslatorStatus` của Task 7c. `SettingsHost.gameId()` của Activity dùng `homeGame`, nên cài đặt và Lịch sử cùng nói về một game. Chưa dịch lần nào: "Mở game rồi bấm nút nổi ScreenTrans để dịch. Hình của lần dịch sẽ hiện ở đây."
 
 - [ ] **Step 1:** Test JVM: `homeSteps` ở từng trạng thái quyền (đủ quyền thì hai bước đầu gộp một dòng, từ chối thông báo không chặn bước sau); chọn nhãn và câu trống.
 - [ ] **Step 2:** Cài đặt. `PreviewView` vẽ segment bằng cách của `FullScreenLayer`; tách phần vẽ dùng chung nếu cần, không đổi hình lớp phủ.

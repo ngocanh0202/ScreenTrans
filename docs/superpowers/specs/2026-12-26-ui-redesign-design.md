@@ -20,6 +20,8 @@ ra là thấy game đang chụp và các câu vừa dịch, và hai app nhìn ra
 4. Duyệt hình của ba màn hình: lúc chưa chọn nguồn, Lịch sử, Cài đặt.
 5. Lịch sử lưu trên máy, còn lại sau khi tắt app.
 6. Giữ Qt Widgets và Android View.
+7. Mỗi game chỉ chọn bộ dịch **một lần**, không chọn riêng cho Dịch một lần và Live. Phải thấy rõ đang dùng ngoại tuyến hay
+   trực tuyến. Độ trễ để người dùng tự quyết. (Bổ sung khi đang làm, sau Task 7.)
 
 ## Các hướng đã cân nhắc
 
@@ -46,7 +48,7 @@ ra là thấy game đang chụp và các câu vừa dịch, và hai app nhìn ra
 **Làm:** mọi trang trong cửa sổ Windows và trong Activity Android, ảnh xem trước trên Trang chính, Lịch sử, và file thiết
 kế dùng chung.
 
-**Không làm:** đổi cách chụp, OCR, dịch, Live; đổi hình thức lớp phủ bản dịch trong game; thêm giao diện sáng; thêm
+**Không làm:** đổi cách chụp, OCR, dịch, Live (trừ việc hai chế độ dùng chung một bộ dịch); đổi hình thức lớp phủ bản dịch trong game; thêm giao diện sáng; thêm
 model hay nhà cung cấp; cho phép đổi phím tắt.
 
 **Coi là hỏng nếu:**
@@ -77,18 +79,43 @@ model hay nhà cung cấp; cho phép đổi phím tắt.
 Mỗi app có test báo lỗi khi giá trị của nó khác file này. Khác biệt có chủ ý (ví dụ hai mục chỉ có trên menu Windows)
 được ghi ngay trong file.
 
+## Bộ dịch: một lựa chọn, thấy rõ ngoại tuyến hay trực tuyến
+
+Thay cho hai ô "Bộ dịch, một lần" và "Bộ dịch, Live" trong hình mẫu.
+
+- **Mỗi game có một bộ dịch**, dùng cho cả Dịch một lần và Live. OCR vẫn chọn riêng cho từng chế độ.
+- Chỗ chọn gồm hai hàng: thanh chọn đôi **Ngoại tuyến | Trực tuyến**, rồi ô chọn model chỉ liệt kê loại đó kèm trạng thái
+  (đã tải, chưa tải, đã có khóa…). Cùng một thành phần ở Trang chính, Cài đặt → Bộ dịch và bảng nổi Android. Menu Model ở
+  khay chọn cùng giá trị đó.
+- Ngay dưới là một dòng luôn hiện, có biểu tượng và chữ, không chỉ dựa vào màu:
+  - ngoại tuyến: "Dịch ngay trên máy, chữ không gửi đi đâu.";
+  - trực tuyến: "Chữ trong game được gửi tới <nhà cung cấp>.".
+- Cạnh tên game ở Trang chính có nhãn "Ngoại tuyến" hoặc "Trực tuyến · <nhà cung cấp>". Nhãn nói **bộ dịch vừa chạy
+  thật**: trực tuyến lỗi và app dùng model trên máy thì nhãn là "Tạm dùng ngoại tuyến", dòng dưới ghi tên model và lý do;
+  trực tuyến chạy lại được thì nhãn trở về.
+- Bấm **Trực tuyến**: dùng bộ dịch trực tuyến chọn gần nhất nếu còn khóa, không thì bộ dịch đầu tiên có khóa. Chưa có khóa
+  nào thì mở nhóm Khóa API và **vẫn ở ngoại tuyến**. Bấm **Ngoại tuyến**: dùng model trên máy chọn gần nhất nếu còn đó,
+  không thì model mặc định.
+- Chọn model chưa tải hoặc nhà cung cấp chưa có khóa: mở trang Model hoặc nhóm Khóa API, lựa chọn cũ giữ nguyên.
+- Bỏ "Model riêng cho Live" của bộ dịch trực tuyến và ô chọn model trên máy mặc định. Giá trị mặc định đã lưu vẫn là model
+  dự phòng khi trực tuyến lỗi và là model của game mới.
+- Độ trễ do người dùng tự cân nhắc: không chặn, không hộp cảnh báo.
+- **Hồ sơ cũ có hai lựa chọn khác nhau:** cùng loại thì lấy của Dịch một lần. Một bên ngoại tuyến, một bên trực tuyến thì
+  lấy **ngoại tuyến**, để app không tự gửi chữ của một chế độ mà người dùng chưa cho gửi. File hồ sơ vẫn ghi đủ hai trường
+  cũ với cùng giá trị, để bản cũ đọc được.
+
 ## Trang chính
 
 ### Khi đã có nguồn
 
 Từ trên xuống:
 
-1. Tên game, trạng thái (sẵn sàng, đang tải, Live đang chạy, lỗi). Thanh tiến độ hiện ngay dưới khi đang tải.
+1. Tên game, nhãn ngoại tuyến / trực tuyến, trạng thái (sẵn sàng, đang tải, Live đang chạy, lỗi). Thanh tiến độ hiện ngay dưới khi đang tải.
 2. Ảnh nguồn chụp. Bản dịch gần nhất được vẽ đè lên đúng vị trí, vùng dịch có viền. Nút **Chọn vùng dịch…** ở góc ảnh.
 3. **Dịch một lần** và **Bật/Dừng Live**. Windows hiện kèm phím tắt.
 4. **Vừa dịch:** các câu mới nhất của game này, câu gốc và bản dịch. Bấm một câu thì mở câu đó trong Lịch sử.
 
-**Thiết lập nhanh** gồm: đổi nguồn, phạm vi (vùng / toàn bộ), bộ dịch cho từng chế độ, OCR cho từng chế độ, kiểu bản
+**Thiết lập nhanh** gồm: đổi nguồn, phạm vi (vùng / toàn bộ), bộ dịch (một lựa chọn), OCR cho từng chế độ, kiểu bản
 dịch, cỡ chữ. Dòng nhỏ "Đang dùng: …" và cảnh báo OCR chậm được giữ dưới ô tương ứng.
 
 - Windows: cột phải. Cửa sổ hẹp hơn 1040 thì cột này xuống dưới nội dung chính.
