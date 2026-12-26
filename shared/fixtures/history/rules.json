@@ -1,0 +1,139 @@
+[
+ {"name": "newest sentence first", "ops": [
+   {"op": "add", "ts": 1, "source": "The gate is open.", "translation": "Cổng đã mở.", "engine": "local"},
+   {"op": "add", "ts": 2, "source": "Bring a lantern.", "translation": "Hãy mang theo đèn.", "engine": "gemini", "mode": "live"}],
+  "expect": [
+   {"ts": 2, "source": "Bring a lantern.", "translation": "Hãy mang theo đèn.", "engine": "gemini", "mode": "live"},
+   {"ts": 1, "source": "The gate is open.", "translation": "Cổng đã mở.", "engine": "local"}]},
+ {"name": "a repeated sentence moves to the top with its new data", "ops": [
+   {"op": "add", "ts": 1, "source": "The gate is open.", "translation": "Cổng mở.", "engine": "local"},
+   {"op": "add", "ts": 2, "source": "Bring a lantern.", "translation": "Hãy mang theo đèn."},
+   {"op": "add", "ts": 3, "source": "The gate is open.", "translation": "Cổng đã mở.", "engine": "gemini", "mode": "live"}],
+  "expect": [
+   {"ts": 3, "source": "The gate is open.", "translation": "Cổng đã mở.", "engine": "gemini", "mode": "live"},
+   {"ts": 2, "source": "Bring a lantern.", "translation": "Hãy mang theo đèn."}]},
+ {"name": "whitespace does not make another sentence", "ops": [
+   {"op": "add", "ts": 1, "source": "The gate\nis open.", "translation": "Cổng đã mở."},
+   {"op": "add", "ts": 2, "source": "  The  gate is open. ", "translation": "Cổng đã mở."}],
+  "expect": [{"ts": 2, "source": "  The  gate is open. ", "translation": "Cổng đã mở."}]},
+ {"name": "letter case makes another sentence", "ops": [
+   {"op": "add", "ts": 1, "source": "Run!", "translation": "Chạy đi!"},
+   {"op": "add", "ts": 2, "source": "RUN!", "translation": "CHẠY ĐI!"}],
+  "expect": [
+   {"ts": 2, "source": "RUN!", "translation": "CHẠY ĐI!"},
+   {"ts": 1, "source": "Run!", "translation": "Chạy đi!"}]},
+ {"name": "an edit keeps the place, the time and the original source", "ops": [
+   {"op": "add", "ts": 1, "source": "The gate is open.", "translation": "Cổng mở.", "engine": "local"},
+   {"op": "add", "ts": 2, "source": "Bring a lantern.", "translation": "Hãy mang theo đèn."},
+   {"op": "edit", "source": "The gate  is open.", "translation": "Cánh cổng đã mở.", "result": true}],
+  "expect": [
+   {"ts": 2, "source": "Bring a lantern.", "translation": "Hãy mang theo đèn."},
+   {"ts": 1, "source": "The gate is open.", "translation": "Cánh cổng đã mở.", "engine": "local", "edited": true}]},
+ {"name": "an edit keeps the place among sentences of the same time", "ops": [
+   {"op": "add", "ts": 1, "source": "One.", "translation": "Một."},
+   {"op": "add", "ts": 1, "source": "Two.", "translation": "Hai."},
+   {"op": "add", "ts": 1, "source": "Three.", "translation": "Ba."},
+   {"op": "edit", "source": "One.", "translation": "Thứ nhất.", "result": true}],
+  "expect": [
+   {"ts": 1, "source": "Three.", "translation": "Ba."},
+   {"ts": 1, "source": "Two.", "translation": "Hai."},
+   {"ts": 1, "source": "One.", "translation": "Thứ nhất.", "edited": true}]},
+ {"name": "order is the order of adding even when the clock goes back", "ops": [
+   {"op": "add", "ts": 50, "source": "One.", "translation": "Một."},
+   {"op": "add", "ts": 60, "source": "Two.", "translation": "Hai."},
+   {"op": "add", "ts": 10, "source": "One.", "translation": "Một."}],
+  "expect": [
+   {"ts": 10, "source": "One.", "translation": "Một."},
+   {"ts": 60, "source": "Two.", "translation": "Hai."}]},
+ {"name": "added again with the edited translation stays edited", "ops": [
+   {"op": "add", "ts": 1, "source": "The gate is open.", "translation": "Cổng mở."},
+   {"op": "edit", "source": "The gate is open.", "translation": "Cánh cổng đã mở.", "result": true},
+   {"op": "reload"},
+   {"op": "add", "ts": 2, "source": "The gate is open.", "translation": "Cánh cổng đã mở."}],
+  "expect": [{"ts": 2, "source": "The gate is open.", "translation": "Cánh cổng đã mở.", "edited": true}]},
+ {"name": "added again with another translation is no longer edited", "ops": [
+   {"op": "add", "ts": 1, "source": "The gate is open.", "translation": "Cổng mở."},
+   {"op": "edit", "source": "The gate is open.", "translation": "Cánh cổng đã mở.", "result": true},
+   {"op": "add", "ts": 2, "source": "The gate is open.", "translation": "Cổng đang mở."}],
+  "expect": [{"ts": 2, "source": "The gate is open.", "translation": "Cổng đang mở."}]},
+ {"name": "a subtitle cannot be edited", "ops": [
+   {"op": "add", "ts": 1, "source": "Long ago, a star fell.", "translation": "Thuở xưa, một vì sao rơi.", "kind": "subtitle"},
+   {"op": "edit", "source": "Long ago, a star fell.", "translation": "Khác.", "result": false}],
+  "expect": [{"ts": 1, "source": "Long ago, a star fell.", "translation": "Thuở xưa, một vì sao rơi.", "kind": "subtitle"}]},
+ {"name": "a subtitle and a text of the same source are two entries", "ops": [
+   {"op": "add", "ts": 1, "source": "Hello there.", "translation": "Chào bạn.", "kind": "subtitle"},
+   {"op": "add", "ts": 2, "source": "Hello there.", "translation": "Xin chào."},
+   {"op": "edit", "source": "Hello there.", "translation": "Chào nhé.", "result": true}],
+  "expect": [
+   {"ts": 2, "source": "Hello there.", "translation": "Chào nhé.", "edited": true},
+   {"ts": 1, "source": "Hello there.", "translation": "Chào bạn.", "kind": "subtitle"}]},
+ {"name": "an unknown sentence or an empty correction is refused", "ops": [
+   {"op": "add", "ts": 1, "source": "One.", "translation": "Một."},
+   {"op": "edit", "source": "Two.", "translation": "Hai.", "result": false},
+   {"op": "edit", "source": "One.", "translation": "  ", "result": false},
+   {"op": "edit", "source": "One.", "translation": "…", "result": false}],
+  "expect": [{"ts": 1, "source": "One.", "translation": "Một."}]},
+ {"name": "empty text and a lone ellipsis are not recorded", "ops": [
+   {"op": "add", "ts": 1, "source": " \n", "translation": "Một."},
+   {"op": "add", "ts": 2, "source": "One.", "translation": ""},
+   {"op": "add", "ts": 3, "source": "One.", "translation": "…"},
+   {"op": "add", "ts": 4, "source": " … ", "translation": "Một."}],
+  "expect": []},
+ {"name": "1000 sentences are all kept", "ops": [
+   {"op": "add", "ts": 1, "source": "The very first sentence.", "translation": "Câu đầu tiên."},
+   {"op": "add", "ts": 2, "repeat": 999, "source": "Line {n}.", "translation": "Dòng {n}."}],
+  "query": "first", "expect_count": 1000,
+  "expect": [{"ts": 1, "source": "The very first sentence.", "translation": "Câu đầu tiên."}]},
+ {"name": "sentence 1001 pushes out the oldest", "ops": [
+   {"op": "add", "ts": 1, "source": "The very first sentence.", "translation": "Câu đầu tiên."},
+   {"op": "add", "ts": 2, "repeat": 1000, "source": "Line {n}.", "translation": "Dòng {n}."},
+   {"op": "edit", "source": "The very first sentence.", "translation": "Câu mở đầu.", "result": false}],
+  "query": "first", "expect_count": 1000, "expect": []},
+ {"name": "a sentence seen again is not the oldest any more", "ops": [
+   {"op": "add", "ts": 1, "source": "The very first sentence.", "translation": "Câu đầu tiên."},
+   {"op": "add", "ts": 2, "repeat": 999, "source": "Line {n}.", "translation": "Dòng {n}."},
+   {"op": "add", "ts": 2000, "source": "The very first sentence.", "translation": "Câu đầu tiên."},
+   {"op": "add", "ts": 2001, "source": "One more.", "translation": "Thêm một câu."}],
+  "query": "first", "expect_count": 1000,
+  "expect": [{"ts": 2000, "source": "The very first sentence.", "translation": "Câu đầu tiên."}]},
+ {"name": "search ignores case in source and translation", "ops": [
+   {"op": "add", "ts": 1, "source": "The LANTERN is lit.", "translation": "Đèn đã sáng."},
+   {"op": "add", "ts": 2, "source": "Where is it?", "translation": "Chiếc lantern đâu?"},
+   {"op": "add", "ts": 3, "source": "Good night.", "translation": "Ngủ ngon."}],
+  "query": " Lantern ", "expect_count": 3,
+  "expect": [
+   {"ts": 2, "source": "Where is it?", "translation": "Chiếc lantern đâu?"},
+   {"ts": 1, "source": "The LANTERN is lit.", "translation": "Đèn đã sáng."}]},
+ {"name": "search ignores the case of Vietnamese letters and line breaks", "ops": [
+   {"op": "add", "ts": 1, "source": "The lamp\nis lit.", "translation": "Ngọn đèn\nđã sáng."},
+   {"op": "add", "ts": 2, "source": "Good night.", "translation": "Ngủ ngon."}],
+  "query": "ĐÈN ĐÃ", "expect_count": 2,
+  "expect": [{"ts": 1, "source": "The lamp\nis lit.", "translation": "Ngọn đèn\nđã sáng."}]},
+ {"name": "each game has its own list, the latest game first", "ops": [
+   {"op": "add", "ts": 1, "game": "alpha.exe", "source": "One.", "translation": "Một."},
+   {"op": "add", "ts": 2, "game": "beta.exe", "source": "One.", "translation": "Số một."},
+   {"op": "add", "ts": 3, "game": "gamma.exe", "source": "One.", "translation": "Thứ nhất."},
+   {"op": "add", "ts": 4, "game": "alpha.exe", "source": "Two.", "translation": "Hai."},
+   {"op": "edit", "game": "beta.exe", "source": "One.", "translation": "Một nhé.", "result": true}],
+  "game": "beta.exe", "expect_games": ["alpha.exe", "gamma.exe", "beta.exe"],
+  "expect": [{"ts": 2, "source": "One.", "translation": "Một nhé.", "edited": true}]},
+ {"name": "games whose file names clean to the same name stay apart", "ops": [
+   {"op": "add", "ts": 1, "game": "my game", "source": "One.", "translation": "Một."},
+   {"op": "add", "ts": 2, "game": "my/game", "source": "Two.", "translation": "Hai."},
+   {"op": "add", "ts": 3, "game": "my:game", "source": "Three.", "translation": "Ba."},
+   {"op": "clear", "game": "my game"}],
+  "game": "my/game", "expect_games": ["my:game", "my/game"],
+  "expect": [{"ts": 2, "source": "Two.", "translation": "Hai."}]},
+ {"name": "clearing one game, then adding", "ops": [
+   {"op": "add", "ts": 1, "source": "One.", "translation": "Một."},
+   {"op": "reload"},
+   {"op": "clear", "game": "game.exe"},
+   {"op": "add", "ts": 2, "source": "Two.", "translation": "Hai."}],
+  "expect": [{"ts": 2, "source": "Two.", "translation": "Hai."}]},
+ {"name": "clearing everything", "ops": [
+   {"op": "add", "ts": 1, "game": "alpha.exe", "source": "One.", "translation": "Một."},
+   {"op": "add", "ts": 2, "source": "Two.", "translation": "Hai."},
+   {"op": "reload"},
+   {"op": "clear"}],
+  "expect_games": [], "expect": []}
+]
