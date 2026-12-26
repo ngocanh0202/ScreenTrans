@@ -768,6 +768,44 @@ class HistoryStoreTest {
         assertEquals(listOf("New."), open().sources())
     }
 
+    @Test
+    fun `an interrupted reader still reads the file`() {
+        seed(GAME, "other.exe")
+        val store = open()
+        Thread.currentThread().interrupt()
+        val games = store.games()
+        val sources = store.sources()
+        assertTrue(Thread.interrupted())  // kept for the caller
+        assertEquals(listOf("other.exe", GAME), games)
+        assertEquals(listOf("Old."), sources)
+    }
+
+    @Test
+    fun `an interrupted close still closes`() {
+        seed("other.exe")
+        val disk = TestDisk()
+        val gate = Gate()
+        disk.beforeRead = { gate.pass() }
+        val store = open(disk)
+        val reader = background { store.entries("other.exe") }
+        gate.awaitStarted()  // the reader holds the lock
+        var interrupted = false
+        val closer = thread(isDaemon = true) {
+            Thread.currentThread().interrupt()
+            store.close(WAIT * 1000)
+            interrupted = Thread.interrupted()
+        }
+        awaitUntil { closer.state == Thread.State.TIMED_WAITING || !closer.isAlive }
+        gate.release()
+        reader.result()
+        closer.join(WAIT * 1000)
+        assertTrue(interrupted)
+        store.put("After closing.")
+        store.flush()
+        assertFalse(store.writer.isAlive)
+        assertEquals(emptyList(), open().sources())
+    }
+
     // --- reload, after a backup was restored over the files ---
 
     private fun restored(source: String, game: String = GAME) =
@@ -794,66 +832,215 @@ class HistoryStoreTest {
         assertEquals(listOf("New.", "Restored."), open().sources())
     }
 
-    @Test
-    fun `reload forgets what could not be written or deleted`() {
-        seed(GAME, "other.exe", "third.exe")
+    /** A store with a deletion that failed, on a disk that works again: it is not on the disk yet when reload() starts. */
+    private fun withFailedClear(game: String): HistoryStore {
         val disk = TestDisk()
-        val store = open(disk)
-        disk.beforeAppend = { busy() }
         disk.beforeReplace = { busy() }
-        disk.beforeList = { busy() }
-        store.put("Unwritten.")
-        store.clear("other.exe")
-        store.flush()
-        store.clear()
+        val store = open(disk)
+        store.clear(game)
         store.flush()
         assertTrue(store.clearPending())
-        for (name in listOf(GAME, "other.exe", "third.exe")) file("$name.jsonl").writeText(restored("Restored.", name))
-        disk.beforeAppend = {}
         disk.beforeReplace = {}
-        disk.beforeList = {}
-        store.reload()
-        assertFalse(store.clearPending())
+        return store
+    }
+
+    @Test
+    fun `a restore that fails at once undoes no deletion`() {
+        seed(GAME, "other.exe")
+        val store = withFailedClear(GAME)
+        assertFailsWith<IllegalArgumentException> { store.reload { throw IllegalArgumentException("not a backup") } }
+        assertEquals(emptyList(), store.sources())
+        assertEquals(listOf("other.exe"), store.games())
         store.flush()
-        for (name in listOf(GAME, "other.exe", "third.exe")) {
-            assertEquals(listOf("Restored."), store.sources(name))
-            assertEquals(restored("Restored.", name), file("$name.jsonl").readText())
+        assertFalse(store.clearPending())
+        assertEquals(listOf("other.exe"), open().games())
+    }
+
+    @Test
+    fun `a game missing from the restored files stays deleted`() {
+        seed(GAME, "other.exe")
+        val store = withFailedClear("other.exe")
+        store.reload { file().writeText(restored("Restored.")) }
+        assertEquals(emptyList(), store.sources("other.exe"))
+        assertEquals(listOf("Restored."), store.sources())
+        store.flush()
+        assertFalse(store.clearPending())
+        assertEquals(listOf(GAME), open().games())
+    }
+
+    @Test
+    fun `reload refuses while a deletion cannot reach the disk`() {
+        for (all in listOf(false, true)) {
+            seed(GAME, "other.exe")
+            val disk = TestDisk()
+            val store = open(disk)
+            disk.beforeReplace = { busy() }
+            disk.beforeList = { busy() }
+            store.clear(if (all) null else GAME)
+            var ran = false
+            val error = assertFailsWith<IOException> { store.reload { ran = true } }
+            assertFalse(ran)
+            for (private in listOf(GAME, "Old.", tmp.name)) assertFalse(private in error.message!!)
+            assertNull(error.cause)
+            assertTrue(store.clearPending())
+            assertEquals(emptyList(), store.sources())
+            assertEquals(if (all) emptyList() else listOf("Old."), store.sources("other.exe"))
+
+            disk.beforeReplace = {}
+            disk.beforeList = {}
+            store.reload { file().writeText(restored("Restored.")) }
+            assertFalse(store.clearPending())
+            assertEquals(listOf("Restored."), store.sources())
+            assertEquals(if (all) emptyList() else listOf("Old."), open().sources("other.exe"))
+            store.clear()
+            store.close()
         }
     }
 
     @Test
-    fun `reload waits for the write under way and drops the queued ones`() {
+    fun `rows that cannot be written are dropped once the restore starts`() {
+        seed(GAME)
+        val disk = TestDisk()
+        val store = open(disk)
+        disk.beforeAppend = { busy() }
+        disk.beforeReplace = { busy() }
+        store.put("Unwritten.")
+        store.reload {
+            disk.beforeAppend = {}
+            disk.beforeReplace = {}
+            file().writeText(restored("Restored."))
+        }
+        store.flush()
+        assertEquals(listOf("Restored."), store.sources())
+        assertEquals(restored("Restored."), file().readText())
+    }
+
+    @Test
+    fun `reload writes what is queued before it runs the restore`() {
         seed(GAME)
         val disk = TestDisk()
         val gate = Gate()
         disk.beforeReplace = { gate.pass() }
         val store = open(disk)
         store.clear(GAME)
-        store.put("Kept by the rewrite.")
         gate.awaitStarted()
+        store.put("Queued.", game = "other.exe")
         val restoring = CountDownLatch(1)
-        val hold = Gate()
         val reloaded = FutureTask {
             store.reload {
                 restoring.countDown()
                 file().writeText(restored("Restored."))
-                hold.pass()
             }
         }
-        val reloader = thread(isDaemon = true, name = "reloader", block = reloaded::run)
-        awaitUntil { reloader.state == Thread.State.WAITING }
-        background { store.put("Queued.") }.result()
+        val reloader = thread(isDaemon = true, block = reloaded::run)
+        awaitUntil { reloader.state == Thread.State.WAITING || !reloader.isAlive }
         assertEquals(1, restoring.count)  // the old rewrite is still under way
         gate.release()
-        hold.awaitStarted()
-        background { store.put("Added while restoring.") }.result()
-        store.clear("other.exe")
-        assertEquals(restored("Restored."), file().readText())
-        hold.release()
         reloaded.result()
-        store.flush()
         assertEquals(listOf("Restored."), store.sources())
+        assertEquals(listOf("Queued."), store.sources("other.exe"))
+        store.flush()
         assertEquals(restored("Restored."), file().readText())
+    }
+
+    /** Runs [during] on another thread while the restore writes two files; the restore fails at the end if [fails]. */
+    private fun restoreWhile(store: HistoryStore, fails: Boolean = false, during: () -> Unit) {
+        folder.mkdirs()
+        val hold = Gate()
+        val reloaded = background {
+            store.reload {
+                for (name in listOf(GAME, "other.exe")) file("$name.jsonl").writeText(restored("Restored.", name))
+                hold.pass()
+                if (fails) busy()
+            }
+        }
+        hold.awaitStarted()
+        background(during).result()
+        for (name in listOf(GAME, "other.exe")) assertEquals(restored("Restored.", name), file("$name.jsonl").readText())
+        hold.release()
+        if (fails) assertTrue(assertFailsWith<java.util.concurrent.ExecutionException> { reloaded.result() }.cause is IOException)
+        else reloaded.result()
+    }
+
+    @Test
+    fun `a deletion during the restore also deletes what was restored`() {
+        for (fails in listOf(false, true)) for (cleared in listOf(GAME, null)) {
+            seed(GAME, "other.exe")
+            val store = open()
+            var flushed: FutureTask<Unit>? = null
+            restoreWhile(store, fails) {
+                store.clear(cleared)
+                assertTrue(store.clearPending())
+                flushed = FutureTask { store.flush() }
+                val flusher = thread(isDaemon = true, block = flushed!!::run)
+                awaitUntil { flusher.state == Thread.State.WAITING }
+            }
+            flushed!!.result()  // also covers the deletion made before it
+            assertFalse(store.clearPending())
+            val left = if (cleared == null) emptyList() else listOf("other.exe")
+            assertEquals(left, store.games())
+            assertEquals(emptyList(), store.sources())
+            assertEquals(left, open().games())
+            store.clear()
+            store.close()
+        }
+    }
+
+    @Test
+    fun `changes during the restore are applied in their order on top of it`() {
+        for (fails in listOf(false, true)) for (cleared in listOf(GAME, null)) {
+            seed(GAME)
+            val store = open()
+            restoreWhile(store, fails) {
+                store.put("Before.")
+                store.put("Extra.", game = "other.exe")
+                store.clear(cleared)
+                store.put("First.")
+                store.put("Second.")
+                assertTrue(store.edit(GAME, "First.", "Sửa."))
+                store.setEnabled(false)
+                store.put("Never saved.")
+                store.setEnabled(true)
+            }
+            val saved = listOf("Second.", "First.")
+            val other = if (cleared == null) emptyList() else listOf("Extra.", "Restored.")
+            assertEquals(listOf("Never saved.") + saved, store.sources())
+            assertEquals(other, store.sources("other.exe"))
+            store.close()
+            val reopened = open()
+            assertEquals(saved, reopened.sources())
+            assertEquals("Sửa.", reopened.entries(GAME)[1].translation)
+            assertEquals(other, reopened.sources("other.exe"))
+            reopened.clear()
+            reopened.close()
+        }
+    }
+
+    @Test
+    fun `changes made before a close during the restore still reach the disk`() {
+        val store = open()
+        restoreWhile(store) {
+            store.clear("other.exe")
+            store.put("New.")
+            store.close(timeoutMs = 10)
+            store.put("After closing.")
+        }
+        store.writer.join(WAIT * 1000)
+        assertFalse(store.writer.isAlive)
+        assertEquals(listOf("New.", "Restored."), open().sources())
+        assertEquals(emptyList(), open().sources("other.exe"))
+    }
+
+    @Test
+    fun `waiting for the store inside the restore is refused`() {
+        for (call in listOf(HistoryStore::flush, { it.close() }, { it.reload() })) {
+            val store = open()
+            val error = background { runCatching { store.reload { call(store) } }.exceptionOrNull() }.result()
+            assertTrue(error is IllegalStateException)
+            background { store.reload { store.clear(); store.put("New.") } }.result()  // still works, and so do the other calls
+            store.flush()
+            assertEquals(listOf("New."), open().sources())
+        }
     }
 
     @Test

@@ -9,7 +9,10 @@ import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import screentrans.text.normalizeText
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.io.StringReader
 import java.nio.ByteBuffer
@@ -97,14 +100,15 @@ class HistoryStore internal constructor(
     private var clearAll = false  // clear() still has to find the files not loaded yet; until then they count as gone
     private var queued = 0L
     private var written = 0L  // flush() waits until it catches up with `queued`
-    private var writing = false
-    private var reloading = false  // the writer starts nothing new
+    @Volatile private var reloader: Thread? = null  // runs the block of reload(); the writer starts nothing new
+    private val duringReload = ArrayList<() -> Unit>()  // changes made meanwhile, to be made again on the new files
     private var reloads = 0
     private var closed = false
 
     /**
-     * Held while games() reads a file and while a file is replaced or deleted: on Windows neither works on an open
-     * file. Never wait for [lock] while holding it, nor for it while holding [lock]: add() must not wait for the disk.
+     * Held while games() reads a file and while a file is replaced or deleted: on Windows, where the tests run too,
+     * neither works on an open file. Android itself does not need it. Never wait for [lock] while holding it, nor for it
+     * while holding [lock]: add() must not wait for the disk.
      */
     internal val diskLock = ReentrantLock()
     private val warned = AtomicBoolean()
@@ -113,12 +117,15 @@ class HistoryStore internal constructor(
     fun add(game: String, source: String, translation: String, engine: String, mode: String, kind: String = "text") {
         if (blank(source) || blank(translation)) return
         lock.withLock {
-            val f = fileOf(game)
             val entry = HistoryEntry(clock(), game, source, translation, engine, mode, kind = kind)
-            val old = f.shown[game]?.get(keyOf(entry))
-            val kept = entry.copy(edited = old != null && old.edited && old.translation == translation)
-            put(f.shown, kept)
-            if (enabled) save(f, kept)
+            val saving = enabled && !closed
+            change {
+                val f = fileOf(game)
+                val old = f.shown[game]?.get(keyOf(entry))
+                val kept = entry.copy(edited = old != null && old.edited && old.translation == translation)
+                put(f.shown, kept)
+                if (saving) save(f, kept)
+            }
         }
     }
 
@@ -126,14 +133,17 @@ class HistoryStore internal constructor(
     fun edit(game: String, source: String, translation: String): Boolean {
         if (blank(translation)) return false
         lock.withLock {
-            val f = fileOf(game)
             val key = Key("text", normalizeText(source))
-            val shown = f.shown[game]?.get(key)
-            if (shown != null) put(f.shown, shown.copy(translation = translation, edited = true))
-            // A sentence seen only while saving was off stays off the disk; one seen before keeps its saved data.
-            val saved = f.saved[game]?.get(key)
-            if (saved != null) save(f, saved.copy(translation = translation, edited = true))
-            return shown != null || saved != null
+            val saving = !closed
+            return change {
+                val f = fileOf(game)
+                val shown = f.shown[game]?.get(key)
+                if (shown != null) put(f.shown, shown.copy(translation = translation, edited = true))
+                // A sentence seen only while saving was off stays off the disk; one seen before keeps its saved data.
+                val saved = f.saved[game]?.get(key)
+                if (saved != null && saving) save(f, saved.copy(translation = translation, edited = true))
+                shown != null || saved != null
+            }
         }
     }
 
@@ -172,7 +182,9 @@ class HistoryStore internal constructor(
     }
 
     /** Deletes one game, or every game when [game] is null. */
-    fun clear(game: String? = null) = lock.withLock {
+    fun clear(game: String? = null) = lock.withLock { change { wipe(game) } }
+
+    private fun wipe(game: String?) {
         if (game == null) {
             listed.clear()
             clearAll = true
@@ -197,6 +209,7 @@ class HistoryStore internal constructor(
 
     /** Wait until everything queued so far was written (or failed); what failed before is tried once more. */
     fun flush() = lock.withLock {
+        refuseInsideReload()
         if (closed) return
         retry()
         val target = queued
@@ -204,16 +217,20 @@ class HistoryStore internal constructor(
     }
 
     /**
-     * Runs [restore], which may replace the files, then forgets the memory and reads the disk again. The writer finishes
-     * what it is doing first and stays idle meanwhile. Whatever has not reached the disk by then is dropped, deletions
-     * too: it belongs to the old files. So call flush() before, and look at clearPending(). [restore] must not call
-     * flush(), close() or reload().
+     * Runs [restore], which replaces files (only it may: files replaced before the call can be overwritten), then forgets
+     * the memory and reads the disk again, also when [restore] throws. Everything queued is written first; new rows that
+     * failed even then are dropped. Changes made during [restore] are made again on top of the new files, so a deletion
+     * also deletes what was restored. [restore] must not call flush(), close() or reload(): IllegalStateException.
+     *
+     * @throws IOException a deletion cannot reach the disk: [restore] was not run and nothing changed
      */
     fun reload(restore: () -> Unit = {}) {
         lock.withLock {
-            while (reloading) changed.awaitUninterruptibly()
-            reloading = true
-            while (writing) changed.awaitUninterruptibly()
+            refuseInsideReload()
+            if (!closed) retry()
+            while (reloader != null || written < queued) changed.awaitUninterruptibly()
+            if (clearPending()) throw IOException("Chưa xóa xong lịch sử cũ trên máy, hãy thử lại.")
+            reloader = Thread.currentThread()
         }
         try {
             restore()
@@ -223,9 +240,10 @@ class HistoryStore internal constructor(
                 listed.clear()
                 todo.clear()
                 clearAll = false
-                written = queued
                 reloads++
-                reloading = false
+                reloader = null
+                duringReload.forEach { it() }
+                duringReload.clear()
                 changed.signalAll()
             }
         }
@@ -233,23 +251,43 @@ class HistoryStore internal constructor(
 
     /** Write what is left and stop; gives up after [timeoutMs], so a hung disk cannot block quitting. */
     fun close(timeoutMs: Long = 5_000) {
+        refuseInsideReload()
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        var interrupted = false
+        // an interrupt does not cut the wait short: it is kept for the caller
+        fun <T> patiently(wait: (Long) -> T): T {
+            while (true) {
+                try {
+                    return wait(TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(1))  // join(0) waits forever
+                } catch (e: InterruptedException) {
+                    interrupted = true
+                }
+            }
+        }
         try {
-            // false: another thread hangs reading a file
-            if (!lock.tryLock() && !lock.tryLock(timeoutMs, TimeUnit.MILLISECONDS)) return
+            if (!patiently { lock.tryLock(it, TimeUnit.MILLISECONDS) }) return  // another thread hangs reading a file
             try {
                 closed = true
                 changed.signalAll()
             } finally {
                 lock.unlock()
             }
-            writer.join(TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(1))  // 0 waits forever
-        } catch (e: InterruptedException) {
-            Thread.currentThread().interrupt()
+            patiently { writer.join(it) }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
         }
     }
 
+    /** The writer waits for the block of reload(), so waiting for the writer there would never end. */
+    private fun refuseInsideReload() = check(reloader !== Thread.currentThread()) { "not inside the block of reload()" }
+
     // --- in memory, called with `lock` held ---
+
+    /** During reload() a change is made twice: at once for the app to see, and later on the new files. */
+    private fun <T> change(make: () -> T): T {
+        if (reloader != null) duringReload += { make() }
+        return make()
+    }
 
     private fun fileOf(game: String): HistoryFile {
         val path = pathOf(game)
@@ -295,10 +333,9 @@ class HistoryStore internal constructor(
     }
 
     private fun save(f: HistoryFile, entry: HistoryEntry) {
-        if (closed) return
         put(f.saved, entry)
         f.pending.add(entry)
-        schedule(listOf(f))
+        wake(listOf(f))  // also when closed meanwhile: the writer is still there, it waits for reload()
     }
 
     private fun schedule(files: Collection<HistoryFile>) {
@@ -378,7 +415,7 @@ class HistoryStore internal constructor(
             val ticket: Long
             val everything: Boolean
             lock.withLock {
-                while (reloading || queued == written && !closed) changed.awaitUninterruptibly()
+                while (reloader != null || queued == written && !closed) changed.awaitUninterruptibly()
                 if (queued == written) {  // closed and nothing left: what failed gets one more chance
                     if (retried || !retry()) return
                     retried = true
@@ -387,12 +424,10 @@ class HistoryStore internal constructor(
                 todo.clear()
                 ticket = queued
                 everything = clearAll
-                writing = true
             }
             for (f in if (everything) batch + wipeUnloaded() else batch) write(f)
             lock.withLock {
                 written = ticket
-                writing = false
                 changed.signalAll()
             }
         }
@@ -465,7 +500,12 @@ class HistoryStore internal constructor(
 
 /** What the store does with the folder; open so that tests can make a step wait or fail. */
 internal open class HistoryDisk {
-    open fun read(file: File): ByteArray = Files.newInputStream(file.toPath()).use { it.readBytes() }
+    /** Not through java.nio: there an interrupted thread may fail to read a good file. */
+    open fun read(file: File): ByteArray = try {
+        FileInputStream(file).use { it.readBytes() }
+    } catch (e: FileNotFoundException) {  // also thrown for a file that cannot be opened
+        throw if (Files.notExists(file.toPath())) NoSuchFileException(file.path) else e
+    }
 
     /** Names of everything that is not a folder; also of a file that cannot be examined, clear() must not miss one. */
     open fun list(dir: File): List<String> = try {
