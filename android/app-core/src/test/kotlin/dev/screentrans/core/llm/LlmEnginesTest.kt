@@ -19,7 +19,7 @@ class LlmEnginesTest {
         override val name = "Gemini"
         val users = mutableListOf<String>()
         val timeouts = mutableListOf<Int>()
-        override fun complete(system: String, user: String, timeoutMs: Int): String {
+        override fun complete(system: String, user: String, timeoutMs: Int, beforeBody: () -> Unit): String {
             users.add(user)
             timeouts.add(timeoutMs)
             val s = JsonParser.parseString(user.substringAfterLast("\n")).asJsonArray.map { it.asString }

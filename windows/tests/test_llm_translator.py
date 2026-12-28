@@ -226,13 +226,20 @@ def test_unsafe_game_ids_and_corrupt_files(tmp_path):  # RF1, RF2
     assert store.load(game) == []
 
 
-def test_set_game_clears_a_wrong_key_block_and_back_off(tmp_path):
-    c = FakeClient(error=RemoteError("auth", "Gemini"))
+def test_set_game_clears_a_back_off_but_only_unblock_ends_a_wrong_key(tmp_path):
+    c = FakeClient(error=RemoteError("network", "Gemini"))
     tr, _ = make_ctx(tmp_path, c)
     tr.translate_ctx(["Hi."], {})
     assert not tr.available()
+    c.error = RemoteError("auth", "Gemini")
+    tr.set_game("a.exe", "", [])
+    tr.translate_ctx(["Hi."], {})
     c.error = None
-    tr.set_game("a.exe", "", [])  # settings applied again (e.g. billing fixed on the provider side)
+    tr.set_game("a.exe", "", [])  # the worker does this before every job
+    assert not tr.available() and tr.translate_ctx(["Hi."], {}) is None
+    assert len(c.calls) == 2 and tr.fallback_reason == "sai khóa API"
+    tr.unblock()  # the game was sent again: the key may be right now
+    tr.set_game("a.exe", "", [])
     assert tr.available() and tr.translate_ctx(["Hi."], {}) == ["LLM Hi."]
 
 

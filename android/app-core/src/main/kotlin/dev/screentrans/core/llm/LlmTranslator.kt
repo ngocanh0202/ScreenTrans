@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonParser
 import dev.screentrans.core.model.DAILY_LIMIT
 import dev.screentrans.core.model.LIMIT_TOO_SMALL
+import dev.screentrans.core.model.WRONG_KEY
 import screentrans.text.LlmPrompt
 import screentrans.text.RemoteEngine
 import screentrans.text.SentenceTranslator
@@ -120,7 +121,7 @@ class LlmTranslator(
     var answered = false
         private set
 
-    /** Asked before each request, also on the thread that sends it; may throw [Withdrawn]. */
+    /** Asked before each request and, on the thread that sends it, right before its text goes out; may throw [Withdrawn]. */
     @Volatile
     var beforeRequest: () -> Unit = {}
 
@@ -184,25 +185,22 @@ class LlmTranslator(
         val future = try {
             pool.submit<String> {
                 wanted()  // time has passed: the user may have changed the translator
-                client.complete(system, user, timeout)
+                client.complete(system, user, timeout, wanted)  // and once more when the server is connected
             }
         } catch (e: java.util.concurrent.RejectedExecutionException) {  // two calls still hanging: as slow as a timeout
-            fail(RemoteError("timeout", client.name))
-            return null
+            return failed(RemoteError("timeout", client.name), wanted)
         }
         val reply = try {
             future.get(timeout.toLong(), TimeUnit.MILLISECONDS)
         } catch (e: TimeoutException) {
             future.cancel(true)
-            fail(RemoteError("timeout", client.name))
-            return null
+            return failed(RemoteError("timeout", client.name), wanted)
         } catch (e: java.util.concurrent.ExecutionException) {
             (e.cause as? Withdrawn)?.let { throw it }
-            fail(e.cause as? RemoteError ?: RemoteError("server", client.name))  // other errors: their text may hold the key
-            return null
+            // other errors: their text may hold the key
+            return failed(e.cause as? RemoteError ?: RemoteError("server", client.name), wanted)
         } catch (e: Exception) {
-            fail(RemoteError("server", client.name))
-            return null
+            return failed(RemoteError("server", client.name), wanted)
         }
         val out = LlmPrompt.parseReply(reply, texts.size)
         if (out == null) {  // this batch only: the next one tries the server again
@@ -224,9 +222,16 @@ class LlmTranslator(
         return out
     }
 
+    /** A call that failed after its text was taken back is no failure: [wanted] throws, nothing is said or put off. */
+    private fun failed(e: RemoteError, wanted: () -> Unit): List<String>? {
+        wanted()
+        fail(e)
+        return null
+    }
+
     private fun fail(e: RemoteError) {
         answered = false
-        fallbackReason = if (e.kind == "auth") "sai khóa API" else REASONS[e.kind] ?: e.kind
+        fallbackReason = if (e.kind == "auth") WRONG_KEY else REASONS[e.kind] ?: e.kind
         if (e.kind == "auth") {
             blocked = true
             notify("${client.name}: sai key hoặc hết quyền — mở Cài đặt để sửa. Đang dùng model trên máy.")

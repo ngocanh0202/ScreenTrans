@@ -41,7 +41,10 @@ class TranslatorSendingTest {
         val asked = mutableListOf<String>()
         var error: RemoteError? = null
         var during: () -> Unit = {}
-        override fun complete(system: String, user: String, timeoutMs: Int): String {
+        var connecting: () -> Unit = {}
+        override fun complete(system: String, user: String, timeoutMs: Int, beforeBody: () -> Unit): String {
+            connecting()
+            beforeBody()
             asked += system + user
             during()
             error?.let { throw it }
@@ -52,6 +55,7 @@ class TranslatorSendingTest {
 
     private val server = Server()
     private val keys = hashMapOf("gemini" to "k")
+    private var held = false
     private var onRead: () -> Unit = {}
     private val lines = (0 until 3).map { Line("Line number $it.", 26f, 100f + 200 * it, 300f, 31f) }  // three paragraphs
 
@@ -69,7 +73,7 @@ class TranslatorSendingTest {
     private inner class Run(scope: TestScope, factory: () -> EngineBundle<String> = { bundle() }) {
         private val scheduler = scope.testScheduler
         val events: MutableList<EngineEvent> = java.util.Collections.synchronizedList(mutableListOf())
-        val engine = TranslationEngine(factory, scope, StandardTestDispatcher(scheduler))
+        val engine = TranslationEngine(factory, scope, StandardTestDispatcher(scheduler), holdSending = { held })
 
         init {
             scope.backgroundScope.launch(UnconfinedTestDispatcher(scheduler)) { engine.events.collect { events.add(it) } }
@@ -114,6 +118,74 @@ class TranslatorSendingTest {
         run.idle()
         assertEquals(1, server.asked.size)
         assertEquals(listOf(2 to SUPERSEDED), run.failed)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["offline", "stop", "another game", "closed", "offline, then it cannot connect"])
+    fun `a choice made while a request connects`(how: String) = sending { run ->
+        run.game(1)
+        run.live(2, "Line.")
+        server.connecting = {
+            server.connecting = {}
+            when (how) {
+                "stop" -> run.engine.stopSending()
+                "another game" -> run.game(3, game = "other")
+                "closed" -> run.engine.close()
+                else -> run.game(3, "local")
+            }
+            if ("cannot" in how) throw RemoteError("network", "Gemini")
+        }
+        run.idle()
+        assertEquals(emptyList(), server.asked)
+        assertEquals(listOf(2 to SUPERSEDED), run.failed)
+        assertEquals(emptyList(), run.told)
+        assertEquals(emptyList(), run.events.filterIsInstance<EngineEvent.Notice>())
+        if (how != "stop") return@sending
+        run.game(4)
+        run.live(5, "Line.")  // no back-off came of it
+        run.idle()
+        assertEquals(listOf("LLM Line."), run.shown(5))
+    }
+
+    @Test
+    fun `while a backup is restored nothing is sent, whatever is set`() = sending { run ->
+        run.game(1)
+        run.live(2, "One.")
+        run.idle()
+        server.asked.clear()
+        held = true
+        run.live(3, "Two.")
+        run.game(4, game = "other")
+        run.live(5, "Three.")
+        run.idle()
+        assertEquals(listOf("VI Three."), run.shown(5))
+        assertEquals(emptyList(), server.asked)
+        run.engine.stopSending()
+        held = false
+        run.live(6, "Four.")  // the new settings are not here yet
+        run.idle()
+        assertEquals(emptyList(), server.asked)
+        run.game(7)
+        run.live(8, "Five.")
+        run.idle()
+        assertEquals(listOf("LLM Five."), run.shown(8))
+    }
+
+    @Test
+    fun `a wrong key is not tried again until the game is set again`() = sending { run ->
+        server.error = RemoteError("auth", "Gemini")
+        run.game(1)
+        for (id in 2..4) {
+            run.live(id, "Line $id.")
+            run.idle()
+        }
+        assertEquals(1, server.asked.size)
+        assertEquals(listOf(Triple("Gemini", "fake", "sai khóa API")), run.told)
+        server.error = null
+        run.game(5)
+        run.live(6, "Line 6.")
+        run.idle()
+        assertEquals(listOf("LLM Line 6."), run.shown(6))
     }
 
     @Test

@@ -18,7 +18,8 @@ class RemoteClientsTest {
     private class Fake(val status: Int = 200, val body: String = "", val error: Exception? = null) : HttpTransport {
         val requests = mutableListOf<Triple<String, Map<String, String>, String>>()
         val timeouts = mutableListOf<Int>()
-        override fun post(url: String, headers: Map<String, String>, body: String, timeoutMs: Int): Pair<Int, ByteArray> {
+        override fun post(url: String, headers: Map<String, String>, body: String, timeoutMs: Int,
+                          beforeBody: () -> Unit): Pair<Int, ByteArray> {
             requests.add(Triple(url, headers, body))
             timeouts.add(timeoutMs)
             error?.let { throw it }
@@ -171,6 +172,53 @@ class RemoteClientsTest {
             server.enqueue(MockResponse().setBody(message("", stop = "refusal")).setHeader("Content-Type", "application/json"))
             val e = assertFailsWith<RemoteError> { makeClient("claude", key, baseUrl = server.url("/").toString().trimEnd('/')).complete("S", "U", 3000) }
             assertEquals("bad_reply", e.kind)
+        }
+    }
+
+    // ---- the text is taken back while the request connects ----------------------------------------------------
+    /** The two ways text leaves the phone: our own transport (Gemini, OpenAI, Custom server) and the Claude SDK. */
+    private fun local(engine: String, base: String) =
+        if (engine == "claude") makeClient(engine, key, baseUrl = base) else makeClient(engine, key, url = base)
+
+    @Test
+    fun `text taken back after connecting is not sent`() {
+        for (engine in listOf("kaggle", "claude")) {
+            java.net.ServerSocket(0, 5, java.net.InetAddress.getLoopbackAddress()).use { server ->
+                val got = java.util.concurrent.CompletableFuture<String>()
+                val connected = java.util.concurrent.CountDownLatch(1)
+                kotlin.concurrent.thread(isDaemon = true) {
+                    server.accept().use { s ->
+                        connected.countDown()
+                        s.soTimeout = 3000
+                        got.complete(runCatching { String(s.getInputStream().readBytes()) }.getOrElse { "left open: $it" })
+                    }
+                }
+                val c = local(engine, "http://127.0.0.1:${server.localPort}")
+                assertFailsWith<Withdrawn>(engine) {
+                    c.complete("PRIVATE system", "PRIVATE line", 6000) {
+                        assertTrue(connected.await(3, java.util.concurrent.TimeUnit.SECONDS), "$engine: before connecting")
+                        throw Withdrawn()
+                    }
+                }
+                val sent = got.get(5, java.util.concurrent.TimeUnit.SECONDS)
+                assertFalse("PRIVATE" in sent, engine)
+                assertFalse("left open" in sent, sent)
+            }
+        }
+    }
+
+    @Test
+    fun `the check runs once and a normal request goes through`() {
+        for (engine in listOf("kaggle", "claude")) {
+            MockWebServer().use { server ->
+                server.enqueue(MockResponse().setHeader("Content-Type", "application/json")
+                    .setBody(if (engine == "claude") message(reply) else reply))
+                var asked = 0
+                val out = local(engine, server.url("/").toString().trimEnd('/')).complete("SYS", "USER", 6000) { asked++ }
+                assertTrue("Chào." in out)
+                assertEquals(1, asked, engine)
+                assertTrue("USER" in server.takeRequest().body.readUtf8())
+            }
         }
     }
 

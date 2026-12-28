@@ -31,6 +31,8 @@ import dev.screentrans.engine.AppEngine
 import dev.screentrans.core.history.HistoryRecorder
 import dev.screentrans.core.history.OneShot
 import dev.screentrans.core.live.LiveParams
+import dev.screentrans.core.model.EngineGame
+import dev.screentrans.core.model.EngineGames
 import dev.screentrans.core.model.TranslatorFailure
 import dev.screentrans.core.profile.Profile
 import dev.screentrans.core.profile.ProfileLogic
@@ -90,7 +92,7 @@ class Controller(
     // Live OCR on its own thread: a slow (remote) translation never stops Live from reading the screen
     private val ocrThread = Executors.newSingleThreadExecutor { r -> Thread(r, "screentrans-live-ocr") }
     private val engine = TranslationEngine({ AppEngine.bundle(context) }, scope, engineThread.asCoroutineDispatcher(),
-        ocrDispatcher = ocrThread.asCoroutineDispatcher())
+        ocrDispatcher = ocrThread.asCoroutineDispatcher(), holdSending = { CaptureService.sendingHeld })
 
     private val bubble = Bubble(context, onTap = ::showMenu, onMoved = { x, y -> prefs.bubbleX = x; prefs.bubbleY = y })
     private var menu: View? = null
@@ -104,8 +106,7 @@ class Controller(
     private val maybeBlocked = HashSet<Int>()  // jobs whose frame looked black (FLAG_SECURE?)
     private val repo = ProfileRepo(context)
     private val detector = GameDetector(context)
-    private var engineGame: String? = null       // profile whose glossary / overrides the engine uses
-    private var inUseGame: String? = null        // the game CaptureService.inUse is about
+    private val told = EngineGames()             // the game and translator the engine has; CaptureService.inUse is about them
     private var translatorSet = -1               // the job that gave the engine its translator: older reports say nothing
     private var liveGame: String? = null
     private val subtitles = dev.screentrans.core.subtitles.SubtitleStore(java.io.File(context.filesDir, "subtitles"))
@@ -253,17 +254,17 @@ class Controller(
             SettingsChange.STYLE -> if (menu != null) restartLiveOnClose = true else if (live.running) startLive()
             SettingsChange.SCOPE -> if (live.running) startLive()
             SettingsChange.SUBTITLES -> {  // imported / downloaded / removed: the engine and Live use them at once
-                engineGame = null
+                told.forget()
                 useGame(profile(settingsGameId()))
                 liveGame?.takeIf { live.running }?.let { live.setSubtitles(subtitles.index(it)) }
             }
             SettingsChange.GAME -> {
-                engineGame = null  // send the game (glossary, engine) to the engine again
+                told.forget()  // send the game (glossary, engine) to the engine again
                 useGame(profile(settingsGameId()))
             }
             SettingsChange.OCR -> {
                 engine.reload()  // switch OCR engine requires a new bundle
-                engineGame = null
+                told.forget()
                 useGame(profile(settingsGameId()))
             }
         }
@@ -272,7 +273,10 @@ class Controller(
     /** Main thread, at once: see CaptureService.stopSending. The new settings follow with onSettingsChanged. */
     internal fun stopSending(game: String?) {
         engine.stopSending(game)
-        if (game == null || game == inUseGame) translatorSet = -1
+        if (game == null || game == told.gameId) {
+            translatorSet = -1
+            told.forget()
+        }
     }
 
     internal fun settingsGameId(): String = liveGame?.takeIf { live.running } ?: gameId()
@@ -366,7 +370,8 @@ class Controller(
             selector = null
             syncLivePause()
             if (regions != null) {
-                val profile = if (regions.isNotEmpty()) p.copy(scope = "region") else p
+                val now = profile(p.id)  // what was saved while the editor was open stays, above all its translator
+                val profile = if (regions.isNotEmpty()) now.copy(scope = "region") else now
                 repo.save(ProfileLogic.withRegions(profile, regions))
             }
             when {
@@ -389,7 +394,7 @@ class Controller(
             overlays.remove(selector)
             selector = null
             syncLivePause()
-            if (rects != null) repo.save(ProfileLogic.withIgnore(p, rects))
+            if (rects != null) repo.save(ProfileLogic.withIgnore(profile(p.id), rects))
             if (wasLive) startLive()
         }
         overlays.add(view, overlays.params(MATCH_PARENT, MATCH_PARENT, focusable = true))
@@ -404,18 +409,20 @@ class Controller(
 
     /**
      * The engine translates with the game's glossary, the user's corrections for it, its translator and its OCRs. Nothing
-     * here may keep the engine at the game before: what cannot be read is left out.
+     * here may keep the engine at the game before: what cannot be read is left out. Nothing happens while the engine has
+     * what the settings say now.
      */
     private fun useGame(p: Profile) {
-        if (engineGame == p.id) return
-        if (inUseGame != p.id) CaptureService.forgetAllUsed()  // the last game's runs say nothing about this one
-        inUseGame = p.id
-        engineGame = p.id
+        val (translator, llm) = screens.engineTranslator(p)
+        when (told.update(EngineGame(p.id, translator, llm)) ?: return) {
+            EngineGames.Change.OTHER_GAME -> CaptureService.forgetAllUsed()  // the last game's runs say nothing about this one
+            EngineGames.Change.OTHER_TRANSLATOR -> CaptureService.translatorChanged()
+            EngineGames.Change.SAME_AGAIN -> CaptureService.translatorSetAgain()
+        }
         fun asset(name: String) = runCatching { context.assets.open(name).bufferedReader().use { it.readText() } }.getOrNull()
         val shipped = runCatching { context.assets.list("glossary/games") }.getOrNull().orEmpty().sorted()
         val user = runCatching { repo.userGlossary(p.id).takeIf { it.isFile }?.readText() }.getOrNull()
         val json = listOfNotNull(user) + (shipped.map { "glossary/games/$it" } + "glossary/common.json").mapNotNull(::asset)
-        val (translator, llm) = screens.engineTranslator(p)
         translatorSet = nextId++
         engine.submit(EngineJob<Bitmap>(translatorSet, fullScreen = false, image = null,
             control = EngineControl.SetGame(json, p.overrides, game = p.id, provider = translator.provider, model = translator.model,
@@ -423,10 +430,8 @@ class Controller(
                 subtitles = runCatching { subtitles.index(p.id) }.getOrNull())))
     }
 
-    /** Time has passed since the job was asked for: the engine may be at another game. */
-    private fun useGameOf(id: String) {
-        if (engineGame != id) useGame(profile(id))
-    }
+    /** Time has passed since the job was asked for: the engine may be at another game, or the settings may be others. */
+    private fun useGameOf(id: String) = useGame(profile(id))
 
     private fun showGameMenu() {
         val items = mutableListOf<Pair<String, () -> Unit>>()
@@ -913,7 +918,7 @@ class Controller(
                     "${if (e.mode == Profile.LIVE) "Live" else "Dịch một lần"}: dùng ${e.used} thay ${e.wanted} — ${e.reason}",
                     android.widget.Toast.LENGTH_LONG).show()
             }
-            is EngineEvent.Translator -> inUseGame?.takeIf { e.setGameId == translatorSet }?.let { game ->
+            is EngineEvent.Translator -> told.gameId?.takeIf { e.setGameId == translatorSet }?.let { game ->
                 CaptureService.reportTranslator(e.fallback.takeIf { it.isNotEmpty() }?.let { TranslatorFailure(game, e.name, it, e.reason) })
             }
             else -> Unit  // live events: LiveController collects them

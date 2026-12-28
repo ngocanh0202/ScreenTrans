@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 
 import android.os.Process
+import dev.screentrans.CaptureService
 import dev.screentrans.core.profile.Profile
 import dev.screentrans.core.profile.ProfileLogic
 import dev.screentrans.ui.Prefs
@@ -26,7 +27,8 @@ class ProfileRepo(private val context: Context) {
         // unreadable right now: the defaults, which translate on the phone (the file stays)
         val text = try { f.readText() } catch (e: java.io.IOException) { return null }
         val p = Profile.parse(text)
-        if (p == null) f.renameTo(File(f.path + ".bad"))  // keep it for the user, start over with defaults
+        // keep it for the user, start over with defaults; while a backup is restored it may only be half written
+        if (p == null && !CaptureService.sendingHeld) f.renameTo(File(f.path + ".bad"))
         return p
     }
 

@@ -52,7 +52,8 @@ from app.process_lifecycle import HelperProcesses, remaining_ms
 from app.screen_session import ScreenSession
 from app.wgc_capture import WindowsCaptureBackend
 from app.paths import default_config_path
-from app.translate.providers import DAILY_LIMIT, NAMES, NO_ADDRESS, NO_KEY, ON_DEVICE, TranslatorStatus, kind
+from app.translate.providers import (DAILY_LIMIT, NAMES, NO_ADDRESS, NO_KEY, ON_DEVICE, WRONG_KEY, TranslatorStatus,
+                                      kind)
 from app.translate.remote import DEFAULT_MODELS as LLM_PROVIDERS
 from app.usage import Usage
 from app.build_info import BUILD_SHA, BUILD_VERSION
@@ -2116,6 +2117,9 @@ class TrayApp(QObject):
                    "subtitles": self._subtitle_index(p.id)}
         self.worker.submit(Job(self._set_game_job, "set_game", None, (0, 0), payload=payload))
         self._worker_game = p.id
+        if self._translator_fallback is not None and self._translator_fallback[2] == WRONG_KEY:
+            self._translator_fallback = None  # from this job on the key is tried again: "not sent" is over
+            self.refresh_window()
 
     # ---- phụ đề dịch sẵn (docs/superpowers/specs/2026-12-22-prebuilt-subtitles-design.md) -------------------------
     def _subtitles_path(self, game_id: str) -> Path:

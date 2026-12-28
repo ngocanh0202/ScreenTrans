@@ -12,7 +12,7 @@ from typing import Callable
 from app.translate.base import Translator, Withdrawn
 from app.translate.context_store import ContextStore
 from app.translate.llm_prompt import CONTEXT_MAX, build_messages, parse_reply
-from app.translate.providers import DAILY_LIMIT
+from app.translate.providers import DAILY_LIMIT, WRONG_KEY
 from app.translate.remote import Client, RemoteError
 from app.usage import Usage
 
@@ -37,7 +37,7 @@ class LlmTranslator:
         self._game: str | None = None
         self._notes = ""
         self._examples: list[tuple[str, str]] = []
-        self._blocked = False          # wrong key: never call again (a new translator is made when it changes)
+        self._blocked = False          # wrong key: never call again until unblock()
         self._retry_at = 0.0           # after a failure: local until then
         self._failing = False          # one notice per failure spell
         self._limit_day = ""           # one limit notice per day
@@ -53,12 +53,16 @@ class LlmTranslator:
         return f"{self.engine}:{self.client.model}"
 
     def set_game(self, game: str | None, notes: str, examples: list[tuple[str, str]]) -> None:
-        """The game being translated: its notes, the user's corrections and its saved context. Applying the
-        settings again also clears a wrong-key block and the back-off (the problem may be fixed now)."""
+        """The game being translated: its notes, the user's corrections and its saved context. Also clears the
+        back-off, not a wrong-key block: the worker calls this before every job."""
         self._game, self._notes, self._examples = game, notes or "", list(examples)
         self._context = self._contexts.load(game) if self._contexts is not None and game else []
-        self._blocked, self._retry_at, self._failing = False, 0.0, False
-        self.fallback_reason, self.answered = "", False
+        self._retry_at, self._failing = 0.0, False
+        self.fallback_reason, self.answered = WRONG_KEY if self._blocked else "", False
+
+    def unblock(self) -> None:
+        """The game was sent to the worker again (a choice, a saved key, another game): the key may be right now."""
+        self._blocked = False
 
     def set_examples(self, examples: list[tuple[str, str]]) -> None:
         self._examples = list(examples)
@@ -144,7 +148,7 @@ class LlmTranslator:
 
     def _fail(self, e: RemoteError) -> None:
         name = self.client.name
-        self.fallback_reason = "sai khóa API" if e.kind == "auth" else REASONS.get(e.kind, e.kind)
+        self.fallback_reason = WRONG_KEY if e.kind == "auth" else REASONS.get(e.kind, e.kind)
         if e.kind == "auth":
             self._blocked = True
             self._notify(f"{name}: sai key hoặc hết quyền — mở Cài đặt để sửa. Đang dùng model trên máy.")

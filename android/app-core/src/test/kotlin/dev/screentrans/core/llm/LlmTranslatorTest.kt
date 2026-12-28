@@ -20,7 +20,7 @@ class LlmTranslatorTest {
         override val name = "Gemini"
         override open val model = "gemini-x"
         val calls = mutableListOf<Triple<String, String, Int>>()
-        override fun complete(system: String, user: String, timeoutMs: Int): String {
+        override fun complete(system: String, user: String, timeoutMs: Int, beforeBody: () -> Unit): String {
             calls.add(Triple(system, user, timeoutMs))
             error?.let { throw it }
             reply?.let { return it }
@@ -121,9 +121,9 @@ class LlmTranslatorTest {
     @Test
     fun `the timeout caps the whole call`() {
         val slow = object : FakeClient() {
-            override fun complete(system: String, user: String, timeoutMs: Int): String {
+            override fun complete(system: String, user: String, timeoutMs: Int, beforeBody: () -> Unit): String {
                 Thread.sleep(1500)
-                return super.complete(system, user, timeoutMs)
+                return super.complete(system, user, timeoutMs, beforeBody)
             }
         }
         val (tr, notes) = make(slow)
@@ -176,12 +176,12 @@ class LlmTranslatorTest {
         val gate = java.util.concurrent.CountDownLatch(1)
         val started = java.util.concurrent.atomic.AtomicInteger()
         val stuck = object : FakeClient() {
-            override fun complete(system: String, user: String, timeoutMs: Int): String {
+            override fun complete(system: String, user: String, timeoutMs: Int, beforeBody: () -> Unit): String {
                 started.incrementAndGet()
                 while (true) {  // like a blocked socket read / DNS lookup: an interrupt does not free the thread
                     try { gate.await(); break } catch (e: InterruptedException) { }
                 }
-                return super.complete(system, user, timeoutMs)
+                return super.complete(system, user, timeoutMs, beforeBody)
             }
         }
         val clock = Clock()
@@ -243,6 +243,59 @@ class LlmTranslatorTest {
         assertEquals(0, c.calls.size)
         tr.beforeRequest = {}
         assertEquals(listOf("LLM Hi."), tr.translateCtx(listOf("Hi."), emptyMap()))  // no back-off
+    }
+
+    @Test
+    fun `a stop while the call connects is no failure, however the call ends`() {
+        for (how in listOf("connected", "timeout", "network")) {
+            var stopped = false
+            val c = object : FakeClient() {
+                override fun complete(system: String, user: String, timeoutMs: Int, beforeBody: () -> Unit): String {
+                    stopped = true
+                    if (how == "timeout") Thread.sleep(5000)
+                    if (how == "network") throw RemoteError("network", "Gemini")
+                    beforeBody()
+                    return super.complete(system, user, timeoutMs, beforeBody)
+                }
+            }
+            val (tr, notes) = make(c)
+            tr.timeoutMs = if (how == "timeout") 200 else 6000
+            tr.beforeRequest = { if (stopped) throw Withdrawn() }
+            kotlin.test.assertFailsWith<Withdrawn>(how) { tr.translateCtx(listOf("Hi."), emptyMap()) }
+            assertEquals(0, c.calls.size, how)
+            assertTrue(tr.available() && tr.fallbackReason.isEmpty() && notes.isEmpty(), how)
+        }
+    }
+
+    @Test
+    fun `a call that connects late asks its own job, not the next one`() {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val ended = java.util.concurrent.LinkedBlockingQueue<String>()
+        val c = object : FakeClient() {
+            var first = true
+            override fun complete(system: String, user: String, timeoutMs: Int, beforeBody: () -> Unit): String {
+                if (first) {
+                    first = false
+                    while (true) try { gate.await(); break } catch (e: InterruptedException) { }  // a blocked connect
+                    try { beforeBody() } catch (e: Withdrawn) { ended.add("withdrawn"); throw e }
+                    ended.add("sent")
+                }
+                return super.complete(system, user, timeoutMs, beforeBody)
+            }
+        }
+        val clock = Clock()
+        val (tr, _) = make(c, clock = clock)
+        var liveRuns = true
+        tr.timeoutMs = 100
+        tr.beforeRequest = { if (!liveRuns) throw Withdrawn() }
+        assertNull(tr.translateCtx(listOf("Old."), emptyMap()))
+        liveRuns = false
+        clock.t += 31_000
+        tr.timeoutMs = 6000
+        tr.beforeRequest = {}
+        assertEquals(listOf("LLM New."), tr.translateCtx(listOf("New."), emptyMap()))
+        gate.countDown()
+        assertEquals("withdrawn", ended.poll(5, java.util.concurrent.TimeUnit.SECONDS))
     }
 
     @Test

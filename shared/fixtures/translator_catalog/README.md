@@ -37,9 +37,9 @@ Trạng thái, ghép bằng ` · `:
 
 - `offline` → `Dịch ngay trên máy, chữ không gửi đi đâu.`
 - `online`, không có `fallback` → `Chữ trong game được gửi tới <name>.`
-- `online`, `reason` thuộc nhóm **không gửi** → `Hiện chưa gửi: <reason>.` Nhóm này chỉ có bốn lý do: `chưa có khóa API`,
-  `chưa có địa chỉ server`, `đã tới giới hạn hôm nay`, `không bật được`.
-- `online`, mọi lý do khác (mất mạng, quá thời gian, server lỗi, hết hạn mức, sai khóa, trả lời hỏng…) →
+- `online`, `reason` thuộc nhóm **không gửi** → `Hiện chưa gửi: <reason>.` Nhóm này chỉ có năm lý do: `chưa có khóa API`,
+  `chưa có địa chỉ server`, `sai khóa API`, `đã tới giới hạn hôm nay`, `không bật được`.
+- `online`, mọi lý do khác (mất mạng, quá thời gian, server lỗi, hết hạn mức, trả lời hỏng…) →
   `App vẫn thử gửi chữ tới <name> ở câu sau; lỗi thì dịch trên máy.`, vì app thử lại với câu sau.
 
 `note` (dòng nhỏ của nhãn): rỗng khi không có `fallback`. `offline` → `Đang dùng <fallback>. <name>: <reason>.` `online` mà
@@ -47,6 +47,10 @@ không gửi → `Đang dùng <fallback> thay cho <name>. <line>` `online` còn 
 
 `đã tới giới hạn hôm nay` chỉ dùng khi không gửi thêm được ký tự nào; app kiểm tra trước khi dịch, và hết ngày thì bỏ. Một
 lần dịch dài hơn phần còn lại dùng lý do `phần còn lại của giới hạn hôm nay không đủ` (câu ngắn hơn vẫn gửi được).
+
+`sai khóa API`: server đã từ chối khóa thì app không gửi thêm gì, kể cả câu sau hay lần dịch sau. App chỉ gửi lại sau khi game
+được nạp lại vào bộ dịch: người dùng chọn lại bộ dịch, lưu khóa (kể cả đúng khóa cũ), đổi cài đặt khác của game, hoặc sang game
+khác. Từ lúc đó lý do này không còn đúng nên được bỏ ngay.
 
 Khi nào có `fallback`: bộ dịch đã chọn chưa dùng được (chưa có khóa, chưa có địa chỉ server, chưa tải xong), hoặc lần dịch
 gần nhất nó lỗi và app đã dùng model trên máy. Bộ dịch đã chọn trả lời được thật, hoặc người dùng chọn lại, thì `fallback`

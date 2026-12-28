@@ -185,21 +185,21 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private val pickers = Collections.newSetFromMap(WeakHashMap<TranslatorPicker, Boolean>())
     private val badges = Collections.newSetFromMap(WeakHashMap<TranslatorBadge, Boolean>())
 
-    /** What this phone has now. */
-    private fun setup(): TranslatorSetup {
+    /** What this phone has now; only the keys of [providers] are looked up (each is decrypted). */
+    private fun setup(providers: Collection<String> = NAMES.keys): TranslatorSetup {
         val installed = modelStore.installed().keys + AppEngine.MODEL_ID
         return TranslatorSetup(
             installed = installed,
             defaultModel = prefs.modelId.takeIf { it in installed } ?: AppEngine.MODEL_ID,  // deleted: the bundled one
-            keys = NAMES.keys.filter { keyVault.has(it) }.toSet(), hasUrl = prefs.kaggleUrl.isNotBlank(),
+            keys = providers.filter { it in NAMES && keyVault.has(it) }.toSet(), hasUrl = prefs.kaggleUrl.isNotBlank(),
             models = prefs.llmModels, last = prefs.lastTranslator, limitReached = !usage.allows(1, prefs.dailyLimit),
         )
     }
 
     /** What the engine is told to translate [p] with. */
     fun engineTranslator(p: Profile): Pair<ResolvedTranslator, LlmSettings> {
-        val resolved = setup().resolve(p.translator())
         val (provider, model) = p.translator()
+        val resolved = setup(listOf(provider)).resolve(p.translator())
         return resolved to if (resolved.provider == "local") LlmSettings() else LlmSettings(
             model = model.ifBlank { prefs.llmModels[provider].orEmpty() }, url = if (provider == "kaggle") prefs.kaggleUrl else "",
             dailyLimit = prefs.dailyLimit, notes = p.llmNotes,

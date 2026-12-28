@@ -41,6 +41,8 @@ class BackupRunner(
     private val temp: File,
     /** The final message, once per operation; called in [scope]. */
     private val finished: (String) -> Unit = {},
+    /** True before a restore replaces the first file, false once it is over, however it ended; called in [scope]. */
+    private val replacing: (Boolean) -> Unit = {},
 ) {
     /** [message]: what is going on, or how the last operation of this process ended. */
     data class State(val running: Boolean = false, val message: String? = null)
@@ -95,7 +97,12 @@ class BackupRunner(
                 withTemp {
                     // copied first: the history waits while its files are replaced, and the zip may come from the network
                     withContext(io) { document.read().use { from -> temp.outputStream().use { from.copyTo(it) } } }
-                    withContext(history) { temp.inputStream().buffered().use { restoreBackup(store(), backup, it) } }
+                    replacing(true)
+                    try {
+                        withContext(history) { temp.inputStream().buffered().use { restoreBackup(store(), backup, it) } }
+                    } finally {
+                        replacing(false)
+                    }
                 }
                 "Đã khôi phục xong — hãy đóng và mở lại app (khóa LLM cần nhập lại)."
             } catch (e: Throwable) {

@@ -324,6 +324,31 @@ def test_reports_of_the_translator_before_the_choice_are_ignored(app, tmp_path):
     assert app.translator_status().fallback == DEFAULT
 
 
+def test_a_wrong_key_is_said_until_the_game_is_sent_again(app, tmp_path):
+    from app.secrets import KeyStore
+
+    _key(tmp_path, "gemini")
+    app.select_translator("gemini", "")
+
+    def refused():
+        app.worker.fallback.emit("live", "Gemini", DEFAULT, "sai khóa API")
+        assert app.window.translator_picker.line.text() == "Hiện chưa gửi: sai khóa API."
+
+    refused()
+    app._send_set_game(app._window_profile())  # as each job does: the worker has the game already
+    assert app.translator_status().reason == "sai khóa API"
+    app._worker_game = None
+    app._send_set_game(app._window_profile())  # e.g. new corrections: the next sentence is sent again, so the line says it
+    assert app.window.translator_picker.line.text() == "Chữ trong game được gửi tới Gemini."
+    refused()
+    before = len(_set_games(app))
+    app.open_settings()
+    values = app.window.pages()[-1].values()
+    app._apply_settings(replace(values, keys={"gemini": "k"}), app._window_profile(), app._llm_settings(), KeyStore(tmp_path))
+    assert len(_set_games(app)) == before + 1  # the same key saved again
+    assert app.translator_status() == TranslatorStatus("online", "Gemini")
+
+
 def test_the_daily_limit_is_told_before_anything_ran_and_ends_with_the_day(app, tmp_path):
     from app.usage import Usage
 
@@ -560,6 +585,29 @@ def test_the_reason_follows_the_last_failure_and_ends_with_it(qtbot, run_worker,
     assert reasons == ["không kết nối được", "hết hạn mức / quá nhiều yêu cầu", "hết hạn mức / quá nhiều yêu cầu"]
     assert "SECRET" not in str(rec.events)
     assert rec.of("used")[-1][3] == DEFAULT
+
+
+def test_a_wrong_key_is_not_tried_again_until_the_game_is_sent_again(qtbot, run_worker, monkeypatch,  # noqa: F811
+                                                                     tmp_path):
+    from app.translate import remote
+
+    client = _Client("m1")
+    client.error = remote.RemoteError("auth", "Gemini")
+    monkeypatch.setattr(remote, "make_client", lambda *a, **kw: client)
+    _key(tmp_path, "gemini")
+    w, rec = run_worker()
+    w.submit(Job(1, "set_game", None, (0, 0), payload=_payload(tmp_path, "gemini")))
+    for job_id in (2, 3, 4):
+        w.submit(_live(job_id, f"Line {job_id}."))
+        _wait(qtbot, rec, job_id)
+    assert client.calls == 1
+    assert [e[1:] for e in rec.of("fallback")] == [("live", "Gemini", DEFAULT, "sai khóa API")]
+    assert [e[3] for e in rec.of("used")] == [DEFAULT] * 3 and len(rec.of("notice")) == 1
+    client.error = None
+    w.submit(Job(5, "set_game", None, (0, 0), payload=_payload(tmp_path, "gemini")))  # e.g. the same key saved again
+    w.submit(_live(6, "Line 6."))
+    _wait(qtbot, rec, 6)
+    assert client.calls == 2 and rec.of("used")[-1][3] == "Gemini"
 
 
 def test_an_unusable_reply_is_a_fallback_too(qtbot, run_worker, monkeypatch, tmp_path):  # noqa: F811

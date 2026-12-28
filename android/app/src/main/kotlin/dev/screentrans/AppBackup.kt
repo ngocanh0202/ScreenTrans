@@ -29,6 +29,8 @@ object AppBackup {
         temp = File(app.cacheDir, "backup.zip"),
         // the screen that started it may be gone; the data screen shows the same message when it is opened again
         finished = { message -> Toast.makeText(app, message, Toast.LENGTH_LONG).show() },
+        // its files say where the game's text goes: none goes online while they are replaced
+        replacing = { on -> CaptureService.holdSending(on) },
     )
 }
 

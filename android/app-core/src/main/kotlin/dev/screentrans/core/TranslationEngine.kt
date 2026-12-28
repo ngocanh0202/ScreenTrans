@@ -158,6 +158,8 @@ class TranslationEngine<I>(
     private val dispatcher: CoroutineDispatcher,
     /** Live OCR runs here: a slow (remote) translation on [dispatcher] never stops Live from reading the screen. */
     private val ocrDispatcher: CoroutineDispatcher = dispatcher,
+    /** Any thread: true while no text may go online, whatever the game says (a backup is being restored). */
+    private val holdSending: () -> Boolean = { false },
 ) {
     private val _state = MutableStateFlow<EngineState>(EngineState.Loading(LoadingText.MODEL))
     val state: StateFlow<EngineState> = _state
@@ -271,7 +273,7 @@ class TranslationEngine<I>(
     private fun mayGoOnline(job: EngineJob<I>): Boolean {
         val now = current ?: return false
         val next = newest ?: now
-        return !closed && !now.revoked && !next.revoked && now.sendsLike(next) && job.wanted()
+        return !closed && !holdSending() && !now.revoked && !next.revoked && now.sendsLike(next) && job.wanted()
     }
 
     /**
@@ -424,7 +426,7 @@ class TranslationEngine<I>(
 
     /** The translator of the next job. */
     private fun prepare(b: EngineBundle<I>, job: EngineJob<I>) {
-        if (remote != null && current?.revoked == true) {  // taken back, and no new choice came yet: on the device
+        if (remote != null && (current?.revoked == true || holdSending())) {  // no new choice came yet: on the device
             remote = null
             b.pipeline.setEngine(null)
         }

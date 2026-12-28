@@ -16,16 +16,17 @@ fun translatorKind(provider: String): String = if (provider in ON_DEVICE) OFFLIN
 
 fun providerName(provider: String): String = PROVIDER_NAMES[provider] ?: provider
 
-/** Why a translator cannot be used. With the first four nothing is sent; with any other the next sentence is tried again. */
+/** Why a translator cannot be used. With the first five nothing is sent; with any other the next sentence is tried again. */
 const val NO_KEY = "chưa có khóa API"
 const val NO_ADDRESS = "chưa có địa chỉ server"
+const val WRONG_KEY = "sai khóa API"
 const val DAILY_LIMIT = "đã tới giới hạn hôm nay"
 const val CANNOT_START = "không bật được"
 const val LIMIT_TOO_SMALL = "phần còn lại của giới hạn hôm nay không đủ"
 const val NOT_DOWNLOADED = "chưa tải xong"
 const val CANNOT_LOAD = "không nạp được"
 const val WINDOWS_ONLY = "chỉ có trên Windows"
-private val NOT_SENT = setOf(NO_KEY, NO_ADDRESS, DAILY_LIMIT, CANNOT_START)
+private val NOT_SENT = setOf(NO_KEY, NO_ADDRESS, WRONG_KEY, DAILY_LIMIT, CANNOT_START)
 
 /**
  * What the game chose and what really translates (port of TranslatorStatus in windows/app/translate/providers.py; rules:

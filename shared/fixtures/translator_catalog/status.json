@@ -30,14 +30,14 @@
   "line": "App vẫn thử gửi chữ tới Gemini ở câu sau; lỗi thì dịch trên máy."
  },
  {
-  "name": "a wrong key is tried again as well",
+  "name": "a wrong key: nothing is sent until the user changes something",
   "kind": "online",
   "translator": "Gemini",
   "fallback": "opus-mt-en-vi",
   "reason": "sai khóa API",
   "label": "Tạm dùng ngoại tuyến",
-  "note": "Đang dùng opus-mt-en-vi. Gemini: sai khóa API. App vẫn thử gửi chữ tới Gemini ở câu sau; lỗi thì dịch trên máy.",
-  "line": "App vẫn thử gửi chữ tới Gemini ở câu sau; lỗi thì dịch trên máy."
+  "note": "Đang dùng opus-mt-en-vi thay cho Gemini. Hiện chưa gửi: sai khóa API.",
+  "line": "Hiện chưa gửi: sai khóa API."
  },
  {
   "name": "this batch did not fit in what is left of the day, a shorter one may",

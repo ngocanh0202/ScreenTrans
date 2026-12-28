@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import dev.screentrans.core.model.TranslatorFailure
+import dev.screentrans.core.model.WRONG_KEY
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -139,6 +140,10 @@ class CaptureService : Service() {
         /** The game's translator cannot be used right now (null: it really answered). */
         internal fun reportTranslator(failure: TranslatorFailure?) = _inUse.update { s -> s.copy(translator = failure) }
 
+        /** The engine gets the same translator again: a key the server refused is tried again, so "not sent" is over. */
+        internal fun translatorSetAgain() =
+            _inUse.update { s -> s.copy(translator = s.translator?.takeIf { it.reason != WRONG_KEY }) }
+
         /** The OCR choice of [mode] changed: show the new choice until it runs. */
         fun forgetUsed(mode: String) = _inUse.update { s -> s.copy(ocr = s.ocr - mode) }
 
@@ -154,6 +159,21 @@ class CaptureService : Service() {
          */
         fun stopSending(game: String?) {
             current?.controller?.stopSending(game)
+        }
+
+        /** While true no session sends anything, also one that starts meanwhile, whatever its game says. */
+        @Volatile
+        internal var sendingHeld = false
+            private set
+
+        /** The settings are being replaced (a backup is restored); [on] false: they are complete, the session takes them over. */
+        internal fun holdSending(on: Boolean) {
+            if (on) sendingHeld = true
+            stopSending(null)  // at the end too: a game set meanwhile may come from files of both sides
+            if (on) return
+            sendingHeld = false
+            translatorChanged()
+            settingsChanged(SettingsChange.GAME)
         }
 
         fun start(context: Context, resultCode: Int, data: Intent) {

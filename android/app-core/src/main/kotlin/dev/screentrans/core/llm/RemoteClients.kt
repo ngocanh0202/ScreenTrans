@@ -1,11 +1,14 @@
 package dev.screentrans.core.llm
 
+import com.anthropic.core.http.HttpRequestBody
+import com.anthropic.core.http.Interceptor
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import screentrans.text.LlmPrompt
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URI
@@ -19,22 +22,27 @@ import java.net.URL
 class RemoteError(val kind: String, provider: String, detail: String = "") :
     Exception("$provider: $kind" + if (detail.isNotEmpty()) " ($detail)" else "")
 
-/** Thrown before a request is sent: the user no longer wants this text to go online. */
+/** Thrown before the text of a request is sent: the user no longer wants it to go online. */
 class Withdrawn : Exception("withdrawn")
 
 interface LlmClient {
     val name: String
     val model: String
-    fun complete(system: String, user: String, timeoutMs: Int): String
+    /** [beforeBody] runs once the server is connected, directly before the text goes out; what it throws stops the request. */
+    fun complete(system: String, user: String, timeoutMs: Int, beforeBody: () -> Unit = {}): String
 }
 
-/** POST [body] (JSON) to [url]: (status, response bytes). Throws IOException / SocketTimeoutException. */
+/**
+ * POST [body] (JSON) to [url]: (status, response bytes). [beforeBody] runs between connecting and sending the body.
+ * Throws IOException / SocketTimeoutException, and what [beforeBody] throws.
+ */
 fun interface HttpTransport {
-    fun post(url: String, headers: Map<String, String>, body: String, timeoutMs: Int): Pair<Int, ByteArray>
+    fun post(url: String, headers: Map<String, String>, body: String, timeoutMs: Int, beforeBody: () -> Unit): Pair<Int, ByteArray>
 }
 
 object UrlConnectionTransport : HttpTransport {
-    override fun post(url: String, headers: Map<String, String>, body: String, timeoutMs: Int): Pair<Int, ByteArray> {
+    override fun post(url: String, headers: Map<String, String>, body: String, timeoutMs: Int,
+                      beforeBody: () -> Unit): Pair<Int, ByteArray> {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
@@ -46,6 +54,7 @@ object UrlConnectionTransport : HttpTransport {
             c.connect()
             // a call that ran out of time while connecting: its text is not sent any more
             if (Thread.interrupted()) throw InterruptedIOException()
+            beforeBody()  // the stream below holds the body back until it is complete, then sends it at once
             c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val status = c.responseCode
             val stream = if (status >= 400) c.errorStream else c.inputStream
@@ -80,9 +89,9 @@ private abstract class HttpClient(protected val key: String, override val model:
     /** A provider that reports a wrong key with another status (the body is never shown). */
     protected open fun authHint(status: Int, body: ByteArray): String? = null
 
-    protected fun post(url: String, headers: Map<String, String>, body: JsonObject, timeoutMs: Int): JsonObject {
+    protected fun post(url: String, headers: Map<String, String>, body: JsonObject, timeoutMs: Int, beforeBody: () -> Unit): JsonObject {
         val (status, raw) = try {
-            transport.post(url, headers, gson.toJson(body), timeoutMs)
+            transport.post(url, headers, gson.toJson(body), timeoutMs, beforeBody)
         } catch (e: SocketTimeoutException) {
             throw RemoteError("timeout", name)
         } catch (e: InterruptedIOException) {
@@ -122,7 +131,7 @@ private class GeminiClient(key: String, model: String, t: HttpTransport) : HttpC
         return if (status == 400 && ("API_KEY_INVALID" in text || "API key not valid" in text)) "auth" else null
     }
 
-    override fun complete(system: String, user: String, timeoutMs: Int): String {
+    override fun complete(system: String, user: String, timeoutMs: Int, beforeBody: () -> Unit): String {
         val body = JsonParser.parseString(gson.toJson(mapOf(
             "systemInstruction" to mapOf("parts" to listOf(mapOf("text" to system))),
             "contents" to listOf(mapOf("role" to "user", "parts" to listOf(mapOf("text" to user)))),
@@ -130,19 +139,19 @@ private class GeminiClient(key: String, model: String, t: HttpTransport) : HttpC
                 "thinkingConfig" to mapOf("thinkingBudget" to 0)),  // translation: no reasoning, fast
         ))).asJsonObject
         val data = post("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent",
-            mapOf("x-goog-api-key" to key), body, timeoutMs)
+            mapOf("x-goog-api-key" to key), body, timeoutMs, beforeBody)
         return pick(data, "candidates", 0, "content", "parts", 0, "text")
     }
 }
 
 private class OpenAiClient(key: String, model: String, t: HttpTransport) : HttpClient(key, model, t) {
     override val name = "OpenAI"
-    override fun complete(system: String, user: String, timeoutMs: Int): String {
+    override fun complete(system: String, user: String, timeoutMs: Int, beforeBody: () -> Unit): String {
         val body = JsonParser.parseString(gson.toJson(mapOf(
             "model" to model, "response_format" to mapOf("type" to "json_object"), "reasoning_effort" to "minimal",
             "messages" to listOf(mapOf("role" to "system", "content" to system), mapOf("role" to "user", "content" to user)),
         ))).asJsonObject
-        val data = post("https://api.openai.com/v1/chat/completions", mapOf("Authorization" to "Bearer $key"), body, timeoutMs)
+        val data = post("https://api.openai.com/v1/chat/completions", mapOf("Authorization" to "Bearer $key"), body, timeoutMs, beforeBody)
         return pick(data, "choices", 0, "message", "content")
     }
 }
@@ -150,13 +159,23 @@ private class OpenAiClient(key: String, model: String, t: HttpTransport) : HttpC
 /** Our own server (training/kaggle_serve.ipynb): it gets the built prompt, answers {"translations": [...]}. */
 private class KaggleClient(key: String, model: String, private val url: String, t: HttpTransport) : HttpClient(key, model, t) {
     override val name = "Custom server"
-    override fun complete(system: String, user: String, timeoutMs: Int): String {
+    override fun complete(system: String, user: String, timeoutMs: Int, beforeBody: () -> Unit): String {
         if (url.isEmpty()) throw RemoteError("network", name, "chưa có URL server")
         val body = JsonParser.parseString(gson.toJson(mapOf("system" to system, "prompt" to user, "source_lang" to "en"))).asJsonObject
-        val data = post("$url/translate", mapOf("Authorization" to "Bearer $key"), body, timeoutMs)
+        val data = post("$url/translate", mapOf("Authorization" to "Bearer $key"), body, timeoutMs, beforeBody)
         val items = data["translations"]?.takeIf { it.isJsonArray } ?: throw RemoteError("bad_reply", name)
         return gson.toJson(mapOf("translations" to items))
     }
+}
+
+/** The SDK's request body; [before] runs when the connected HTTP client asks for it (no header holds any text). */
+private class CheckedBody(private val body: HttpRequestBody, private val before: () -> Unit) : HttpRequestBody by body {
+    override fun writeTo(outputStream: OutputStream) {
+        before()
+        body.writeTo(outputStream)
+    }
+
+    override fun buffered() = CheckedBody(body.buffered(), before)  // not when the SDK only copies it
 }
 
 private class ClaudeClient(key: String, override val model: String, baseUrl: String?) : LlmClient {
@@ -167,7 +186,7 @@ private class ClaudeClient(key: String, override val model: String, baseUrl: Str
         .apply { if (baseUrl != null) baseUrl(baseUrl) }
         .build()
 
-    override fun complete(system: String, user: String, timeoutMs: Int): String {
+    override fun complete(system: String, user: String, timeoutMs: Int, beforeBody: () -> Unit): String {
         val schema = com.anthropic.core.JsonValue.from(Gson().fromJson(LlmPrompt.REPLY_SCHEMA_JSON, Map::class.java))
         val params = com.anthropic.models.messages.MessageCreateParams.builder()
             .model(model)
@@ -181,7 +200,12 @@ private class ClaudeClient(key: String, override val model: String, baseUrl: Str
             .build()
         val options = com.anthropic.core.RequestOptions.builder().timeout(java.time.Duration.ofMillis(timeoutMs.toLong())).build()
         val msg = try {
-            client.messages().create(params, options)
+            client.withOptions { o ->  // for this request only: the check is its job's own
+                o.addInterceptor(Interceptor.syncOnly { http, request, requestOptions ->
+                    val checked = request.body().map { request.toBuilder().body(CheckedBody(it, beforeBody)).build() }
+                    http.execute(checked.orElse(request), requestOptions)
+                })
+            }.messages().create(params, options)
         } catch (e: com.anthropic.errors.UnauthorizedException) {
             throw RemoteError("auth", name)
         } catch (e: com.anthropic.errors.PermissionDeniedException) {
@@ -192,6 +216,8 @@ private class ClaudeClient(key: String, override val model: String, baseUrl: Str
             throw RemoteError(kindForStatus(e.statusCode()), name, "HTTP ${e.statusCode()}")
         } catch (e: com.anthropic.errors.AnthropicIoException) {
             throw RemoteError(if (generateSequence(e as Throwable) { it.cause }.any { it is InterruptedIOException }) "timeout" else "network", name)
+        } catch (e: Withdrawn) {
+            throw e
         } catch (e: Exception) {  // a key OkHttp cannot put in a header is a broken key (its text would show it)
             val badKey = generateSequence(e as Throwable) { it.cause }.any { it is IllegalArgumentException }
             throw RemoteError(if (badKey) "auth" else "server", name)

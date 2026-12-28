@@ -521,6 +521,9 @@ class TranslationWorker(QObject):
         from app.glossary import Glossary
 
         self._forget_fallbacks()
+        for translator in self._translators.values():
+            if hasattr(translator, "unblock"):  # an online LLM the server refused for its key
+                translator.unblock()
         self._game = game
         self._subtitles = game.get("subtitles")  # app.subtitles.Index of the game, or None
         overrides = game.get("overrides", {})

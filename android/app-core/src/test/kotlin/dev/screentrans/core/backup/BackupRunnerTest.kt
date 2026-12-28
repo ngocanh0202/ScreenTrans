@@ -43,6 +43,7 @@ class BackupRunnerTest {
     private var tick = 0.0
     private val store by lazy { HistoryStore(File(files, "history"), true, { ++tick }, HistoryStore.LIMIT, disk) }
     private val messages = mutableListOf<String>()
+    private val replacing = mutableListOf<String>()  // each call, with the profile at that moment
 
     @AfterEach
     fun close() = store.close()
@@ -83,7 +84,9 @@ class BackupRunnerTest {
 
     private fun TestScope.runner(temp: File = this@BackupRunnerTest.temp): BackupRunner {
         val d = StandardTestDispatcher(testScheduler)
-        return BackupRunner(this, d, d, { store }, backup, temp) { messages += it }
+        return BackupRunner(this, d, d, { store }, backup, temp, { messages += it }) { on ->
+            replacing += "$on ${File(files, "profiles/a.json").takeIf { it.isFile }?.readText()}"
+        }
     }
 
     private fun add(source: String) = store.add("private.game", source, "Bản dịch.", "", "one_shot")
@@ -249,6 +252,41 @@ class BackupRunnerTest {
         assertFalse(temp.exists())
         assertTrue(messages.single().startsWith("Chưa khôi phục gì"))
         assertPrivate()
+    }
+
+    @Test
+    fun `nothing is sent from before the first file until the restore is over, however it ends`() = runTest {
+        profile()
+        store.flush()
+        val r = runner()
+        val good = Document().also { r.backup(it) }
+        advanceUntilIdle()
+        assertEquals(emptyList(), replacing)  // a backup changes nothing
+        profile().writeText("{\"now\":1}")
+        r.restore(good)
+        advanceUntilIdle()
+        assertEquals(listOf("true {\"now\":1}", "false {}"), replacing)
+        replacing.clear()
+        r.restore(Document("not a zip".toByteArray()))
+        advanceUntilIdle()
+        assertEquals(listOf("true {}", "false {}"), replacing)
+        assertTrue(messages.last().startsWith("File zip không phải"), messages.last())
+    }
+
+    @Test
+    fun `a restore that is cancelled ends too`() = runTest {
+        profile()
+        val d = StandardTestDispatcher(testScheduler)
+        val process = CoroutineScope(d + Job())
+        val good = Document().also { runner().backup(it) }
+        advanceUntilIdle()
+        val calls = mutableListOf<Boolean>()
+        BackupRunner(process, d, d, { store }, backup, temp) { on ->
+            calls += on
+            if (on) process.cancel()
+        }.restore(good)
+        advanceUntilIdle()
+        assertEquals(listOf(true, false), calls)
     }
 
     @Test

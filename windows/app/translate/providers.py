@@ -12,9 +12,9 @@ NAMES = {"local": "Model trên máy", "gemini": "Gemini", "openai": "OpenAI", "c
 NEW = {"firefox", "google", "hy-mt"}
 ON_DEVICE = {"local", "firefox", "hy-mt"}
 # Reasons of a TranslatorStatus while nothing is sent; with any other one the next sentence is tried again.
-NO_KEY, NO_ADDRESS = "chưa có khóa API", "chưa có địa chỉ server"
+NO_KEY, NO_ADDRESS, WRONG_KEY = "chưa có khóa API", "chưa có địa chỉ server", "sai khóa API"
 DAILY_LIMIT, CANNOT_START = "đã tới giới hạn hôm nay", "không bật được"
-NOT_SENT = {NO_KEY, NO_ADDRESS, DAILY_LIMIT, CANNOT_START}
+NOT_SENT = {NO_KEY, NO_ADDRESS, WRONG_KEY, DAILY_LIMIT, CANNOT_START}
 
 
 def kind(provider: str) -> str:
