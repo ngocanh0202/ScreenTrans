@@ -23,12 +23,17 @@ class FakeWorker(QObject):
     prepared = Signal(str)
     used = Signal(str, str, str)
     fallback = Signal(str, str, str, str)
+    translator_works = Signal(str)
 
     def __init__(self):
         super().__init__()
         self.answers = True  # False: busy, a set_game job is not done yet
         self.jobs: list[Job] = []
         self.all_jobs: list[Job] = []
+        self.stopped: list[str | None] = []
+
+    def stop_sending(self, game=None):
+        self.stopped.append(game)
 
     def submit(self, job):
         self.all_jobs.append(job)

@@ -11,6 +11,10 @@ NAMES = {"local": "Model trên máy", "gemini": "Gemini", "openai": "OpenAI", "c
          "hy-mt": "Tencent Hy-MT2-1.8B"}
 NEW = {"firefox", "google", "hy-mt"}
 ON_DEVICE = {"local", "firefox", "hy-mt"}
+# Reasons of a TranslatorStatus while nothing is sent; with any other one the next sentence is tried again.
+NO_KEY, NO_ADDRESS = "chưa có khóa API", "chưa có địa chỉ server"
+DAILY_LIMIT, CANNOT_START = "đã tới giới hạn hôm nay", "không bật được"
+NOT_SENT = {NO_KEY, NO_ADDRESS, DAILY_LIMIT, CANNOT_START}
 
 
 def kind(provider: str) -> str:
@@ -33,8 +37,24 @@ class TranslatorStatus:
         return "Tạm dùng ngoại tuyến" if self.fallback else f"Trực tuyến · {self.name}"
 
     @property
+    def line(self) -> str:
+        """Where the game's text goes at this moment."""
+        if self.kind == "offline":
+            return "Dịch ngay trên máy, chữ không gửi đi đâu."
+        if not self.fallback:
+            return f"Chữ trong game được gửi tới {self.name}."
+        if self.reason in NOT_SENT:
+            return f"Hiện chưa gửi: {self.reason}."
+        return f"App vẫn thử gửi chữ tới {self.name} ở câu sau; lỗi thì dịch trên máy."
+
+    @property
     def note(self) -> str:
-        return f"Đang dùng {self.fallback}. {self.name}: {self.reason}." if self.fallback else ""
+        if not self.fallback:
+            return ""
+        if self.kind == "online" and self.reason in NOT_SENT:
+            return f"Đang dùng {self.fallback} thay cho {self.name}. {self.line}"
+        note = f"Đang dùng {self.fallback}. {self.name}: {self.reason}."
+        return note if self.kind == "offline" else f"{note} {self.line}"
 
 
 def construct(provider: str, data_dir: Path, helpers):

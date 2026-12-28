@@ -421,7 +421,7 @@ class MainWindow(QMainWindow):
         previous = [widget.blockSignals(True) for widget in watched]
         try:
             self.translator_picker.render(state.translators, state.translator, state.translator_kind,
-                                          state.translator_targets)
+                                          state.translator_targets, state.translator_status)
             self.translator_badge.show_status(state.translator_status)
             self.status_label.setText(state.status)
             self.status_label.setToolTip(plain_tooltip(state.status))

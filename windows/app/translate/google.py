@@ -38,6 +38,7 @@ class GoogleTranslate:
         self._request = request
         self.timeout_s = 6.0
         self.live = False
+        self.before_request = lambda: None  # may raise Withdrawn: one translate() can take several requests
 
     def translate(self, texts: list[str]) -> list[str]:
         results = [""] * len(texts)
@@ -64,6 +65,7 @@ class GoogleTranslate:
             self._fill(batch[:middle], results)
             self._fill(batch[middle:], results)
             return
+        self.before_request()
         request = Request(URL, data=data, headers={"Content-Type": "application/json", "X-Goog-Api-Key": self._key})
         try:
             response = self._request(request, self.timeout_s)

@@ -1,5 +1,6 @@
 """One translator per game, for one-shot and Live alike, and always clear whether it works offline or online."""
 import json
+import threading
 from dataclasses import replace
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel
 
 from app.gui.worker import Job
+from app.pipeline import Segment
 from app.profiles import Profile, ProfileStore
 from app.text.postprocess import Paragraph
 from app.translate.catalog import CatalogItem
@@ -52,7 +54,7 @@ def test_reading_an_old_profile_does_not_rewrite_it(tmp_path):
                          ids=lambda c: c["name"])
 def test_status_label(case):
     status = TranslatorStatus(case["kind"], case["translator"], case["fallback"], case["reason"])
-    assert (status.label, status.note) == (case["label"], case["note"])
+    assert (status.label, status.note, status.line) == (case["label"], case["note"], case["line"])
 
 
 # ---- the picker ---------------------------------------------------------------------------------------------
@@ -99,9 +101,21 @@ def test_picker_lists_one_kind_and_says_where_the_text_goes(picker):
     assert picker.events == []  # render never chooses
 
 
-def test_picker_does_not_claim_text_is_sent_while_it_cannot_be(picker):
-    picker.render(ITEMS, ("gemini", "gemini-3.8-flash"), "online", TARGETS)
-    assert picker.line.text() == "Chữ trong game được gửi tới Gemini. Hiện chưa gửi: chưa có khóa API."
+@pytest.mark.parametrize("reason, line", [
+    ("chưa có khóa API", "Hiện chưa gửi: chưa có khóa API."),
+    ("đã tới giới hạn hôm nay", "Hiện chưa gửi: đã tới giới hạn hôm nay."),
+    ("không kết nối được", "App vẫn thử gửi chữ tới Gemini ở câu sau; lỗi thì dịch trên máy."),
+])
+def test_picker_line_and_badge_say_the_same_about_sending(picker, qtbot, reason, line):
+    from app.gui.widgets import TranslatorBadge
+
+    status = TranslatorStatus("online", "Gemini", DEFAULT, reason)
+    picker.render(ITEMS, ("gemini", "gemini-3.8-flash"), "online", TARGETS, status)
+    badge = TranslatorBadge()
+    qtbot.addWidget(badge)
+    badge.show_status(status)
+    assert picker.line.text() == line and badge.note.text().endswith(line)
+    assert badge.label.text() == "Tạm dùng ngoại tuyến" and DEFAULT in badge.note.text()
 
 
 def test_picker_reports_a_choice_and_shows_only_what_the_app_confirms(picker):
@@ -276,10 +290,14 @@ def test_status_says_what_really_translates(app, tmp_path):
     assert app.translator_status() == TranslatorStatus("online", "Gemini", DEFAULT, "không kết nối được")
     badge = app.window.translator_badge
     assert badge.label.text() == "Tạm dùng ngoại tuyến"
-    assert badge.note.text() == f"Đang dùng {DEFAULT}. Gemini: không kết nối được."
+    tries = "App vẫn thử gửi chữ tới Gemini ở câu sau; lỗi thì dịch trên máy."
+    assert badge.note.text() == f"Đang dùng {DEFAULT}. Gemini: không kết nối được. {tries}"
+    assert app.window.translator_picker.line.text() == tries
     worker.used.emit("live", "Windows OCR", "")  # Live read the screen: says nothing about the translator
     assert app.translator_status().fallback == DEFAULT
-    worker.used.emit("one_shot", "Windows OCR", "Gemini")  # the other mode: the same translator works again
+    worker.used.emit("one_shot", "Windows OCR", "Gemini")  # e.g. a line it translated earlier, from the cache
+    assert app.translator_status().fallback == DEFAULT
+    worker.translator_works.emit("Gemini")
     assert app.translator_status() == TranslatorStatus("online", "Gemini")
     assert badge.label.text() == "Trực tuyến · Gemini" and badge.note.isHidden()
 
@@ -296,10 +314,95 @@ def test_reports_of_the_translator_before_the_choice_are_ignored(app, tmp_path):
     app.select_translator("gemini", "")
     app.worker.fallback.emit("live", "Gemini", DEFAULT, "quá thời gian")
     app.worker.used.emit("live", "Windows OCR", "Old")
-    assert app.translator_status() == TranslatorStatus("online", "Gemini") and app._translator_used == ""
+    assert app.translator_status() == TranslatorStatus("online", "Gemini")
     app.worker.job_done.emit(app._set_game_job, [])
-    app.worker.used.emit("live", "Windows OCR", "Gemini")
-    assert app._translator_used == "Gemini"
+    app.worker.fallback.emit("live", "Gemini", DEFAULT, "quá thời gian")
+    app.worker.answers = False
+    app._worker_game = None
+    app._send_set_game(app._window_profile())
+    app.worker.translator_works.emit("Gemini")  # an older job as well
+    assert app.translator_status().fallback == DEFAULT
+
+
+def test_the_daily_limit_is_told_before_anything_ran_and_ends_with_the_day(app, tmp_path):
+    from app.usage import Usage
+
+    _key(tmp_path, "gemini")
+    app.select_translator("gemini", "")
+    limit = app._llm_settings()["daily_limit"]
+    Usage(tmp_path).add(limit)
+    app.refresh_window()
+    line = "Hiện chưa gửi: đã tới giới hạn hôm nay."
+    assert app.window.translator_picker.line.text() == line and app.window.translator_badge.note.text().endswith(line)
+    app.worker.fallback.emit("live", "Gemini", DEFAULT, "đã tới giới hạn hôm nay")
+    (tmp_path / "usage.json").write_text(json.dumps({"date": "2000-01-01", "chars": limit}), encoding="utf-8")
+    app.refresh_window()  # a new day: the next sentence is sent
+    assert app.window.translator_picker.line.text() == "Chữ trong game được gửi tới Gemini."
+
+
+@pytest.mark.parametrize("resend", [True, False])
+def test_history_names_what_ran_whatever_was_sent_to_the_worker_meanwhile(app, tmp_path, resend):
+    _key(tmp_path, "gemini")
+    app.select_translator("gemini", "")
+    p, recorded = app._window_profile(), []
+    app.history.add = lambda *row: recorded.append(row)
+    if resend:  # an OCR change, a saved term or a finished download, while the one-shot runs
+        app.worker.answers = False
+        app._worker_game = None
+        app._send_set_game(p)
+    app._one_shots[900] = p.id, {}
+    app._region_job, app._region_rect = 900, (0, 0, 10, 10)
+    from app.gui.overlay import ResultOverlay
+
+    app.region_overlay = ResultOverlay(app.config.overlay)
+    app.worker.used.emit("one_shot", "Windows OCR", DEFAULT)  # Gemini could not be reached
+    app.worker.job_done.emit(900, [Segment("text", "Hi.", "Chào.", (0, 0, 9, 9), sentences=(("Hi.", "Chào."),))])
+    assert [row[3] for row in recorded] == [DEFAULT]
+
+
+def test_going_offline_stops_the_worker_also_for_a_game_that_is_not_in_the_window(app, tmp_path):
+    _key(tmp_path, "gemini")
+    app.select_translator("gemini", "")
+    played = app._window_profile()
+    other = Profile("other.exe").with_translator("gemini")
+    app.profiles.save(other)
+    app._worker_game = None
+    app._send_set_game(other)  # the worker is on it, the window is not
+    before = len(_set_games(app))
+    app.select_translator("local", "", game="other.exe")
+    assert [(g["game"], g["provider"]) for g in _set_games(app)[before:]] == [("other.exe", "local")]
+    assert app.worker.stopped == [played.id, "other.exe"]
+    app.select_translator("claude", "", game="other.exe")  # not usable: nothing changes, nothing is told
+    assert app.worker.stopped == [played.id, "other.exe"]
+    app._send_set_game(played)
+    app.profiles.save(other)
+    before = len(_set_games(app))
+    app.select_translator("local", "", game="other.exe")  # an older job of it may still run
+    assert app.worker.stopped[-1] == "other.exe" and len(_set_games(app)) == before
+
+
+def test_going_offline_leaves_no_translating_message(app, tmp_path):
+    from app.main import TRANSLATING
+
+    _key(tmp_path, "gemini")
+    app.select_translator("gemini", "")
+    app._capture_status(TRANSLATING)
+    app.select_translator("local", "")
+    assert TRANSLATING not in app.window.status_label.text()
+
+
+def test_a_deleted_key_stops_every_job(app, tmp_path):
+    from app.secrets import KeyStore
+
+    _key(tmp_path, "gemini")
+    app.select_translator("gemini", "")
+    app.open_settings()
+    page = app.window.pages()[-1]
+    page.accept()
+    assert app.worker.stopped == [app._window_profile().id]
+    app._apply_settings(replace(page.values(), delete_keys=("gemini",)), app._window_profile(), app._llm_settings(),
+                        KeyStore(tmp_path))
+    assert app.worker.stopped[-1] is None and _set_games(app)[-1]["provider"] == "local"
 
 
 def test_changing_the_translator_while_live_runs(qtbot, tmp_path):
@@ -489,7 +592,7 @@ def test_the_daily_limit_is_a_fallback_in_live_too(qtbot, run_worker, monkeypatc
     w.submit(_live(3, "More."))
     _wait(qtbot, rec, 3)
     assert client.calls == 1 and [e[3] for e in rec.of("used")] == ["Gemini", DEFAULT]
-    assert [e[4] for e in rec.of("fallback")] == ["đã tới giới hạn ký tự hôm nay"]
+    assert [e[4] for e in rec.of("fallback")] == ["đã tới giới hạn hôm nay"]
 
 
 def test_the_fallback_uses_the_model_the_app_named(qtbot, run_worker, tmp_path):  # noqa: F811
@@ -510,3 +613,215 @@ def test_a_live_batch_names_its_translator_before_its_first_sentence(qtbot, run_
     _wait(qtbot, rec, 2)
     names = [e[0] for e in rec.events if e[0] in ("used", "partial")]
     assert names[0] == "used"
+
+
+# ---- "Ngoại tuyến" means: not one more request -----------------------------------------------------------------
+class _Google:
+    """Google's requests: the first one waits until the test lets it go."""
+
+    def __init__(self):
+        self.started, self.go, self.sent = threading.Event(), threading.Event(), []
+
+    def __call__(self, request, timeout):
+        texts = json.loads(request.data)["q"]
+        self.sent.append(texts)
+        self.started.set()
+        assert self.go.wait(5)
+        return {"data": {"translations": [{"translatedText": "G " + text} for text in texts]}}
+
+
+def _paragraphs(count):
+    return [replace(PARA, text=f"Line {i}.", sentences=[f"Line {i}."]) for i in range(count)]
+
+
+def _google_worker(run_worker, monkeypatch, paragraphs):  # noqa: F811
+    from app.gui import worker as worker_module
+    from app.translate import providers
+    from app.translate.google import GoogleTranslate
+
+    google = _Google()
+    monkeypatch.setattr(providers, "construct", lambda *a: GoogleTranslate("k", request=google))
+    monkeypatch.setattr(worker_module, "_paragraphs", lambda lines, desktop: paragraphs)
+    return google, *run_worker()
+
+
+JOBS = {"live": lambda ps: Job(2, "live_translate", None, (0, 0), paragraphs=[ps]),
+        "desktop": lambda ps: Job(2, "fullscreen", IMG, (0, 0), desktop=True),
+        "fullscreen": lambda ps: Job(2, "fullscreen", IMG, (0, 0)),
+        "region": lambda ps: Job(2, "region", IMG, (0, 0))}
+
+
+@pytest.mark.parametrize("form, count", [("live", 3), ("desktop", 30), ("fullscreen", 3), ("region", 300)])
+def test_going_offline_stops_a_running_job_after_the_request_in_flight(
+        qtbot, run_worker, monkeypatch, tmp_path, form, count):  # noqa: F811
+    paragraphs = _paragraphs(count)
+    google, w, rec = _google_worker(run_worker, monkeypatch, paragraphs)
+    w.submit(Job(1, "set_game", None, (0, 0), payload=_payload(tmp_path, "google")))
+    w.submit(JOBS[form](paragraphs))
+    assert google.started.wait(5)
+    w.submit(Job(3, "set_game", None, (0, 0), payload=_payload(tmp_path, "local")))
+    w.submit(_live(4, "Later."))  # waits in the queue: goes to the new translator
+    google.go.set()
+    _wait(qtbot, rec, 4)
+    assert len(google.sent) == 1
+    assert [e[1:] for e in rec.of("job_failed")] == [(2, "superseded")]
+    assert [s.translation for s in rec.done(4)[0]] == ["VI Later."]
+
+
+@pytest.mark.parametrize("form, count", [("live", 3), ("desktop", 30), ("fullscreen", 3)])
+def test_the_same_translator_again_does_not_stop_a_job(
+        qtbot, run_worker, monkeypatch, tmp_path, form, count):  # noqa: F811
+    """An OCR change or a saved term: what the user asked for still comes, whole."""
+    paragraphs = _paragraphs(count)
+    google, w, rec = _google_worker(run_worker, monkeypatch, paragraphs)
+    w.submit(Job(1, "set_game", None, (0, 0), payload=_payload(tmp_path, "google")))
+    w.submit(JOBS[form](paragraphs))
+    assert google.started.wait(5)
+    w.submit(Job(3, "set_game", None, (0, 0), payload={**_payload(tmp_path, "google"), "overrides": {"A.": "B."}}))
+    w.submit(Job(4, "set_game", None, (0, 0), payload={**_payload(tmp_path, "local"), "game": "another"}))
+    google.go.set()
+    _wait(qtbot, rec, 4)
+    assert not rec.of("job_failed") and len(google.sent) == 3
+    done = rec.done(2)[0] if form == "live" else rec.done(2)
+    assert [s.translation for s in done] == [f"G Line {i}." for i in range(count)]
+
+
+@pytest.mark.parametrize("how", ["stop_sending", "stop_all", "live stopped", "app closed"])
+def test_other_ways_to_stop_sending(qtbot, run_worker, monkeypatch, tmp_path, how):  # noqa: F811
+    paragraphs, active = _paragraphs(3), [True]
+    google, w, rec = _google_worker(run_worker, monkeypatch, paragraphs)
+    w.submit(Job(1, "set_game", None, (0, 0), payload=_payload(tmp_path, "google")))
+    w.submit(Job(2, "live_translate", None, (0, 0), paragraphs=[paragraphs], live_active=lambda: active[0]))
+    assert google.started.wait(5)
+    if how == "live stopped":
+        active[0] = False
+    else:
+        {"stop_sending": lambda: w.stop_sending("g"), "stop_all": w.stop_sending, "app closed": w.shutdown}[how]()
+    google.go.set()
+    _wait(qtbot, rec, 2)
+    assert len(google.sent) == 1 and rec.of("job_failed")[0][1:] == (2, "superseded")
+
+
+def test_a_choice_made_while_the_screen_is_read_sends_nothing(qtbot, run_worker, monkeypatch, tmp_path):  # noqa: F811
+    from app.gui import worker as worker_module
+
+    google, w, rec = _google_worker(run_worker, monkeypatch, [])
+    google.go.set()
+
+    def read(lines, desktop):
+        w.submit(Job(3, "set_game", None, (0, 0), payload=_payload(tmp_path, "local")))
+        return _paragraphs(2)
+
+    monkeypatch.setattr(worker_module, "_paragraphs", read)
+    w.submit(Job(1, "set_game", None, (0, 0), payload=_payload(tmp_path, "google")))
+    w.submit(Job(2, "region", IMG, (0, 0)))
+    _wait(qtbot, rec, 3)
+    assert google.sent == [] and rec.of("job_failed")[0][1:] == (2, "superseded")
+
+
+def test_going_offline_stops_the_next_llm_request(qtbot, run_worker, monkeypatch, tmp_path):  # noqa: F811
+    from app.gui import worker as worker_module
+    from app.translate import remote
+
+    client, started, go = _Client("m1"), threading.Event(), threading.Event()
+    answer = client.complete
+
+    def complete(*a):
+        started.set()
+        assert go.wait(5)
+        return answer(*a)
+
+    client.complete = complete
+    monkeypatch.setattr(remote, "make_client", lambda *a, **kw: client)
+    monkeypatch.setattr(worker_module, "_paragraphs", lambda lines, desktop: _paragraphs(30))
+    _key(tmp_path, "gemini")
+    w, rec = run_worker()
+    w.submit(Job(1, "set_game", None, (0, 0), payload=_payload(tmp_path, "gemini")))
+    w.submit(Job(2, "fullscreen", IMG, (0, 0), desktop=True))
+    assert started.wait(5)
+    w.submit(Job(3, "set_game", None, (0, 0), payload=_payload(tmp_path, "local")))
+    go.set()
+    _wait(qtbot, rec, 3)
+    assert client.calls == 1 and rec.of("job_failed")[0][1:] == (2, "superseded")
+
+
+# ---- a set_game that fails -------------------------------------------------------------------------------------
+@pytest.mark.parametrize("before, now", [("gemini", "local"), ("local", "gemini")])
+def test_a_broken_glossary_leaves_nothing_of_the_game_before(
+        qtbot, run_worker, monkeypatch, tmp_path, before, now):  # noqa: F811
+    from app.translate import remote
+
+    client, asked = _Client("m1"), []
+    answer = client.complete
+    client.complete = lambda system, user, timeout_s: asked.append(system + user) or answer(system, user, timeout_s)
+    monkeypatch.setattr(remote, "make_client", lambda *a, **kw: client)
+    _key(tmp_path, "gemini")
+    good, broken = tmp_path / "good.json", tmp_path / "broken.json"
+    good.write_text(json.dumps({"entries": [{"source": "Oldtown", "type": "translate", "target": "Phố Cũ"}]}), encoding="utf-8")
+    broken.write_text("{", encoding="utf-8")
+    first = {**_payload(tmp_path, before), "game": "a", "glossaries": [str(good)],
+             "overrides": {"Old line.": "Câu cũ.", "Meet me in Oldtown.": "Sai game."}}
+    first["llm"]["notes"] = "OLD NOTES"
+    second = {**_payload(tmp_path, now), "game": "b", "glossaries": [str(broken)], "overrides": {"New.": "Mới."}}
+    w, rec = run_worker()
+    w.submit(Job(1, "set_game", None, (0, 0), payload=first))
+    w.submit(_live(2, "Old text."))
+    _wait(qtbot, rec, 2)
+    calls = client.calls
+    w.submit(Job(3, "set_game", None, (0, 0), payload=second))
+    _wait(qtbot, rec, 3)
+    assert rec.of("job_failed")[-1][1] == 3
+    w.submit(_live(4, "Meet me in Oldtown."))
+    _wait(qtbot, rec, 4)
+    w.submit(_live(5, "New."))
+    _wait(qtbot, rec, 5)
+    (shown,), (own,) = rec.done(4)[0], rec.done(5)[0]
+    assert own.translation == "Mới."  # the new game's own corrections still work
+    if now == "local":
+        assert client.calls == calls and shown.translation == "VI Meet me in Oldtown."
+    else:
+        assert shown.translation == "LLM Meet me in Oldtown."
+        assert not [old for old in ("Phố Cũ", "Câu cũ", "OLD NOTES", "Old text") if old in asked[-1]]
+
+
+# ---- what counts as "works again" -------------------------------------------------------------------------------
+def test_only_a_real_answer_says_the_translator_works_again(qtbot, run_worker, monkeypatch, tmp_path):  # noqa: F811
+    from app.translate import remote
+
+    client = _Client("m1")
+    monkeypatch.setattr(remote, "make_client", lambda *a, **kw: client)
+    _key(tmp_path, "gemini")
+    w, rec = run_worker()
+    w.translator_works.connect(lambda name: rec.events.append(("works", name)))
+    payload = {**_payload(tmp_path, "gemini"), "overrides": {"Mine.": "Của tôi."}}
+    w.submit(Job(1, "set_game", None, (0, 0), payload=payload))
+    for job_id, (text, error, works, told) in enumerate([
+            ("Known.", None, 1, 0), ("New.", remote.RemoteError("network", "Gemini"), 1, 1),
+            ("Known.", None, 1, 1), ("Mine.", None, 1, 1), ("Newer.", remote.RemoteError("network", "Gemini"), 1, 1),
+            ("Last.", None, 2, 1), ("More.", None, 2, 1)], 2):
+        client.error = error
+        w.submit(_live(job_id, text))
+        _wait(qtbot, rec, job_id)
+        assert (len(rec.of("works")), len(rec.of("fallback"))) == (works, told), text
+    assert rec.of("works")[0][1] == "Gemini"
+
+
+def test_a_screen_that_fails_half_way_names_its_translator_first(qtbot, run_worker, monkeypatch, tmp_path):  # noqa: F811
+    """What was translated before the failure goes to the history, too."""
+    google, w, rec = _google_worker(run_worker, monkeypatch, _paragraphs(3))
+    google.go.set()
+    answer = google.__call__
+    from app.translate import providers
+    from app.translate.google import GoogleTranslate
+
+    def request(req, timeout):
+        if google.sent:
+            raise OSError
+        return answer(req, timeout)
+
+    monkeypatch.setattr(providers, "construct", lambda *a: GoogleTranslate("k", request=request))
+    w.submit(Job(1, "set_game", None, (0, 0), payload=_payload(tmp_path, "google")))
+    w.submit(Job(2, "fullscreen", IMG, (0, 0)))
+    _wait(qtbot, rec, 2)
+    names = [e[0] for e in rec.events if e[0] in ("used", "job_failed")]
+    assert names == ["used", "job_failed"] and rec.of("used")[0][3] == "Google Dịch"

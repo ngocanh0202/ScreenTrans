@@ -14,7 +14,7 @@ from app.gui.model_choices import add_status_item, set_status_item
 from app.gui.settings_dialog import nearest
 from app.gui.theme import COLORS, RADIUS, SPACE, TYPE
 from app.history import Entry
-from app.translate.catalog import IN_USE, CatalogItem
+from app.translate.catalog import CatalogItem
 from app.translate.providers import NAMES, TranslatorStatus
 
 NAV_ICONS = {"home": "home", "history": "history", "terms": "terms", "subtitles": "notes", "models": "model",
@@ -306,9 +306,9 @@ class TranslatorPicker(QWidget):
         box.addLayout(line)
 
     def render(self, items: Iterable[CatalogItem], current: tuple[str, str], kind: str,
-               targets: dict[str, tuple[str, str]] | None = None) -> None:
+               targets: dict[str, tuple[str, str]] | None = None, status: TranslatorStatus | None = None) -> None:
         """`items`: catalog.with_models; `current`: the game's (provider, model), of `kind`; `targets`: the translator
-        each kind leads to (its first one when left out)."""
+        each kind leads to (its first one when left out); `status`: what really happens (left out: it works)."""
         self._items, self._current, self._kind = list(items), tuple(current), kind
         self._targets = dict(targets or {})
         rows = [item for item in self._items if item.group == kind]
@@ -325,17 +325,8 @@ class TranslatorPicker(QWidget):
         self._show_current()
         self.combo.setToolTip(plain_tooltip(self.combo.currentText()))
         _icon(self.line_icon, *KIND_ICONS[kind])
-        self.line.setText(self._where_text_goes(rows))
-
-    def _where_text_goes(self, rows: list[CatalogItem]) -> str:
-        if self._kind == "offline":
-            return "Dịch ngay trên máy, chữ không gửi đi đâu."
-        text = f"Chữ trong game được gửi tới {NAMES.get(self._current[0], self._current[0])}."
-        item = next((item for item in rows if (item.provider, item.model) == self._current), None)
-        if item is not None and not item.ready:
-            reason = item.status.removesuffix(f" · {IN_USE}")
-            text += f" Hiện chưa gửi: {reason[:1].lower()}{reason[1:]}."
-        return text
+        status = status or TranslatorStatus(kind, NAMES.get(self._current[0], self._current[0]))
+        self.line.setText(status.line)
 
     def _show_current(self) -> None:
         self.kinds.set_value(self._kind)

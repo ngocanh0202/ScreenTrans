@@ -721,10 +721,12 @@ def test_the_badge_says_offline_online_or_offline_for_now(qtbot):
             (TranslatorStatus("offline", "opus-mt-en-vi"), "Ngoại tuyến", ""),
             (TranslatorStatus("online", "Gemini"), "Trực tuyến · Gemini", ""),
             (TranslatorStatus("online", "Gemini", "opus-mt-en-vi", "quá thời gian"), "Tạm dùng ngoại tuyến",
-             "Đang dùng opus-mt-en-vi. Gemini: quá thời gian.")):
+             "Đang dùng opus-mt-en-vi. Gemini: quá thời gian. "
+             "App vẫn thử gửi chữ tới Gemini ở câu sau; lỗi thì dịch trên máy.")):
         window.render(replace(CAPTURE, translator_status=status))
         assert (badge.label.text(), badge.note.text(), badge.note.isHidden()) == (label, note, not note)
         assert label in badge.accessibleName() and note in badge.accessibleName()
+        assert window.translator_picker.line.text() == status.line  # the same truth in both places
         seen.append(badge.icon.pixmap().toImage())
     assert seen[0] != seen[1] and seen[1] != seen[2] and seen[0] != seen[2]  # not told by the words alone
 

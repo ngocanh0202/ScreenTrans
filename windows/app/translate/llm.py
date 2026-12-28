@@ -9,9 +9,10 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Callable
 
-from app.translate.base import Translator
+from app.translate.base import Translator, Withdrawn
 from app.translate.context_store import ContextStore
 from app.translate.llm_prompt import CONTEXT_MAX, build_messages, parse_reply
+from app.translate.providers import DAILY_LIMIT
 from app.translate.remote import Client, RemoteError
 from app.usage import Usage
 
@@ -41,6 +42,8 @@ class LlmTranslator:
         self._failing = False          # one notice per failure spell
         self._limit_day = ""           # one limit notice per day
         self.fallback_reason = ""      # why the last batch used the local model ("": the server translated it)
+        self.answered = False          # the server translated something since set_game (a cached line says nothing)
+        self.before_request = lambda: None  # may raise Withdrawn: asked before each request
         # one overall deadline per call (socket timeouts are per step; DNS has none): a late call finishes here
         self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix=f"llm-{engine}")
 
@@ -55,7 +58,7 @@ class LlmTranslator:
         self._game, self._notes, self._examples = game, notes or "", list(examples)
         self._context = self._contexts.load(game) if self._contexts is not None and game else []
         self._blocked, self._retry_at, self._failing = False, 0.0, False
-        self.fallback_reason = ""
+        self.fallback_reason, self.answered = "", False
 
     def set_examples(self, examples: list[tuple[str, str]]) -> None:
         self._examples = list(examples)
@@ -67,7 +70,9 @@ class LlmTranslator:
     def _within_limit(self, chars: int) -> bool:
         if self.usage.allows(chars, self.daily_limit):
             return True
-        self.fallback_reason = "đã tới giới hạn ký tự hôm nay"
+        # what is left may still do for a shorter text: then the next one is sent
+        self.fallback_reason = ("phần còn lại của giới hạn hôm nay không đủ" if self.usage.allows(1, self.daily_limit)
+                                else DAILY_LIMIT)
         today = self.usage.today()
         if self._limit_day != today:
             self._limit_day = today
@@ -91,15 +96,28 @@ class LlmTranslator:
         if not self._within_limit(chars):
             return None
         system, user = build_messages(texts, self._context, self._speaker, glossary, self._notes, self._examples)
+        wanted, timeout_s = self.before_request, self.timeout_s
+        wanted()
         game, speaker = self._game, self._speaker  # the reply belongs to this game even if it changes meanwhile
         try:
             self.usage.add(chars)  # before the call: a timed-out request is usually still processed (and billed)
         except OSError:
             pass  # usage.json locked (scanner / indexer): never fail the translation over the counter
-        future = self._pool.submit(self.client.complete, system, user, self.timeout_s)
+
+        def send() -> str:
+            prepare = getattr(self.client, "prepare", None)
+            if prepare is not None:
+                prepare(timeout_s)
+            wanted()  # time has passed: the user may have changed the translator
+            return self.client.complete(system, user, timeout_s)
+
+        future = self._pool.submit(send)
         try:
-            reply = future.result(timeout=self.timeout_s)
+            reply = future.result(timeout=timeout_s)
+        except Withdrawn:
+            raise
         except FutureTimeout:
+            future.cancel()  # still waiting for a thread: it must not be sent later
             self._fail(RemoteError("timeout", self.client.name))
             return None
         except RemoteError as e:
@@ -113,7 +131,7 @@ class LlmTranslator:
             self.fallback_reason = REASONS["bad_reply"]
             return None  # this batch only: the next one tries the server again
         self._failing = False
-        self.fallback_reason = ""
+        self.fallback_reason, self.answered = "", True
         lines = [(speaker, t) for t in texts]
         if game == self._game:
             self._context = (self._context + lines)[-CONTEXT_MAX:]

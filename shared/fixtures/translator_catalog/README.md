@@ -32,10 +32,28 @@ Trạng thái, ghép bằng ` · `:
   hay chữ trong game.
 
 `label`: `offline` → `Ngoại tuyến`; `online` → `Trực tuyến · <name>`; `online` mà có `fallback` → `Tạm dùng ngoại tuyến`.
-`note`: rỗng khi không có `fallback`, còn lại `Đang dùng <fallback>. <name>: <reason>.`
+
+`line` là câu duy nhất nói chữ đi đâu **ngay lúc này**. Dòng dưới ô chọn hiện đúng câu này:
+
+- `offline` → `Dịch ngay trên máy, chữ không gửi đi đâu.`
+- `online`, không có `fallback` → `Chữ trong game được gửi tới <name>.`
+- `online`, `reason` thuộc nhóm **không gửi** → `Hiện chưa gửi: <reason>.` Nhóm này chỉ có bốn lý do: `chưa có khóa API`,
+  `chưa có địa chỉ server`, `đã tới giới hạn hôm nay`, `không bật được`.
+- `online`, mọi lý do khác (mất mạng, quá thời gian, server lỗi, hết hạn mức, sai khóa, trả lời hỏng…) →
+  `App vẫn thử gửi chữ tới <name> ở câu sau; lỗi thì dịch trên máy.`, vì app thử lại với câu sau.
+
+`note` (dòng nhỏ của nhãn): rỗng khi không có `fallback`. `offline` → `Đang dùng <fallback>. <name>: <reason>.` `online` mà
+không gửi → `Đang dùng <fallback> thay cho <name>. <line>` `online` còn thử → `Đang dùng <fallback>. <name>: <reason>. <line>`
+
+`đã tới giới hạn hôm nay` chỉ dùng khi không gửi thêm được ký tự nào; app kiểm tra trước khi dịch, và hết ngày thì bỏ. Một
+lần dịch dài hơn phần còn lại dùng lý do `phần còn lại của giới hạn hôm nay không đủ` (câu ngắn hơn vẫn gửi được).
 
 Khi nào có `fallback`: bộ dịch đã chọn chưa dùng được (chưa có khóa, chưa có địa chỉ server, chưa tải xong), hoặc lần dịch
-gần nhất nó lỗi và app đã dùng model trên máy. Bộ dịch đã chọn dịch lại được, hoặc người dùng chọn lại, thì `fallback` rỗng.
+gần nhất nó lỗi và app đã dùng model trên máy. Bộ dịch đã chọn trả lời được thật, hoặc người dùng chọn lại, thì `fallback`
+rỗng. Câu lấy từ bộ nhớ đệm hay từ bản sửa của người dùng không phải là trả lời, nên không xóa `fallback`.
+
+Chọn `Ngoại tuyến` có hiệu lực ngay: yêu cầu đang gửi thì không gọi lại được, nhưng không yêu cầu nào có chữ trong game được
+bắt đầu sau đó, kể cả phần còn lại của lần dịch đang chạy.
 
 ## Chọn bộ dịch (chung cho hai app, không có fixture)
 
@@ -51,6 +69,4 @@ gần nhất nó lỗi và app đã dùng model trên máy. Bộ dịch đã ch�
   chọn trực tuyến gần nhất nếu dùng được, không thì mục trực tuyến đầu tiên đã sẵn sàng, không có mục nào thì mở ô nhập khóa
   của lựa chọn gần nhất (chưa từng chọn: mục trực tuyến đầu tiên).
 - Model dịch thay: model `local` chọn gần nhất nếu đã tải, không thì model mặc định.
-- Dòng dưới ô chọn: ngoại tuyến là `Dịch ngay trên máy, chữ không gửi đi đâu.`; trực tuyến là
-  `Chữ trong game được gửi tới <nhà cung cấp>.`, và khi chưa dùng được thì thêm ` Hiện chưa gửi: <trạng thái, chữ thường
-  đầu câu>.`
+- Dòng dưới ô chọn: `line` ở trên.

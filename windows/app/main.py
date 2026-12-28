@@ -52,7 +52,9 @@ from app.process_lifecycle import HelperProcesses, remaining_ms
 from app.screen_session import ScreenSession
 from app.wgc_capture import WindowsCaptureBackend
 from app.paths import default_config_path
-from app.translate.providers import NAMES, ON_DEVICE, TranslatorStatus, kind
+from app.translate.providers import DAILY_LIMIT, NAMES, NO_ADDRESS, NO_KEY, ON_DEVICE, TranslatorStatus, kind
+from app.translate.remote import DEFAULT_MODELS as LLM_PROVIDERS
+from app.usage import Usage
 from app.build_info import BUILD_SHA, BUILD_VERSION
 from app.update import (UpdateError, UpdateState, check_for_update, cleanup_after_update, download_update, prepare_apply,
                         should_check)
@@ -162,7 +164,7 @@ class TrayApp(QObject):
         self._prepared: set[tuple] = set()            # those keys the current worker has loaded
         self._ocr_used = {mode: "" for mode in MODES}  # what the worker says it read with, per mode
         self._ocr_fallback: dict[str, tuple[str, str, str]] = {}  # mode -> (wanted, used, reason)
-        self._translator_used = ""  # what the last translation came from, in either mode
+        self._translator_used = ""  # what the worker's last result came from, in either mode
         self._translator_fallback: tuple[str, str, str] | None = None  # (wanted, used, reason) while it lasts
         self._in_use_game: str | None = None  # the game the in-use state is about
         self._stale_until: int | None = None  # the set_game job before which reports are about an older choice
@@ -457,8 +459,8 @@ class TrayApp(QObject):
         data_dir = self._data_dir()
         if kind(provider) == "online":
             if provider == "kaggle" and not self._llm_settings()["kaggle_url"]:
-                return "chưa có địa chỉ server"
-            return "" if KeyStore(data_dir).get(provider) else "chưa có khóa API"
+                return NO_ADDRESS
+            return "" if KeyStore(data_dir).get(provider) else NO_KEY
         ready = {"hy-mt": lambda: assets.hy_mt_ready(data_dir),
                  "firefox": lambda: assets.firefox_model(data_dir) is not None,
                  "local": lambda: not model or self._model_ready(model)}[provider]()
@@ -512,6 +514,9 @@ class TrayApp(QObject):
                 online = (others[0].provider, others[0].model)
         return rows, choice, kind(choice[0]), {"offline": self._named(*offline), "online": self._named(*online)}
 
+    def _render_picker(self, picker, p: Profile) -> None:
+        picker.render(*self._translator_view(p), self.translator_status(p))
+
     def translator_status(self, p: Profile | None = None) -> TranslatorStatus:
         """The game's translator, and the on-device model that works in its place while it cannot."""
         p = p or self._window_profile()
@@ -521,6 +526,12 @@ class TrayApp(QObject):
         if reason:  # known before anything runs
             return TranslatorStatus(chosen_kind, name, self._translator_name("local", self._fallback_model()), reason)
         fallback = self._translator_fallback
+        if choice[0] in LLM_PROVIDERS:  # as the worker counts it: the day may have turned since its last report
+            if not Usage(self._data_dir()).allows(1, self._llm_settings()["daily_limit"]):
+                return TranslatorStatus(chosen_kind, name, self._translator_name("local", self._fallback_model()),
+                                        DAILY_LIMIT)
+            if fallback is not None and fallback[2] == DAILY_LIMIT:
+                fallback = None
         if fallback is not None and fallback[0] == name:
             return TranslatorStatus(chosen_kind, name, *fallback[1:])
         return TranslatorStatus(chosen_kind, name)
@@ -616,8 +627,9 @@ class TrayApp(QObject):
         self.profiles.save(p)
         self._save_setting("last_translator", {of_kind: list(choice) for of_kind, choice in {
             **self._last_translators(), kind(old[0]): old, kind(provider): (provider, model)}.items()})
-        if p.id == self._window_profile().id:
-            self._translator_used, self._translator_fallback = "", None
+        self._stop_sending(p.id)  # at once, also when the worker has gone on to another game since
+        if p.id in (self._window_profile().id, self._worker_game):
+            self._translator_fallback = None
             self._worker_game = None
             self._close_overlays()
             if self._selected_live or (self.live is not None and self.live.running):
@@ -625,6 +637,11 @@ class TrayApp(QObject):
             else:
                 self._send_set_game(p)
         self.refresh_window()
+
+    def _stop_sending(self, game: str | None = None) -> None:
+        """No further request with text of this game (None: of any game) until it is sent to the worker again."""
+        if self.worker is not None:
+            self.worker.stop_sending(game)
 
     def _set_up_translator(self, provider: str, model: str = "") -> None:
         """Open the place where this translator is made usable: its row in "Quản lý model", or its key."""
@@ -642,7 +659,7 @@ class TrayApp(QObject):
             if isinstance(page, ModelsDialog):
                 page.update_catalog()
             elif isinstance(page, SettingsDialog):
-                page.translator_picker.render(*self._translator_view(self._game_profile(self._settings_profile.id)))
+                self._render_picker(page.translator_picker, self._game_profile(self._settings_profile.id))
 
     def _on_tray_activated(self, reason) -> None:
         if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
@@ -914,6 +931,7 @@ class TrayApp(QObject):
 
     def _connect(self, worker) -> None:
         self._forget_in_use()  # a new worker: nothing has run on it yet
+        self._translator_used = ""
         # Connected before the worker thread starts, to bound methods of this UI-thread object.
         worker.ready.connect(self._on_ready)
         worker.failed.connect(self._on_failed)
@@ -931,6 +949,7 @@ class TrayApp(QObject):
         if hasattr(worker, "used"):
             worker.used.connect(self._on_used)
             worker.fallback.connect(self._on_fallback)
+            worker.translator_works.connect(self._on_translator_works)
         if hasattr(worker, "local_factory"):
             from app.factory import local_translator
 
@@ -1162,13 +1181,19 @@ class TrayApp(QObject):
     def _on_used(self, mode: str, ocr: str, translator: str) -> None:
         if not self._current() or mode not in MODES:
             return
-        before = self._ocr_used[mode], self._translator_used, self._translator_fallback
+        before = self._ocr_used[mode], self._translator_used
         self._ocr_used[mode] = ocr
-        if translator and self._stale_until is None:  # "": that job only read the screen
-            self._translator_used = translator
-            if self._translator_fallback is not None and self._translator_fallback[1] != translator:
-                self._translator_fallback = None  # the chosen translator works again
-        if before != (self._ocr_used[mode], self._translator_used, self._translator_fallback):  # Live reports all the time
+        if translator:  # "": that job only read the screen
+            self._translator_used = translator  # what the history names for the result that follows
+        if before != (self._ocr_used[mode], self._translator_used):  # Live reports all the time
+            self.refresh_window()
+
+    @Slot(str)
+    def _on_translator_works(self, name: str) -> None:
+        """The chosen translator really answered: what was said about its failure is over."""
+        fallback = self._translator_fallback
+        if self._current() and self._stale_until is None and fallback is not None and fallback[0] == name:
+            self._translator_fallback = None
             self.refresh_window()
 
     @Slot(str, str, str, str)
@@ -1242,8 +1267,7 @@ class TrayApp(QObject):
         job = self._one_shots.pop(job_id, None)
         if self._selected_accepts(job_id):
             self._close_overlays()
-            if why != SUPERSEDED:
-                self._capture_status(f"Lỗi dịch: {why}")
+            self._capture_status("" if why == SUPERSEDED else f"Lỗi dịch: {why}")
             return
         if job_id == self._set_game_job:  # e.g. a broken user glossary: the game was not applied, try again later
             self._worker_game = self._set_game_job = self._stale_until = None
@@ -1287,6 +1311,8 @@ class TrayApp(QObject):
         """Results from the previous press must not grab input or end up in the next capture."""
         self._region_job = self._fullscreen_job = None
         self._one_shots.clear()
+        if self._capture_message == TRANSLATING:
+            self._capture_message = ""
         self._selected_one_shot = self._selected_ticket = None
         self._selected_style_image = None
         for overlay in self._selected_overlays.values():
@@ -1969,7 +1995,6 @@ class TrayApp(QObject):
     def open_settings(self, use_live_profile: bool = False, key_provider: str = "") -> None:
         """`key_provider`: an online translator whose key (or server) the page shows at once, ready to be typed."""
         from app.secrets import KeyStore
-        from app.usage import Usage
 
         if self.window.child_page("settings") is not None:  # one settings page; what was typed there stays
             self.window.show_page("settings")
@@ -2001,7 +2026,7 @@ class TrayApp(QObject):
                                long_text_mode=self.config.overlay.long_text, style=p0.style)
         dialog = self._settings_factory(shown)
         if isinstance(dialog, SettingsDialog):
-            dialog.translator_picker.render(*self._translator_view(p0))
+            self._render_picker(dialog.translator_picker, p0)
             if key_provider:
                 dialog.show_provider(key_provider)
         if hasattr(dialog, "update_clicked"):
@@ -2038,7 +2063,9 @@ class TrayApp(QObject):
         if engine_changed or style_changed:
             self._close_overlays()
         if engine_changed:  # the status waits for the first result with the new key / server
-            self._translator_used, self._translator_fallback = "", None
+            self._translator_fallback = None
+        if v.delete_keys or v.delete_google_key:
+            self._stop_sending()  # nothing more with a deleted key; each game is sent to the worker again
         self.config.overlay.text_scale, self.config.overlay.opacity = v.text_scale, v.opacity
         self.config.overlay.long_text = v.long_text_mode
         scale_changed = v.ocr_scale != self.config.ocr.upscale
@@ -2070,7 +2097,7 @@ class TrayApp(QObject):
     def _forget_in_use(self) -> None:
         self._ocr_used = {mode: "" for mode in MODES}
         self._ocr_fallback.clear()
-        self._translator_used, self._translator_fallback, self._stale_until = "", None, None
+        self._translator_fallback, self._stale_until = None, None
 
     def _send_set_game(self, p: Profile) -> None:
         if self.worker is None or self._worker_game == p.id:

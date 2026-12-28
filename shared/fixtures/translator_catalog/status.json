@@ -6,7 +6,8 @@
   "fallback": "",
   "reason": "",
   "label": "Ngoại tuyến",
-  "note": ""
+  "note": "",
+  "line": "Dịch ngay trên máy, chữ không gửi đi đâu."
  },
  {
   "name": "online",
@@ -15,16 +16,78 @@
   "fallback": "",
   "reason": "",
   "label": "Trực tuyến · Gemini",
-  "note": ""
+  "note": "",
+  "line": "Chữ trong game được gửi tới Gemini."
  },
  {
-  "name": "online failed: the on-device model works in its place",
+  "name": "online failed: the on-device model works in its place, the next sentence is still sent",
   "kind": "online",
   "translator": "Gemini",
   "fallback": "opus-mt-en-vi",
   "reason": "không kết nối được",
   "label": "Tạm dùng ngoại tuyến",
-  "note": "Đang dùng opus-mt-en-vi. Gemini: không kết nối được."
+  "note": "Đang dùng opus-mt-en-vi. Gemini: không kết nối được. App vẫn thử gửi chữ tới Gemini ở câu sau; lỗi thì dịch trên máy.",
+  "line": "App vẫn thử gửi chữ tới Gemini ở câu sau; lỗi thì dịch trên máy."
+ },
+ {
+  "name": "a wrong key is tried again as well",
+  "kind": "online",
+  "translator": "Gemini",
+  "fallback": "opus-mt-en-vi",
+  "reason": "sai khóa API",
+  "label": "Tạm dùng ngoại tuyến",
+  "note": "Đang dùng opus-mt-en-vi. Gemini: sai khóa API. App vẫn thử gửi chữ tới Gemini ở câu sau; lỗi thì dịch trên máy.",
+  "line": "App vẫn thử gửi chữ tới Gemini ở câu sau; lỗi thì dịch trên máy."
+ },
+ {
+  "name": "this batch did not fit in what is left of the day, a shorter one may",
+  "kind": "online",
+  "translator": "Gemini",
+  "fallback": "opus-mt-en-vi",
+  "reason": "phần còn lại của giới hạn hôm nay không đủ",
+  "label": "Tạm dùng ngoại tuyến",
+  "note": "Đang dùng opus-mt-en-vi. Gemini: phần còn lại của giới hạn hôm nay không đủ. App vẫn thử gửi chữ tới Gemini ở câu sau; lỗi thì dịch trên máy.",
+  "line": "App vẫn thử gửi chữ tới Gemini ở câu sau; lỗi thì dịch trên máy."
+ },
+ {
+  "name": "daily limit: nothing is sent",
+  "kind": "online",
+  "translator": "Gemini",
+  "fallback": "opus-mt-en-vi",
+  "reason": "đã tới giới hạn hôm nay",
+  "label": "Tạm dùng ngoại tuyến",
+  "note": "Đang dùng opus-mt-en-vi thay cho Gemini. Hiện chưa gửi: đã tới giới hạn hôm nay.",
+  "line": "Hiện chưa gửi: đã tới giới hạn hôm nay."
+ },
+ {
+  "name": "no key: nothing is sent",
+  "kind": "online",
+  "translator": "Claude",
+  "fallback": "opus-mt-en-vi",
+  "reason": "chưa có khóa API",
+  "label": "Tạm dùng ngoại tuyến",
+  "note": "Đang dùng opus-mt-en-vi thay cho Claude. Hiện chưa gửi: chưa có khóa API.",
+  "line": "Hiện chưa gửi: chưa có khóa API."
+ },
+ {
+  "name": "no address: nothing is sent",
+  "kind": "online",
+  "translator": "Custom server",
+  "fallback": "opus-mt-en-vi",
+  "reason": "chưa có địa chỉ server",
+  "label": "Tạm dùng ngoại tuyến",
+  "note": "Đang dùng opus-mt-en-vi thay cho Custom server. Hiện chưa gửi: chưa có địa chỉ server.",
+  "line": "Hiện chưa gửi: chưa có địa chỉ server."
+ },
+ {
+  "name": "it cannot start: nothing is sent",
+  "kind": "online",
+  "translator": "Claude",
+  "fallback": "opus-mt-en-vi",
+  "reason": "không bật được",
+  "label": "Tạm dùng ngoại tuyến",
+  "note": "Đang dùng opus-mt-en-vi thay cho Claude. Hiện chưa gửi: không bật được.",
+  "line": "Hiện chưa gửi: không bật được."
  },
  {
   "name": "the chosen on-device model is not there yet: still offline",
@@ -33,6 +96,7 @@
   "fallback": "opus-mt-en-vi",
   "reason": "chưa tải xong",
   "label": "Ngoại tuyến",
-  "note": "Đang dùng opus-mt-en-vi. Tencent Hy-MT2-1.8B: chưa tải xong."
+  "note": "Đang dùng opus-mt-en-vi. Tencent Hy-MT2-1.8B: chưa tải xong.",
+  "line": "Dịch ngay trên máy, chữ không gửi đi đâu."
  }
 ]

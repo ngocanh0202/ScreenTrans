@@ -10,6 +10,8 @@ from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from app.pipeline import Pipeline
 from app.text.postprocess import postprocess, postprocess_screen
+from app.translate.base import ProviderError, Withdrawn
+from app.translate.providers import CANNOT_START, NO_KEY
 
 SUPERSEDED = "superseded"
 PipelineFactory = Callable[[Callable[[int, int], None]], Pipeline]
@@ -46,6 +48,12 @@ def _recognize(ocr, image, desktop: bool):
     return (screen_ocr or ocr.recognize)(image)
 
 
+def _choice(game: dict) -> tuple:
+    """What decides where the text of a set_game payload is sent."""
+    llm = game.get("llm") or {}
+    return game.get("provider") or "local", llm.get("model", ""), llm.get("url", "")
+
+
 def _paragraphs(lines, desktop: bool):
     return postprocess_screen(lines) if desktop else postprocess(lines)
 
@@ -69,6 +77,8 @@ class TranslationWorker(QObject):
     used = Signal(str, str, str)
     # (mode, wanted label, used label, reason): once until the reason changes or the wanted one works again
     fallback = Signal(str, str, str, str)
+    # (label) the chosen translator really answered: once after each set_game, and again after a fallback
+    translator_works = Signal(str)
     _wake = Signal()
 
     def __init__(self, factory: PipelineFactory):
@@ -82,6 +92,7 @@ class TranslationWorker(QObject):
         self._closed = threading.Event()
         self.helpers = None
         self._game: dict | None = None  # the last set_game payload
+        self._chosen: dict[str | None, tuple] = {}  # game -> _choice of its newest set_game, also a waiting one
         self._subtitles = None  # app.subtitles.Index of the game (set_game), or None
         self.local_factory: Callable[[str], object] | None = None  # model id -> a Marian translator (TrayApp)
         self._ocr_modes = {"one_shot": "auto", "live": "auto"}  # set_game; the Live one is read by the OCR thread
@@ -89,6 +100,7 @@ class TranslationWorker(QObject):
         self._fell_back: set[tuple[str, str, str]] = set()
         self._used_ocr = {mode: "" for mode in MODES}  # the last OCR label of each mode
         self._translator_fallback: tuple[str, str, str] | None = None  # (wanted, used, reason) as last reported
+        self._works_reported = False
         self.is_ready = False
         self.error: str | None = None
         self._wake.connect(self._process)
@@ -152,6 +164,8 @@ class TranslationWorker(QObject):
                 return
             if job.mode in CONTROL:
                 self._control.append(job)
+                if job.mode == "set_game":
+                    self._chosen[job.payload.get("game")] = _choice(job.payload)
                 old = None
             elif job.mode.startswith("live_"):
                 old, self._live_pending[job.mode] = self._live_pending.get(job.mode), job
@@ -160,6 +174,23 @@ class TranslationWorker(QObject):
         if old is not None:
             self.job_failed.emit(old.id, SUPERSEDED)
         self._wake.emit()
+
+    def stop_sending(self, game: str | None = None) -> None:
+        """Thread-safe: nothing more of this game (None: of any game) goes to an online translator until its next
+        set_game. The request in flight cannot be called back."""
+        with self._lock:
+            if game is None:
+                self._chosen.clear()
+            else:
+                self._chosen.pop(game, None)
+
+    def _check_wanted(self, job: Job, game: dict) -> None:
+        """Any thread, before each request of an online translator: Withdrawn once the user stopped Live or chose
+        another translator for the game."""
+        with self._lock:
+            chosen = self._chosen.get(game.get("game"))
+        if self._closed.is_set() or chosen != _choice(game) or (job.live_active and not job.live_active()):
+            raise Withdrawn
 
     def shutdown(self) -> None:
         """Stop accepting work and wake the OCR thread so it can release its engine."""
@@ -377,7 +408,7 @@ class TranslationWorker(QObject):
     def _forget_fallbacks(self) -> None:
         """A new game / new settings: the user may have fixed the cause, so a fallback is reported again."""
         self._fell_back.clear()
-        self._translator_fallback = None
+        self._translator_fallback, self._works_reported = None, False
 
     def _report_fallback(self, mode: str, wanted: str, got: str, reason: str) -> bool:
         """An OCR engine: once per (mode, engine)."""
@@ -391,7 +422,7 @@ class TranslationWorker(QObject):
     def _translator_fell_back(self, mode: str, wanted: str, got: str, reason: str) -> None:
         """The game's translator: the same for both modes, told again when the reason changes."""
         if self._translator_fallback != (wanted, got, reason):
-            self._translator_fallback = (wanted, got, reason)
+            self._translator_fallback, self._works_reported = (wanted, got, reason), False
             self.fallback.emit(mode, wanted, got, reason)
 
     def _report_used(self, mode: str, *, ocr: str = "", translator: str = "") -> None:
@@ -414,8 +445,10 @@ class TranslationWorker(QObject):
             local = getattr(getattr(translator, "local", None), "model_id", "") or label
             self._translator_fell_back(mode, label, local, why)
             return local
-        if self._translator_fallback is not None and self._translator_fallback[0] == label:
-            self._translator_fallback = None  # it works again: the next failure is news
+        replaced = self._translator_fallback is not None and self._translator_fallback[0] != label  # e.g. no key
+        if getattr(translator, "answered", True) and not self._works_reported and not replaced:
+            self._translator_fallback, self._works_reported = None, True  # the next failure is news
+            self.translator_works.emit(label)
         return label
 
     def _translator_label(self, provider: str | None) -> str:
@@ -447,7 +480,7 @@ class TranslationWorker(QObject):
             traceback.print_exc()
             self._pipeline.translator = local
             self.notice.emit(f"Không bật được {remote.NAMES[engine]} — dùng model trên máy.")
-            return "không bật được"
+            return CANNOT_START
 
     def _switch_remote(self, engine: str, llm: dict, game: str | None, local) -> str:
         import hashlib
@@ -466,7 +499,7 @@ class TranslationWorker(QObject):
             if engine not in self._no_key_noticed:
                 self._no_key_noticed.add(engine)
                 self.notice.emit(f"Chưa nhập key cho {remote.NAMES[engine]} — dùng model trên máy.")
-            return "chưa có khóa API"
+            return NO_KEY
         self._no_key_noticed.discard(engine)
         model, url = llm.get("model", ""), llm.get("url", "")
         limit = int(llm.get("daily_limit") or 50000)
@@ -480,11 +513,27 @@ class TranslationWorker(QObject):
         self._pipeline.translator = tr
         return ""
 
+    def _set_game(self, game: dict) -> None:
+        """Everything of the game before is gone first: a glossary that cannot be read must not leave its translator
+        (the text would still be sent), glossary or corrections in use. This game then runs without a glossary."""
+        from pathlib import Path
+
+        from app.glossary import Glossary
+
+        self._forget_fallbacks()
+        self._game = game
+        self._subtitles = game.get("subtitles")  # app.subtitles.Index of the game, or None
+        overrides = game.get("overrides", {})
+        self._pipeline.set_game(game.get("game"), Glossary([]), overrides)
+        ocr_modes = game.get("ocr_modes") or {"one_shot": game.get("ocr", "auto"), "live": "auto"}
+        self._ocr_modes = {mode: ocr_modes.get(mode, "auto") for mode in MODES}
+        self._use_ocr(self._ocr_modes["one_shot"])
+        glossary = Glossary.load(*(Path(g) for g in game.get("glossaries", [])))
+        self._pipeline.set_game(game.get("game"), glossary, overrides)
+
     def _run(self, job: Job) -> None:
         self.job_started.emit(job.id)
-        from app.translate.base import ProviderError
-
-        provider = None
+        provider, segments = None, []
         try:
             if job.mode == "correct":
                 for src, machine, fixed in job.payload.get("corrections", []):
@@ -497,19 +546,7 @@ class TranslationWorker(QObject):
                 self._prepare(job)
                 return
             if job.mode == "set_game":
-                self._forget_fallbacks()
-                from pathlib import Path
-
-                from app.glossary import Glossary
-
-                glossary = Glossary.load(*(Path(g) for g in job.payload.get("glossaries", [])))
-                self._pipeline.set_game(job.payload.get("game"), glossary, job.payload.get("overrides", {}))
-                self._subtitles = job.payload.get("subtitles")  # app.subtitles.Index of the game, or None
-                ocr_modes = job.payload.get("ocr_modes") or {"one_shot": job.payload.get("ocr", "auto"),
-                                                             "live": "auto"}
-                self._ocr_modes = {mode: ocr_modes.get(mode, "auto") for mode in MODES}
-                self._use_ocr(self._ocr_modes["one_shot"])
-                self._game = job.payload
+                self._set_game(job.payload)
                 self.job_done.emit(job.id, [])
                 return
             if job.mode == "live_ocr":
@@ -521,6 +558,8 @@ class TranslationWorker(QObject):
             provider = self._select_translator("live" if job.mode == "live_translate" else "one_shot")
             if hasattr(self._pipeline.translator, "timeout_s"):
                 self._pipeline.translator.timeout_s = 2.5 if job.mode == "live_translate" else 6.0
+            if hasattr(self._pipeline.translator, "before_request"):  # an online one
+                self._pipeline.translator.before_request = lambda game=self._game: self._check_wanted(job, game)
             if hasattr(self._pipeline.translator, "live"):
                 self._pipeline.translator.live = job.mode == "live_translate"
             if job.mode == "live_translate":
@@ -566,31 +605,42 @@ class TranslationWorker(QObject):
                 self.job_done.emit(job.id, prebuilt)
                 return
             if job.desktop:
-                segments = []
                 for start in range(0, len(paragraphs), 12):
                     segments.extend(self._pipeline.translate_paragraphs(paragraphs[start:start + 12]))
             elif job.mode == "fullscreen":
-                segments = []
                 for seg in self._pipeline.iter_segments(paragraphs):
                     segments.append(seg)
                     self.segment.emit(job.id, seg)
             else:
                 segments = self._pipeline.translate_paragraphs(paragraphs)
+        except Withdrawn:
+            self.job_failed.emit(job.id, SUPERSEDED)
+            return
         except ProviderError as error:
+            self._report_shown(job, provider, segments)
             if provider == "hy-mt" and job.mode == "live_translate" and (not job.live_active or job.live_active()):
                 self.notice.emit(str(error))
             self.job_failed.emit(job.id, str(error))
             return
         except Exception as e:
             traceback.print_exc()
+            self._report_shown(job, provider, segments)
             self.job_failed.emit(job.id, str(e) or type(e).__name__)
             return
         if provider and segments:
             self.provider_used.emit(job.id, provider)
+        self._report_one_shot(provider, segments)
+        self.job_done.emit(job.id, segments)
+
+    def _report_one_shot(self, provider: str | None, segments: list) -> None:
         if segments:
             self._report_used("one_shot", ocr=self._ocr_label(self._pipeline.ocr),
                               translator=self._report_translator("one_shot", provider))
-        self.job_done.emit(job.id, segments)
+
+    def _report_shown(self, job: Job, provider: str | None, segments: list) -> None:
+        """A screen that failed half way: the paragraphs already shown go to the history with their translator."""
+        if job.mode == "fullscreen" and not job.desktop:
+            self._report_one_shot(provider, segments)
 
     def _select_translator(self, mode: str) -> str | None:
         """The translator of the current game (the same for every mode; `mode` only names the job in a report)."""

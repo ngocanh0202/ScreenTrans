@@ -183,6 +183,11 @@ class KaggleClient(_HttpClient):
                 raise RemoteError("bad_reply", self.name, "không đọc được danh sách model của server") from None
         return self.chat_model
 
+    def prepare(self, timeout_s: float) -> None:
+        """What has to be asked before the text can be sent."""
+        if self.url and self.openai:
+            self._model(timeout_s)
+
     def complete(self, system: str, user: str, timeout_s: float, schema: dict | None = None,
                  max_tokens: int | None = None, images: list[bytes] = ()) -> str:
         if not self.url:

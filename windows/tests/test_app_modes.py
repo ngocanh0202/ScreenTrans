@@ -198,7 +198,7 @@ def test_another_game_forgets_what_the_last_one_used(app):
     app.worker.used.emit("one_shot", "Windows OCR", "Gemini")
     app.worker.fallback.emit("one_shot", "Gemini", "opus-mt-en-vi", "chưa có khóa API")
     app._send_set_game(Profile("other.exe"))
-    assert app._ocr_used["one_shot"] == app._translator_used == ""
+    assert app._ocr_used["one_shot"] == ""
     assert not app._ocr_fallback and app._translator_fallback is None
 
 

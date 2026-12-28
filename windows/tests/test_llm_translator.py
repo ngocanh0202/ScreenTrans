@@ -1,7 +1,10 @@
 """LlmTranslator: context, glossary, fallback, back-off, limit; and how the Pipeline uses it."""
+import io
 import json
+import threading
 from datetime import date
 
+import pytest
 from PIL import Image
 
 from app.cache import TranslationCache
@@ -351,3 +354,75 @@ def test_suggested_models_per_engine():
 
     for engine in ("gemini", "openai", "claude"):
         assert DEFAULT_MODELS[engine] in SUGGESTED_MODELS[engine] and len(SUGGESTED_MODELS[engine]) >= 3
+
+
+def test_a_batch_larger_than_what_is_left_of_the_day_is_not_the_limit(tmp_path):
+    """A shorter sentence may still be sent, so the app must not say that nothing is."""
+    tr, _, _ = make(tmp_path, limit=10)
+    assert tr.translate_ctx(["A far too long line."], {}) is None
+    assert tr.fallback_reason == "phần còn lại của giới hạn hôm nay không đủ"
+    assert tr.translate_ctx(["0123456789"], {}) is not None
+    assert tr.translate_ctx(["A."], {}) is None and tr.fallback_reason == "đã tới giới hạn hôm nay"
+
+
+def test_nothing_is_sent_once_the_text_is_not_wanted(tmp_path):
+    from app.translate.base import Withdrawn
+
+    c = FakeClient()
+    tr, _, _ = make(tmp_path, c)
+
+    def stop():
+        raise Withdrawn
+
+    tr.before_request = stop
+    with pytest.raises(Withdrawn):
+        tr.translate_ctx(["Hello."], {})
+    assert c.calls == [] and tr.usage.used() == 0
+
+
+def test_the_choice_is_asked_again_after_the_server_named_its_model(tmp_path):
+    """Custom server: the list of models is asked first; the text goes in the request after it."""
+    from app.translate.base import Withdrawn
+
+    c, wanted = FakeClient(), [True]
+    c.prepare = lambda timeout_s: wanted.clear()
+    tr, _, _ = make(tmp_path, c)
+
+    def check():
+        if not wanted:
+            raise Withdrawn
+
+    tr.before_request = check
+    with pytest.raises(Withdrawn):
+        tr.translate_ctx(["Hello."], {})
+    assert c.calls == []
+
+
+def test_a_request_that_never_started_in_time_is_not_sent_later(tmp_path):
+    c, go = FakeClient(), threading.Event()
+    answer = c.complete
+    c.complete = lambda *a: go.wait(5) and answer(*a)
+    clock = Clock()
+    tr, _, _ = make(tmp_path, c, clock=clock)
+    tr.timeout_s = 0.05
+    for i in range(4):  # two threads: the last two wait behind the first two
+        assert tr.translate_ctx([f"Line {i}."], {}) is None
+        clock.t += 60
+    go.set()
+    tr._pool.shutdown(wait=True)
+    assert len(c.calls) == 2
+
+
+def test_custom_server_names_its_model_before_the_text_is_sent(tmp_path):
+    from app.translate.remote import make_client
+
+    asked = []
+
+    def opener(request, timeout):
+        asked.append((request.method, request.data))
+        return io.BytesIO(b'{"data": [{"id": "some-model"}]}')
+
+    client = make_client("kaggle", "k", url="http://127.0.0.1:1/v1", opener=opener)
+    client.prepare(1.0)
+    client.prepare(1.0)
+    assert asked == [("GET", None)]  # asked once, and without any text
