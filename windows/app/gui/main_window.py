@@ -5,25 +5,20 @@ window: dialogs open as child pages inside it (push_page), never as windows stac
 """
 import json
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QIcon
-from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QMainWindow, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
-                               QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QFrame, QHBoxLayout, QLineEdit, QMainWindow,
+                               QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
-from app.gui.icons import outline_icon, tinted_icon
-from app.build_info import BUILD_VERSION
+from app.gui.home_page import HomePage, MainWindowState
+from app.gui.icons import outline_icon
 from app.gui.overlay import FONT
-from app.gui.settings_dialog import FILE as SETTINGS_FILE, OPACITIES, OVERLAY_STYLES, SCALES, save_settings
-from app.gui.theme import COLORS, NAV, SPACE
-from app.gui.widgets import (ElidedLabel, NavRail, Segmented, Stepper, TranslatorBadge, TranslatorPicker, plain_tooltip,
-                             stylesheet, wrapped_label)
-from app.gui.widgets import field as form_row
+from app.gui.settings_dialog import FILE as SETTINGS_FILE, save_settings
+from app.gui.theme import NAV, SPACE
+from app.gui.widgets import ElidedLabel, NavRail, stylesheet
 from app.gui.win32 import exclude_from_capture
-from app.translate.providers import TranslatorStatus
 
 FIRST_SIZE = QSize(1120, 720)  # logical pixels, like every size here: Qt applies the screen's scaling
 SMALLEST_SIZE = QSize(900, 600)
@@ -31,76 +26,24 @@ LARGEST_SIDE = 16384  # a saved side above this is a broken file, not a screen
 OVERHANG = 8  # the invisible borders of a snapped window may reach this far outside the screen
 
 
-@dataclass(frozen=True)
-class MainWindowState:
-    status: str
-    game: str
-    live_running: bool
-    live_scope: str        # "region" | "screen"
-    text_scale: float
-    opacity: float
-    ocr: str
-    ocr_scale: float
-    region_hotkey: str
-    fullscreen_hotkey: str
-    live_hotkey: str
-    edit_hotkey: str = ""
-    capture_enabled: bool = False
-    capture_label: str = ""
-    capture_kind: str = ""
-    style: str = "match"
-    loading: tuple[int, int] | None = None  # (done, total) MB; (0, 0) busy, progress unknown; None: idle
-    translators: tuple = ()                # translate.catalog.with_models rows: offline then online, with status
-    translator: tuple[str, str] = ("local", "")  # (provider, model) the game chose, the model spelled out
-    translator_kind: str = "offline"
-    translator_targets: dict = field(default_factory=dict)  # kind -> the translator its button leads to
-    translator_status: TranslatorStatus = TranslatorStatus("offline", "")  # what really translates
-    one_shot_ocr: str = "windows"
-    live_ocr: str = "windows"
-    in_use_ocr: dict = field(default_factory=dict)  # mode -> OCR really used (" — <reason>" on a fallback)
-    subtitles: str = ""    # the game's ready subtitles in one line ("" = none: everything goes to the translator)
-
-
-class _ToolButton(QPushButton):
-    """A tool button whose label is elided to its width (a long model name never widens the window)."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.full_text = ""
-
-    def set_full_text(self, text: str) -> None:
-        self.full_text = text
-        self._elide()
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        self._elide()
-
-    def _elide(self) -> None:
-        width = max(self.width() - 24, 40)
-        self.setText(self.fontMetrics().elidedText(self.full_text, Qt.ElideRight, width))
+HOME_SIGNALS = ("select_source", "translate_selected", "toggle_live", "select_live_region", "retry", "open_entry",
+                "translator_chosen", "live_scope_changed", "ocr_changed", "style_changed", "scale_changed")
 
 
 class MainWindow(QMainWindow):
-    translate_region = Signal()
-    translate_fullscreen = Signal()
-    toggle_live = Signal()
-    select_live_region = Signal()
-    edit_last = Signal()
-    open_settings = Signal()
-    edit_terms = Signal()
-    open_subtitles = Signal()
-    open_data_dir = Signal()
-    update_clicked = Signal()
-    quit_requested = Signal()
-    scale_changed = Signal(float)
-    opacity_changed = Signal(float)
-    style_changed = Signal(str)
-    ocr_changed = Signal(str, str)    # mode ("one_shot" | "live"), engine
-    live_scope_changed = Signal(str)
+    # HOME_SIGNALS: what the home page asks for (see HomePage), passed on
     select_source = Signal()
     translate_selected = Signal()
-    translator_chosen = Signal(str, str)  # provider, model: the user asked for this translator
+    toggle_live = Signal()
+    select_live_region = Signal()
+    retry = Signal()
+    open_entry = Signal(object)
+    translator_chosen = Signal(str, str)
+    live_scope_changed = Signal(str)
+    ocr_changed = Signal(str, str)
+    style_changed = Signal(str)
+    scale_changed = Signal(float)
+
     visibilityChanged = Signal(bool)
     page_requested = Signal(str)      # a menu entry (theme.NAV id) was chosen: fill its page, or open it
 
@@ -131,154 +74,13 @@ class MainWindow(QMainWindow):
         columns.addWidget(self.nav)
         columns.addWidget(self.stack, 1)
         self.setCentralWidget(frame)
-        self.home = self._build_home(ocr_options)
+        self.home = HomePage(ocr_options)
+        for name in HOME_SIGNALS:
+            getattr(self.home, name).connect(getattr(self, name))
         self.set_page("home", self.home)
         self._show_top()
         self.setStyleSheet(stylesheet())
         QApplication.instance().installEventFilter(self)
-
-    def _build_home(self, ocr_options: list[tuple[str, str, bool]]) -> QScrollArea:
-        """The controls of the old window, as they were, until the new home page takes their place."""
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # everything shrinks to the window width
-        content = QWidget()
-        content.setObjectName("content")
-        scroll.setWidget(content)
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(SPACE["xl"], SPACE["l"], SPACE["xl"], SPACE["l"])
-        layout.setSpacing(SPACE["l"])
-
-        # ---- header: what the app is doing, for which game -------------------------------------------
-        header = QHBoxLayout()
-        header.setContentsMargins(0, 0, 0, 0)
-        title = QLabel("ScreenTrans")
-        title.setObjectName("title")
-        self.version_label = QLabel(BUILD_VERSION)
-        self.version_label.setObjectName("muted")
-        self.version_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        header.addWidget(title)
-        header.addStretch(1)
-        header.addWidget(self.version_label)
-        self.status_label = wrapped_label("status")
-        self.game_label = ElidedLabel()
-        self.game_label.setObjectName("muted")
-        layout.addLayout(header)
-        layout.addWidget(self.status_label)
-        self.translator_badge = TranslatorBadge()
-        self.loading_bar = QProgressBar()  # model download, model load, OCR start: right under the status line
-        self.loading_bar.setTextVisible(False)
-        self.loading_bar.setFixedHeight(6)
-        self.loading_bar.hide()
-        layout.addWidget(self.loading_bar)
-        layout.addWidget(self.translator_badge)
-
-        capture = self._card(layout, "Nguồn chụp và phạm vi")
-        self.capture_group = capture.parentWidget()
-        capture.addWidget(self.game_label)
-        self.source_button = QPushButton("Chọn nguồn chụp…")
-        self.source_button.setIcon(outline_icon("capture"))
-        self.source_button.clicked.connect(self.select_source.emit)
-        capture.addWidget(self.source_button)
-        self.source_button.hide()
-        self.scope_choice = Segmented([("region", "Vùng"), ("screen", "Cả màn hình")])
-        self.scope_choice.changed.connect(self.live_scope_changed.emit)
-        self.select_region_button = QPushButton("Chọn vùng Live…")
-        self.select_region_button.setIcon(outline_icon("region"))
-        self.select_region_button.setMinimumHeight(34)
-        self.select_region_button.clicked.connect(self.select_live_region.emit)
-        capture.addWidget(form_row("Phạm vi dịch", self.scope_choice))
-        capture.addWidget(self.select_region_button)
-
-        translation = self._card(layout, "Dịch màn hình")
-        self.translation_group = translation.parentWidget()
-        self.region_button = self._action("", self.translate_region.emit, "primary")
-        self.region_button.setIcon(outline_icon("region", on_primary=True))
-        self.fullscreen_button = self._action("", self.translate_fullscreen.emit)
-        self.fullscreen_button.setIcon(outline_icon("screen"))
-        translation.addLayout(self._pair(self.region_button, self.fullscreen_button))
-        self.translate_button = self._action("Dịch một lần", self.translate_selected.emit, "primary")
-        self.translate_button.setIcon(outline_icon("translate", on_primary=True))
-        translation.addWidget(self.translate_button)
-        self.translate_button.hide()
-        self.live_button = self._action("", self.toggle_live.emit, "live")
-        self.live_button.setIcon(outline_icon("live"))
-        translation.addWidget(self.live_button)
-
-        self.translator_picker = TranslatorPicker()
-        for asked in (self.translator_picker.chosen, self.translator_picker.setup_requested):
-            asked.connect(self.translator_chosen)  # the app opens the place where a translator is set up itself
-        self._card(layout, "Bộ dịch").addWidget(self.translator_picker)
-
-        # ---- one row per mode: what the user chose, and right under it what really runs -------------------
-        self.in_use_labels: dict[str, QLabel] = {}
-        ocr = self._card(layout, "Nhận diện chữ (OCR)", "Bỏ sót chữ nhỏ? Tăng “Độ nhận diện chữ” trong Cài đặt.")
-        self.engine_group = ocr.parentWidget()
-        self.one_shot_ocr_combo, self.live_ocr_combo = QComboBox(), QComboBox()
-        self.live_ocr_warning = wrapped_label("warning")
-        self.live_ocr_warning.setText("Chậm khoảng 5 giây mỗi lượt đọc trên CPU, Live sẽ trễ so với lời thoại.")
-        self.live_ocr_warning.hide()
-        for mode, combo, caption in (("one_shot", self.one_shot_ocr_combo, "Dịch một lần"),
-                                     ("live", self.live_ocr_combo, "Live")):
-            combo.setAccessibleName(f"Bộ OCR cho {caption}")
-            for engine, label, ok in ocr_options:
-                combo.addItem(label, engine)
-                combo.model().item(combo.count() - 1).setEnabled(ok)
-            combo.currentIndexChanged.connect(lambda index, mode=mode, combo=combo: self._ocr_selected(mode, combo, index))
-            notes = (self.live_ocr_warning,) if mode == "live" else ()
-            ocr.addWidget(form_row(caption, combo, *notes, self._in_use(mode)))
-            combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)  # long names never widen
-            combo.setMinimumContentsLength(12)
-
-        subs = self._card(layout, "Phụ đề dịch sẵn", "Đoạn có trong file phụ đề của game hiện bản dịch sẵn, "
-                                                       "không gọi bộ dịch.")
-        self.subtitles_label = wrapped_label()
-        self.subtitles_button = self._tool(self.open_subtitles.emit)
-        self._set_tool(self.subtitles_button, "Phụ đề…", icon=outline_icon("notes"))
-        subs.addWidget(self.subtitles_label)
-        subs.addWidget(self.subtitles_button)
-
-        # ---- Công cụ ----------------------------------------------------------------------------------
-        tools_box = self._card(layout, "Công cụ")
-        tools = QGridLayout()
-        tools.setSpacing(6)
-        self.terms_button = self._tool(self.edit_terms.emit)
-        self._set_tool(self.terms_button, "Thuật ngữ", icon=outline_icon("terms"))
-        self.edit_button = self._tool(self.edit_last.emit)
-        for i, button in enumerate((self.terms_button, self.edit_button)):
-            tools.addWidget(button, i // 2, i % 2)
-        tools_box.addLayout(tools)
-
-        display = self._card(layout, "Hiển thị", "100% theo cỡ chữ gốc. Chọn cách xử lý bản dịch dài trong Cài đặt.")
-        self.scale_stepper = Stepper(SCALES, self.scale_changed.emit)
-        self.opacity_stepper = Stepper(OPACITIES, self.opacity_changed.emit)
-        self.style_combo = QComboBox()
-        for value, label in OVERLAY_STYLES:
-            self.style_combo.addItem(label, value)
-        self.style_combo.activated.connect(lambda index: self.style_changed.emit(self.style_combo.itemData(index)))
-        for caption, control in (("Kiểu bản dịch", self.style_combo), ("Cỡ chữ", self.scale_stepper),
-                                 ("Độ tối nền", self.opacity_stepper)):
-            display.addWidget(form_row(caption, control))
-
-        layout.addStretch(1)
-        footer = QHBoxLayout()
-        self.data_button = QPushButton("Dữ liệu")
-        self.data_button.setIcon(outline_icon("data"))
-        self.data_button.clicked.connect(self.open_data_dir.emit)
-        self.settings_button = QPushButton("Cài đặt đầy đủ")
-        self.settings_button.setIcon(outline_icon("settings"))
-        self.settings_button.clicked.connect(self.open_settings.emit)
-        self.quit_button = QPushButton("Thoát")
-        self.quit_button.setIcon(outline_icon("power"))
-        self.quit_button.setAccessibleName("Thoát")
-        self.quit_button.clicked.connect(self.quit_requested.emit)
-        for button in (self.data_button, self.settings_button, self.quit_button):
-            button.setObjectName("link")
-            footer.addWidget(button)
-        self.quit_button.setProperty("danger", True)
-        layout.addLayout(footer)
-        return scroll
 
     def eventFilter(self, watched, event):
         """Wheel over a value control scrolls its page instead of silently changing the setting."""
@@ -416,68 +218,7 @@ class MainWindow(QMainWindow):
         self._placed = True
 
     def render(self, state: MainWindowState) -> None:
-        """Replace every visible value from the controller's snapshot, without echoing change signals."""
-        watched = (self, self.one_shot_ocr_combo, self.live_ocr_combo)
-        previous = [widget.blockSignals(True) for widget in watched]
-        try:
-            self.translator_picker.render(state.translators, state.translator, state.translator_kind,
-                                          state.translator_targets, state.translator_status)
-            self.translator_badge.show_status(state.translator_status)
-            self.status_label.setText(state.status)
-            self.status_label.setToolTip(plain_tooltip(state.status))
-            self.subtitles_label.setText(state.subtitles or "Chưa có (dùng bộ dịch)")
-            self.subtitles_label.setToolTip(plain_tooltip(state.subtitles))
-            if state.loading is not None:
-                done, total = state.loading
-                self.loading_bar.setRange(0, max(total, 0))  # 0..0: Qt's busy indicator
-                self.loading_bar.setValue(min(max(done, 0), total) if total > 0 else 0)
-            self.loading_bar.setVisible(state.loading is not None)
-            self.game_label.setText(state.capture_label if state.capture_enabled else f"Game: {state.game or '—'}")
-            self.source_button.setVisible(state.capture_enabled)
-            self.translate_button.setVisible(state.capture_enabled)
-            self.region_button.setVisible(not state.capture_enabled)
-            self.fullscreen_button.setVisible(not state.capture_enabled)
-            whole = {"window": "Toàn cửa sổ", "monitor": "Toàn màn hình"}.get(state.capture_kind, "Dịch toàn bộ")
-            self.scope_choice.buttons["screen"].setText(whole if state.capture_enabled else "Cả màn hình")
-            self.scope_choice.buttons["region"].setText("Dịch vùng" if state.capture_enabled else "Vùng")
-            self.select_region_button.setText("Chọn vùng dịch…" if state.capture_enabled else "Chọn vùng Live…")
-            self.region_button.setText(f"Dịch vùng\n{state.region_hotkey}")
-            self.fullscreen_button.setText(f"Toàn màn hình\n{state.fullscreen_hotkey}")
-            live_action = "Dừng Live" if state.live_running else "Bật Live"
-            live_scope = (whole if state.capture_enabled else "Cả màn hình") if state.live_scope == "screen" else "Vùng"
-            self.live_button.setText(f"{live_action} · {live_scope}\n{state.live_hotkey}")
-            green = COLORS["success_text"]  # like the label beside it
-            self.live_button.setIcon(tinted_icon("stop", green, green) if state.live_running else outline_icon("live"))
-            self.live_button.setProperty("running", state.live_running)
-            self.scope_choice.set_value("screen" if state.live_scope == "screen" else "region")
-            # Disable "Chọn vùng Live" when live scope is "screen" (full screen)
-            self.select_region_button.setEnabled(state.capture_enabled or state.live_scope != "screen")
-            self.scale_stepper.set_value(state.text_scale)
-            self.opacity_stepper.set_value(state.opacity)
-            self.style_combo.setCurrentIndex(max(0, self.style_combo.findData(state.style)))
-            for mode, combo, engine in (("one_shot", self.one_shot_ocr_combo, state.one_shot_ocr),
-                                        ("live", self.live_ocr_combo, state.live_ocr)):
-                combo.setCurrentIndex(max(0, combo.findData(engine)))
-                self._show_in_use(mode, state.in_use_ocr.get(mode, ""))
-            self.live_ocr_warning.setVisible(state.live_ocr == "rapid")
-            self._set_tool(self.edit_button, "Sửa bản dịch", state.edit_hotkey, icon=outline_icon("edit"))
-            self.live_button.style().unpolish(self.live_button)  # its look depends on "running"
-            self.live_button.style().polish(self.live_button)
-        finally:
-            for widget, blocked in zip(watched, previous):
-                widget.blockSignals(blocked)
-
-    def _in_use(self, mode: str) -> QLabel:
-        label = wrapped_label("muted")
-        label.hide()
-        self.in_use_labels[mode] = label
-        return label
-
-    def _show_in_use(self, mode: str, text: str) -> None:
-        label = self.in_use_labels[mode]
-        label.setText(f"Đang dùng: {text}" if text else "")
-        label.setToolTip(plain_tooltip(text))
-        label.setVisible(bool(text))
+        self.home.render(state)
 
     # ---- the menu and its pages ----------------------------------------------------------------------------
     def set_page(self, page: str, widget: QWidget) -> None:
@@ -576,55 +317,3 @@ class MainWindow(QMainWindow):
     def show_update(self, text: str | None) -> None:
         """Update button lives in Settings now; kept for caller compatibility."""
         return
-
-    # ---- building blocks ---------------------------------------------------------------------------------
-    def _card(self, parent_layout: QVBoxLayout, title: str, hint: str = "") -> QVBoxLayout:
-        card = QFrame()
-        card.setObjectName("card")
-        box = QVBoxLayout(card)
-        box.setContentsMargins(0, SPACE["m"], 0, 0)
-        box.setSpacing(SPACE["s"])
-        heading = QLabel(title)
-        heading.setObjectName("section")
-        box.addWidget(heading)
-        if hint:
-            note = wrapped_label("muted")
-            note.setText(hint)
-            box.addWidget(note)
-        parent_layout.addWidget(card)
-        return box
-
-    def _action(self, text: str, slot, role: str = "") -> QPushButton:
-        button = QPushButton(text)
-        button.setProperty("action", True)
-        button.setProperty("role", role)
-        button.setMinimumHeight(52)
-        button.clicked.connect(slot)
-        return button
-
-    def _tool(self, slot) -> "_ToolButton":
-        button = _ToolButton()
-        button.setProperty("tool", True)
-        button.setMinimumHeight(40)
-        button.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)  # long model names are elided, not widening
-        button.clicked.connect(slot)
-        return button
-
-    @staticmethod
-    def _set_tool(button: "_ToolButton", text: str, hotkey: str = "", icon=None) -> None:
-        button.set_full_text(text)
-        button.setToolTip(f"{text} ({hotkey})" if hotkey else text)
-        if icon is not None:
-            button.setIcon(icon)
-
-    @staticmethod
-    def _pair(first: QWidget, second: QWidget) -> QHBoxLayout:
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        row.addWidget(first, 1)
-        row.addWidget(second, 1)
-        return row
-
-    def _ocr_selected(self, mode: str, combo: QComboBox, index: int) -> None:
-        if index >= 0:
-            self.ocr_changed.emit(mode, str(combo.itemData(index)))

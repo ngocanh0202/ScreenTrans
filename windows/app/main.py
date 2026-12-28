@@ -23,10 +23,10 @@ from app.config import Config, load_config
 from app.glossary import COMMON_GLOSSARY, Glossary, games_dir
 from app.gui.floating_button import FloatingButton
 from app.gui.fullscreen import FullscreenOverlay
+from app.gui.home_page import RECENT, MainWindowState
 from app.gui.hotkeys import HotkeyManager
-from app.gui.subtitles_page import summary as subtitle_summary
 from app.gui.live_overlay import AreaOverlay, DesktopAreaOverlay
-from app.gui.main_window import MainWindow, MainWindowState
+from app.gui.main_window import MainWindow
 from app.gui.overlay import ResultOverlay, physical_to_logical, screen_for_physical, source_is_covered
 from app.gui.theme import MENU_STYLE, SPACE
 from app.gui.selector import RegionSelector
@@ -45,7 +45,7 @@ from app.gui.settings_dialog import (
     LONG_TEXT_MODES, OPACITIES, SCALES, SettingsDialog, SettingsValues, load_settings, save_settings,
 )
 from app.gui.foreground import current_game, game_window, window_at as window_at_point
-from app.history import HistoryStore
+from app.history import Entry, HistoryStore
 from app.pipeline import sentence_segments
 from app.profiles import DEFAULT_ID, Profile, ProfileStore, _rel, to_rel
 from app.process_lifecycle import HelperProcesses, remaining_ms
@@ -73,6 +73,7 @@ CAPTURE_DELAY_MS = 80  # let the selector shade disappear from the screen before
 QUIT_WAIT_MS = 3000
 LOADING = "Đang tải model…"
 TRANSLATING = "Đang dịch…"
+ONE_SHOT_STOPPED = "Đã dừng lần dịch vì bộ dịch vừa đổi."
 
 
 def start_apply(plan) -> bool:
@@ -306,27 +307,24 @@ class TrayApp(QObject):
         options = [(e.name, e.label + ("" if engines.available(e.name) else " — chưa cài"), engines.available(e.name))
                    for e in engines.WINDOWS]
         self.window = MainWindow(app_icon(), options, data_dir=self._data_dir())
-        self.window.translate_region.connect(lambda: self._run_from_window(self.translate_region))
-        self.window.translate_fullscreen.connect(lambda: self._run_from_window(self.translate_fullscreen))
         self.window.select_source.connect(self._choose_source)
         self.window.translate_selected.connect(lambda: self._run_from_window(self._translate_selected))
         self.window.translator_chosen.connect(self.select_translator)
         self.window.toggle_live.connect(lambda: self._run_from_window(self.toggle_live))
-        self.window.open_settings.connect(self.open_window_settings)
-        self.window.edit_terms.connect(self.edit_terms)
-        self.window.open_data_dir.connect(self._open_data_dir)
-        self.window.quit_requested.connect(self.quit)
-        self.window.update_clicked.connect(self._on_update_clicked)
         self.window.select_live_region.connect(lambda: self._run_from_window(self.select_live_region))
-        self.window.edit_last.connect(self.edit_last)
-        self.window.open_subtitles.connect(lambda: self.open_subtitles())
+        self.window.retry.connect(self.restart_worker)
+        self.window.open_entry.connect(self._open_entry)
         self.window.live_scope_changed.connect(self.set_window_scope)
         self.window.scale_changed.connect(self.set_text_scale)
-        self.window.opacity_changed.connect(self.set_opacity)
         self.window.style_changed.connect(self.set_style)
         self.window.ocr_changed.connect(self.select_ocr)
         self.window.page_requested.connect(self._on_page_requested)
         self._build_history()
+        self._recent_id = ""  # the game whose sentences the home page shows
+        self._recent_timer = QTimer(self, singleShot=True, interval=self.RECENT_AFTER_MS)
+        self._recent_timer.timeout.connect(self._refresh_recent)
+        self.history_changed.connect(self._on_history_changed)
+        self.window.visibilityChanged.connect(lambda visible: self._refresh_recent())
         self.window.visibilityChanged.connect(self._on_window_visibility_changed)
         self._floating_button: FloatingButton | None = None
         if getattr(self.config, "floating_button", True):
@@ -336,8 +334,37 @@ class TrayApp(QObject):
         QApplication.instance().applicationStateChanged.connect(self._on_application_state)
         self.refresh_window()
 
+    # ---- "Vừa dịch" on the home page ------------------------------------------------------------------
+    RECENT_AFTER_MS = 200  # sentences that come close together are one refresh
+
+    def _recent(self, p: Profile, has_source: bool) -> tuple[tuple[Entry, ...], str]:
+        """(sentences, game's name): the game of the window; without a source the game played last."""
+        self._recent_id = p.id if has_source else next(iter(self.history.games()), "")
+        if not self._recent_id:
+            return (), ""
+        shown = p if has_source else self.profiles.get_or_default(self._recent_id)
+        return tuple(self.history.entries(self._recent_id)[:RECENT]), shown.name or shown.id
+
+    def _on_history_changed(self, game: str) -> None:
+        if game == self._recent_id or not self._recent_id:
+            if not self._recent_timer.isActive():  # not started again: a steady stream must not postpone it
+                self._recent_timer.start()
+
+    def _refresh_recent(self) -> None:
+        if self.window.isVisible():  # Live adds sentences all the time: a hidden window catches up when it is shown
+            has_source = self.selected_capture is not None and self.selected_capture.source is not None
+            self.window.home.show_recent(*self._recent(self._window_profile(), has_source), has_source)
+
+    def _open_entry(self, entry: Entry) -> None:
+        """A recent sentence was clicked: the history of its game, with that sentence chosen."""
+        self.window.show_page("history")
+        self._history_id = entry.game
+        self._refresh_history()
+        self._history_list.select(entry)
+
     def _build_history(self) -> None:
         """The history of the current game, read-only for now."""
+        self._history_id = ""  # the game it shows; "": the one of the window
         self._history_list = SentenceList()
         self._history_empty = EmptyState("Chưa có câu nào", "Câu đã dịch của game này sẽ hiện ở đây. "
                                          "Lịch sử chỉ nằm trên máy này.", "Về Trang chính")
@@ -361,7 +388,7 @@ class TrayApp(QObject):
     def _refresh_history(self) -> None:
         if not self.window.isVisible() or self.window.current_page() != "history":
             return  # Live adds sentences all the time: only a list somebody sees is worth filling
-        p = self._window_profile()
+        p = self._game_profile(self._history_id) if self._history_id else self._window_profile()
         entries = self.history.entries(p.id)
         self._history_game.setText(p.name or p.id)
         self._history_list.set_entries(entries)
@@ -370,6 +397,7 @@ class TrayApp(QObject):
 
     def _on_page_requested(self, page: str) -> None:
         """A menu entry was chosen: its page is filled, or (until it has one) its dialog opens."""
+        self._history_id = ""
         handlers = {"history": self._refresh_history, "terms": self.edit_terms, "subtitles": self.open_subtitles,
                     "models": self.open_models, "settings": self.open_window_settings}
         if page in handlers:
@@ -419,21 +447,22 @@ class TrayApp(QObject):
         if self._loading is not None:  # bytes -> whole MB for the bar; (0, 0) stays busy
             bar = (round(self._loading[0] / 1e6), round(self._loading[1] / 1e6))
         status = self.status_action.text() if bar is not None else self._capture_message or self.status_action.text()
-        index = self._subtitle_index(p.id) if p.id != DEFAULT_ID else None
+        if live_running and status == loading.READY:
+            status = "Live đang chạy"
+        source_state = "" if source is None else {"ready": "live", "expired": "lost"}.get(selected.status, "waiting")
+        recent, recent_game = self._recent(p, source is not None)
         rows, choice, choice_kind, targets = self._translator_view(p)
         return MainWindowState(
-            subtitles=subtitle_summary(index.file) if index is not None else "",
-            status=status, game=p.name or p.id, loading=bar,
+            status=status, game=p.name or p.id, loading=bar, can_retry=self.retry_action.isVisible(),
             live_running=live_running,
             live_scope=("screen" if selected.scope == "whole" else "region") if selected is not None else p.scope,
-            style=self._window_profile().style,
-            text_scale=self.config.overlay.text_scale,
-            opacity=self.config.overlay.opacity, ocr=p.ocr_for("one_shot") if p.ocr_for("one_shot") != "auto" else "windows",
-            ocr_scale=self.config.ocr.upscale,
+            style=p.style, text_scale=self.config.overlay.text_scale,
             region_hotkey=display_combo(hk.translate_region), fullscreen_hotkey=display_combo(hk.translate_fullscreen),
-            live_hotkey=display_combo(hk.toggle_live), edit_hotkey=display_combo(hk.edit_last),
-            capture_enabled=selected is not None, capture_kind=source.kind if source else "",
-            capture_label=source.label if source else "Chưa chọn nguồn chụp",
+            live_hotkey=display_combo(hk.toggle_live),
+            capture_kind=source.kind if source else "", capture_label=source.label if source else "",
+            source_state=source_state,
+            needs_region=source is not None and selected.scope == "region" and not selected.regions,
+            recent=recent, recent_game=recent_game,
             translators=tuple(rows), translator=choice, translator_kind=choice_kind, translator_targets=targets,
             translator_status=self.translator_status(p),
             one_shot_ocr=self._ocr_choice(p, "one_shot"), live_ocr=self._ocr_choice(p, "live"),
@@ -632,11 +661,14 @@ class TrayApp(QObject):
         if p.id in (self._window_profile().id, self._worker_game):
             self._translator_fallback = None
             self._worker_game = None
+            stopped = bool(self._one_shots)
             self._close_overlays()
             if self._selected_live or (self.live is not None and self.live.running):
                 self._restart_live()
             else:
                 self._send_set_game(p)
+            if stopped:
+                self._capture_status(ONE_SHOT_STOPPED)
         self.refresh_window()
 
     def _stop_sending(self, game: str | None = None) -> None:
@@ -893,6 +925,9 @@ class TrayApp(QObject):
             self._thread.quit()
             # keep the old worker alive until its thread ends; its signals are ignored (see _current)
             self._retired.append((self._thread, self.worker))
+            self._one_shots.clear()  # their results are never shown
+            if self._capture_message == TRANSLATING:
+                self._capture_message = ""
         self.ready, self.error = False, None
         # the retired worker's prepares never report back; the new one has loaded nothing yet
         self._loading, self._prepare_jobs, self._prepared = None, {}, set()

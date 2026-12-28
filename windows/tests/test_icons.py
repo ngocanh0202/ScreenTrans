@@ -67,10 +67,9 @@ SHAPE_TAGS = {"path", "rect", "polygon", "circle", "ellipse", "line", "polyline"
 ROOT = Path(__file__).resolve().parents[2]
 EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿⬀-⯿️]")
 STATE = MainWindowState(
-    status="Sẵn sàng", game="Reverse: 1999",
-    live_running=True, live_scope="region", text_scale=1.0, opacity=0.9,
-    ocr="windows", ocr_scale=1.0, region_hotkey="Ctrl+Alt+T",
-    fullscreen_hotkey="Ctrl+Alt+F", live_hotkey="Ctrl+Alt+L", edit_hotkey="Ctrl+Alt+E",
+    status="Sẵn sàng", game="Lantern Road", source_state="live",
+    live_running=True, live_scope="region", text_scale=1.0,
+    region_hotkey="Ctrl+Alt+T", fullscreen_hotkey="Ctrl+Alt+F", live_hotkey="Ctrl+Alt+L",
 )
 OCR_OPTIONS = [("windows", "Windows OCR", True)]
 
@@ -160,13 +159,9 @@ def test_main_window_buttons_all_have_icons(qtbot):
     window = MainWindow(QIcon(), OCR_OPTIONS)
     qtbot.addWidget(window)
     window.render(STATE)
-    for button in (window.region_button, window.fullscreen_button, window.live_button,
-                   window.select_region_button, window.source_button, window.translate_button,
-                   window.terms_button, window.edit_button,
-                   window.data_button,
-                   window.settings_button, window.quit_button,
-                   window.scale_stepper.up, window.scale_stepper.down,
-                   window.opacity_stepper.up, window.opacity_stepper.down):
+    home = window.home
+    for button in (home.start_button, home.translate_button, home.live_button, home.retry_button, home.source_button,
+                   home.select_region_button, home.scale_stepper.up, home.scale_stepper.down, *window.nav.buttons.values()):
         assert not button.icon().isNull(), button.text()
 
 
@@ -174,10 +169,10 @@ def test_live_button_switches_between_play_and_stop(qtbot):
     window = MainWindow(QIcon(), OCR_OPTIONS)
     qtbot.addWidget(window)
     window.render(STATE)
-    assert _image(window.live_button.icon()) == _image(
+    assert _image(window.home.live_button.icon()) == _image(
         tinted_icon("stop", COLORS["success_text"], COLORS["success_text"]))  # as green as its label
     window.render(MainWindowState(**{**STATE.__dict__, "live_running": False}))
-    assert _image(window.live_button.icon()) == _image(outline_icon("live"))
+    assert _image(window.home.live_button.icon()) == _image(outline_icon("live"))
 
 
 def test_button_labels_have_no_emoji_or_glyph_icons(qtbot):
@@ -212,7 +207,7 @@ def test_primary_action_buttons_use_a_dark_icon(qtbot):
     window = MainWindow(QIcon(), OCR_OPTIONS)
     qtbot.addWidget(window)
     window.render(STATE)
-    for button in (window.region_button, window.translate_button):
+    for button in (window.home.start_button, window.home.translate_button):
         assert _dominant_opaque_colour(_image(button.icon())) == "#121212", button.text()
     dialog = SettingsDialog(SettingsValues(1.0))
     qtbot.addWidget(dialog)

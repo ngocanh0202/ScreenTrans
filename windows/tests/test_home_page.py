@@ -1,0 +1,679 @@
+"""The home page: what it says, what its controls ask for, and that it stays whole at every size and with every text."""
+import itertools
+from dataclasses import replace
+
+import pytest
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt
+from PySide6.QtGui import QIcon, QWheelEvent
+from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QPushButton, QScrollArea
+
+from app.gui import theme
+from app.gui.main_window import MainWindow, MainWindowState
+from app.gui.widgets import plain_tooltip
+from app.history import Entry
+from app.translate.catalog import CatalogItem
+from app.translate.providers import TranslatorStatus
+from test_app import SEGS, _app, _committed_source, _selected_monitor_live, FakeCaptureBackend
+
+CATALOG = (
+    CatalogItem("local", "opus-mt-en-vi", "offline", "opus-mt-en-vi", "installed", "Đã tải · Đang dùng", True),
+    CatalogItem("local", "vinai-en2vi", "offline", "vinai-en2vi", "missing", "Chưa tải · 300 MB"),
+    CatalogItem("hy-mt", "", "offline", "Tencent Hy-MT2-1.8B", "downloading", "Đang tải 40%"),
+    CatalogItem("gemini", "gemini-3.8-flash", "online", "Gemini · gemini-3.8-flash", "no_key", "Chưa có khóa API"),
+)
+RECENT = tuple(Entry(float(10 - i), "lantern", source, translation) for i, (source, translation) in enumerate((
+    ("The bridge is out. We'll have to take the forest road.", "Cây cầu sập rồi. Ta phải đi đường rừng thôi."),
+    ("Nobody walks that road after dark.", "Không ai đi đường đó sau khi trời tối đâu."),
+    ("Then we leave before sunset.", "Vậy thì ta đi trước lúc mặt trời lặn."),
+    ("Take my lantern. You'll need it.", "Cầm đèn của ta theo. Rồi cháu sẽ cần đến nó."),
+    ("We should ask the ferryman first.", "Ta nên hỏi bác lái đò trước đã."),
+)))
+START = MainWindowState(
+    status="Sẵn sàng", game="Mặc định", live_running=False, live_scope="region", text_scale=1.25,
+    region_hotkey="Ctrl+Alt+T", fullscreen_hotkey="Ctrl+Alt+F", live_hotkey="Ctrl+Alt+L",
+    translators=CATALOG, translator=("local", "opus-mt-en-vi"),
+    translator_status=TranslatorStatus("offline", "opus-mt-en-vi"))
+READY = replace(START, source_state="live", capture_kind="window", capture_label="Lantern Road", game="Lantern Road",
+                recent=RECENT, recent_game="Lantern Road",
+                in_use_ocr={"one_shot": "Windows OCR", "live": "Windows OCR — RapidOCR · PP-OCRv6 Small: no onnxruntime"})
+FALLBACK = TranslatorStatus("online", "Gemini", "opus-mt-en-vi", "không kết nối được")
+OCR_OPTIONS = [("windows", "Windows OCR", True), ("rapid", "RapidOCR", True), ("missing", "Missing OCR", False)]
+SLOW = "Chậm khoảng 5 giây mỗi lượt đọc trên CPU, Live sẽ trễ so với lời thoại."
+NEXT_STEPS = ["Chọn cửa sổ game.", "Chọn vùng có lời thoại, hoặc dịch toàn bộ.",
+              "Bấm Dịch một lần, hoặc bật Live để tự dịch."]
+
+
+def _window(qtbot, state=READY, size=None):
+    window = MainWindow(QIcon(), OCR_OPTIONS)
+    qtbot.addWidget(window)
+    window.render(state)
+    if size is not None:
+        window._available = lambda: QRect(0, 0, 1920, 1040)
+        window.resize(*size)
+        window.show()
+        qtbot.waitExposed(window)
+        QApplication.processEvents()
+        assert window.size() == QSize(*size)
+    return window
+
+
+def _in_sight(home, widget):
+    """Wholly inside the page as it stands, without scrolling."""
+    place = QRect(widget.mapTo(home.viewport(), QPoint(0, 0)), widget.size())
+    return widget.isVisible() and home.viewport().rect().contains(place)
+
+
+def _steps(home):
+    return [step.text.text() for step in home.guide.steps]
+
+
+# ---- what it says ----------------------------------------------------------------------------------------------
+def test_with_a_source_it_shows_the_game_the_status_and_the_two_actions(qtbot):
+    home = _window(qtbot).home
+    assert home.game_label.text() == "Lantern Road" and home.status_label.text() == "Sẵn sàng"
+    assert "Dịch một lần" in home.translate_button.text() and "Bật Live" in home.live_button.text()
+    assert "Ctrl+Alt+L" in home.live_button.text()
+    assert home.scope_choice.value() == "region" and home.scale_stepper.label.text() == "125%"
+    assert home.one_shot_ocr_combo.currentData() == home.live_ocr_combo.currentData() == "windows"
+    assert home.start.isHidden() and not home.source_button.isHidden()
+
+
+@pytest.mark.parametrize("scope, hotkey", [("region", "Ctrl+Alt+T"), ("screen", "Ctrl+Alt+F")])
+def test_the_one_shot_button_names_the_hotkey_that_does_the_same(qtbot, scope, hotkey):
+    assert hotkey in _window(qtbot, replace(READY, live_scope=scope)).home.translate_button.text()
+
+
+def test_a_running_live_can_be_stopped(qtbot):
+    home = _window(qtbot, replace(READY, live_running=True, status="Live đang chạy")).home
+    assert "Dừng Live" in home.live_button.text() and "Bật" not in home.live_button.text()
+    assert home.status_label.property("tone") == "live"
+
+
+@pytest.mark.parametrize("kind, label", [("window", "Toàn cửa sổ"), ("monitor", "Toàn màn hình")])
+def test_the_whole_scope_is_named_after_the_source(qtbot, kind, label):
+    home = _window(qtbot, replace(READY, capture_kind=kind)).home
+    assert [b.text() for b in home.scope_choice.buttons.values()] == ["Vùng", label]
+
+
+def test_without_a_source_choosing_one_is_the_main_action(qtbot):
+    home = _window(qtbot, START).home
+    assert home.game_label.text() == "Chọn cửa sổ game để bắt đầu"
+    assert home.start_button.isVisibleTo(home) and home.start_button.property("role") == "primary"
+    for useless in (home.translate_button, home.live_button, home.source_button, home.select_region_button):
+        assert not useless.isVisibleTo(home)
+    with qtbot.waitSignal(home.select_source):
+        home.start_button.click()
+    assert home.translator_picker.isVisibleTo(home)
+
+
+def test_loading_bar_shows_progress_and_hides_when_idle(qtbot):
+    window = _window(qtbot, replace(READY, loading=(50, 100)))
+    bar = window.home.loading_bar
+    assert bar.isVisibleTo(window) and (bar.value(), bar.maximum()) == (50, 100)
+    window.render(replace(READY, loading=(0, 0)))
+    assert bar.isVisibleTo(window) and bar.maximum() == 0
+    window.render(READY)
+    assert not bar.isVisibleTo(window)
+
+
+def test_a_load_error_offers_to_try_again(qtbot):
+    failed = replace(READY, status="Lỗi: mạng lỗi", can_retry=True)
+    window = _window(qtbot, failed)
+    home = window.home
+    assert home.retry_button.isVisibleTo(home) and home.retry_button.text() == "Thử lại"
+    assert home.status_label.property("tone") == "problem"
+    with qtbot.waitSignal(window.retry):
+        home.retry_button.click()
+    window.render(replace(failed, loading=(0, 0)))  # it is trying
+    assert not home.retry_button.isVisibleTo(home)
+    window.render(READY)
+    assert not home.retry_button.isVisibleTo(home) and home.status_label.property("tone") == ""
+
+
+def test_a_lost_source_stands_out(qtbot):
+    home = _window(qtbot, replace(READY, source_state="lost", status="Nguồn đã đóng.")).home
+    assert home.status_label.property("tone") == "problem" and home.source_button.isVisibleTo(home)
+
+
+@pytest.mark.parametrize("state", [
+    START, READY, replace(START, recent=RECENT, recent_game="Lantern Road"), replace(READY, live_running=True),
+    replace(READY, status="Lỗi: x", can_retry=True), replace(READY, recent=()), replace(READY, source_state="lost")])
+def test_exactly_one_filled_button(qtbot, state):
+    window = _window(qtbot, state)
+    filled = [b for b in window.findChildren(QPushButton) if b.property("role") == "primary" and b.isVisibleTo(window)]
+    assert len(filled) == 1
+
+
+# ---- translator ------------------------------------------------------------------------------------------------
+def _rows(combo):
+    from app.gui.model_choices import STATUS_ROLE
+
+    return [(combo.itemText(row), combo.itemData(row), combo.itemData(row, STATUS_ROLE)) for row in range(combo.count())]
+
+
+def test_one_translator_and_one_ocr_per_mode(qtbot):
+    window = _window(qtbot)
+    home = window.home
+    picker = home.translator_picker
+    assert picker.combo.currentData() == ("local", "opus-mt-en-vi") and picker.isVisibleTo(window)
+    row = next(row for row in range(picker.combo.count()) if picker.combo.itemData(row) == ("hy-mt", ""))
+    with qtbot.waitSignal(window.translator_chosen) as chosen:  # not ready: the app is asked all the same
+        picker.combo.activated.emit(row)
+    assert chosen.args == ["hy-mt", ""]
+    with qtbot.waitSignal(window.ocr_changed) as ocr:
+        home.live_ocr_combo.setCurrentIndex(home.live_ocr_combo.findData("rapid"))
+    assert ocr.args == ["live", "rapid"]
+
+
+def test_missing_translators_are_listed_with_status(qtbot):
+    window = _window(qtbot)
+    combo = window.home.translator_picker.combo
+    assert {data: line for _, data, line in _rows(combo)} == {
+        ("local", "opus-mt-en-vi"): "Đã tải · Đang dùng", ("local", "vinai-en2vi"): "Chưa tải · 300 MB",
+        ("hy-mt", ""): "Đang tải 40%"}
+    window.render(replace(READY, translator=("gemini", "gemini-3.8-flash"), translator_kind="online"))
+    assert _rows(combo) == [("Gemini · gemini-3.8-flash", ("gemini", "gemini-3.8-flash"), "Chưa có khóa API")]
+
+
+def test_the_badge_says_offline_online_or_offline_for_now(qtbot):
+    window = _window(qtbot)
+    badge = window.home.translator_badge
+    seen = []
+    for status, label, note in (
+            (TranslatorStatus("offline", "opus-mt-en-vi"), "Ngoại tuyến", ""),
+            (TranslatorStatus("online", "Gemini"), "Trực tuyến · Gemini", ""),
+            (replace(FALLBACK, reason="quá thời gian"), "Tạm dùng ngoại tuyến",
+             "Đang dùng opus-mt-en-vi. Gemini: quá thời gian. "
+             "App vẫn thử gửi chữ tới Gemini ở câu sau; lỗi thì dịch trên máy.")):
+        window.render(replace(READY, translator_status=status))
+        assert (badge.label.text(), badge.note.text(), badge.note.isHidden()) == (label, note, not note)
+        assert label in badge.accessibleName() and note in badge.accessibleName()
+        assert window.home.translator_picker.line.text() == status.line  # the same truth in both places
+        seen.append(badge.icon.pixmap().toImage())
+    assert seen[0] != seen[1] and seen[1] != seen[2] and seen[0] != seen[2]  # not told by the words alone
+
+
+@pytest.mark.parametrize("status, icon", [
+    (TranslatorStatus("offline", "opus-mt-en-vi"), "lock"),
+    (TranslatorStatus("offline", "vinai-en2vi", "opus-mt-en-vi", "chưa tải xong"), "lock"),
+    (TranslatorStatus("online", "Gemini"), "upload"),
+    (FALLBACK, "upload"),  # the next sentence is sent again: never a lock
+    (replace(FALLBACK, reason="đã tới giới hạn hôm nay"), "block"),
+    (replace(FALLBACK, reason="chưa có khóa API"), "block"),
+])
+def test_the_icon_tells_whether_text_is_sent_in_both_places(qtbot, status, icon):
+    home = _window(qtbot, replace(READY, translator_status=status, translator_kind=status.kind)).home
+    shown = [label.property("shown") for label in (home.translator_badge.icon, home.translator_picker.line_icon)]
+    assert shown[0] == shown[1] and shown[0][0] == icon
+    if icon == "block":
+        assert shown[0][1] == "text_secondary"
+
+
+# ---- quick settings ----------------------------------------------------------------------------------------------
+def test_rapid_for_live_shows_the_slow_warning(qtbot):
+    window = _window(qtbot, replace(READY, live_ocr="rapid"))
+    warning = window.home.live_ocr_warning
+    assert warning.isVisibleTo(window) and warning.text() == SLOW
+    window.render(replace(READY, one_shot_ocr="rapid", live_ocr="windows"))
+    assert not warning.isVisibleTo(window)
+
+
+def test_in_use_shows_under_each_choice(qtbot):
+    home = _window(qtbot, size=(1120, 720)).home
+    assert home.in_use_labels["one_shot"].text() == "Đang dùng: Windows OCR"
+    assert home.in_use_labels["live"].text() == "Đang dùng: Windows OCR — RapidOCR · PP-OCRv6 Small: no onnxruntime"
+    for combo, mode in ((home.one_shot_ocr_combo, "one_shot"), (home.live_ocr_combo, "live")):
+        label = home.in_use_labels[mode]
+        assert label.isVisible() and label.mapTo(home, QPoint()).y() >= combo.mapTo(home, QPoint()).y() + combo.height()
+
+
+@pytest.mark.parametrize(("button", "signal"), [
+    ("translate_button", "translate_selected"), ("live_button", "toggle_live"), ("source_button", "select_source"),
+    ("select_region_button", "select_live_region")])
+def test_buttons_ask_through_the_window(qtbot, button, signal):
+    window = _window(qtbot)
+    with qtbot.waitSignal(getattr(window, signal)):
+        getattr(window.home, button).click()
+
+
+def test_quick_controls_emit_values(qtbot):
+    window = _window(qtbot)
+    home = window.home
+    with qtbot.waitSignal(window.live_scope_changed) as scope:
+        home.scope_choice.buttons["screen"].click()
+    with qtbot.waitSignal(window.ocr_changed) as ocr:
+        home.one_shot_ocr_combo.setCurrentIndex(home.one_shot_ocr_combo.findData("rapid"))
+    with qtbot.waitSignal(window.style_changed) as style:
+        home.style_combo.activated.emit(home.style_combo.findData("classic"))
+    assert (scope.args, ocr.args, style.args) == (["screen"], ["one_shot", "rapid"], ["classic"])
+
+
+def test_scale_buttons_emit_adjacent_values_and_respect_bounds(qtbot):
+    window = _window(qtbot, replace(READY, text_scale=1.0))
+    stepper, emitted = window.home.scale_stepper, []
+    window.scale_changed.connect(emitted.append)
+    stepper.down.click()
+    window.render(replace(READY, text_scale=1.0))
+    stepper.up.click()
+    assert emitted == [0.8, 1.25]
+    window.render(replace(READY, text_scale=0.8))
+    stepper.down.click()
+    assert not stepper.down.isEnabled()
+    window.render(replace(READY, text_scale=1.5))
+    stepper.up.click()
+    assert not stepper.up.isEnabled() and emitted == [0.8, 1.25]
+
+
+def test_render_does_not_emit_change_signals(qtbot):
+    window = _window(qtbot)
+    emitted = []
+    for name in ("scale_changed", "style_changed", "ocr_changed", "translator_chosen", "live_scope_changed", "open_entry",
+                 "select_source", "toggle_live", "translate_selected", "select_live_region", "retry"):
+        for owner in (window, window.home):
+            getattr(owner, name).connect(lambda *args, name=name: emitted.append((name, args)))
+    window.render(replace(READY, live_scope="screen", text_scale=0.8, style="classic", one_shot_ocr="rapid",
+                          live_ocr="rapid", translator=("gemini", "gemini-3.8-flash"), translator_kind="online",
+                          recent=RECENT[1:], live_running=True))
+    window.render(START)
+    assert emitted == []
+
+
+def test_background_darkness_is_only_in_the_settings(qtbot):
+    from app.gui.settings_dialog import SettingsDialog, SettingsValues
+
+    window = _window(qtbot)
+    assert not [w for w in window.findChildren(QLabel) if "Độ tối nền" in w.text()]
+    page = SettingsDialog(SettingsValues(1.0, opacity=0.85))  # a hand-edited value: the nearest step
+    qtbot.addWidget(page)
+    assert "Độ tối nền" in [w.text() for w in page.findChildren(QLabel)]
+    assert page.opacity.currentText() == "88%"
+    assert [page.opacity.itemData(i) for i in range(page.opacity.count())][:3] == [0.5, 0.65, 0.8]  # as on Android
+    page.opacity.setCurrentIndex(page.opacity.findData(0.65))
+    assert page.values().opacity == 0.65
+
+
+def test_ocr_scale_is_explained_in_the_settings(qtbot):
+    from app.gui.settings_dialog import SettingsDialog, SettingsValues
+
+    window = _window(qtbot)
+    assert all("nhận diện" not in combo.accessibleName().lower() for combo in window.findChildren(QComboBox))
+    page = SettingsDialog(SettingsValues(1.0))
+    qtbot.addWidget(page)
+    assert any("Bỏ sót chữ nhỏ" in label.text() for label in page.findChildren(QLabel))
+
+
+# ---- "Vừa dịch" ----------------------------------------------------------------------------------------------------
+def test_recent_sentences_open_in_the_history(qtbot):
+    window = _window(qtbot, size=(1120, 720))
+    home = window.home
+    assert home.recent_title.text() == "Vừa dịch" and home.recent_list.entries() == list(RECENT)
+    assert home.recent_list.isVisible() and not home.guide.isVisible()
+    view = home.recent_list.view
+    with qtbot.waitSignal(window.open_entry) as opened:
+        qtbot.mouseClick(view.viewport(), Qt.LeftButton, pos=view.visualRect(view.model().index(2, 0)).center())
+    assert opened.args == [RECENT[2]]
+    assert view.verticalScrollBar().maximum() == 0  # all of them are in the page, which scrolls as a whole
+
+
+def test_without_a_source_it_shows_the_game_played_last(qtbot):
+    home = _window(qtbot, replace(START, recent=RECENT, recent_game="Lantern Road")).home
+    assert home.recent_title.text() == "Lần chơi trước, Lantern Road"
+    assert home.recent_list.isVisibleTo(home) and not home.guide.isVisibleTo(home)
+
+
+def test_the_first_time_it_says_what_to_do(qtbot):
+    home = _window(qtbot, START).home
+    assert home.guide.isVisibleTo(home) and not home.recent_list.isVisibleTo(home)
+    assert _steps(home) == NEXT_STEPS and [step.done for step in home.guide.steps] == [False] * 3
+
+
+@pytest.mark.parametrize("needs_region", [True, False])
+def test_a_game_without_sentences_says_what_is_left_to_do(qtbot, needs_region):
+    home = _window(qtbot, replace(READY, recent=(), needs_region=needs_region)).home
+    assert home.guide.isVisibleTo(home) and _steps(home) == NEXT_STEPS
+    assert [step.done for step in home.guide.steps] == [True, not needs_region, False]
+    assert home.recent_note.isVisibleTo(home) and "Chưa có câu nào" in home.recent_note.text()
+
+
+# ---- sizes and long texts ---------------------------------------------------------------------------------------------
+def _long(state):
+    name = "Tên<b>&Rất-Dài" * 22
+    assert len(name) > 300
+    return replace(state, status=name, game=name, capture_label=name, recent_game=name,
+                   translators=(CatalogItem("local", name, "offline", name, "installed", name, True),),
+                   translator=("local", name), translator_status=TranslatorStatus("offline", name),
+                   in_use_ocr={"one_shot": name, "live": name},
+                   recent=(Entry(9.0, "g", "word " * 400, "chữ " * 500), Entry(8.0, "g", "x" * 2000, "W" * 2000),
+                           *RECENT[:3]))
+
+
+@pytest.mark.parametrize("size", [(900, 600), (1120, 720)])
+@pytest.mark.parametrize("state", [READY, START])
+def test_long_names_do_not_widen(qtbot, state, size):
+    window = _window(qtbot, _long(state), size)
+    home = window.home
+    assert home.widget().width() == home.viewport().width() and home.horizontalScrollBar().maximum() == 0
+    buttons = [home.start_button] if state is START else [home.translate_button, home.live_button]
+    assert all(_in_sight(home, button) for button in buttons)
+    name = window.home.recent_title.text().removeprefix("Lần chơi trước, ")
+    if state is READY:
+        assert home.game_label.toolTip() == plain_tooltip(home.game_label.text()) != ""
+    else:
+        assert plain_tooltip(name).removeprefix("<qt>") in home.recent_title.toolTip()
+    assert home.translator_picker.combo.toolTip()
+    for child in home.widget().findChildren(QLabel) + home.widget().findChildren(QPushButton):
+        if child.isVisible():
+            right = child.mapTo(home.widget(), QPoint(child.width(), 0)).x()
+            assert right <= home.widget().width(), child
+
+
+def test_game_text_is_never_read_as_markup(qtbot):
+    text = "<b>Fish</b> & <i>chips</i>"
+    window = _window(qtbot, replace(START, status=text, recent_game=text,
+                                    recent=(Entry(1.0, "g", text, text),)))
+    home = window.home
+    for label in home.widget().findChildren(QLabel):
+        if "<b>" in label.text():
+            assert label.textFormat() == Qt.PlainText
+    assert home.status_label.text() == text and "&lt;b&gt;" in home.status_label.toolTip()
+    assert "&lt;b&gt;" in home.recent_list.view.model().index(0, 0).data(Qt.ToolTipRole)
+
+
+@pytest.mark.parametrize("width, beside", [(1039, False), (1040, True)])
+def test_quick_settings_are_beside_the_page_from_1040_on(qtbot, width, beside):
+    home = _window(qtbot, size=(width, 720)).home
+    main, side = (QRect(w.mapTo(home.widget(), QPoint(0, 0)), w.size()) for w in (home.main, home.side))
+    if beside:
+        assert side.left() >= main.right() and side.top() == main.top() and side.width() == 280
+    else:
+        assert side.top() >= main.bottom() and side.left() == main.left() and side.width() == main.width()
+
+
+def test_the_columns_change_back_and_forth(qtbot):
+    window = _window(qtbot, size=(1120, 720))
+    home = window.home
+    for width, beside in ((900, False), (1200, True), (900, False)):
+        window.resize(width, 720)
+        QApplication.processEvents()
+        assert (home.side.mapTo(home.widget(), QPoint(0, 0)).x() > 0) == beside
+        assert home.translator_picker.isVisible() and home.side.isAncestorOf(home.translator_picker) == beside
+        assert home.translator_picker.combo.font() == home.live_ocr_combo.font()  # the move does not change its looks
+
+
+@pytest.mark.parametrize("size", [(900, 600), (1120, 720), (1040, 600)])
+def test_where_the_text_goes_is_in_sight_without_scrolling(qtbot, size):
+    for status in (TranslatorStatus("offline", "opus-mt-en-vi"), FALLBACK):
+        home = _window(qtbot, replace(READY, translator_status=status, translator_kind=status.kind,
+                                      loading=(40, 100)), size).home
+        for widget in (home.translator_badge, home.translator_picker.kinds, home.translator_picker.combo,
+                       home.translator_picker.line):
+            assert _in_sight(home, widget), widget
+
+
+def _tab_walk(qtbot, window):
+    first = window.nav.buttons["settings"]
+    window.activateWindow()
+    first.setFocus(Qt.TabFocusReason)
+    qtbot.waitUntil(first.hasFocus)
+    seen = []
+    while len(seen) < 60:
+        qtbot.keyClick(QApplication.focusWidget(), Qt.Key_Tab)
+        widget = QApplication.focusWidget()
+        if widget in window.nav.buttons.values():
+            return seen
+        seen.append(widget)
+    raise AssertionError("Tab never came back to the menu")
+
+
+@pytest.mark.parametrize("size", [(900, 600), (1120, 720)])
+@pytest.mark.parametrize("state", [replace(READY, can_retry=True), START])
+def test_tab_reaches_every_control_in_the_order_of_the_page(qtbot, state, size):
+    window = _window(qtbot, state, size)
+    for width in (900, 1120, size[0]):  # the order follows the shape of the page, however often it changes
+        window.resize(width, size[1])
+        QApplication.processEvents()
+    home, seen = window.home, _tab_walk(qtbot, window)
+    source = state is not START
+    picker = [home.translator_picker.kinds.buttons["offline"], home.translator_picker.combo]
+    main = [home.retry_button, home.translate_button, home.live_button] if source else [home.start_button]
+    recent = [home.recent_list.view] if source else []
+    place = [home.source_button, home.scope_choice.buttons["region"], home.select_region_button] if source else [
+        home.scope_choice.buttons["region"]]
+    rest = [home.one_shot_ocr_combo, home.live_ocr_combo, home.style_combo, home.scale_stepper.down,
+            home.scale_stepper.up]
+    wide = size[0] >= 1040
+    assert seen == ([*main, *recent, *place, *picker, *rest] if wide else [*main, *picker, *recent, *place, *rest])
+    for widget in seen:
+        assert widget.accessibleName() or getattr(widget, "text", str)(), widget
+
+
+# ---- the wheel ---------------------------------------------------------------------------------------------------------
+def _wheel_down(widget):
+    pos = QPointF(widget.rect().center())
+    event = QWheelEvent(pos, QPointF(widget.mapToGlobal(pos.toPoint())), QPoint(0, 0), QPoint(0, -120),
+                        Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+    QApplication.sendEvent(widget, event)
+    return event
+
+
+class _WheelRecorder(QObject):
+    count = 0
+
+    def eventFilter(self, watched, event):
+        self.count += event.type() == QEvent.Wheel
+        return False
+
+
+def test_wheel_scrolls_the_page_and_changes_nothing(qtbot):
+    home = _window(qtbot, size=(900, 600)).home
+    assert isinstance(home, QScrollArea) and home.verticalScrollBar().maximum() > 0
+    before = home.one_shot_ocr_combo.currentIndex()
+    _wheel_down(home.one_shot_ocr_combo)
+    assert home.one_shot_ocr_combo.currentIndex() == before and home.verticalScrollBar().value() > 0
+    assert not _wheel_down(home.recent_list.view.viewport()).isAccepted()  # left to the page (a real one goes there)
+
+
+def test_wheel_over_combo_popup_reaches_the_popup(qtbot):
+    combo = _window(qtbot, size=(1120, 720)).home.one_shot_ocr_combo
+    combo.showPopup()
+    popup = combo.view().parentWidget()
+    qtbot.waitUntil(popup.isVisible)
+    recorder = _WheelRecorder()
+    popup.installEventFilter(recorder)
+    _wheel_down(popup)
+    assert recorder.count == 1
+    combo.hidePopup()
+
+
+# ---- icon and text together ----------------------------------------------------------------------------------------------
+def _content_margins(button):
+    """Left and right gap (px) between the button's edge and its icon + label, read from a render."""
+    image = button.grab().toImage()
+    w, h = image.width(), image.height()
+    ratio = image.devicePixelRatio()
+    bg = image.pixelColor(int(8 * ratio), h // 2)
+    def ink(x):
+        return any(max(abs(c.red() - bg.red()), abs(c.green() - bg.green()), abs(c.blue() - bg.blue())) > 60
+                   for c in (image.pixelColor(x, y) for y in range(h // 4, 3 * h // 4)))
+    edge = int(6 * ratio)
+    xs = [x for x in range(edge, w - edge) if ink(x)]
+    return xs[0] - edge, (w - edge) - xs[-1]
+
+
+@pytest.mark.parametrize("name", ["translate_button", "live_button", "source_button", "select_region_button",
+                                  "start_button", "retry_button"])
+def test_icon_and_label_are_centered_in_buttons(qtbot, name):
+    """The user's rule: an icon button or a text button shows its icon + text together in the middle."""
+    state = START if name == "start_button" else replace(READY, can_retry=True)
+    button = getattr(_window(qtbot, state, (1120, 720)).home, name)
+    assert not button.icon().isNull()
+    left, right = _content_margins(button)
+    assert abs(left - right) <= 8 * button.devicePixelRatioF(), (name, left, right)
+
+
+# ---- with the app behind it -------------------------------------------------------------------------------------------------
+def _record(app, game, *texts):
+    for text in texts:
+        app._record(game, "one_shot", [(f"{text}.", f"Câu {text}.", "text")], lambda: "opus-mt")
+
+
+@pytest.fixture
+def played(qtbot, tmp_path):
+    app, factory = _committed_source(qtbot, tmp_path)
+    app.show_window()
+    yield app
+    app.selected_capture.shutdown()
+
+
+def _shown(app):
+    return [entry.source for entry in app.window.home.recent_list.entries()]
+
+
+def test_new_sentences_of_the_game_appear_together(qtbot, played, monkeypatch):
+    home, shown = played.window.home, []
+    real = home.show_recent
+    monkeypatch.setattr(home, "show_recent", lambda *args: (shown.append(args), real(*args)))
+    _record(played, played._profile().id, *"abcdefg")
+    assert shown == [] and _shown(played) == []  # a burst of Live sentences is one refresh
+    qtbot.waitUntil(lambda: bool(shown), timeout=1000)
+    assert _shown(played) == ["g.", "f.", "e.", "d.", "c."]
+    qtbot.wait(250)
+    assert len(shown) == 1
+
+
+def test_a_steady_stream_does_not_postpone_the_refresh(qtbot, played):
+    game = played._profile().id
+    for text in "abcdef":  # every 60 ms: a timer started again each time would never fire
+        _record(played, game, text)
+        qtbot.wait(60)
+    assert _shown(played)
+
+
+def test_sentences_of_another_game_do_not_refresh_the_list(qtbot, played, monkeypatch):
+    shown = []
+    monkeypatch.setattr(played.window.home, "show_recent", lambda *args: shown.append(args))
+    _record(played, "other.exe", "a")
+    qtbot.wait(250)
+    assert shown == []
+
+
+def test_a_hidden_window_catches_up_when_it_is_shown(qtbot, played, monkeypatch):
+    home = played.window.home
+    played.window.hide()
+    with monkeypatch.context() as hidden:
+        shown = []
+        hidden.setattr(home, "show_recent", lambda *args: shown.append(args))
+        _record(played, played._profile().id, "a")
+        qtbot.wait(250)
+        assert shown == []
+    played.window.bring_up()  # e.g. a page opened from the tray, without show_window()
+    assert _shown(played) == ["a."]
+
+
+def test_the_state_follows_the_source(qtbot, played):
+    capture = played.selected_capture
+    state = played._window_state()
+    assert (state.source_state, state.needs_region, state.recent) == ("live", False, ())
+    capture.scope = "region"
+    assert played._window_state().needs_region
+    capture.status = "waiting"
+    assert played._window_state().source_state == "waiting"
+    capture.status = "expired"
+    assert played._window_state().source_state == "lost"
+
+
+def test_without_a_source_the_app_shows_the_last_game(qtbot, tmp_path):
+    from app.profiles import Profile, ProfileStore
+
+    ProfileStore(tmp_path / "profiles").save(Profile("lantern.exe", "Lantern Road"))
+    app, *_ = _app(qtbot, tmp_path=tmp_path, capture_backend=FakeCaptureBackend())
+    state = app._window_state()
+    assert (state.source_state, state.recent, state.recent_game) == ("", (), "")
+    app.history._clock = itertools.count(1.0).__next__  # the clock of Windows is too coarse to tell them apart
+    _record(app, "older.exe", "x")
+    _record(app, "lantern.exe", *"abcdef")
+    state = app._window_state()
+    assert [e.source for e in state.recent] == ["f.", "e.", "d.", "c.", "b."] and state.recent_game == "Lantern Road"
+    app.show_window()
+    app.window.home.recent_list.activated.emit(state.recent[1])
+    assert app.window.current_page() == "history"
+    assert app._history_game.text() == "Lantern Road"  # that sentence's game, although no source is chosen
+    assert app._history_list.view.currentIndex().data(Qt.UserRole) == state.recent[1]
+    app.window.nav.buttons["home"].click()
+    app.window.nav.buttons["history"].click()
+    assert app._history_game.text() == app._window_profile().name  # from the menu: the current game
+    app.selected_capture.shutdown()
+
+
+def test_the_status_says_that_live_runs(qtbot, tmp_path):
+    app, _, source = _selected_monitor_live(qtbot, tmp_path)
+    for job in [j for j in app.worker.jobs if j.mode == "prepare"]:
+        app.worker.job_done.emit(job.id, [])
+    app.refresh_window()
+    home = app.window.home
+    assert home.status_label.text() == "Live đang chạy" and "Dừng Live" in home.live_button.text()
+    app.stop_live()
+    assert home.status_label.text() == "Sẵn sàng" and "Bật Live" in home.live_button.text()
+    source.shutdown()
+
+
+def test_try_again_loads_again(qtbot, played):
+    worker = played.worker
+    job = next(j for j in worker.jobs if j.mode == "prepare")
+    worker.job_failed.emit(job.id, "mạng lỗi")
+    home = played.window.home
+    assert home.retry_button.isVisible() and "mạng lỗi" in home.status_label.text()
+    home.retry_button.click()
+    assert played.worker is not worker and any(j.mode == "prepare" for j in played.worker.jobs)
+    assert not home.retry_button.isVisible()
+
+
+STOPPED = "Đã dừng lần dịch vì bộ dịch vừa đổi."
+
+
+def _one_shot(qtbot, app):
+    app._read_selected_once()
+    qtbot.waitUntil(lambda: bool(app._one_shots))
+    return next(iter(app._one_shots))
+
+
+def _with_key(app, tmp_path):
+    from app.secrets import KeyStore
+
+    KeyStore(tmp_path).set("gemini", "k-1")
+
+
+def test_a_one_shot_stopped_by_another_translator_says_so(qtbot, played, tmp_path):
+    _with_key(played, tmp_path)
+    job = _one_shot(qtbot, played)
+    played.select_translator("gemini", "")
+    assert played.window.home.status_label.text() == STOPPED
+    played.worker.job_failed.emit(job, "superseded")  # the worker's own word for it changes nothing
+    assert played.window.home.status_label.text() == STOPPED
+
+
+def test_only_a_one_shot_that_was_really_stopped_is_reported(qtbot, played, tmp_path):
+    _with_key(played, tmp_path)
+    status = played.window.home.status_label
+    played.select_translator("gemini", "")  # nothing runs
+    assert status.text() != STOPPED
+    _one_shot(qtbot, played)
+    played.select_translator("gemini", "")  # the same one again: it goes on
+    assert played._one_shots and status.text() != STOPPED
+    first = next(iter(played._one_shots))
+    played._read_selected_once()  # a newer press replaces it
+    played.worker.job_failed.emit(first, "superseded")
+    assert status.text() != STOPPED
+    qtbot.waitUntil(lambda: bool(played._one_shots))
+    played.worker.job_done.emit(next(iter(played._one_shots)), SEGS)
+    played.select_translator("local", "")  # it was done
+    assert status.text() != STOPPED
+    _one_shot(qtbot, played)
+    played.restart_worker()  # "Thử lại": what the old worker was doing is over
+    played.select_translator("gemini", "")
+    assert status.text() != STOPPED
+
+
+def test_the_stylesheet_keeps_the_brand_palette(qtbot):
+    css = _window(qtbot).styleSheet()
+    assert theme.COLORS["primary"] in css and theme.COLORS["bg_page"] in css

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
                                QLineEdit, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout,
                                QWidget)
 
+from app.build_info import BUILD_VERSION
 from app.gui.icons import outline_icon
 from app.gui.model_guide import ONLINE_GUIDE
 from app.gui.overlay import FONT
@@ -201,6 +202,10 @@ class SettingsDialog(QDialog):
         row(ocr, "Bộ OCR", self.ocr)
         ocr.addWidget(self.ocr_note)
         row(ocr, "Độ nhận diện chữ", self.ocr_scale)
+        scale_hint = QLabel("Bỏ sót chữ nhỏ? Tăng “Độ nhận diện chữ”.")
+        scale_hint.setWordWrap(True)
+        scale_hint.setObjectName("muted")
+        ocr.addWidget(scale_hint)
 
         tr = card(f"Bộ dịch{suffix}")
         tr.addWidget(self.translator_picker)
@@ -289,6 +294,9 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         # update lives at the bottom of Settings, separate from saving settings
+        self.version_label = QLabel(f"Phiên bản {BUILD_VERSION}")
+        self.version_label.setObjectName("muted")
+        layout.addWidget(self.version_label)
         self.update_button = QPushButton("Kiểm tra cập nhật")
         self.update_button.setIcon(outline_icon("update"))
         self.update_button.setMinimumHeight(40)

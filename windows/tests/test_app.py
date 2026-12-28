@@ -300,7 +300,7 @@ def test_quit_from_tray_shares_deadline_and_clears_overlays(qtbot, monkeypatch):
     monkeypatch.setattr(m.QApplication, "quit", staticmethod(lambda: calls.append("quit")))
 
     next(action for action in app.tray.contextMenu().actions() if action.text() == "Thoát").trigger()
-    app.window.quit_requested.emit()
+    next(a for a in app._menu.actions() if a.text() == "Thoát").trigger()
 
     assert calls == ["overlay", "hotkeys", ("active", 1200), ("retired", 40), "quit"]
     assert not app.tray.isVisible() and not app.window.isVisible()
@@ -528,7 +528,7 @@ def test_tray_hide_reopen_and_exit_repeatedly(qtbot, monkeypatch, tmp_path):
         app.open_action.trigger()
         assert app.window.isVisible() and monotonic() - start < 2
         start = monotonic()
-        app.window.quit_requested.emit()
+        next(a for a in app._menu.actions() if a.text() == "Thoát").trigger()
         assert not app.window.isVisible() and not app.tray.isVisible() and monotonic() - start < 5
         assert app.live is None or not app.live.running
     assert len(exits) == 10
@@ -593,13 +593,13 @@ def test_live_press_prepares_and_shows_stages_until_ready(qtbot, tmp_path):
     last_prepare = len(modes) - 1 - modes[::-1].index("prepare")
     assert "set_game" in modes[:last_prepare]  # the mode context reaches the worker first
     worker.progress.emit(120_400_000, 300_000_000)
-    assert app.window.status_label.text() == "Đang tải model dịch… 120/300 MB"
-    assert app.window.loading_bar.isVisible() and app.window.loading_bar.value() == 120
+    assert app.window.home.status_label.text() == "Đang tải model dịch… 120/300 MB"
+    assert app.window.home.loading_bar.isVisible() and app.window.home.loading_bar.value() == 120
     worker.stage.emit("Đang khởi động OCR…")
-    assert app.window.status_label.text() == "Đang khởi động OCR…"
-    assert app.window.loading_bar.maximum() == 0                     # busy, no total
+    assert app.window.home.status_label.text() == "Đang khởi động OCR…"
+    assert app.window.home.loading_bar.maximum() == 0                     # busy, no total
     worker.stage.emit("Sẵn sàng")
-    assert not app.window.loading_bar.isVisible()
+    assert not app.window.home.loading_bar.isVisible()
     job = next(j for j in worker.jobs if j.mode == "prepare" and j.payload == {"mode": "live"})
     worker.job_done.emit(job.id, [])
     assert app._selected_live and app.live is not None and app.live.running
@@ -614,10 +614,10 @@ def test_a_failed_prepare_shows_the_error_and_retry(qtbot, tmp_path):
     worker = factory.workers[0]
     job = next(j for j in worker.jobs if j.mode == "prepare" and j.payload == {"mode": "live"})
     worker.stage.emit("Đang nạp model dịch…")
-    assert app.window.loading_bar.isVisible()
+    assert app.window.home.loading_bar.isVisible()
     worker.job_failed.emit(job.id, "mạng lỗi")
-    assert "mạng lỗi" in app.window.status_label.text() and app.retry_action.isVisible()
-    assert not app.window.loading_bar.isVisible()
+    assert "mạng lỗi" in app.window.home.status_label.text() and app.retry_action.isVisible()
+    assert not app.window.home.loading_bar.isVisible()
     app.stop_live()
     app.selected_capture.shutdown()
 
@@ -628,7 +628,7 @@ def test_a_later_successful_prepare_clears_the_prepare_error_and_one_shot_runs(q
     worker = factory.workers[0]
     first = next(j for j in worker.jobs if j.mode == "prepare")
     worker.job_failed.emit(first.id, "mạng lỗi")
-    assert "mạng lỗi" in app.window.status_label.text() and app.retry_action.isVisible()
+    assert "mạng lỗi" in app.window.home.status_label.text() and app.retry_action.isVisible()
     assert app.error is None  # a failed prepare is not a broken pipeline: nothing is blocked
     app._read_selected_once()
     again = [j for j in worker.jobs if j.mode == "prepare" and j.id != first.id]
@@ -668,7 +668,7 @@ def test_one_shot_prepare_done_is_not_a_no_text_result(qtbot, tmp_path):
     worker = factory.workers[0]
     job = next(j for j in worker.jobs if j.mode == "prepare" and j.payload == {"mode": "one_shot"})
     worker.job_done.emit(job.id, [])
-    assert "Không tìm thấy chữ" not in app.window.status_label.text()
+    assert "Không tìm thấy chữ" not in app.window.home.status_label.text()
     app.selected_capture.shutdown()
 
 
@@ -695,11 +695,11 @@ def test_a_download_outside_prepare_ends_the_loading_bar(qtbot, tmp_path):
         worker.job_done.emit(job.id, [])
     # an online provider falling back to the local model downloads it inside a translation job
     worker.progress.emit(120_000_000, 300_000_000)
-    assert app.window.loading_bar.isVisible()
+    assert app.window.home.loading_bar.isVisible()
     worker.progress.emit(300_000_000, 300_000_000)
-    assert not app.window.loading_bar.isVisible()
+    assert not app.window.home.loading_bar.isVisible()
     app._capture_status("Không có bản dịch.")
-    assert app.window.status_label.text() == "Không có bản dịch."
+    assert app.window.home.status_label.text() == "Không có bản dịch."
     app.stop_live()
     source.shutdown()
 
@@ -714,9 +714,9 @@ def test_a_translation_job_that_ends_mid_download_ends_the_loading_bar(qtbot, tm
     qtbot.waitUntil(lambda: any(j.mode in ("region", "fullscreen") for j in worker.jobs))
     job = next(j for j in worker.jobs if j.mode in ("region", "fullscreen"))
     worker.progress.emit(120_000_000, 300_000_000)
-    assert app.window.loading_bar.isVisible()
+    assert app.window.home.loading_bar.isVisible()
     worker.job_failed.emit(job.id, "mạng lỗi")
-    assert not app.window.loading_bar.isVisible()
+    assert not app.window.home.loading_bar.isVisible()
     app.selected_capture.shutdown()
 
 
@@ -727,8 +727,8 @@ def test_a_finished_download_inside_prepare_shows_the_model_stage(qtbot, tmp_pat
     app.show_window()
     worker = factory.workers[0]
     worker.progress.emit(300_000_000, 300_000_000)
-    assert app.window.status_label.text() == loading.MODEL  # CT2 now loads into memory
-    assert app.window.loading_bar.isVisible() and app.window.loading_bar.maximum() == 0
+    assert app.window.home.status_label.text() == loading.MODEL  # CT2 now loads into memory
+    assert app.window.home.loading_bar.isVisible() and app.window.home.loading_bar.maximum() == 0
     app.selected_capture.shutdown()
 
 
@@ -837,7 +837,7 @@ def test_home_switches_between_offline_and_online(qtbot, tmp_path, monkeypatch):
     def rows(combo):
         return [combo.itemData(row) for row in range(combo.count())]
 
-    assert ("hy-mt", "") in rows(window.translator_picker.combo)  # listed before it is downloaded, with its status
+    assert ("hy-mt", "") in rows(window.home.translator_picker.combo)  # listed before it is downloaded, with its status
     app._models_factory = lambda *args, **kwargs: ModelsDialog(*args, **kwargs, fetch=lambda _: [], background=False)
     app.open_models()
     manager = window.pages()[-1]
@@ -854,7 +854,7 @@ def test_home_switches_between_offline_and_online(qtbot, tmp_path, monkeypatch):
     manager.accept()
 
     def choose(provider, model):
-        combo = window.translator_picker.combo
+        combo = window.home.translator_picker.combo
         combo.activated.emit(rows(combo).index((provider, model)))
 
     assert app._profile().translator() == ("local", "")  # downloaded, not chosen
@@ -864,14 +864,14 @@ def test_home_switches_between_offline_and_online(qtbot, tmp_path, monkeypatch):
 
     KeyStore(tmp_path).set("gemini", "AIza-1")
     app.refresh_window()
-    window.translator_picker.kinds.buttons["online"].click()
+    window.home.translator_picker.kinds.buttons["online"].click()
     assert app._profile().translator() == ("gemini", "")
-    assert window.translator_picker.combo.currentData() == ("gemini", DEFAULT_MODELS["gemini"])
-    other = next(m for p, m in rows(window.translator_picker.combo) if p == "gemini" and m != DEFAULT_MODELS["gemini"])
+    assert window.home.translator_picker.combo.currentData() == ("gemini", DEFAULT_MODELS["gemini"])
+    other = next(m for p, m in rows(window.home.translator_picker.combo) if p == "gemini" and m != DEFAULT_MODELS["gemini"])
     choose("gemini", other)  # one row per suggested model (spec decision 1)
     assert app._profile().translator() == ("gemini", other)
     assert "llm" not in load_settings(tmp_path)  # the game's choice, nothing app-wide
-    window.translator_picker.kinds.buttons["offline"].click()
+    window.home.translator_picker.kinds.buttons["offline"].click()
     assert app._profile().translator() == ("hy-mt", "")
     assert window.isVisible()
     app.selected_capture.shutdown()
@@ -1421,10 +1421,10 @@ def test_startup_close_and_tray_reopen(qtbot):
     assert app.window.isVisible()
 
 
-def test_region_button_keeps_window_visible(qtbot):
-    app, factory, _, selector, captures = _app(qtbot)
+def test_region_hotkey_keeps_window_visible(qtbot):
+    app, factory, hotkeys, selector, captures = _app(qtbot)
 
-    app.window.translate_region.emit()
+    hotkeys.triggered.emit("translate_region")
 
     qtbot.waitUntil(lambda: selector.begun == 1)
     assert app.window.isVisible()
@@ -1432,20 +1432,6 @@ def test_region_button_keeps_window_visible(qtbot):
     qtbot.waitUntil(lambda: bool(factory.workers[0].jobs))
     assert factory.workers[0].jobs[0].mode == "region"
     assert captures == [(10, 10, 200, 100)]
-
-
-def test_fullscreen_button_keeps_window_visible(qtbot):
-    app, factory, _, _, _ = _app(qtbot)
-    factory.workers[0].ready.emit()
-    visible_at_capture = []
-    original = app._capture
-    app._capture = lambda *rect: (visible_at_capture.append(app.window.isVisible()), original(*rect))[1]
-
-    app.window.translate_fullscreen.emit()
-
-    qtbot.waitUntil(lambda: bool(factory.workers[0].jobs))
-    assert visible_at_capture == [True]
-    assert factory.workers[0].jobs[0].mode == "fullscreen"
 
 
 def test_live_button_keeps_window_visible_and_starts_live(qtbot, tmp_path):
@@ -1475,19 +1461,18 @@ def test_worker_and_dialog_changes_refresh_window(qtbot, tmp_path):
     app, factory, _, _, _, fg = _live_app(qtbot, tmp_path, first)
 
     factory.workers[0].progress.emit(120_000_000, 439_000_000)
-    assert "120/439 MB" in app.window.status_label.text()
+    assert "120/439 MB" in app.window.home.status_label.text()
     factory.workers[0].ready.emit()
     assert app._window_state().status == "Sẵn sàng"
 
     app.restart_worker()
     factory.workers[-1].failed.emit("boom")
-    assert app.window.status_label.text() == "Lỗi: boom"
+    assert app.window.home.status_label.text() == "Lỗi: boom"
 
     second = game("b.exe", title="Second Game")
     fg.game, fg.windows["b.exe"] = second, second
     app._check_foreground()
     assert app._window_state().game == "Second Game"
-    assert app.window.game_label.text() == "Game: Second Game"
 
     app.start_live()
     assert app._window_state().live_running and app._window_state().live_scope == "region"
@@ -1508,9 +1493,9 @@ def test_worker_and_dialog_changes_refresh_window(qtbot, tmp_path):
     app._settings_factory = FakeSettings
     app.open_settings()
     state = app._window_state()
-    assert (state.text_scale, state.opacity, state.ocr, state.ocr_scale) == (1.25, 0.8, "rapid", 1.5)
-    assert app.window.scale_stepper.label.text() == "125%"
-    assert app.window.opacity_stepper.label.text() == "80%"
+    assert (state.text_scale, state.one_shot_ocr) == (1.25, "rapid")
+    assert (app.config.overlay.opacity, app.config.ocr.upscale) == (0.8, 1.5)
+    assert app.window.home.scale_stepper.label.text() == "125%"
     assert app.config.overlay.long_text == "shrink"
 
 
@@ -1539,14 +1524,13 @@ def test_quick_display_settings_preserve_llm_and_restart_live(qtbot, tmp_path):
     factory.workers[-1].set_ocr_scale = scales.append
 
     app.window.scale_changed.emit(1.25)
-    app.window.opacity_changed.emit(1.0)
+    app.set_opacity(1.0)
     app.set_ocr_scale(2.0)
 
     saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
     assert app.live.running
     assert (app.config.overlay.text_scale, app.config.overlay.opacity, app.config.ocr.upscale) == (1.25, 1.0, 2.0)
-    state = app._window_state()
-    assert (state.text_scale, state.opacity, state.ocr_scale) == (1.25, 1.0, 2.0)
+    assert app._window_state().text_scale == 1.25
     assert saved["llm"] == llm and saved["model"] == "vinai-en2vi"
     assert (saved["text_scale"], saved["opacity"], saved["ocr_scale"]) == (1.25, 1.0, 2.0)
     assert "long_text" not in saved  # the removed option is dropped from the file
@@ -1593,8 +1577,8 @@ def test_quick_ocr_updates_profile_and_worker(qtbot, tmp_path, monkeypatch):
     reload_jobs = factory.workers[0].all_jobs[jobs_before:]
     assert [job.mode for job in reload_jobs] == ["set_game"]
     assert reload_jobs[0].payload["ocr"] == "rapid"
-    assert app._window_state().ocr == "rapid"
-    assert app.window.one_shot_ocr_combo.currentData() == "rapid"
+    assert app._window_state().one_shot_ocr == "rapid"
+    assert app.window.home.one_shot_ocr_combo.currentData() == "rapid"
 
 
 def test_unavailable_ocr_falls_back_to_windows(qtbot, tmp_path, monkeypatch):
@@ -1608,7 +1592,7 @@ def test_unavailable_ocr_falls_back_to_windows(qtbot, tmp_path, monkeypatch):
     app.set_ocr("rapid")
 
     assert ProfileStore(tmp_path / "profiles").get("game.exe").ocr == "windows"
-    assert app._window_state().ocr == "windows"
+    assert app._window_state().one_shot_ocr == "windows"
 
 
 def test_invalid_quick_values_are_rejected(qtbot, tmp_path):
@@ -1700,13 +1684,13 @@ def test_window_region_scope_without_a_region_asks_for_one(qtbot, tmp_path):
     qtbot.waitUntil(lambda: selector.begun == 1)
 
 
-def test_window_select_region_and_edit_last_buttons(qtbot, tmp_path):
+def test_window_select_region_button_and_edit_last(qtbot, tmp_path):
     app, _, _, selector, _, _ = _live_app(qtbot, tmp_path, game())
     app.show_window()
-    app.window.select_region_button.click()
+    app.window.home.select_region_button.click()
     qtbot.waitUntil(lambda: selector.begun == 1)
     assert app.window.isVisible()
-    app.window.edit_button.click()
+    app.edit_last()
     assert app.last_message == "Chưa có bản dịch nào để sửa."
 
 
@@ -1909,10 +1893,12 @@ def test_update_button_at_bottom_of_settings(qtbot, tmp_path):
     assert dialog.layout().itemAt(dialog.layout().count() - 1).widget() is dialog.update_button
 
 
-def test_header_shows_current_version(qtbot, tmp_path):
-    app, *_ = _app(qtbot, tmp_path=tmp_path)
+def test_settings_show_the_current_version(qtbot, tmp_path):
+    from app.build_info import BUILD_VERSION
 
-    assert app.window.version_label.text() != ""
+    app, *_ = _app(qtbot, tmp_path=tmp_path)
+    app.open_settings()
+    assert app.window.pages()[0].version_label.text() == f"Phiên bản {BUILD_VERSION}"
 
 
 def test_update_click_is_ignored_while_downloading(qtbot, tmp_path, monkeypatch):
@@ -2109,7 +2095,7 @@ class FakeSubtitlesPage:
         return 0
 
 
-def test_subtitles_attached_on_their_page_reach_the_worker_and_the_home_card(qtbot, tmp_path):
+def test_subtitles_attached_on_their_page_reach_the_worker(qtbot, tmp_path):
     from app.subtitles import Entry, SubtitleFile
 
     _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
@@ -2126,12 +2112,10 @@ def test_subtitles_attached_on_their_page_reach_the_worker_and_the_home_card(qtb
     assert app.live.subtitles is not None and app.live.subtitles.match("hello there how are you").entry == 0
     sets = [j for j in factory.workers[0].all_jobs if j.mode == "set_game"]
     assert sets[-1].payload["subtitles"] is app.live.subtitles
-    assert app._window_state().subtitles == "Game · 1.0 · 1 đoạn"
     FakeSubtitlesPage.script = lambda page: page.kw["on_remove"]()
     app.open_subtitles()
     assert FakeSubtitlesPage.last.current is not None  # the page showed the attached file
     assert not (tmp_path / "subtitles" / "game.exe.json").exists() and app.live.subtitles is None
-    assert app._window_state().subtitles == ""
 
 
 def test_without_a_game_subtitles_go_to_the_game_the_file_names(qtbot, tmp_path):

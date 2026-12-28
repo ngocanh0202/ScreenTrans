@@ -4,7 +4,7 @@ from html import escape
 from string import Template
 
 from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QTextLayout, QTextOption
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QLabel, QListView, QPushButton, QSizePolicy,
                                QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
 
@@ -22,9 +22,9 @@ NAV_ICONS = {"home": "home", "history": "history", "terms": "terms", "subtitles"
 NAV_WIDTH = 172
 NAV_ICON_SIZE = 20
 EMPTY_TEXT_WIDTH = 440  # a line of help stays short enough to read
-# where the text goes, the same icon everywhere: it stays on this computer, or it is sent out
-KIND_ICONS = {"offline": ("lock", "success_text"), "online": ("upload", "primary")}
 KIND_ICON_SIZE = 18
+BADGE_TEXT_WIDTH = 220
+ROW_LINES = (2, 4)  # lines of text in a row of SentenceList(columns=True): at least, and with room to spare
 
 
 def plain_tooltip(text: str) -> str:
@@ -108,6 +108,7 @@ class Segmented(QFrame):
     def __init__(self, options: Iterable[tuple[str, str]], parent=None):
         super().__init__(parent)
         self.setObjectName("segmented")
+        self.setFocusPolicy(Qt.StrongFocus)  # before it gets a focus proxy: without it setTabOrder cannot move it
         self.buttons: dict[str, QPushButton] = {}
         self._value = ""
         row = QHBoxLayout(self)
@@ -248,6 +249,16 @@ def _icon(label: QLabel, name: str, colour: str) -> None:
     label.setPixmap(tinted_icon(name, COLORS[colour], COLORS[colour]).pixmap(KIND_ICON_SIZE, KIND_ICON_SIZE))
 
 
+def _sending_icon(status: TranslatorStatus) -> tuple[str, str]:
+    """The same icon wherever the app says where the text goes. A lock only when none leaves this computer by the
+    user's own choice; during a fallback the next sentence may still be sent."""
+    if status.kind == "offline":
+        return "lock", "success_text"
+    if status.stopped:
+        return "block", "text_secondary"
+    return "upload", "warning" if status.fallback else "primary"
+
+
 def wrapped_label(name: str = "") -> QLabel:
     """Plain text that wraps, and never widens its page when one word is wider than the page."""
     label = QLabel()
@@ -324,8 +335,8 @@ class TranslatorPicker(QWidget):
         self.combo.setAccessibleName("Bộ dịch ngoại tuyến" if kind == "offline" else "Bộ dịch trực tuyến")
         self._show_current()
         self.combo.setToolTip(plain_tooltip(self.combo.currentText()))
-        _icon(self.line_icon, *KIND_ICONS[kind])
         status = status or TranslatorStatus(kind, NAMES.get(self._current[0], self._current[0]))
+        _icon(self.line_icon, *_sending_icon(status))
         self.line.setText(status.line)
 
     def _show_current(self) -> None:
@@ -347,26 +358,42 @@ class TranslatorPicker(QWidget):
         (self.chosen if usable else self.setup_requested).emit(*choice)
 
 
+class _BadgeText(ElidedLabel):
+    """As wide as its text, up to a limit."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent=parent)
+        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self.updateGeometry()
+
+    def sizeHint(self) -> QSize:
+        width = self.fontMetrics().horizontalAdvance(self.text()) + 2
+        return QSize(min(width, BADGE_TEXT_WIDTH), super().sizeHint().height())
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
+
 class TranslatorBadge(QFrame):
-    """What translates right now, next to the app's status: "Ngoại tuyến", "Trực tuyến · Gemini", or "Tạm dùng ngoại
-    tuyến" with the model that stands in and why."""
+    """What translates right now, next to the game's name: "Ngoại tuyến", "Trực tuyến · Gemini", or "Tạm dùng ngoại
+    tuyến". `note` (the model that stands in, and why) is a line of its own: the page places it under the name."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("badge")
-        self.icon, self.label, self.note = QLabel(), wrapped_label("status"), wrapped_label("muted")
-        texts = QVBoxLayout()
-        texts.setSpacing(SPACE["xs"] // 2)
-        texts.addWidget(self.label)
-        texts.addWidget(self.note)
+        self.icon, self.label, self.note = QLabel(), _BadgeText(), wrapped_label("muted")
+        self.note.hide()
         row = QHBoxLayout(self)
-        row.setContentsMargins(SPACE["m"], SPACE["s"], SPACE["m"], SPACE["s"])
+        row.setContentsMargins(SPACE["s"], SPACE["xs"], SPACE["m"], SPACE["xs"])
         row.setSpacing(SPACE["s"])
-        row.addWidget(self.icon, 0, Qt.AlignTop)
-        row.addLayout(texts, 1)
+        row.addWidget(self.icon)
+        row.addWidget(self.label)
 
     def show_status(self, status: TranslatorStatus) -> None:
-        _icon(self.icon, *(("lock", "warning") if status.fallback else KIND_ICONS[status.kind]))
+        _icon(self.icon, *_sending_icon(status))
         self.label.setText(status.label)
         self.note.setText(status.note)
         self.note.setVisible(bool(status.note))
@@ -405,28 +432,57 @@ def _tag(entry: Entry) -> str:
     return "Phụ đề" if entry.kind == "subtitle" else "Đã sửa" if entry.edited else ""
 
 
+def _wrap(text: str, font: QFont, width: int, count: int) -> list[str]:
+    """The first `count` lines of a text at this width; "…" ends the last one when there is more."""
+    layout = QTextLayout(text, font)
+    option = QTextOption()
+    option.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+    layout.setTextOption(option)
+    raw = text.encode("utf-16-le", "surrogatepass")  # Qt counts UTF-16 units
+    lines, end = [], 0
+    layout.beginLayout()
+    while len(lines) < count and (line := layout.createLine()).isValid():
+        line.setLineWidth(max(width, 1))
+        start, end = line.textStart(), line.textStart() + line.textLength()
+        lines.append(raw[2 * start:2 * end].decode("utf-16-le", "replace").rstrip())
+    layout.endLayout()
+    if 2 * end < len(raw):
+        rest = raw[2 * start:].decode("utf-16-le", "replace")
+        lines[-1] = QFontMetrics(font).elidedText(rest, Qt.ElideRight, width)
+    return lines
+
+
 class _SentenceDelegate(QStyledItemDelegate):
-    """Translation over source, or source | translation in two columns; a tag at the right; a line under each row."""
+    """Translation over source, or source | translation in two columns; a tag at the right; a line under each row.
+    In columns the texts wrap, and the rows share the height of the list between them."""
 
     def __init__(self, columns: bool, parent=None):
         super().__init__(parent)
         self._columns = columns
 
     @staticmethod
-    def _fonts(option) -> tuple[QFont, QFont]:
-        body, caption = QFont(option.font), QFont(option.font)
+    def _fonts(base: QFont) -> tuple[QFont, QFont]:
+        body, caption = QFont(base), QFont(base)
         body.setPixelSize(TYPE["body"])
         caption.setPixelSize(TYPE["caption"])
         return body, caption
 
     def sizeHint(self, option, index) -> QSize:
-        heights = [QFontMetrics(font).height() for font in self._fonts(option)]
-        lines = max(heights) if self._columns else sum(heights) + SPACE["xs"] // 2
-        return QSize(0, lines + 2 * SPACE["s"])
+        if self._columns:
+            low, high = self.row_heights(option.font)
+            return QSize(0, max(low, min(high, option.widget.viewport().height() // index.model().rowCount())))
+        heights = [QFontMetrics(font).height() for font in self._fonts(option.font)]
+        return QSize(0, sum(heights) + SPACE["xs"] // 2 + 2 * SPACE["s"])
+
+    @classmethod
+    def row_heights(cls, base: QFont) -> tuple[int, int]:
+        """The smallest and the largest height of a row in columns."""
+        line = QFontMetrics(cls._fonts(base)[0]).height()
+        return tuple(count * line + 2 * SPACE["s"] for count in ROW_LINES)
 
     def paint(self, painter: QPainter, option, index) -> None:
         entry: Entry = index.data(Qt.UserRole)
-        body, caption = self._fonts(option)
+        body, caption = self._fonts(option.font)
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
         box = option.rect
@@ -447,19 +503,30 @@ class _SentenceDelegate(QStyledItemDelegate):
             painter.drawText(area, Qt.AlignRight | (Qt.AlignVCenter if self._columns else Qt.AlignTop), tag)
             area.setRight(area.right() - painter.fontMetrics().horizontalAdvance(tag) - SPACE["m"])
         if self._columns:
-            source = QRect(area.left(), area.top(), half, area.height())
-            target = QRect(area)
-            target.setLeft(area.left() + half + SPACE["l"])
+            self._paint_columns(painter, entry, body, area, half)
         else:
-            target, source = QRect(area), QRect(area)
-        for text, font, colour, rect, align in (
-                (entry.translation, body, "text_primary", target, Qt.AlignTop),
-                (entry.source, body if self._columns else caption, "text_secondary", source, Qt.AlignBottom)):
-            painter.setFont(font)
-            painter.setPen(QColor(COLORS[colour]))
-            line = painter.fontMetrics().elidedText(" ".join(text.split()), Qt.ElideRight, rect.width())
-            painter.drawText(rect, Qt.AlignLeft | (Qt.AlignVCenter if self._columns else align) | Qt.TextSingleLine, line)
+            for text, font, colour, align in ((entry.translation, body, "text_primary", Qt.AlignTop),
+                                              (entry.source, caption, "text_secondary", Qt.AlignBottom)):
+                painter.setFont(font)
+                painter.setPen(QColor(COLORS[colour]))
+                line = painter.fontMetrics().elidedText(" ".join(text.split()), Qt.ElideRight, area.width())
+                painter.drawText(area, Qt.AlignLeft | align | Qt.TextSingleLine, line)
         painter.restore()
+
+    @staticmethod
+    def _paint_columns(painter: QPainter, entry: Entry, font: QFont, area: QRect, half: int) -> None:
+        height = QFontMetrics(font).height()
+        right = area.left() + half + SPACE["l"]
+        columns = [(left, width, colour, _wrap(" ".join(text.split()), font, width, area.height() // height))
+                   for text, colour, left, width in (
+                       (entry.source, "text_secondary", area.left(), half),
+                       (entry.translation, "text_primary", right, area.right() + 1 - right))]
+        painter.setFont(font)
+        top = area.top() + (area.height() - height * max(len(lines) for *_, lines in columns)) // 2
+        for left, width, colour, lines in columns:  # both begin on the same line
+            painter.setPen(QColor(COLORS[colour]))
+            for row, line in enumerate(lines):
+                painter.drawText(QRect(left, top + row * height, width, height), Qt.AlignLeft | Qt.TextSingleLine, line)
 
 
 class _SentenceView(QListView):
@@ -480,10 +547,15 @@ class _SentenceView(QListView):
         else:
             super().keyPressEvent(event)
 
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.scheduleDelayedItemsLayout()  # rows in columns share the new height
+
 
 class SentenceList(QWidget):
     """Translated sentences (history.Entry), in the given order. `activated` gives the entry the user clicked, or
-    chose with Enter / Space. `columns`: source and translation side by side, for a short list on a wide page."""
+    chose with Enter / Space. `columns`: source and translation side by side, for a short list that is part of a page:
+    it is as high as its rows and never scrolls itself."""
 
     activated = Signal(object)
 
@@ -493,10 +565,13 @@ class SentenceList(QWidget):
         self.view.setObjectName("sentences")
         self.view.setAccessibleName("Danh sách câu đã dịch")
         self.view.setFrameShape(QFrame.NoFrame)
-        self.view.setUniformItemSizes(True)
+        self.view.setUniformItemSizes(not columns)
         self.view.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        if columns:
+            self.view.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.view.viewport().setAttribute(Qt.WA_Hover)
+        self._columns = columns
         self._model = _Sentences(self)
         self.view.setModel(self._model)
         self.view.setItemDelegate(_SentenceDelegate(columns, self.view))
@@ -526,16 +601,32 @@ class SentenceList(QWidget):
                     anchor = rows[entry], view.visualRect(old).top()
                     break
         self._model.replace(entries)
+        self._fit()
         if chosen is not None:
-            key = (chosen.game, chosen.kind, normalize(chosen.source))  # what the history store matches on
-            row = next((r for r, e in enumerate(entries) if (e.game, e.kind, normalize(e.source)) == key), -1)
-            if row >= 0:
-                view.setCurrentIndex(self._model.index(row, 0))
+            self.select(chosen)
         if anchor is None:
             view.scrollToTop()
         else:
             view.scrollTo(self._model.index(anchor[0], 0), QAbstractItemView.PositionAtTop)
             bar.setValue(bar.value() - anchor[1])
+
+    def select(self, entry: Entry) -> None:
+        """Choose the row of this sentence, when it is listed."""
+        key = (entry.game, entry.kind, normalize(entry.source))  # what the history store matches on
+        row = next((r for r, e in enumerate(self._model.rows) if (e.game, e.kind, normalize(e.source)) == key), -1)
+        if row >= 0:
+            self.view.setCurrentIndex(self._model.index(row, 0))
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() in (QEvent.FontChange, QEvent.StyleChange):
+            self._fit()
+
+    def _fit(self) -> None:
+        if self._columns:
+            low, high = _SentenceDelegate.row_heights(self.view.font())
+            self.setMinimumHeight(low * len(self._model.rows))
+            self.setMaximumHeight(high * len(self._model.rows))
 
 
 class EmptyState(QWidget):
@@ -572,9 +663,13 @@ class EmptyState(QWidget):
 _STYLE = Template("""
     QMainWindow, QScrollArea, QWidget#content { background: $bg_page; color: $text_primary; }
     QFrame#card { background: transparent; border: 0; border-top: 1px solid $border; }
+    QFrame#card[row="true"] { border-top: 0; border-bottom: 1px solid $border; }
     QLabel { color: $text_primary; background: transparent; }
     QLabel#title { font-size: ${title}px; font-weight: 700; }
-    QLabel#status { font-size: ${body}px; font-weight: 600; }
+    QLabel#status { font-size: ${body}px; color: $text_secondary; }
+    QLabel#status[tone="live"] { color: $success_text; font-weight: 600; }
+    QLabel#status[tone="problem"] { color: $warning; font-weight: 600; }
+    QLabel#step { color: $text_secondary; border: 1px solid $border; border-radius: 13px; font-weight: 600; }
     QLabel#muted { color: $text_secondary; font-size: ${caption}px; }
     QLabel#warning { color: $warning; font-size: ${caption}px; }
     QLabel#field { color: $text_primary; }
@@ -597,6 +692,9 @@ _STYLE = Template("""
     QPushButton[role="live"][running="true"]:focus { border-color: $primary; }
     QPushButton[tool="true"] { text-align: center; padding: 0 10px; }
     QFrame#badge { background: $bg_surface; border: 1px solid $border; border-radius: ${control}px; }
+    QFrame#badge QLabel { font-weight: 600; }
+    QFrame#side { background: transparent; border: 0; border-top: 1px solid $border; }
+    QFrame#side[beside="true"] { border-top: 0; border-left: 1px solid $border; }
     QFrame#stepper { background: $bg_surface_elevated; border: 1px solid $border; border-radius: ${control}px; }
     QPushButton[step="true"] { background: transparent; border-color: transparent; padding: 0; }
     QPushButton[step="true"]:hover { background: $border; }

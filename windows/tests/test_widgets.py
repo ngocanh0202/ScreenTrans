@@ -3,11 +3,12 @@ import re
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QFontMetrics
 from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from app.gui import theme
-from app.gui.widgets import (ElidedLabel, EmptyState, NavRail, Segmented, SentenceList, Stepper, field, stylesheet)
+from app.gui.widgets import (ElidedLabel, EmptyState, NavRail, Segmented, SentenceList, Stepper, _wrap, field,
+                             stylesheet)
 from app.history import Entry
 
 LONG = "Cửa sổ có tên rất dài " * 20
@@ -237,6 +238,39 @@ def test_sentence_list_never_scrolls_sideways(qtbot):
     assert "&lt;i&gt;" in index.data(Qt.ToolTipRole)
     sentences.set_entries([])
     assert sentences.view.model().rowCount() == 0
+
+
+def test_rows_in_columns_make_the_list_as_high_as_they_need(qtbot):
+    sentences = SentenceList(columns=True)
+    _shown(qtbot, sentences, 500, 900)
+    sentences.set_entries([Entry(1.0, "g", LONG, LONG), *ROWS])
+    view = sentences.view
+    assert view.verticalScrollBar().maximum() == 0 and view.horizontalScrollBar().maximum() == 0
+    line = view.fontMetrics().height()
+    heights = {view.visualRect(view.model().index(row, 0)).height() for row in range(4)}
+    assert len(heights) == 1 and 2 * line < heights.pop() < 6 * line
+
+
+def test_long_text_wraps_and_only_the_last_line_is_cut(qtbot):
+    font = QApplication.font()
+    width = QFontMetrics(font).horizontalAdvance("n" * 20)
+    text = "one two \U0001F3AE three four five six seven eight nine ten"  # an emoji is two of Qt's characters
+    lines = _wrap(text, font, width, 2)
+    assert len(lines) == 2 and lines[-1].endswith("…") and "\U0001F3AE" in "".join(lines)
+    assert text.startswith(lines[0]) and "�" not in "".join(lines)
+    assert all(QFontMetrics(font).horizontalAdvance(line) <= width for line in lines)
+    assert " ".join(_wrap(text, font, width, 50)) == text
+    assert _wrap("", font, width, 2) in ([], [""])
+
+
+def test_a_sentence_can_be_chosen_when_it_is_listed(qtbot):
+    sentences = SentenceList()
+    qtbot.addWidget(sentences)
+    sentences.set_entries(ROWS)
+    sentences.select(ROWS[2])
+    assert sentences.view.currentIndex().row() == 2
+    sentences.select(Entry(1.0, "other", "The first line.", "Câu thứ nhất.", kind="subtitle"))
+    assert sentences.view.currentIndex().row() == 2
 
 
 # ---- empty state ----------------------------------------------------------------------------------------------

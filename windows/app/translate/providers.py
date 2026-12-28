@@ -37,13 +37,18 @@ class TranslatorStatus:
         return "Tạm dùng ngoại tuyến" if self.fallback else f"Trực tuyến · {self.name}"
 
     @property
+    def stopped(self) -> bool:
+        """Online was chosen, but nothing is sent until something changes."""
+        return self.kind == "online" and bool(self.fallback) and self.reason in NOT_SENT
+
+    @property
     def line(self) -> str:
         """Where the game's text goes at this moment."""
         if self.kind == "offline":
             return "Dịch ngay trên máy, chữ không gửi đi đâu."
         if not self.fallback:
             return f"Chữ trong game được gửi tới {self.name}."
-        if self.reason in NOT_SENT:
+        if self.stopped:
             return f"Hiện chưa gửi: {self.reason}."
         return f"App vẫn thử gửi chữ tới {self.name} ở câu sau; lỗi thì dịch trên máy."
 
@@ -51,7 +56,7 @@ class TranslatorStatus:
     def note(self) -> str:
         if not self.fallback:
             return ""
-        if self.kind == "online" and self.reason in NOT_SENT:
+        if self.stopped:
             return f"Đang dùng {self.fallback} thay cho {self.name}. {self.line}"
         note = f"Đang dùng {self.fallback}. {self.name}: {self.reason}."
         return note if self.kind == "offline" else f"{note} {self.line}"

@@ -221,21 +221,21 @@ def test_saved_live_models_are_ignored_but_not_deleted(qtbot, tmp_path):
 
 
 def test_online_without_any_key_stays_offline_and_opens_the_key_field(app, tmp_path):
-    app.window.translator_picker.kinds.buttons["online"].click()
-    assert _choice(app) == ("local", "") and app.window.translator_picker.kinds.value() == "offline"
+    app.window.home.translator_picker.kinds.buttons["online"].click()
+    assert _choice(app) == ("local", "") and app.window.home.translator_picker.kinds.value() == "offline"
     page = app.window.pages()[-1]
     assert page.key_provider.currentData() == "gemini" and not page.key.isHidden()
     page.key.setText("AIza-1")
     page.accept()
     assert _choice(app) == ("local", "")  # set up, but never switched on silently
-    app.window.translator_picker.kinds.buttons["online"].click()
+    app.window.home.translator_picker.kinds.buttons["online"].click()
     assert _choice(app)[0] == "gemini"
 
 
 def test_the_segment_returns_to_the_last_choice_of_each_kind(app, tmp_path, monkeypatch):
     monkeypatch.setattr(app, "_model_ready", lambda model_id: True)
     _key(tmp_path, "gemini"), _key(tmp_path, "claude")
-    kinds = app.window.translator_picker.kinds
+    kinds = app.window.home.translator_picker.kinds
     app.select_translator("local", "vinai-en2vi")
     kinds.buttons["online"].click()
     assert _choice(app)[0] == "gemini"  # none chosen before: the first with a key
@@ -260,9 +260,9 @@ def test_a_broken_last_translator_is_ignored(app, tmp_path, broken):
     save_settings(tmp_path, {"last_translator": broken})
     _key(tmp_path, "openai")
     app.refresh_window()
-    app.window.translator_picker.kinds.buttons["online"].click()
+    app.window.home.translator_picker.kinds.buttons["online"].click()
     assert _choice(app)[0] == "openai"
-    app.window.translator_picker.kinds.buttons["offline"].click()
+    app.window.home.translator_picker.kinds.buttons["offline"].click()
     assert _choice(app)[0] == "local"
 
 
@@ -288,11 +288,11 @@ def test_status_says_what_really_translates(app, tmp_path):
     worker.fallback.emit("live", "Gemini", DEFAULT, "không kết nối được")
     worker.used.emit("live", "Windows OCR", DEFAULT)
     assert app.translator_status() == TranslatorStatus("online", "Gemini", DEFAULT, "không kết nối được")
-    badge = app.window.translator_badge
+    badge = app.window.home.translator_badge
     assert badge.label.text() == "Tạm dùng ngoại tuyến"
     tries = "App vẫn thử gửi chữ tới Gemini ở câu sau; lỗi thì dịch trên máy."
     assert badge.note.text() == f"Đang dùng {DEFAULT}. Gemini: không kết nối được. {tries}"
-    assert app.window.translator_picker.line.text() == tries
+    assert app.window.home.translator_picker.line.text() == tries
     worker.used.emit("live", "Windows OCR", "")  # Live read the screen: says nothing about the translator
     assert app.translator_status().fallback == DEFAULT
     worker.used.emit("one_shot", "Windows OCR", "Gemini")  # e.g. a line it translated earlier, from the cache
@@ -332,14 +332,14 @@ def test_a_wrong_key_is_said_until_the_game_is_sent_again(app, tmp_path):
 
     def refused():
         app.worker.fallback.emit("live", "Gemini", DEFAULT, "sai khóa API")
-        assert app.window.translator_picker.line.text() == "Hiện chưa gửi: sai khóa API."
+        assert app.window.home.translator_picker.line.text() == "Hiện chưa gửi: sai khóa API."
 
     refused()
     app._send_set_game(app._window_profile())  # as each job does: the worker has the game already
     assert app.translator_status().reason == "sai khóa API"
     app._worker_game = None
     app._send_set_game(app._window_profile())  # e.g. new corrections: the next sentence is sent again, so the line says it
-    assert app.window.translator_picker.line.text() == "Chữ trong game được gửi tới Gemini."
+    assert app.window.home.translator_picker.line.text() == "Chữ trong game được gửi tới Gemini."
     refused()
     before = len(_set_games(app))
     app.open_settings()
@@ -358,11 +358,11 @@ def test_the_daily_limit_is_told_before_anything_ran_and_ends_with_the_day(app, 
     Usage(tmp_path).add(limit)
     app.refresh_window()
     line = "Hiện chưa gửi: đã tới giới hạn hôm nay."
-    assert app.window.translator_picker.line.text() == line and app.window.translator_badge.note.text().endswith(line)
+    assert app.window.home.translator_picker.line.text() == line and app.window.home.translator_badge.note.text().endswith(line)
     app.worker.fallback.emit("live", "Gemini", DEFAULT, "đã tới giới hạn hôm nay")
     (tmp_path / "usage.json").write_text(json.dumps({"date": "2000-01-01", "chars": limit}), encoding="utf-8")
     app.refresh_window()  # a new day: the next sentence is sent
-    assert app.window.translator_picker.line.text() == "Chữ trong game được gửi tới Gemini."
+    assert app.window.home.translator_picker.line.text() == "Chữ trong game được gửi tới Gemini."
 
 
 @pytest.mark.parametrize("resend", [True, False])
@@ -413,7 +413,7 @@ def test_going_offline_leaves_no_translating_message(app, tmp_path):
     app.select_translator("gemini", "")
     app._capture_status(TRANSLATING)
     app.select_translator("local", "")
-    assert TRANSLATING not in app.window.status_label.text()
+    assert TRANSLATING not in app.window.home.status_label.text()
 
 
 def test_a_deleted_key_stops_every_job(app, tmp_path):
@@ -476,7 +476,7 @@ def test_tray_home_models_and_settings_show_the_same_choice(app, tmp_path):
 
     def shown():
         checked = [key for key, action in app.model_actions.items() if action.isChecked()]
-        return (_choice(app), checked, app.window.translator_picker.combo.currentData(),
+        return (_choice(app), checked, app.window.home.translator_picker.combo.currentData(),
                 settings.translator_picker.combo.currentData(), [i.provider for i in models.items if i.in_use])
 
     assert shown() == (choice, [choice], choice, choice, ["claude"])
