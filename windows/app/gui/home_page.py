@@ -7,8 +7,8 @@ from dataclasses import dataclass, field
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QBoxLayout, QComboBox, QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QScrollArea,
-                               QSizePolicy, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QBoxLayout, QComboBox, QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton,
+                               QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from app.gui.icons import outline_icon, tinted_icon
 from app.gui.overlay import FONT
@@ -32,7 +32,6 @@ STEPS = ("Chọn cửa sổ game.", "Chọn vùng có lời thoại, hoặc dị
 @dataclass(frozen=True)
 class MainWindowState:
     status: str
-    game: str
     live_running: bool
     live_scope: str        # "region" | "screen"
     text_scale: float
@@ -42,6 +41,7 @@ class MainWindowState:
     capture_label: str = ""  # the source's name
     capture_kind: str = ""   # "window" | "monitor"
     source_state: str = ""   # "": none chosen; "live": its pictures arrive; "waiting": none right now; "lost": closed
+    tone: str = ""  # how `status` looks: "" | "live" | "problem" (an error, or a source that cannot be read)
     needs_region: bool = False  # a region is to be translated, and none is chosen yet
     style: str = "match"
     loading: tuple[int, int] | None = None  # (done, total) MB; (0, 0) busy, progress unknown; None: idle
@@ -133,8 +133,6 @@ class HomePage(QScrollArea):
         for asked in (self.translator_picker.chosen, self.translator_picker.setup_requested):
             asked.connect(self.translator_chosen)  # the app opens the place where a translator is set up itself
         self.translator_box = self._section("Bộ dịch", self.translator_picker)
-        for part in self.translator_box.findChildren(QWidget):  # it moves (_arrange), and under a stylesheet a widget
-            part.setFont(self.font())                           # that moves loses a font it only inherited
         self.main, self.side = self._build_main(), self._build_side(ocr_options)
         content = QWidget()
         content.setObjectName("content")
@@ -145,6 +143,8 @@ class HomePage(QScrollArea):
         self._columns.addWidget(self.side)
         self.setWidget(content)
         self._arrange(True)
+        for part in content.findChildren(QWidget):  # under a stylesheet a widget that is styled again (_restyle) or
+            part.setFont(self.font())               # moves (_arrange) loses a font it only inherited
 
     def _build_main(self) -> QWidget:
         """Header, main actions, recent sentences. The picture of the source will stand above `self.actions`."""
@@ -311,12 +311,16 @@ class HomePage(QScrollArea):
         self._columns.setDirection(QBoxLayout.LeftToRight if beside else QBoxLayout.TopToBottom)
         self.side.setMinimumWidth(SIDE_WIDTH if beside else 0)
         self.side.setMaximumWidth(SIDE_WIDTH if beside else self.maximumWidth())
+        focused = QApplication.focusWidget()
         edge = SPACE["l"] if beside else SPACE["xl"]
         self._side_box.setContentsMargins(edge, SPACE["l"], edge, SPACE["l"])
         if beside:
             self._side_box.insertWidget(self._side_box.indexOf(self.place) + 1, self.translator_box)
         else:
             self._main_box.insertWidget(self._main_box.indexOf(self.actions) + 1, self.translator_box)
+        if focused is not None and self.translator_box.isAncestorOf(focused):  # a widget that moves loses the focus
+            self.translator_box.show()  # the layout shows it only later, and what is hidden cannot have the focus
+            focused.setFocus(Qt.OtherFocusReason)
         self.side.setProperty("beside", beside)
         _restyle(self.side)
 
@@ -360,10 +364,8 @@ class HomePage(QScrollArea):
         self.status_label.setText(state.status)
         self.status_label.setToolTip(plain_tooltip(state.status))
         idle = state.loading is None
-        tone = ("" if not idle else "problem" if state.can_retry or state.source_state == "lost" else
-                "live" if state.live_running else "")
-        if tone != self.status_label.property("tone"):
-            self.status_label.setProperty("tone", tone)
+        if state.tone != self.status_label.property("tone"):
+            self.status_label.setProperty("tone", state.tone)
             _restyle(self.status_label)
         self.retry_button.setVisible(state.can_retry and idle)
         if not idle:

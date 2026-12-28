@@ -209,11 +209,12 @@ def field(label: str, control: QWidget, *notes: QWidget) -> QWidget:
 
 
 class ElidedLabel(QLabel):
-    """One line of plain text, cut with "…" at the label's width; the full text is in the tooltip and in text()."""
+    """One line of plain text (or up to `lines`), cut with "…" at the label's width; the full text is in the tooltip and
+    in text()."""
 
-    def __init__(self, text: str = "", parent=None):
+    def __init__(self, text: str = "", parent=None, lines: int = 1):
         super().__init__(parent)
-        self._full = ""
+        self._full, self._lines = "", lines
         self.setTextFormat(Qt.PlainText)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.setText(text)
@@ -237,9 +238,16 @@ class ElidedLabel(QLabel):
 
     def _elide(self) -> None:
         line = " ".join(self._full.split())
-        shown = self.fontMetrics().elidedText(line, Qt.ElideRight, self.contentsRect().width())
+        width = self.contentsRect().width()
+        if self._lines == 1:
+            shown = self.fontMetrics().elidedText(line, Qt.ElideRight, width)
+            whole = shown == line
+        else:
+            rows = _wrap(line, self.font(), width, self._lines)
+            shown = "\n".join(rows)
+            whole = "".join(rows).replace(" ", "") == line.replace(" ", "")
         super().setText(shown)
-        self.setToolTip(plain_tooltip(self._full) if shown != line else "")
+        self.setToolTip("" if whole else plain_tooltip(self._full))
 
 
 def _icon(label: QLabel, name: str, colour: str) -> None:
@@ -384,7 +392,8 @@ class TranslatorBadge(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("badge")
-        self.icon, self.label, self.note = QLabel(), _BadgeText(), wrapped_label("muted")
+        self.icon, self.label, self.note = QLabel(), _BadgeText(), ElidedLabel(lines=2)
+        self.note.setObjectName("muted")
         self.note.hide()
         row = QHBoxLayout(self)
         row.setContentsMargins(SPACE["s"], SPACE["xs"], SPACE["m"], SPACE["xs"])
@@ -681,7 +690,7 @@ _STYLE = Template("""
     QPushButton:hover { background: $bg_glow; border-color: $secondary; }
     QPushButton:focus, QComboBox:focus { border-color: $primary; }
     QPushButton:disabled { color: $text_secondary; background: $bg_surface; }
-    QPushButton[action="true"] { font-size: ${body}px; font-weight: 600; text-align: center; padding: 0 14px; }
+    QPushButton[action="true"] { font-size: ${body}px; font-weight: 700; text-align: center; padding: 0 14px; }
     QPushButton[role="primary"] { background: $primary; color: $text_on_primary; border-color: $primary;
                                   font-weight: 700; }
     QPushButton[role="primary"]:hover { background: $accent_hover; border-color: $accent_hover; }
@@ -690,7 +699,6 @@ _STYLE = Template("""
     QPushButton[role="primary"]:disabled { background: $bg_surface; color: $text_secondary; border-color: $border; }
     QPushButton[role="live"][running="true"] { color: $success_text; border-color: $success_text; }
     QPushButton[role="live"][running="true"]:focus { border-color: $primary; }
-    QPushButton[tool="true"] { text-align: center; padding: 0 10px; }
     QFrame#badge { background: $bg_surface; border: 1px solid $border; border-radius: ${control}px; }
     QFrame#badge QLabel { font-weight: 600; }
     QFrame#side { background: transparent; border: 0; border-top: 1px solid $border; }
@@ -699,9 +707,6 @@ _STYLE = Template("""
     QPushButton[step="true"] { background: transparent; border-color: transparent; padding: 0; }
     QPushButton[step="true"]:hover { background: $border; }
     QPushButton[step="true"]:focus { border-color: $primary; }
-    QPushButton#link { background: transparent; color: $text_secondary; border-color: transparent; padding: 6px 2px; }
-    QPushButton#link:hover { color: $text_primary; }
-    QPushButton#link:focus { border-color: $primary; }
     QPushButton#back { background: transparent; color: $text_primary; border-color: transparent; font-weight: 600;
                        padding: 6px 4px; }
     QPushButton#back:hover { background: $bg_surface; }

@@ -161,6 +161,8 @@ class TrayApp(QObject):
         self._selected_ticket = None
         self._selected_overlays = {}
         self._capture_message = ""
+        self._capture_failed = False  # the message is an error
+        self._load_error: str | None = None  # why the translator / OCR did not load; "Thử lại" is shown
         self._loading: tuple[int, int] | None = None  # worker loading: (done, total) bytes, (0, 0) busy, None idle
         self._prepare_jobs: dict[int, tuple] = {}     # unfinished prepare job -> (mode, set_game id, provider)
         self._prepared: set[tuple] = set()            # those keys the current worker has loaded
@@ -240,7 +242,7 @@ class TrayApp(QObject):
         if self.selected_capture is not None:
             self.selected_capture.selection_changed.connect(self._selected_source_changed)
             self.selected_capture.frame_changed.connect(self._selected_geometry_changed)
-            self.selected_capture.message.connect(self._capture_status)
+            self.selected_capture.message.connect(self._capture_problem)
             if isinstance(self.selected_capture.backend, WindowsCaptureBackend):
                 self.selected_capture.can_read = self._clean_selected_capture
         if timers:
@@ -437,6 +439,21 @@ class TrayApp(QObject):
         elif visible and self._floating_button is not None:
             self._floating_button.hide()
 
+    def _status_line(self, busy: bool, live_running: bool) -> tuple[str, str]:
+        """(text, tone) of the home page's status: the first of these that has something to say."""
+        if busy:
+            return self.status_action.text(), ""
+        if self._load_error is not None:  # "Thử lại" stands beside it
+            return self._ready_status(), "problem"
+        if self._capture_message:
+            return self._capture_message, "problem" if self._capture_failed else ""
+        source, source_failed = self._source_message()
+        if source:
+            return source, "problem" if source_failed else ""
+        if live_running and self.status_action.text() == loading.READY:
+            return "Live đang chạy", "live"
+        return self.status_action.text(), ""
+
     def _window_state(self) -> MainWindowState:
         live_running = self._selected_live or (self.live is not None and self.live.running)
         selected = self.selected_capture
@@ -446,14 +463,12 @@ class TrayApp(QObject):
         bar = None
         if self._loading is not None:  # bytes -> whole MB for the bar; (0, 0) stays busy
             bar = (round(self._loading[0] / 1e6), round(self._loading[1] / 1e6))
-        status = self.status_action.text() if bar is not None else self._capture_message or self.status_action.text()
-        if live_running and status == loading.READY:
-            status = "Live đang chạy"
+        status, tone = self._status_line(bar is not None, live_running)
         source_state = "" if source is None else {"ready": "live", "expired": "lost"}.get(selected.status, "waiting")
         recent, recent_game = self._recent(p, source is not None)
         rows, choice, choice_kind, targets = self._translator_view(p)
         return MainWindowState(
-            status=status, game=p.name or p.id, loading=bar, can_retry=self.retry_action.isVisible(),
+            status=status, tone=tone, loading=bar, can_retry=self.retry_action.isVisible(),
             live_running=live_running,
             live_scope=("screen" if selected.scope == "whole" else "region") if selected is not None else p.scope,
             style=p.style, text_scale=self.config.overlay.text_scale,
@@ -926,9 +941,8 @@ class TrayApp(QObject):
             # keep the old worker alive until its thread ends; its signals are ignored (see _current)
             self._retired.append((self._thread, self.worker))
             self._one_shots.clear()  # their results are never shown
-            if self._capture_message == TRANSLATING:
-                self._capture_message = ""
-        self.ready, self.error = False, None
+            self._capture_message = ""
+        self.ready, self.error, self._load_error = False, None, None
         # the retired worker's prepares never report back; the new one has loaded nothing yet
         self._loading, self._prepare_jobs, self._prepared = None, {}, set()
         self.status_action.setText(LOADING)
@@ -961,8 +975,8 @@ class TrayApp(QObject):
 
     def _ready_status(self) -> str:
         """What the status line says when nothing is loading."""
-        if self.error is not None:
-            return f"Lỗi: {self.error[:80]}"
+        if self._load_error is not None:
+            return f"Lỗi: {self._load_error[:80]}"
         return loading.READY
 
     def _connect(self, worker) -> None:
@@ -1133,9 +1147,9 @@ class TrayApp(QObject):
     def _on_failed(self, message: str) -> None:
         if not self._current():
             return
-        self.error = message
+        self.error = self._load_error = message
         self._loading = None
-        self.status_action.setText(f"Lỗi: {message[:80]}")
+        self.status_action.setText(self._ready_status())
         self.retry_action.setVisible(True)
         self.notify(message)
         self.refresh_window()
@@ -1184,6 +1198,7 @@ class TrayApp(QObject):
     def _end_loading(self) -> None:
         """A prepare succeeded: hide the bar, drop an earlier prepare error, show the usual ready line."""
         self._loading = None
+        self._load_error = self.error
         self.retry_action.setVisible(self.error is not None)
         self.status_action.setText(self._ready_status())
         self.refresh_window()
@@ -1192,7 +1207,8 @@ class TrayApp(QObject):
         """Shown with "Thử lại", but one-shot still runs: only a pipeline-build error (self.error) blocks it."""
         self._loading = None
         self._capture_message = ""
-        self.status_action.setText(f"Lỗi: {why[:80]}")
+        self._load_error = why
+        self.status_action.setText(self._ready_status())
         self.retry_action.setVisible(True)
         if why != self.error:  # a broken pipeline fails every queued prepare too: _on_failed told the user already
             self.notify(why)
@@ -1303,7 +1319,10 @@ class TrayApp(QObject):
         job = self._one_shots.pop(job_id, None)
         if self._selected_accepts(job_id):
             self._close_overlays()
-            self._capture_status("" if why == SUPERSEDED else f"Lỗi dịch: {why}")
+            if why == SUPERSEDED:
+                self._capture_status("")
+            else:
+                self._capture_problem(f"Lỗi dịch: {why}")
             return
         if job_id == self._set_game_job:  # e.g. a broken user glossary: the game was not applied, try again later
             self._worker_game = self._set_game_job = self._stale_until = None
@@ -1363,8 +1382,11 @@ class TrayApp(QObject):
         if self.selected_capture is not None:
             self.selected_capture.choose_source(self.window)
 
-    def _capture_status(self, message: str) -> None:
-        self._capture_message = message
+    def _capture_problem(self, message: str) -> None:
+        self._capture_status(message, failed=True)
+
+    def _capture_status(self, message: str, failed: bool = False) -> None:
+        self._capture_message, self._capture_failed = message, failed
         if message and not self.window.isVisible():
             self.notify(message)
         self.refresh_window()
@@ -1389,13 +1411,19 @@ class TrayApp(QObject):
         if self._selected_live and (self.live is None or not self.live.running
                                     or self._live_key != self._selected_live_key()):
             self._start_selected_live()
-        reason = {
+        self._capture_status(*self._source_message())
+
+    def _source_message(self) -> tuple[str, bool]:
+        """(why the chosen source cannot be read now, whether that is a problem); waiting for a picture is not one."""
+        source = self.selected_capture
+        if source is None or source.source is None:
+            return "", False
+        return {
             "expired": "Nguồn đã đóng hoặc mất kết nối. Hãy chọn lại nguồn.",
             "paused": "Không thể đọc nguồn lúc này. Live sẽ tiếp tục khi nguồn khả dụng.",
             "waiting": "Đang đợi ảnh mới từ nguồn…",
             "blocked": "Live tạm dừng vì Windows chưa loại được lớp phủ khỏi ảnh chụp. Hãy thử lại hoặc chọn cửa sổ.",
-        }.get(source.status, "")
-        self._capture_status(reason)
+        }.get(source.status, ""), source.status != "waiting"
 
     @staticmethod
     def _clean_selected_capture(source) -> bool:
@@ -1426,10 +1454,10 @@ class TrayApp(QObject):
     def _submit_selected_frame(self, frame, error) -> None:
         capture = self.selected_capture
         if frame is None:
-            self._capture_status(str(error) if error else "Không thể chụp nguồn. Hãy mở lại nguồn và thử lại.")
+            self._capture_problem(str(error) if error else "Không thể chụp nguồn. Hãy mở lại nguồn và thử lại.")
             return
         if self.error is not None:
-            self._capture_status(f"Lỗi dịch: {self.error}")
+            self._capture_problem(f"Lỗi dịch: {self.error}")
             return
         left, top, width, height = frame.bounds
         image, origin, mode = frame.image, (left, top), "fullscreen"
@@ -1494,6 +1522,7 @@ class TrayApp(QObject):
 
     def _enable_selected_live(self) -> None:
         self._selected_live = True
+        self._capture_message = ""  # what an earlier press said is over
         self._send_prepare("live")  # Live's jobs wait in the worker and run once this has loaded
         if self.selected_capture.status == "blocked":
             self.selected_capture.read_once(lambda frame, error: self._start_selected_live() if frame else None)
@@ -2241,7 +2270,7 @@ class TrayApp(QObject):
             self.live.stop()
         if self.selected_capture is not None:
             self._close_overlays()
-            self._capture_message = ""
+        self._capture_message = ""
         self.live_action.setChecked(False)
         self.refresh_window()
 

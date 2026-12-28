@@ -9,7 +9,7 @@ from app.gui import theme
 from app.gui.main_window import MainWindow, MainWindowState
 from app.gui.settings_dialog import SettingsDialog, SettingsValues
 
-BASE = MainWindowState(status="Sẵn sàng", game="Lantern Road", live_running=False, live_scope="region", text_scale=1.25,
+BASE = MainWindowState(status="Sẵn sàng", live_running=False, live_scope="region", text_scale=1.25,
                        region_hotkey="Ctrl+Alt+T", fullscreen_hotkey="Ctrl+Alt+F", live_hotkey="Ctrl+Alt+L")
 OCR_OPTIONS = [("windows", "Windows OCR", True), ("rapid", "RapidOCR", True)]
 

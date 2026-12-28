@@ -67,7 +67,7 @@ SHAPE_TAGS = {"path", "rect", "polygon", "circle", "ellipse", "line", "polyline"
 ROOT = Path(__file__).resolve().parents[2]
 EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿⬀-⯿️]")
 STATE = MainWindowState(
-    status="Sẵn sàng", game="Lantern Road", source_state="live",
+    status="Sẵn sàng", source_state="live",
     live_running=True, live_scope="region", text_scale=1.0,
     region_hotkey="Ctrl+Alt+T", fullscreen_hotkey="Ctrl+Alt+F", live_hotkey="Ctrl+Alt+L",
 )

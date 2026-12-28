@@ -1434,6 +1434,30 @@ def test_region_hotkey_keeps_window_visible(qtbot):
     assert captures == [(10, 10, 200, 100)]
 
 
+def test_without_a_capture_backend_starting_live_drops_the_last_message_too(qtbot, tmp_path):
+    _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
+    app, factory, *_ = _live_app(qtbot, tmp_path, game())
+    factory.workers[0].ready.emit()
+    app._capture_status("Đã dừng lần dịch vì bộ dịch vừa đổi.")
+    app.window.toggle_live.emit()
+    qtbot.waitUntil(lambda: app.live is not None and app.live.running)
+    assert app.window.home.status_label.text() == "Live đang chạy"
+
+
+def test_fullscreen_hotkey_keeps_window_visible(qtbot):
+    app, factory, hotkeys, _, _ = _app(qtbot)
+    factory.workers[0].ready.emit()
+    visible_at_capture = []
+    original = app._capture
+    app._capture = lambda *rect: (visible_at_capture.append(app.window.isVisible()), original(*rect))[1]
+
+    hotkeys.triggered.emit("translate_fullscreen")
+
+    qtbot.waitUntil(lambda: bool(factory.workers[0].jobs))
+    assert visible_at_capture == [True]
+    assert factory.workers[0].jobs[0].mode == "fullscreen"
+
+
 def test_live_button_keeps_window_visible_and_starts_live(qtbot, tmp_path):
     from app.profiles import ProfileStore
 
@@ -1472,7 +1496,7 @@ def test_worker_and_dialog_changes_refresh_window(qtbot, tmp_path):
     second = game("b.exe", title="Second Game")
     fg.game, fg.windows["b.exe"] = second, second
     app._check_foreground()
-    assert app._window_state().game == "Second Game"
+    assert app._window_profile().name == "Second Game"
 
     app.start_live()
     assert app._window_state().live_running and app._window_state().live_scope == "region"
