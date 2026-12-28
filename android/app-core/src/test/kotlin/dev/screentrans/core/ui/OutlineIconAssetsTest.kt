@@ -21,6 +21,7 @@ class OutlineIconAssetsTest {
             "model" to "d0d41009f93f92407d4e5a1090b7e931cc4cfe6dfe0551ddc00d1a6c62f9c83a",
             "ocr" to "dcf76df9ef4fb41226c58177f5dcdd564f22bbe279a140d8028f2814e06592e3",
             "terms" to "bd939af8f0dfa956e235b69f303ee31ef69ac1f18284f96e5b7eb6e5f1c56c2c",
+            "lock" to "3ad7d39432f78bc2c8a03805a5a51ca2773e3e7c259ceea4063c39d81c9ec5fb",
         )
         val parser = DocumentBuilderFactory.newInstance().newDocumentBuilder()
 
@@ -54,7 +55,7 @@ class OutlineIconAssetsTest {
         val assets = File(appDir, "src/main/res/drawable").listFiles { file ->
             file.name.startsWith("ic_outline_") && file.extension == "xml"
         }?.sortedBy { it.name }.orEmpty()
-        assertTrue(assets.size >= 41, "Expected the full outline icon set, found ${assets.size}")
+        assertTrue(assets.size >= 42, "Expected the full outline icon set, found ${assets.size}")
         val parser = DocumentBuilderFactory.newInstance().newDocumentBuilder()
 
         for (asset in assets) {

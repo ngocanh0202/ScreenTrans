@@ -153,6 +153,8 @@ class FullScreenLayer(
     private val pad = context.dp(4).toFloat()
     var translating = true
         private set
+    /** Nothing was translated yet. */
+    val isEmpty: Boolean get() = blocks.isEmpty()
 
     fun add(seg: Segment) {
         val rect = RectF(seg.left, seg.top, seg.right, seg.bottom)

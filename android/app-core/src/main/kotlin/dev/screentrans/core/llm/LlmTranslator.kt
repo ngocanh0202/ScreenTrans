@@ -2,6 +2,8 @@ package dev.screentrans.core.llm
 
 import com.google.gson.Gson
 import com.google.gson.JsonParser
+import dev.screentrans.core.model.DAILY_LIMIT
+import dev.screentrans.core.model.LIMIT_TOO_SMALL
 import screentrans.text.LlmPrompt
 import screentrans.text.RemoteEngine
 import screentrans.text.SentenceTranslator
@@ -10,7 +12,6 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.time.LocalDate
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
@@ -79,28 +80,26 @@ class ContextStore(dir: File) {
 /**
  * Translate with a remote LLM: the game's notes, the user's corrections, the previous lines with their
  * speakers, the glossary terms. [translateCtx] returns null whenever the remote engine cannot be used; the
- * Pipeline then translates with [local]. Same rules as windows/app/translate/llm.py. Use from one thread.
+ * Pipeline then translates with [local] ([standIn], looked up only then). Same rules as windows/app/translate/llm.py.
+ * Use from one thread.
  */
 class LlmTranslator(
     private val engine: String,
     private val client: LlmClient,
-    override val local: SentenceTranslator,
-    override val localModelId: String,
+    /** The on-device model that works in its place, and its id. */
+    var standIn: () -> Pair<SentenceTranslator, String>,
     private val usage: UsageStore,
     var dailyLimit: Int,
     private val notify: (String) -> Unit,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val contexts: ContextStore? = null,
-    private val liveClient: LlmClient? = null,  // a faster / cheaper model for Live (null: the same model)
 ) : RemoteEngine {
-    /** The engine sets it per job: Live jobs use [liveClient] when there is one. */
-    @Volatile
-    var live = false
+    override val local: SentenceTranslator get() = standIn().first
+    override val localModelId: String get() = standIn().second
 
-    private fun active(): LlmClient = if (live) liveClient ?: client else client
+    /** engine:model, the cache namespace. */
+    override val modelId: String get() = "$engine:${client.model}"
 
-    /** engine:model of the model used now (the cache namespace: Live and one-shot models never mix). */
-    override val modelId: String get() = "$engine:${active().model}"
     var timeoutMs = 6000
     private var context: List<Pair<String?, String>> = emptyList()
     private var speaker: String? = null
@@ -117,6 +116,14 @@ class LlmTranslator(
     var fallbackReason = ""
         private set
 
+    /** The last request was really answered (a cached line says nothing). */
+    var answered = false
+        private set
+
+    /** Asked before each request, also on the thread that sends it; may throw [Withdrawn]. */
+    @Volatile
+    var beforeRequest: () -> Unit = {}
+
     /** One overall deadline per call (socket timeouts are per step; DNS has none): a late call finishes here. */
     private val pool: ExecutorService = java.util.concurrent.ThreadPoolExecutor(
         0, 2, 60, TimeUnit.SECONDS, java.util.concurrent.SynchronousQueue(),
@@ -126,11 +133,13 @@ class LlmTranslator(
         this.game = game
         this.notes = notes
         this.examples = examples
+        speaker = null
         context = if (contexts != null && game != null) contexts.load(game) else emptyList()
         blocked = false
         retryAt = 0
         failing = false
         fallbackReason = ""
+        answered = false
     }
 
     override fun setExamples(examples: List<Pair<String, String>>) {
@@ -141,22 +150,29 @@ class LlmTranslator(
         speaker = name
     }
 
-    override fun available() = !blocked && clock() >= retryAt && usage.allows(1, dailyLimit)
+    override fun available() = !blocked && clock() >= retryAt && withinLimit(1)
+
+    private fun withinLimit(chars: Int): Boolean {
+        if (usage.allows(chars, dailyLimit)) return true
+        answered = false
+        // what is left may still do for a shorter text: then the next one is sent
+        fallbackReason = if (usage.allows(1, dailyLimit)) LIMIT_TOO_SMALL else DAILY_LIMIT
+        val today = usage.today()
+        if (limitDay != today) {
+            limitDay = today
+            notify("${client.name}: đã tới giới hạn $dailyLimit ký tự hôm nay — dùng model trên máy.")
+        }
+        return false
+    }
 
     override fun translateCtx(texts: List<String>, glossary: Map<String, String?>): List<String>? {
         if (texts.isEmpty()) return emptyList()
-        if (blocked || clock() < retryAt) return null
+        if (blocked || clock() < retryAt) return null  // fallbackReason still says why
         val chars = texts.sumOf { it.length }
-        if (!usage.allows(chars, dailyLimit)) {
-            fallbackReason = "đã tới giới hạn ký tự hôm nay"
-            val today = usage.today()
-            if (limitDay != today) {
-                limitDay = today
-                notify("${client.name}: đã tới giới hạn $dailyLimit ký tự hôm nay — dùng model trên máy.")
-            }
-            return null
-        }
+        if (!withinLimit(chars)) return null
         val (system, user) = LlmPrompt.buildMessages(texts, context, speaker, glossary, notes, examples)
+        val wanted = beforeRequest
+        wanted()
         val askedGame = game
         val askedSpeaker = speaker
         try {
@@ -164,29 +180,39 @@ class LlmTranslator(
         } catch (e: IOException) {
             // usage.json not writable right now: never fail the translation over the counter
         }
-        val c = active()
+        val timeout = timeoutMs
         val future = try {
-            pool.submit<String> { c.complete(system, user, timeoutMs) }
+            pool.submit<String> {
+                wanted()  // time has passed: the user may have changed the translator
+                client.complete(system, user, timeout)
+            }
         } catch (e: java.util.concurrent.RejectedExecutionException) {  // two calls still hanging: as slow as a timeout
             fail(RemoteError("timeout", client.name))
             return null
         }
         val reply = try {
-            future.get(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            future.get(timeout.toLong(), TimeUnit.MILLISECONDS)
         } catch (e: TimeoutException) {
             future.cancel(true)
             fail(RemoteError("timeout", client.name))
             return null
         } catch (e: java.util.concurrent.ExecutionException) {
+            (e.cause as? Withdrawn)?.let { throw it }
             fail(e.cause as? RemoteError ?: RemoteError("server", client.name))  // other errors: their text may hold the key
             return null
         } catch (e: Exception) {
             fail(RemoteError("server", client.name))
             return null
         }
-        val out = LlmPrompt.parseReply(reply, texts.size) ?: return null  // this batch only
+        val out = LlmPrompt.parseReply(reply, texts.size)
+        if (out == null) {  // this batch only: the next one tries the server again
+            answered = false
+            fallbackReason = REASONS.getValue("bad_reply")
+            return null
+        }
         failing = false
         fallbackReason = ""
+        answered = true
         val lines = texts.map { askedSpeaker to it }
         val saved = if (askedGame == game) {
             context = (context + lines).takeLast(LlmPrompt.CONTEXT_MAX)
@@ -199,6 +225,7 @@ class LlmTranslator(
     }
 
     private fun fail(e: RemoteError) {
+        answered = false
         fallbackReason = if (e.kind == "auth") "sai khóa API" else REASONS[e.kind] ?: e.kind
         if (e.kind == "auth") {
             blocked = true

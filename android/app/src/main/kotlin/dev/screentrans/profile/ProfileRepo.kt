@@ -23,7 +23,9 @@ class ProfileRepo(private val context: Context) {
     fun get(id: String): Profile? {
         val f = file(id)
         if (!f.isFile) return null
-        val p = Profile.parse(f.readText())
+        // unreadable right now: the defaults, which translate on the phone (the file stays)
+        val text = try { f.readText() } catch (e: java.io.IOException) { return null }
+        val p = Profile.parse(text)
         if (p == null) f.renameTo(File(f.path + ".bad"))  // keep it for the user, start over with defaults
         return p
     }
@@ -42,7 +44,7 @@ class ProfileRepo(private val context: Context) {
     }
 
     fun all(): List<Profile> = dir.listFiles { f -> f.extension == "json" }.orEmpty()
-        .mapNotNull { Profile.parse(it.readText()) }.sortedBy { it.name.ifEmpty { it.id } }
+        .mapNotNull { f -> runCatching { Profile.parse(f.readText()) }.getOrNull() }.sortedBy { it.name.ifEmpty { it.id } }
 
     /** Phase 3-4a regions / Live mode from SharedPreferences become the default profile, once. */
     fun migrateOnce(prefs: Prefs) {

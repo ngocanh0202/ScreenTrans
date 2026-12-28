@@ -19,6 +19,9 @@ import java.net.URL
 class RemoteError(val kind: String, provider: String, detail: String = "") :
     Exception("$provider: $kind" + if (detail.isNotEmpty()) " ($detail)" else "")
 
+/** Thrown before a request is sent: the user no longer wants this text to go online. */
+class Withdrawn : Exception("withdrawn")
+
 interface LlmClient {
     val name: String
     val model: String
@@ -40,6 +43,9 @@ object UrlConnectionTransport : HttpTransport {
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+            c.connect()
+            // a call that ran out of time while connecting: its text is not sent any more
+            if (Thread.interrupted()) throw InterruptedIOException()
             c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val status = c.responseCode
             val stream = if (status >= 400) c.errorStream else c.inputStream

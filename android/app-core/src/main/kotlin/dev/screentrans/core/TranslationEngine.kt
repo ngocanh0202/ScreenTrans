@@ -1,5 +1,14 @@
 package dev.screentrans.core
 
+import dev.screentrans.core.llm.LlmSettings
+import dev.screentrans.core.llm.LlmTranslator
+import dev.screentrans.core.llm.NAMES
+import dev.screentrans.core.llm.Withdrawn
+import dev.screentrans.core.model.CANNOT_LOAD
+import dev.screentrans.core.model.CANNOT_START
+import dev.screentrans.core.model.NOT_DOWNLOADED
+import dev.screentrans.core.model.NO_ADDRESS
+import dev.screentrans.core.model.NO_KEY
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -13,8 +22,12 @@ import screentrans.text.Paragraph
 import screentrans.text.Pipeline
 import screentrans.text.Postprocess
 import screentrans.text.Segment
+import screentrans.text.SentenceTranslator
 
+/** A newer job took its place, or the user took its text back before all of it was sent. */
 const val SUPERSEDED = "superseded"
+/** The job is for a game that is not the engine's any more: its text never meets another game's translator. */
+const val OTHER_GAME = "other game"
 
 /** The model bundle has a version file; copy the assets again only when it changed. */
 object ModelInstall {
@@ -23,7 +36,6 @@ object ModelInstall {
 
 const val ONE_SHOT = "one_shot"
 const val LIVE = "live"
-private val MODES = listOf(ONE_SHOT, LIVE)
 
 /**
  * One OCR engine of the bundle: the one asked for ([wanted]), how it reads, the one that really reads now ([label])
@@ -36,9 +48,6 @@ class OcrReader<I>(
     val reason: () -> String? = { null },
 )
 
-/** A game's choice for one mode: OCR engine ("auto" = the app setting), translator, on-device model ("" = default). */
-data class ModeChoice(val ocr: String, val engine: String, val model: String, val llm: dev.screentrans.core.llm.LlmSettings)
-
 /** OCR + the one Pipeline the engine thread owns. */
 class EngineBundle<I>(
     val ocr: (I) -> List<Line>,
@@ -47,11 +56,11 @@ class EngineBundle<I>(
     val close: () -> Unit = {},  // releases native resources (ONNX sessions, ML Kit)
     val llm: dev.screentrans.core.llm.LlmEngines? = null,  // remote LLM engines per game (Phase 5)
     val notice: String? = null,  // shown once the bundle is in use (e.g. the chosen OCR fell back to another one)
-    /** The OCR engine named by a [ModeChoice] (made on first use; may be called from both dispatchers). */
+    /** The OCR engine named in SetGame.ocr (made on first use; may be called from both dispatchers). */
     val ocrFor: ((String) -> OcrReader<I>)? = null,
     /** A downloaded on-device model by id (loaded lazily; null when it is not on the device). Engine thread only. */
-    val localFor: ((String) -> Pair<screentrans.text.SentenceTranslator, String>?)? = null,
-    /** The downloaded models the modes chose now (spec decision 3): the bundle may release any other. Engine thread. */
+    val localFor: ((String) -> Pair<SentenceTranslator, String>?)? = null,
+    /** The downloaded model the game may need now: the bundle may release any other. Engine thread. */
     val keepLocal: ((Set<String>) -> Unit)? = null,
 )
 
@@ -65,22 +74,35 @@ class EngineBundle<I>(
  */
 /** Jobs that change the pipeline; never superseded, run before OCR / translation jobs. */
 sealed interface EngineControl {
-    /** The user's corrections ([fixes]: source to corrected) and glossary terms (target null = keep). */
-    data class Correct(val fixes: List<Pair<String, String>>, val terms: List<Pair<String, String?>>) : EngineControl
+    /** The user's corrections ([fixes]: source to corrected) and glossary terms (target null = keep) for [game]. */
+    data class Correct(val fixes: List<Pair<String, String>>, val terms: List<Pair<String, String?>>,
+                       val game: String? = null) : EngineControl
     /**
-     * Another game: its glossary files (JSON text), the user's translations, its translation engine; [modes] (one
-     * [ModeChoice] per "one_shot" / "live") overrides [engine] / [llm] and picks each mode's OCR and model.
+     * Another game, or new settings of the same one: its glossary files (JSON text), the user's translations, its one
+     * translator for both modes and the OCR of each mode.
      */
     data class SetGame(
         val glossaryJson: List<String>,
         val overrides: Map<String, String>,
         val game: String? = null,
-        val engine: String = "local",
-        val llm: dev.screentrans.core.llm.LlmSettings = dev.screentrans.core.llm.LlmSettings(),
-        val modes: Map<String, ModeChoice> = emptyMap(),
+        /** "local" or an online translator (Profile.PROVIDERS). */
+        val provider: String = "local",
+        /** The on-device model: the game's own, or the one standing in for an online translator; "" = the default. */
+        val model: String = "",
+        val llm: LlmSettings = LlmSettings(),
+        /** Mode ("one_shot" / "live") to its OCR engine; a mode without one uses the bundle's. */
+        val ocr: Map<String, String> = emptyMap(),
         /** The game's subtitles (phụ đề dịch sẵn): a one-shot read showing one of their passages is not translated. */
         val subtitles: dev.screentrans.core.subtitles.SubtitleIndex? = null,
-    ) : EngineControl
+    ) : EngineControl {
+        /** The user took it back (stopSending): no request with this game's text any more. */
+        @Volatile
+        internal var revoked = false
+
+        /** Text the user agreed to send with this one may go on with [other]. */
+        internal fun sendsLike(other: SetGame) = game == other.game && provider == other.provider &&
+            llm.model == other.llm.model && llm.url == other.llm.url
+    }
 }
 
 data class EngineJob<I>(
@@ -92,6 +114,10 @@ data class EngineJob<I>(
     val liveParagraphs: List<List<Paragraph>>? = null,
     val liveSpeaker: String? = null,  // the dialogue box's name line, for a remote LLM
     val control: EngineControl? = null,
+    /** The game the text belongs to (null: not checked): with another game set, the job fails with [OTHER_GAME]. */
+    val game: String? = null,
+    /** Any thread, before each request of an online translator: false = the result is not wanted any more. */
+    val wanted: () -> Boolean = { true },
 )
 
 sealed interface EngineState {
@@ -101,17 +127,23 @@ sealed interface EngineState {
 }
 
 sealed interface EngineEvent {
-    data class SegmentReady(val jobId: Int, val segment: Segment) : EngineEvent
-    data class Done(val jobId: Int, val segments: List<Segment>) : EngineEvent
+    /** [translator] here and below: what really translated it (the provider's name, or the id of the on-device model). */
+    data class SegmentReady(val jobId: Int, val segment: Segment, val translator: String = "") : EngineEvent
+    data class Done(val jobId: Int, val segments: List<Segment>, val translator: String = "") : EngineEvent
     data class JobFailed(val jobId: Int, val why: String) : EngineEvent
     data class OcrDone(val jobId: Int, val paragraphs: List<List<Paragraph>>) : EngineEvent
-    data class Partial(val jobId: Int, val segments: List<List<Segment>>) : EngineEvent
+    data class Partial(val jobId: Int, val segments: List<List<Segment>>, val translator: String = "") : EngineEvent
     /** Something the user should know (a remote engine fell back to the on-device model). */
     data class Notice(val message: String) : EngineEvent
-    /** What [mode] really read and translated with, after one of its jobs gave a result. */
-    data class Used(val mode: String, val ocr: String, val translator: String) : EngineEvent
-    /** [mode] uses [used] instead of [wanted] because of [reason]; once per (mode, wanted, used). */
+    /** What [mode] really read with, after one of its jobs gave a result. */
+    data class Used(val mode: String, val ocr: String) : EngineEvent
+    /** [mode] reads with [used] instead of [wanted] because of [reason]; once per (mode, wanted, used). */
     data class Fallback(val mode: String, val wanted: String, val used: String, val reason: String) : EngineEvent
+    /**
+     * The game's translator [name] (of the SetGame job [setGameId]): it cannot be used and the on-device model [fallback]
+     * works in its place because of [reason], or ([fallback] "") it really answered. Only when that changes.
+     */
+    data class Translator(val setGameId: Int, val name: String, val fallback: String, val reason: String) : EngineEvent
 }
 
 /**
@@ -141,6 +173,11 @@ class TranslationEngine<I>(
     private val controls = ArrayDeque<EngineJob<I>>()  // control jobs: never superseded, run first
     @Volatile
     private var bundle: EngineBundle<I>? = null
+    /** The game in use (engine thread writes) and the newest one submitted (under [lock]). */
+    @Volatile private var current: EngineControl.SetGame? = null
+    @Volatile private var newest: EngineControl.SetGame? = null
+    private var currentId = 0
+    @Volatile private var closed = false
 
     fun start() {
         scope.launch(dispatcher) {
@@ -165,7 +202,7 @@ class TranslationEngine<I>(
     /**
      * Load the model again (another one was chosen in Settings → Model): built on the engine dispatcher, swapped
      * in, the old bundle closed on the OCR dispatcher once its running Live OCR is over. When the new model fails,
-     * the old one keeps translating and the user is told. The caller sends the game again (SetGame).
+     * the old one keeps translating and the user is told. The game stays.
      */
     fun reload() {
         scope.launch(dispatcher) {
@@ -189,8 +226,9 @@ class TranslationEngine<I>(
             }
             bundle = b
             b.notice?.let { _events.tryEmit(EngineEvent.Notice(it)) }
-            remote = null  // the old bundle's remote engines: SetGame makes new ones
+            remote = null  // the old bundle's remote engines
             activeModelId = b.pipeline.activeModelId
+            current?.let { applyGame(b, it) }
             _state.value = EngineState.Ready
             if (old != null) CoroutineScope(ocrDispatcher).launch {
                 old.llm?.close()
@@ -206,7 +244,10 @@ class TranslationEngine<I>(
     fun submit(job: EngineJob<I>) {
         val old = synchronized(lock) {
             when {
-                job.control != null -> null.also { controls.addLast(job) }
+                job.control != null -> null.also {
+                    (job.control as? EngineControl.SetGame)?.let { newest = it }
+                    controls.addLast(job)
+                }
                 job.liveParagraphs != null -> liveTranslatePending.also { liveTranslatePending = job }
                 job.liveOcr -> liveOcrPending.also { liveOcrPending = job }
                 else -> pending.also { pending = job }
@@ -218,10 +259,27 @@ class TranslationEngine<I>(
     }
 
     /**
+     * Any thread, at once: no further request with text of [game] (null: of any game) starts until it is set again
+     * (SetGame). The request in flight cannot be called back.
+     */
+    fun stopSending(game: String? = null) = synchronized(lock) {
+        val queued = controls.mapNotNull { it.control as? EngineControl.SetGame }
+        for (c in queued + listOfNotNull(current, newest)) if (game == null || c.game == game) c.revoked = true
+    }
+
+    /** Any thread, before each request: may text of [job] go online now? */
+    private fun mayGoOnline(job: EngineJob<I>): Boolean {
+        val now = current ?: return false
+        val next = newest ?: now
+        return !closed && !now.revoked && !next.revoked && now.sendsLike(next) && job.wanted()
+    }
+
+    /**
      * Release the bundle on the engine dispatcher (after any running job). Uses its own scope: the
      * caller usually cancels [scope] right after, which would drop a launch made there.
      */
     fun close() {
+        closed = true
         CoroutineScope(dispatcher).launch {
             bundle?.llm?.close()
             bundle?.close?.invoke()
@@ -258,6 +316,7 @@ class TranslationEngine<I>(
         if (s is EngineState.Failed) {
             while (true) {
                 val job = take() ?: return
+                (job.control as? EngineControl.SetGame)?.let { setCurrent(job.id, it) }  // for the bundle a retry loads
                 _events.tryEmit(EngineEvent.JobFailed(job.id, s.message))
             }
         }
@@ -268,21 +327,15 @@ class TranslationEngine<I>(
         }
     }
 
-    private var remote: dev.screentrans.core.llm.LlmTranslator? = null
+    // ---- the game's translator (engine thread) ----
+    private var remote: LlmTranslator? = null
+    private var local: Pair<SentenceTranslator, String>? = null  // the game's on-device model, loaded when first needed
+    private var defaults: Pair<EngineBundle<I>, Pair<SentenceTranslator, String>>? = null
+    private var told: EngineEvent.Translator? = null
+    private val reported = HashSet<Triple<String, String, String>>()  // OCR fallbacks; both dispatchers: under [lock]
 
-    // ---- per mode (engine thread, except where noted) ----
-    @Volatile
-    private var choices: Map<String, ModeChoice> = emptyMap()  // read by the Live OCR dispatcher too
-    private val remotes = HashMap<String, dev.screentrans.core.llm.LlmTranslator?>()
-    private val remoteNames = HashMap<String, String>()
-    private val locals = HashMap<String, Pair<screentrans.text.SentenceTranslator, String>>()  // loaded when the mode runs
-    private val wantedLocal = HashMap<String, String>()  // mode -> a downloaded model it chose (not the default)
-    private var defaults: Pair<EngineBundle<I>, Pair<screentrans.text.SentenceTranslator, String>>? = null
-    private val reported = HashSet<Triple<String, String, String>>()  // both dispatchers: under [lock]
-    private val usedOcr = HashMap<String, String>()                    // both dispatchers: under [lock]
-
-    /** The bundle's own on-device model: the default of every mode. */
-    private fun defaultLocal(b: EngineBundle<I>): Pair<screentrans.text.SentenceTranslator, String> {
+    /** The bundle's own on-device model. */
+    private fun defaultLocal(b: EngineBundle<I>): Pair<SentenceTranslator, String> {
         defaults?.let { (bundle, local) -> if (bundle === b) return local }
         return b.pipeline.local.also { defaults = b to it }
     }
@@ -293,74 +346,100 @@ class TranslationEngine<I>(
         }
     }
 
-    private fun translatorLabel(b: EngineBundle<I>, mode: String): String =
-        remoteNames[mode] ?: (locals[mode] ?: defaultLocal(b)).second
-
-    private fun reportUsed(b: EngineBundle<I>, mode: String, ocr: String?) {
-        val label = synchronized(lock) {
-            if (ocr != null) usedOcr[mode] = ocr
-            usedOcr[mode].orEmpty()
-        }
-        var translator = translatorLabel(b, mode)
-        val why = remotes[mode]?.fallbackReason.orEmpty()
-        if (why.isNotEmpty()) {  // spec §5 "cloud lỗi → model trên máy": the batch used the on-device model
-            val local = (locals[mode] ?: defaultLocal(b)).second
-            fallback(mode, translator, local, why)
-            translator = local
-        }
-        _events.tryEmit(EngineEvent.Used(mode, label, translator))
+    private fun setCurrent(id: Int, c: EngineControl.SetGame) {
+        currentId = id
+        current = c
     }
 
-    /** Engine thread: each mode's remote engine and on-device model (once per distinct engine + settings). */
-    private fun setModes(b: EngineBundle<I>, c: EngineControl.SetGame) {
+    /** First everything of the game before goes, then what can fail is read. */
+    private fun applyGame(b: EngineBundle<I>, c: EngineControl.SetGame) {
+        remote = null
+        local = null
+        told = null
         synchronized(lock) { reported.clear() }  // new settings: a fallback that happens again is reported again
+        subtitles = c.subtitles
         val default = defaultLocal(b)
-        val made = HashMap<Pair<String, dev.screentrans.core.llm.LlmSettings>, Pair<dev.screentrans.core.llm.LlmTranslator?, String?>>()
-        for (mode in MODES) {
-            val choice = c.modes[mode]
-            val engine = choice?.engine ?: c.engine
-            val (tr, why) = made.getOrPut(engine to (choice?.llm ?: c.llm)) { remoteFor(b, c.game, engine, choice?.llm ?: c.llm) }
-            remotes[mode] = tr
-            val name = dev.screentrans.core.llm.NAMES[engine]
-            if (tr != null && name != null) remoteNames[mode] = name else remoteNames.remove(mode)
-            if (tr == null && name != null) fallback(mode, name, default.second, why ?: "Không dùng được")
-            val model = choice?.model.orEmpty()
-            locals.remove(mode)  // loaded on the mode's first job: a mode that never runs costs no memory
-            if (model.isBlank() || model == default.second) wantedLocal.remove(mode) else wantedLocal[mode] = model
+        b.pipeline.setLocal(default.first, default.second)
+        b.pipeline.setEngine(null)
+        b.pipeline.setGame(Glossary(emptyList()), c.overrides, c.game.orEmpty())
+        try {
+            b.pipeline.setGame(Glossary.load(*c.glossaryJson.toTypedArray()), c.overrides, c.game.orEmpty())
+        } catch (e: Exception) {  // its message quotes the file
+            _events.tryEmit(EngineEvent.Notice("Không đọc được từ điển của game — dịch không có từ điển."))
         }
-        b.keepLocal?.invoke(wantedLocal.values.toSet())
-        choices = c.modes
-    }
-
-    private fun remoteFor(b: EngineBundle<I>, game: String?, engine: String, s: dev.screentrans.core.llm.LlmSettings):
-        Pair<dev.screentrans.core.llm.LlmTranslator?, String?> = try {
-        val tr = b.llm?.use(game, engine, s, b.pipeline.examples())
-        tr to (if (tr == null) "Chưa có khóa API" else null)
-    } catch (e: Throwable) {  // e.g. the SDK cannot start: never block the game, never show the error
-        _events.tryEmit(EngineEvent.Notice("Không bật được ${dev.screentrans.core.llm.NAMES[engine] ?: engine} — dùng model trên máy."))
-        null to "Không bật được"
-    }
-
-    /** Engine thread: the next job translates with [mode]'s on-device model and remote engine. */
-    /** Engine thread: the mode's on-device model, loaded now if it chose a downloaded one. */
-    private fun localOf(b: EngineBundle<I>, mode: String): Pair<screentrans.text.SentenceTranslator, String> =
-        locals.getOrPut(mode) {
-            val default = defaultLocal(b)
-            val model = wantedLocal[mode] ?: return@getOrPut default
-            b.localFor?.invoke(model) ?: default.also { fallback(mode, model, default.second, "$model chưa tải xong") }
+        b.keepLocal?.invoke(setOfNotNull(c.model.takeIf { it.isNotBlank() && it != default.second }))
+        val name = NAMES[c.provider]
+        if (name != null) {
+            val why = try {
+                remote = b.llm?.use(c.game, c.provider, c.llm, b.pipeline.examples()) { localOf(b) }
+                if (remote != null) "" else if (c.provider == "kaggle" && c.llm.url.isBlank()) NO_ADDRESS else NO_KEY
+            } catch (e: Throwable) {  // e.g. the SDK cannot start: never block the game, never show the error
+                _events.tryEmit(EngineEvent.Notice("Không bật được $name — dùng model trên máy."))
+                CANNOT_START
+            }
+            if (why.isNotEmpty()) tell(name, c.model.ifBlank { default.second }, why)
         }
-
-    private fun useMode(b: EngineBundle<I>, mode: String) {
-        val (tr, id) = localOf(b, mode)
-        b.pipeline.setLocal(tr, id)
-        remote = remotes[mode]
         b.pipeline.setEngine(remote)
+        activeModelId = remote?.modelId ?: c.model.ifBlank { default.second }
+    }
+
+    /** The game's on-device model, loaded now if it is not the default one; the default when that is not possible. */
+    private fun localOf(b: EngineBundle<I>): Pair<SentenceTranslator, String> = local ?: run {
+        val default = defaultLocal(b)
+        val model = current?.model.orEmpty()
+        if (model.isBlank() || model == default.second) default
+        else {
+            val (loaded, why) = try {
+                b.localFor?.invoke(model) to NOT_DOWNLOADED
+            } catch (e: Throwable) {
+                null to CANNOT_LOAD
+            }
+            if (loaded == null) {
+                _events.tryEmit(EngineEvent.Notice("$model $why — dùng ${default.second}."))
+                if (current?.provider !in NAMES) tell(model, default.second, why)
+            }
+            loaded ?: default
+        }
+    }.also { local = it }
+
+    private fun tell(name: String, fallback: String, reason: String) {
+        val event = EngineEvent.Translator(currentId, name, fallback, reason)
+        if (event == told) return
+        told = event
+        _events.tryEmit(event)
+    }
+
+    /** What translated the last batch; tells when the online translator failed or really answered. Before the result. */
+    private fun translatedBy(b: EngineBundle<I>): String {
+        val tr = remote ?: return b.pipeline.local.second
+        val name = NAMES[current?.provider].orEmpty()
+        if (b.pipeline.fellBack) {
+            val id = localOf(b).second
+            tell(name, id, tr.fallbackReason)
+            return id
+        }
+        if (tr.answered) tell(name, "", "")
+        return name
+    }
+
+    /** The translator of the next job. */
+    private fun prepare(b: EngineBundle<I>, job: EngineJob<I>) {
+        if (remote != null && current?.revoked == true) {  // taken back, and no new choice came yet: on the device
+            remote = null
+            b.pipeline.setEngine(null)
+        }
+        val tr = remote
+        if (tr == null) localOf(b).let { (model, id) -> b.pipeline.setLocal(model, id) }
+        else {
+            tr.timeoutMs = if (job.liveParagraphs != null) 2500 else 6000  // Live must not stall
+            tr.beforeRequest = { if (!mayGoOnline(job)) throw Withdrawn() }
+        }
         activeModelId = b.pipeline.activeModelId
     }
 
     /** Either dispatcher: the mode's OCR engine (the bundle's default when the game chose none). */
     private fun read(b: EngineBundle<I>, mode: String, image: I): Pair<List<Line>, String?> {
-        val reader = choices[mode]?.let { b.ocrFor?.invoke(it.ocr) } ?: return b.ocr(image) to null
+        val reader = current?.ocr?.get(mode)?.let { b.ocrFor?.invoke(it) } ?: return b.ocr(image) to null
         val lines = reader.read(image)
         val label = reader.label()
         if (label != reader.wanted) fallback(mode, reader.wanted, label, reader.reason() ?: "Không dùng được")
@@ -374,30 +453,32 @@ class TranslationEngine<I>(
 
     private fun run(b: EngineBundle<I>, job: EngineJob<I>) {
         val mode = if (job.liveOcr || job.liveParagraphs != null) LIVE else ONE_SHOT
-        if (!job.liveOcr && job.control == null) {
-            useMode(b, mode)
-            remote?.timeoutMs = if (job.liveParagraphs != null) 2500 else 6000  // Live must not stall
-            remote?.live = job.liveParagraphs != null  // Live may use its own (faster) model
-        }
         try {
             when (val c = job.control) {
                 is EngineControl.Correct -> {
+                    if (c.game != null && c.game != current?.game) {  // it is in that game's profile, not for this one
+                        _events.tryEmit(EngineEvent.Done(job.id, emptyList()))
+                        return
+                    }
                     c.fixes.forEach { (src, fixed) -> b.pipeline.correct(src, fixed) }
                     c.terms.forEach { (src, target) -> b.pipeline.addTerm(src, target) }
                     _events.tryEmit(EngineEvent.Done(job.id, emptyList()))
                     return
                 }
                 is EngineControl.SetGame -> {
-                    b.pipeline.setGame(Glossary.load(*c.glossaryJson.toTypedArray()), c.overrides, c.game.orEmpty())
-                    subtitles = c.subtitles
-                    setModes(b, c)
-                    useMode(b, ONE_SHOT)
+                    setCurrent(job.id, c)
+                    applyGame(b, c)
                     _events.tryEmit(EngineEvent.Done(job.id, emptyList()))
                     return
                 }
                 null -> Unit
             }
+            if (job.game != null && job.game != current?.game) {
+                _events.tryEmit(EngineEvent.JobFailed(job.id, OTHER_GAME))
+                return
+            }
             val live = job.liveParagraphs
+            if (!job.liveOcr) prepare(b, job)
             if (live != null) {
                 runLiveTranslate(b, job.id, live, job.liveSpeaker)
                 return
@@ -412,7 +493,7 @@ class TranslationEngine<I>(
             }
             if (job.liveOcr) {
                 _events.tryEmit(EngineEvent.OcrDone(job.id, if (job.regions.isEmpty()) listOf(Postprocess.run(lines)) else perRegion()))
-                if (ocrLabel != null) reportUsed(b, LIVE, ocrLabel)
+                if (ocrLabel != null) _events.tryEmit(EngineEvent.Used(LIVE, ocrLabel))
                 return
             }
             val paragraphs = if (job.fullScreen || job.regions.isEmpty()) Postprocess.run(lines) else perRegion().flatten()
@@ -423,12 +504,15 @@ class TranslationEngine<I>(
                 return
             }
             val segments = if (job.fullScreen) {
-                b.pipeline.iterSegments(paragraphs).onEach { _events.tryEmit(EngineEvent.SegmentReady(job.id, it)) }.toList()
+                b.pipeline.iterSegments(paragraphs)
+                    .onEach { _events.tryEmit(EngineEvent.SegmentReady(job.id, it, translatedBy(b))) }.toList()
             } else {
                 b.pipeline.translateParagraphs(paragraphs)
             }
-            if (segments.isNotEmpty() && ocrLabel != null) reportUsed(b, ONE_SHOT, ocrLabel)  // first: Done records it
-            _events.tryEmit(EngineEvent.Done(job.id, segments))
+            if (segments.isNotEmpty() && ocrLabel != null) _events.tryEmit(EngineEvent.Used(ONE_SHOT, ocrLabel))
+            _events.tryEmit(EngineEvent.Done(job.id, segments, translatedBy(b)))
+        } catch (e: Withdrawn) {
+            _events.tryEmit(EngineEvent.JobFailed(job.id, SUPERSEDED))
         } catch (e: Throwable) {
             _events.tryEmit(EngineEvent.JobFailed(job.id, e.message ?: e.javaClass.simpleName))
         }
@@ -443,9 +527,8 @@ class TranslationEngine<I>(
         var last: List<List<Segment>> = groups.map { emptyList() }
         for (segs in b.pipeline.iterSentences(groups.flatten(), speaker)) {
             last = regroup(segs)
-            _events.tryEmit(EngineEvent.Partial(jobId, last))
+            _events.tryEmit(EngineEvent.Partial(jobId, last, translatedBy(b)))
         }
-        _events.tryEmit(EngineEvent.Done(jobId, last.flatten()))
-        if (choices.isNotEmpty() && last.any { it.isNotEmpty() }) reportUsed(b, LIVE, null)
+        _events.tryEmit(EngineEvent.Done(jobId, last.flatten(), translatedBy(b)))
     }
 }

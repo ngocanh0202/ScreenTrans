@@ -65,15 +65,10 @@ class Prefs(context: Context) {
         }
         set(v) = sp.edit().putString("llm_models", com.google.gson.Gson().toJson(v)).apply()
 
-    /** Models for Live (engine -> model); empty / the same as the one-shot model are not stored. */
-    var llmLiveModels: Map<String, String>
-        get() = try {
-            com.google.gson.JsonParser.parseString(sp.getString("llm_live_models", "{}") ?: "{}").asJsonObject.entrySet()
-                .filter { it.value.isJsonPrimitive }.associate { it.key to it.value.asString }
-        } catch (e: Exception) {
-            emptyMap()
-        }
-        set(v) = sp.edit().putString("llm_live_models", com.google.gson.Gson().toJson(v)).apply()
+    /** The translator chosen last of each kind (offline / online): where the picker's switch leads back to. */
+    var lastTranslator: Map<String, Pair<String, String>>
+        get() = dev.screentrans.core.model.LastTranslators.parse(sp.getString("last_translator", "{}") ?: "{}")
+        set(v) = sp.edit().putString("last_translator", dev.screentrans.core.model.LastTranslators.dump(v)).apply()
 
     /** The custom-server URL (training/kaggle_serve.ipynb). */
     var kaggleUrl: String
@@ -85,7 +80,10 @@ class Prefs(context: Context) {
         get() = sp.getString("private_models_repo", "anhbui02/screentrans-models-private") ?: ""
         set(v) = sp.edit().putString("private_models_repo", v).apply()
 
-    /** The on-device translation model (Settings → Model): the bundled one, or one downloaded from Hugging Face. */
+    /**
+     * The app-wide on-device model: games without one of their own use it, and it stands in for a translator that fails.
+     * No longer a setting (each game chooses): an older build's value stays.
+     */
     var modelId: String
         get() = sp.getString("model_id", "opus-mt-en-vi") ?: "opus-mt-en-vi"
         set(v) = sp.edit().putString("model_id", v).apply()

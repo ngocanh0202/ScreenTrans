@@ -18,6 +18,7 @@ internal object ScreenTheme {
     val muted = color("text_secondary")
     val onPrimary = color("text_on_primary")
     val success = color("success")
+    val successText = color("success_text")
     val warning = color("warning")
     val error = color("error")
 

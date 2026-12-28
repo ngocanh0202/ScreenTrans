@@ -7,24 +7,24 @@ data class OfflineProvider(val provider: String, val label: String, val installe
 
 data class OnlineProvider(val provider: String, val label: String, val hasKey: Boolean, val needsUrl: Boolean, val hasUrl: Boolean)
 
-/** One row of the translator list ([model]: the Marian id for "local", "" otherwise; [group] "offline" | "online"). */
+/**
+ * One row of the translator list ([model]: the Marian id for "local", "" otherwise, withModels: also an online model's
+ * name; [group]: OFFLINE | ONLINE).
+ */
 data class CatalogItem(
     val provider: String, val model: String, val group: String, val label: String,
     /** missing | downloading | installed | update | failed | no_key | no_url | ready */
     val state: String,
     val status: String,
-    val usedFor: List<String> = emptyList(),
+    /** The game's translator. */
+    val inUse: Boolean = false,
 ) {
     val ready: Boolean get() = state in setOf("installed", "update", "ready")
 }
 
 /** Port of windows/app/translate/catalog.py (rules in shared/fixtures/translator_catalog). */
 object TranslatorCatalog {
-    private val MODES = listOf("one_shot", "live")
-    private val USED = mapOf(
-        listOf("one_shot") to "Đang dùng cho Dịch một lần", listOf("live") to "Đang dùng cho Live",
-        listOf("one_shot", "live") to "Đang dùng cho cả hai",
-    )
+    private const val IN_USE = "Đang dùng"
 
     fun sizeText(size: Long): String = when {
         size <= 0 -> ""
@@ -32,15 +32,10 @@ object TranslatorCatalog {
         else -> String.format(Locale.ROOT, "%.2f", size / 1e9).replace('.', ',') + " GB"
     }
 
-    private fun used(provider: String, model: String, choices: Map<String, Pair<String, String>>?): List<String> =
-        if (choices == null) emptyList()
-        else MODES.filter { mode -> choices[mode]?.let { it.first == provider && (provider != "local" || it.second == model) } == true }
-
     private fun item(provider: String, model: String, group: String, label: String, state: String, first: String,
-                     choices: Map<String, Pair<String, String>>?): CatalogItem {
-        val usedFor = used(provider, model, choices)
-        val status = listOf(first, USED[usedFor].orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ")
-        return CatalogItem(provider, model, group, label, state, status, usedFor)
+                     choices: Pair<String, String>?): CatalogItem {
+        val inUse = choices != null && choices.first == provider && (provider != "local" || choices.second == model)
+        return CatalogItem(provider, model, group, label, state, if (inUse) "$first · $IN_USE" else first, inUse)
     }
 
     private fun offlineState(key: String, installedState: String, size: Long, downloading: Map<String, Int>,
@@ -53,11 +48,11 @@ object TranslatorCatalog {
     }
 
     /**
-     * [downloading] / [failed] keys are "<provider>/<model>" (model "" except for "local"); [choices] maps each mode to
+     * [downloading] / [failed] keys are "<provider>/<model>" (model "" except for "local"); [choices] is the game's
      * (provider, model), null when no source is chosen (nothing is in use).
      */
     fun build(modelRows: List<ModelRow>, offline: List<OfflineProvider>, online: List<OnlineProvider>,
-              downloading: Map<String, Int>, failed: Set<String>, choices: Map<String, Pair<String, String>>?): List<CatalogItem> {
+              downloading: Map<String, Int>, failed: Set<String>, choices: Pair<String, String>?): List<CatalogItem> {
         val items = mutableListOf<CatalogItem>()
         for (row in modelRows) {
             val (state, first) = offlineState("local/${row.id}", row.status, row.download, downloading, failed)
@@ -77,4 +72,22 @@ object TranslatorCatalog {
         }
         return items
     }
+
+    /**
+     * The rows of a translator select: an online translator that is ready has one row for each of its [models], one that
+     * is not has a single row. [current]: the game's (provider, model).
+     */
+    fun withModels(items: List<CatalogItem>, models: Map<String, List<String>>, current: Pair<String, String>): List<CatalogItem> =
+        items.flatMap { item ->
+            val names = models[item.provider].orEmpty().filter { it.isNotEmpty() }
+            if (item.group != ONLINE || names.isEmpty()) return@flatMap listOf(item)
+            val chosen = if (current.first == item.provider) current.second else ""
+            val first = item.status.removeSuffix(" · $IN_USE")
+            val shown = if (item.ready) (names + chosen).filter { it.isNotEmpty() }.distinct() else listOf(chosen.ifEmpty { names[0] })
+            shown.map { name ->
+                val inUse = item.inUse && name == chosen
+                item.copy(model = name, label = "${item.label} · $name", inUse = inUse,
+                    status = if (inUse) "$first · $IN_USE" else first)
+            }
+        }
 }

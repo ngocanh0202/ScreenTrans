@@ -18,7 +18,7 @@ import dev.screentrans.core.model.ModelRow
 /**
  * "Quản lý model": every translator of the phone in one list, Ngoại tuyến (the Marian models: published, private 🔒 and
  * downloaded) then Trực tuyến (the LLM providers), a small status line under each name (spec 2026-12-22 §4), and
- * the row's buttons: [Tải về / Cập nhật] [Cho Dịch một lần] [Cho Live] [Xóa], or [Cấu hình…] for an online one.
+ * the row's buttons: [Tải về / Cập nhật] [Dùng] [Xóa], or [Cấu hình…] [Dùng] for an online one.
  * The controller downloads and calls [render] with the new rows / progress, like the Windows "Quản lý model" page.
  * The 🔒 part: a read-only Hugging Face token for the private model list
  * (docs/superpowers/specs/2026-11-25-private-model-list-design.md), never shown again once saved.
@@ -27,8 +27,8 @@ import dev.screentrans.core.model.ModelRow
 class ModelsPanel(
     context: Context,
     private val onDownload: (ModelRow) -> Unit,
-    /** Use the row for one mode ("one_shot" | "live") of the game being set. */
-    private val onUse: (CatalogItem, mode: String) -> Unit,
+    /** The game being set translates with the row. */
+    private val onUse: (CatalogItem) -> Unit,
     private val onDelete: (ModelRow) -> Unit,
     private val onConfigure: (provider: String) -> Unit,
     private val onClose: () -> Unit,
@@ -37,7 +37,6 @@ class ModelsPanel(
     private val onDeleteToken: () -> Unit = {},
 ) : LinearLayout(context) {
     private val idle = ScreenTheme.elevated
-    private val accent = ScreenTheme.primary
     private val list = LinearLayout(context).apply { orientation = VERTICAL }
     private val note = TextView(context).apply {
         textSize = 12f; setTextColor(ScreenTheme.muted); setPadding(0, context.dp(4), 0, context.dp(6))
@@ -46,16 +45,7 @@ class ModelsPanel(
         .apply { setText(repo.ifBlank { "anhbui02/screentrans-models-private" }) }
     val tokenField = textField("Dán token Hugging Face (chỉ đọc)",
         InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
-    private val deleteToken = TextView(context).apply {
-        text = "Xóa token"
-        textSize = 13f
-        setTextColor(ScreenTheme.onPrimary)
-        setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
-        setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_delete)?.apply { setTint(ScreenTheme.onPrimary) }, null, null, null)
-        compoundDrawablePadding = context.dp(4)
-        centerIconAndText()
-        background = GradientDrawable().apply { setColor(ScreenTheme.primary); cornerRadius = context.dp(7).toFloat() }
-    }
+    private val deleteToken = action("Xóa token", true, R.drawable.ic_outline_delete) { onDeleteToken() }
 
     init {
         orientation = VERTICAL
@@ -69,7 +59,7 @@ class ModelsPanel(
         addView(tokenField)  // the box has its own row, its buttons go under it
         addView(LinearLayout(context).apply {
             orientation = HORIZONTAL
-            addView(action("Lưu token", true, R.drawable.ic_outline_check) {
+            addView(context.dashboardButton("Lưu token", ScreenTheme.primary, context.getDrawable(R.drawable.ic_outline_check)?.apply { setTint(ScreenTheme.onPrimary) }) {
                 val token = tokenField.text.toString().filterNot { it.isWhitespace() }
                 tokenField.setText("")
                 onSaveToken(repoField.text.toString().trim(), token)
@@ -96,11 +86,10 @@ class ModelsPanel(
         tokenField.hint = if (tokenSaved) "•••• (đã lưu — nhập để thay)" else "Dán token Hugging Face (chỉ đọc)"
         deleteToken.isEnabled = tokenSaved
         deleteToken.alpha = if (tokenSaved) 1f else 0.4f
-        deleteToken.setOnClickListener { if (deleteToken.isEnabled) onDeleteToken() }
     }
 
     /**
-     * [items]: the translator catalog (TranslatorCatalog.build, statuses with "Đang dùng cho …"), [rows]: the Marian
+     * [items]: the translator catalog (TranslatorCatalog.build, the game's one with "Đang dùng"), [rows]: the Marian
      * models' rows by id, [busy]: the model being downloaded (every download / delete waits for it),
      * [message] under the title.
      */
@@ -112,7 +101,7 @@ class ModelsPanel(
             val members = items.filter { it.group == group }
             if (members.isEmpty()) continue
             list.addView(TextView(context).apply {
-                text = heading; textSize = 13f; setTextColor(ScreenTheme.primary); typeface = Typeface.DEFAULT_BOLD
+                text = heading; textSize = 13f; setTextColor(ScreenTheme.text); typeface = Typeface.DEFAULT_BOLD
                 setPadding(0, context.dp(8), 0, context.dp(2))
             })
             for (item in members) {
@@ -124,7 +113,7 @@ class ModelsPanel(
                     addView(TextView(context).apply {
                         text = item.label
                         textSize = 14f; setTextColor(ScreenTheme.text)
-                        typeface = if (item.usedFor.isNotEmpty()) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                        typeface = if (item.inUse) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                     })
                     addView(TextView(context).apply {
                         text = item.status + (row?.version?.let { " · bản $it" } ?: "")
@@ -137,10 +126,8 @@ class ModelsPanel(
                             addView(action(label, free, if (update) R.drawable.ic_outline_update else R.drawable.ic_outline_download) { onDownload(row) })
                         }
                         if (item.group == "online") addView(action("Cấu hình…", true, R.drawable.ic_outline_settings) { onConfigure(item.provider) })
-                        // a missing model is downloaded first, a provider without key opens its page (the controller decides)
-                        for ((mode, label) in listOf("one_shot" to "Cho Dịch một lần", "live" to "Cho Live")) {
-                            if (mode !in item.usedFor) addView(action(label, free || item.group == "online", R.drawable.ic_outline_check) { onUse(item, mode) })
-                        }
+                        if (!item.inUse) addView(action("Dùng", item.ready, R.drawable.ic_outline_check) { onUse(item) }
+                            .apply { contentDescription = "Dùng ${item.label}" })
                         if (row != null && row.deletable && !row.active) addView(action("Xóa", free, R.drawable.ic_outline_delete) { onDelete(row) })
                     })
                 }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { setMargins(0, context.dp(4), 0, context.dp(4)) })
@@ -156,20 +143,12 @@ class ModelsPanel(
         textSize = 13f
     }
 
-    private fun action(label: String, enabled: Boolean, icon: Int? = null, run: () -> Unit) = TextView(context).apply {
-        text = label
-        textSize = 13f
-        setTextColor(ScreenTheme.onPrimary)
-        setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
-        centerIconAndText()
-        if (icon != null) {
-            setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(icon)?.apply { setTint(ScreenTheme.onPrimary) }, null, null, null)
-            compoundDrawablePadding = context.dp(4)
+    /** Never orange: "Lưu token" is the one main button here. */
+    private fun action(label: String, enabled: Boolean, icon: Int, run: () -> Unit): Button =
+        context.dashboardButton(label, icon = context.getDrawable(icon)?.apply { setTint(ScreenTheme.text) }, action = run).apply {
+            isEnabled = enabled
+            alpha = if (enabled) 1f else 0.4f
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+                .apply { setMargins(0, context.dp(4), context.dp(6), 0) }
         }
-        background = GradientDrawable().apply { setColor(accent); cornerRadius = context.dp(7).toFloat() }
-        isEnabled = enabled
-        alpha = if (enabled) 1f else 0.4f
-        layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { setMargins(context.dp(6), context.dp(4), 0, 0) }
-        setOnClickListener { if (isEnabled) run() }
-    }
 }

@@ -1,25 +1,30 @@
 package dev.screentrans.core.profile
 
+import com.google.gson.JsonParser
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class ProfileChoiceTest {
-    private val p = Profile("g", oneShotProvider = "local", liveProvider = "gemini", oneShotModel = "opus-mt-en-ja",
-        liveModel = "gemini-2.5-pro")
-
     @Test
-    fun `changing a modes provider forgets its old model`() {
-        val moved = p.withChoice(Profile.LIVE, provider = "claude")
-        assertEquals("claude" to "", moved.providerFor(Profile.LIVE) to moved.modelFor(Profile.LIVE))
-        assertEquals("opus-mt-en-ja", moved.modelFor(Profile.ONE_SHOT))
-        assertEquals("gemini-2.5-pro", p.withChoice(Profile.LIVE, provider = "gemini").modelFor(Profile.LIVE))
-        assertEquals("x", p.withChoice(Profile.LIVE, provider = "claude", model = "x").modelFor(Profile.LIVE))
+    fun `another translator forgets the old model`() {
+        val p = Profile("g", engine = "local", model = "opus-mt-en-ja")
+        assertEquals("claude" to "", p.withTranslator("claude").translator())
+        assertEquals("claude" to "x", p.withTranslator("claude", "x").translator())
     }
 
     @Test
-    fun `one engine for the game forgets the models of modes it changes`() {
-        val all = p.withEngine("gemini")
-        assertEquals("", all.modelFor(Profile.ONE_SHOT))           // local -> gemini: the Marian id goes
-        assertEquals("gemini-2.5-pro", all.modelFor(Profile.LIVE)) // already gemini: kept
+    fun `a translator only Windows has stays in the file, older builds read local`() {
+        val text = Profile("g").withTranslator("hy-mt").serialize()
+        val o = JsonParser.parseString(text).asJsonObject
+        assertEquals(listOf("local", "hy-mt", "hy-mt"), listOf("engine", "one_shot_provider", "live_provider").map { o[it].asString })
+        assertEquals("hy-mt" to "", Profile.parse(text)!!.translator())
+    }
+
+    @Test
+    fun `a mode saved offline is never merged into an online translator`() {
+        for (saved in listOf("local", "firefox", "hy-mt")) for ((once, live) in listOf(saved to "gemini", "gemini" to saved)) {
+            val p = Profile.parse("""{"id":"g","engine":"gemini","one_shot_provider":"$once","live_provider":"$live"}""")!!
+            assertEquals(saved, p.translator().first, "$once / $live")
+        }
     }
 }

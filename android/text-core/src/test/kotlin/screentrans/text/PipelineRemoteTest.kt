@@ -111,6 +111,24 @@ class PipelineRemoteTest {
     }
 
     @Test
+    fun `tells whether the on-device model stood in`() {
+        val e = FakeEngine()
+        val p = pipeline(e)
+        val known = listOf(text("Known."))
+        p.translateParagraphs(known)
+        assertFalse(p.fellBack)
+        e.up = false
+        p.translateParagraphs(listOf(text("Fresh.")))
+        assertTrue(p.fellBack)
+        p.translateParagraphs(known)  // the engine's own translation, from the cache
+        assertFalse(p.fellBack)
+        assertEquals(listOf(true), p.iterSentences(listOf(text("Fresh."))).map { p.fellBack }.toList())  // cached stand-in
+        p.setEngine(null)
+        p.translateParagraphs(listOf(text("Other.")))
+        assertFalse(p.fellBack)
+    }
+
+    @Test
     fun `terms in texts`() {
         assertEquals(mapOf("Druvis III" to null), keep.termsIn(listOf("Hi, Druvis III.")))
         assertFalse(keep.termsIn(listOf("Nobody.")).isNotEmpty())

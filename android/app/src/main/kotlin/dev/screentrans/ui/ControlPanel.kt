@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import dev.screentrans.R
 import dev.screentrans.core.ui.PanelAction
@@ -21,7 +22,8 @@ data class PanelTile(val icon: Int, val label: String, val action: () -> Unit)
 /**
  * The bubble's panel as a grid of tiles:
  *   [Dịch 1 lần | Tự động]   [Vùng | Toàn màn hình]   [Chọn vùng | main button]
- * and a last row of [extras] (Sửa bản dịch, Cài đặt). Touching outside closes it.
+ * and a last row of [extras] (Sửa bản dịch, Cài đặt); above them [badge] (what translates now), below them [picker]
+ * (the game's translator). It scrolls when the screen is low. Touching outside closes it.
  * Rules (what is enabled, what the main tile does) live in [PanelState].
  */
 @SuppressLint("ViewConstructor")
@@ -33,6 +35,8 @@ class ControlPanel(
     private val onChooseRegion: () -> Unit,
     private val onPrimary: (PanelAction) -> Unit,
     extras: List<PanelTile>,
+    badge: View,
+    picker: View,
     private val onClose: () -> Unit,
 ) : LinearLayout(context) {
     private val accent = ScreenTheme.primary
@@ -51,11 +55,17 @@ class ControlPanel(
         background = ScreenTheme.panel(context)
         val pad = context.dp(8)
         setPadding(pad, pad, pad, pad)
-        addView(row(listOf(modeOnce, modeLive)))
-        addView(row(listOf(scopeRegion, scopeScreen)))
-        addView(row(listOf(chooseRegion, primary)))
+        val body = LinearLayout(context).apply { orientation = VERTICAL }
+        fun block(view: View) = body.addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            .apply { setMargins(context.dp(5), context.dp(4), context.dp(5), context.dp(6)) })
+        block(badge)
+        body.addView(row(listOf(modeOnce, modeLive)))
+        body.addView(row(listOf(scopeRegion, scopeScreen)))
+        body.addView(row(listOf(chooseRegion, primary)))
         // last row: the two other things people need while playing (all the rest is in Settings)
-        addView(row(extras.map { t -> tile(t.icon, t.label, small = true) { onClose(); t.action() }.also { paint(it, idle, true) } }))
+        body.addView(row(extras.map { t -> tile(t.icon, t.label, small = true) { onClose(); t.action() }.also { paint(it, idle, true) } }))
+        block(picker)
+        addView(ScrollView(context).apply { addView(body) }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         render(state)
     }
 

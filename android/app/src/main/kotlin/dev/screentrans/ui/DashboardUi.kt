@@ -12,9 +12,7 @@ import android.text.Spanned
 import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
-import android.text.style.StyleSpan
 import android.view.Gravity
-import android.view.Menu
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -25,14 +23,6 @@ import dev.screentrans.core.Layout
 import kotlin.math.ceil
 
 internal val OCR_OPTIONS = mapOf("paddle" to "PaddleOCR · PP-OCRv5", "mlkit" to "ML Kit")
-
-internal fun Menu.addConnectionHeading(title: String) {
-    val highlighted = SpannableString(title).apply {
-        setSpan(ForegroundColorSpan(ScreenTheme.primary), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-    }
-    add(highlighted).isEnabled = false
-}
 
 /** A menu row: "✓ " when [current], [label], then [status] smaller and muted ("Chưa tải · 300 MB"). */
 internal fun choiceText(label: String, status: String, current: Boolean = false): CharSequence {

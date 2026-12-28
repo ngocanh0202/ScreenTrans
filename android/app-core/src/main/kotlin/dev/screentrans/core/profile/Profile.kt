@@ -6,6 +6,9 @@ import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.JsonPrimitive
+import dev.screentrans.core.model.OFFLINE
+import dev.screentrans.core.model.ONLINE
+import dev.screentrans.core.model.translatorKind
 import screentrans.text.normalizeText
 import kotlin.math.roundToLong
 
@@ -21,8 +24,11 @@ data class Profile(
     val style: String = "match",
     /** OCR engine for this game: "auto" = the platform default (Android: the OCR saved in prefs, new phones PaddleOCR). */
     val ocr: String = "auto",
+    /** The game's translator, for one-shot and Live alike: one of [PROVIDERS]. */
     val engine: String = "local",
-    val llmNotes: String = "",  // about the game / characters, sent with LLM requests  // translation engine: local | gemini | openai | claude | kaggle
+    /** Its model; "" = the usual one of that translator. */
+    val model: String = "",
+    val llmNotes: String = "",  // about the game / characters, sent with LLM requests
     val regions: List<List<Double>> = emptyList(),
     val ignore: List<List<Double>> = emptyList(),
     val intervalMs: Int = 300,
@@ -30,44 +36,27 @@ data class Profile(
     val changeThreshold: Double = 5.0,
     val glossary: String? = null,
     val overrides: Map<String, String> = emptyMap(),
-    /** Per-mode choices ("one_shot" | "live"); null / "" follow the old fields or the global choice. */
-    val oneShotProvider: String? = null,
-    val liveProvider: String? = null,
+    /** The OCR of each mode; null follows [ocr]. */
     val oneShotOcr: String? = null,
     val liveOcr: String = "auto",
-    val oneShotModel: String = "",
-    val liveModel: String = "",
 ) {
     fun ocrFor(mode: String): String = if (mode == LIVE) liveOcr else oneShotOcr ?: ocr
 
-    /** The translator named for [mode] (Windows-only ones included: the engine maps what it lacks to "local"). */
-    fun providerFor(mode: String): String = (if (mode == LIVE) liveProvider else oneShotProvider) ?: engine
+    /** One mode's OCR changed; the other mode keeps its own. */
+    fun withChoice(mode: String, ocr: String): Profile = if (mode == LIVE) copy(liveOcr = ocr) else copy(oneShotOcr = ocr)
 
-    fun modelFor(mode: String): String = if (mode == LIVE) liveModel else oneShotModel
+    /** (provider, model) of the game (Windows-only providers included); model "": that translator's usual one. */
+    fun translator(): Pair<String, String> = if (engine in PROVIDERS) engine to model else "local" to ""
 
-    /** One translator for the whole game (the LLM page): both modes use it; a mode it changes forgets its model. */
-    fun withEngine(engine: String): Profile = copy(
-        engine = engine, oneShotProvider = engine, liveProvider = engine,
-        oneShotModel = if (providerFor(ONE_SHOT) == engine) oneShotModel else "",
-        liveModel = if (providerFor(LIVE) == engine) liveModel else "",
-    )
-
-    /**
-     * One mode's choice changed; the other mode keeps its own. Another [provider] without a [model] forgets the old
-     * model (a Marian id or a Gemini name means nothing to the new translator).
-     */
-    fun withChoice(mode: String, ocr: String? = null, provider: String? = null, model: String? = null): Profile {
-        val kept = model ?: if (provider != null && provider != providerFor(mode)) "" else null
-        return if (mode == LIVE) copy(liveOcr = ocr ?: liveOcr, liveProvider = provider ?: liveProvider, liveModel = kept ?: liveModel)
-        else copy(oneShotOcr = ocr ?: oneShotOcr, oneShotProvider = provider ?: oneShotProvider, oneShotModel = kept ?: oneShotModel)
-    }
+    /** Another translator. The old model goes with the old one: a Marian id means nothing to Gemini. */
+    fun withTranslator(provider: String, model: String = ""): Profile = copy(engine = provider, model = model)
 
     fun serialize(): String = JsonObject().apply {
         addProperty("id", id)
         addProperty("name", name)
-        val once = providerFor(ONE_SHOT)
+        val (provider, model) = translator()
         addProperty("ocr", ocrFor(ONE_SHOT))
-        addProperty("engine", if (once in ENGINES) once else "local")  // older builds read these two
+        addProperty("engine", if (provider in ENGINES) provider else "local")  // older builds read these two
         addProperty("llm_notes", llmNotes)
         add("live", JsonObject().apply {
             addProperty("scope", scope)
@@ -82,10 +71,10 @@ data class Profile(
         add("overrides", JsonObject().apply { overrides.forEach { (k, v) -> addProperty(k, v) } })
         addProperty("one_shot_ocr", ocrFor(ONE_SHOT))
         addProperty("live_ocr", liveOcr)
-        addProperty("one_shot_provider", once)
-        addProperty("live_provider", providerFor(LIVE))
-        addProperty("one_shot_model", oneShotModel)
-        addProperty("live_model", liveModel)
+        addProperty("one_shot_provider", provider)  // older builds: one translator per mode
+        addProperty("live_provider", provider)
+        addProperty("one_shot_model", model)
+        addProperty("live_model", model)
     }.toString()
 
     companion object {
@@ -131,6 +120,20 @@ data class Profile(
         private fun str(e: JsonElement?): String? =
             if (e != null && e.isJsonPrimitive && e.asJsonPrimitive.isString) e.asString else null
 
+        /**
+         * The one translator of a saved profile (older builds kept one per mode). Two different ones: the one-shot
+         * choice, except that an on-device one always wins over an online one: the user never agreed to send the text of
+         * that mode anywhere.
+         */
+        private fun mergedTranslator(o: JsonObject): Pair<String, String> {
+            val engine = str(o["engine"])?.takeIf { it in ENGINES } ?: "local"
+            fun saved(mode: String): Pair<String, String> =
+                (str(o["${mode}_provider"])?.takeIf { it in PROVIDERS } ?: engine) to (str(o["${mode}_model"]) ?: "")
+            val once = saved(ONE_SHOT)
+            val live = saved(LIVE)
+            return if (translatorKind(live.first) == OFFLINE && translatorKind(once.first) == ONLINE) live else once
+        }
+
         /** Null when [text] is not a JSON object with a non-empty string "id". */
         fun parse(text: String): Profile? {
             val root = runCatching { JsonParser.parseString(text) }.getOrNull() ?: return null
@@ -139,11 +142,13 @@ data class Profile(
             val id = str(o["id"])?.takeIf { it.isNotEmpty() } ?: return null
             val live = o["live"]?.takeIf { it.isJsonObject }?.asJsonObject ?: JsonObject()
             val overrides = o["overrides"]?.takeIf { it.isJsonObject }?.asJsonObject ?: JsonObject()
+            val (engine, model) = mergedTranslator(o)
             return Profile(
                 id = id,
                 name = str(o["name"]) ?: "",
                 ocr = str(o["ocr"])?.takeIf { it.isNotEmpty() } ?: "auto",
-                engine = str(o["engine"])?.takeIf { it in ENGINES } ?: "local",
+                engine = engine,
+                model = model,
                 llmNotes = str(o["llm_notes"]) ?: "",
                 scope = str(live["scope"])?.takeIf { it in SCOPES } ?: "region",
                 style = str(live["style"])?.takeIf { it in STYLES } ?: "match",
@@ -160,12 +165,8 @@ data class Profile(
                         if (key.isNotEmpty() && value != null) put(key, value)
                     }
                 },
-                oneShotProvider = str(o["one_shot_provider"])?.takeIf { it in PROVIDERS },
-                liveProvider = str(o["live_provider"])?.takeIf { it in PROVIDERS },
                 oneShotOcr = str(o["one_shot_ocr"])?.takeIf { it.isNotEmpty() },
                 liveOcr = str(o["live_ocr"])?.takeIf { it.isNotEmpty() } ?: "auto",
-                oneShotModel = str(o["one_shot_model"]) ?: "",
-                liveModel = str(o["live_model"]) ?: "",
             )
         }
     }

@@ -61,9 +61,8 @@ class MainActivity : Activity() {
     private lateinit var oneShot: Button
     private lateinit var live: Button
     private lateinit var subtitlesLabel: TextView
-    // per mode (Profile.ONE_SHOT / LIVE): the choice buttons and the "Đang dùng: …" line under each
-    private val translatorButtons = HashMap<String, Button>()
-    private val translatorInUse = HashMap<String, TextView>()
+    private lateinit var translatorGame: TextView
+    // per mode (Profile.ONE_SHOT / LIVE): the OCR buttons and the "Đang dùng: …" line under each
     private val ocrButtons = HashMap<String, Button>()
     private val ocrInUse = HashMap<String, TextView>()
     private val pages = ArrayDeque<View>()
@@ -117,7 +116,7 @@ class MainActivity : Activity() {
         scope.launch { CaptureService.running.collect { refresh() } }
         scope.launch { CaptureService.liveRunning.collect { refresh() } }
         scope.launch { CaptureService.inUse.collect { refresh() } }
-        screens.prefetchModels()  // the translator menus list the published models too
+        screens.prefetchModels()  // the translator list shows the published models too
         UpdateCenter.maybeCheck(this, scope) {
             refresh()
             content.post { maybeAskUpdate() }
@@ -131,8 +130,9 @@ class MainActivity : Activity() {
         header.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 0, 1f) })
         header.addView(dashboardLabel(UpdateCenter.buildInfo(this@MainActivity).version, 12f, ScreenTheme.muted))
         body.addView(header)
-        status = dashboardLabel("", 14f, ScreenTheme.primary, bold = true)
+        status = dashboardLabel("", 14f, bold = true)
         body.addDashboardItem(status, 4)
+        body.addDashboardItem(screens.translatorBadge(), 6)
 
         body.addDashboardCard("Nguồn chụp và phạm vi").apply {
             sourceHint = dashboardLabel("", 13f, ScreenTheme.muted)
@@ -158,17 +158,9 @@ class MainActivity : Activity() {
             addDashboardItem(live)
         }
 
-        // spec 2026-12-22 §3: one row per mode, what really runs under each choice
         body.addDashboardCard("Bộ dịch").apply {
-            for ((mode, title) in MODES) {
-                addDashboardItem(dashboardLabel(title, 13f))
-                val button = dashboardButton("", icon = outlineIcon(R.drawable.ic_outline_translate, ScreenTheme.primary)) {
-                    screens.showTranslatorChoices(translatorButtons.getValue(mode), mode)
-                }
-                translatorButtons[mode] = button
-                addDashboardItem(button, 3)
-                translatorInUse[mode] = dashboardLabel("", 12f, ScreenTheme.muted).also { addDashboardItem(it, 2) }
-            }
+            translatorGame = dashboardLabel("", 13f, ScreenTheme.muted).also { addDashboardItem(it, 2) }
+            addDashboardItem(screens.translatorPicker())
         }
 
         body.addDashboardCard("Nhận diện chữ (OCR)").apply {
@@ -374,17 +366,14 @@ class MainActivity : Activity() {
             ), null, null, null,
         )
         for ((mode, title) in MODES) {
-            translatorButtons.getValue(mode).apply {
-                text = screens.translatorChoice(mode)
-                contentDescription = "Chọn bộ dịch cho $title. $text"
-            }
-            translatorInUse.getValue(mode).text = screens.translatorInUse(mode)
             ocrButtons.getValue(mode).apply {
                 text = screens.ocrChoice(mode)
                 contentDescription = "Chọn bộ nhận diện chữ cho $title. $text"
             }
             ocrInUse.getValue(mode).text = screens.ocrInUse(mode)
         }
+        translatorGame.text = values.game
+        screens.renderTranslator()
         (pages.lastOrNull() as? SettingsPanel)?.render(values)
     }
 

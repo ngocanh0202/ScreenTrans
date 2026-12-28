@@ -569,8 +569,9 @@ class LiveSessionTest {
     private inner class Reporting(regions: Int = 1) {
         val h = Host()
         val told = mutableListOf<Triple<String, String, String>>()
+        val makers = mutableListOf<String>()
         var own = false
-        val s = LiveSession(params, "region", regions, host = h, onSentence = { a, b, c -> told += Triple(a, b, c) }, ownScreen = { own })
+        val s = LiveSession(params, "region", regions, host = h, onSentence = { a, b, c, d -> told += Triple(a, b, c); makers += d }, ownScreen = { own })
         private var ids = 900
         /** The first read of a session is asked for by its first frame; answer it so that Live is at rest. */
         fun settle() {
@@ -598,6 +599,20 @@ class LiveSessionTest {
             Triple("Mind the gap.", "VI Mind the gap.", "text")), told)
         repeat(5) { read(para("Hello there. Go north."), para("Mind the gap.", 40f)) }
         assertEquals(3, told.size)
+    }
+
+    @Test
+    fun `each sentence is reported with what translated it, also when it is shown again`() = with(Reporting()) {
+        settle()
+        read(para("Hello there. Go north."))
+        val (id, groups) = h.translate.last()
+        val segs = groups.map { g -> g.map { Segment(Kind.TEXT, it.text, "VI ${it.text}", it.left, it.top, it.right, it.bottom) } }
+        s.onPartial(id, segs.map { g -> g.take(1) }, "Gemini")
+        s.onPartial(id, segs, "opus")  // repeats the first one
+        assertEquals(listOf("Gemini", "opus"), makers)
+        s.clearBlocks()
+        read(para("Hello there. Go north."))
+        assertEquals(listOf("Gemini", "opus", "Gemini", "opus"), makers)
     }
 
     @Test

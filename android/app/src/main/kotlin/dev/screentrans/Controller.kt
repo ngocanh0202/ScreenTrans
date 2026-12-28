@@ -23,6 +23,7 @@ import dev.screentrans.core.CaptureProbe
 import dev.screentrans.core.Frames
 import dev.screentrans.core.LatestOnly
 import dev.screentrans.core.Layout
+import dev.screentrans.core.OTHER_GAME
 import dev.screentrans.core.RelRect
 import dev.screentrans.core.SUPERSEDED
 import dev.screentrans.core.TranslationEngine
@@ -30,6 +31,7 @@ import dev.screentrans.engine.AppEngine
 import dev.screentrans.core.history.HistoryRecorder
 import dev.screentrans.core.history.OneShot
 import dev.screentrans.core.live.LiveParams
+import dev.screentrans.core.model.TranslatorFailure
 import dev.screentrans.core.profile.Profile
 import dev.screentrans.core.profile.ProfileLogic
 import dev.screentrans.live.LiveController
@@ -72,6 +74,7 @@ import java.util.concurrent.Executors
  * Lives on the main thread; OCR + translation run on the engine's single thread.
  */
 private const val KEEP_CAPTURE_MS = 2_000L
+private const val PANEL_W_DP = 248
 private const val BLOCKED = "Game này chặn chụp màn hình (FLAG_SECURE), không dịch được."
 
 class Controller(
@@ -102,14 +105,15 @@ class Controller(
     private val repo = ProfileRepo(context)
     private val detector = GameDetector(context)
     private var engineGame: String? = null       // profile whose glossary / overrides the engine uses
-    private var inUseGame: String? = null        // the game the home page's "Đang dùng" lines are about
+    private var inUseGame: String? = null        // the game CaptureService.inUse is about
+    private var translatorSet = -1               // the job that gave the engine its translator: older reports say nothing
     private var liveGame: String? = null
     private val subtitles = dev.screentrans.core.subtitles.SubtitleStore(java.io.File(context.filesDir, "subtitles"))
     private var lastSegments: List<Segment> = emptyList()  // last one-shot result, for "Sửa"
     private var lastSegmentsGame: String? = null           // the game it belongs to
     private var layerGame: String? = null                  // the same for the full-screen layer
     private val history = HistoryRecorder<Bitmap>({ AppHistory.post(it) }, { AppHistory.store(context) },
-        used = { mode -> CaptureService.inUse.value.used[mode to "translator"] }, translated = { rememberGame(it) },
+        translated = { rememberGame(it) },
         ownScreen = { OwnScreen.open })
     /** Full-size frames offered here are shrunk off the main thread; Live offers one after every read. */
     private val captures = LatestOnly<LastCapture>(scope, KEEP_CAPTURE_MS, SystemClock::uptimeMillis) { full ->
@@ -126,6 +130,7 @@ class Controller(
     fun start() {
         repo.migrateOnce(prefs)
         scope.launch { engine.events.collect(::onEvent) }  // collect before the first submit (no replay)
+        scope.launch { CaptureService.inUse.collect { screens.renderTranslator() } }
         engine.start()
         val p = overlays.params(context.dp(Bubble.TAB_W_DP), context.dp(Bubble.TAB_H_DP)).apply {
             x = prefs.bubbleX; y = prefs.bubbleY
@@ -138,7 +143,7 @@ class Controller(
     fun onRotated() {
         if (!capturer.resize()) return  // night mode / font scale: same screen, keep Live and its translations
         // focusable panels sized for the old orientation would hide their buttons and block the game
-        if (menu is LlmPanel) closeMenu()
+        if (menu is LlmPanel || menu is ControlPanel) closeMenu()
         correctView?.let { overlays.remove(it); correctView = null; syncLivePause() }
         keepBubbleOnScreen()
         if (live.running) startLive()  // region pixels changed with the screen size
@@ -202,16 +207,20 @@ class Controller(
                 PanelTile(R.drawable.ic_outline_settings, "Cài đặt", ::showSettings),
                 PanelTile(R.drawable.ic_outline_power, "Tắt", ::quit),
             ),
+            badge = screens.translatorBadge(),
+            picker = screens.translatorPicker(),
             onClose = ::closeMenu,
         )
         val bp = bubble.params ?: return
-        panel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
         val tabW = context.dp(Bubble.TAB_W_DP)
-        val lp = overlays.params(WRAP_CONTENT, WRAP_CONTENT).apply {
-            x = if (bp.x < capturer.width / 2) bp.x + tabW + context.dp(6)
-            else (bp.x - panel.measuredWidth - context.dp(6)).coerceAtLeast(0)
-            y = (bp.y + context.dp(Bubble.TAB_H_DP) / 2 - panel.measuredHeight / 2)
-                .coerceIn(0, maxOf(0, capturer.height - panel.measuredHeight))
+        // a fixed width: the translator's texts wrap or are cut in it; a low screen scrolls the panel
+        val w = minOf(context.dp(PANEL_W_DP), (capturer.width * 0.9f).toInt())
+        panel.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+        val h = minOf(panel.measuredHeight, (capturer.height * 0.95f).toInt())
+        val lp = overlays.params(w, h).apply {
+            x = (if (bp.x < capturer.width / 2) bp.x + tabW + context.dp(6) else bp.x - w - context.dp(6))
+                .coerceIn(0, maxOf(0, capturer.width - w))
+            y = (bp.y + context.dp(Bubble.TAB_H_DP) / 2 - h / 2).coerceIn(0, maxOf(0, capturer.height - h))
         }
         overlays.add(panel, lp)
         menu = panel
@@ -243,11 +252,6 @@ class Controller(
         when (change) {
             SettingsChange.STYLE -> if (menu != null) restartLiveOnClose = true else if (live.running) startLive()
             SettingsChange.SCOPE -> if (live.running) startLive()
-            SettingsChange.MODEL -> {
-                engine.reload()  // the old model keeps translating until the new one is loaded
-                engineGame = null  // then the game (glossary, engine) again
-                useGame(profile(settingsGameId()))
-            }
             SettingsChange.SUBTITLES -> {  // imported / downloaded / removed: the engine and Live use them at once
                 engineGame = null
                 useGame(profile(settingsGameId()))
@@ -263,6 +267,12 @@ class Controller(
                 useGame(profile(settingsGameId()))
             }
         }
+    }
+
+    /** Main thread, at once: see CaptureService.stopSending. The new settings follow with onSettingsChanged. */
+    internal fun stopSending(game: String?) {
+        engine.stopSending(game)
+        if (game == null || game == inUseGame) translatorSet = -1
     }
 
     internal fun settingsGameId(): String = liveGame?.takeIf { live.running } ?: gameId()
@@ -392,38 +402,30 @@ class Controller(
 
     private fun profile(id: String = gameId()): Profile = repo.getOrDefault(id, repo.label(id))
 
-    /** The engine translates with the game's glossary and the user's corrections for it. */
+    /**
+     * The engine translates with the game's glossary, the user's corrections for it, its translator and its OCRs. Nothing
+     * here may keep the engine at the game before: what cannot be read is left out.
+     */
     private fun useGame(p: Profile) {
         if (engineGame == p.id) return
         if (inUseGame != p.id) CaptureService.forgetAllUsed()  // the last game's runs say nothing about this one
         inUseGame = p.id
         engineGame = p.id
-        val assets = context.assets
-        val shipped = assets.list("glossary/games").orEmpty().sorted().map { name ->
-            assets.open("glossary/games/$name").bufferedReader().readText()
-        }
-        val common = assets.open("glossary/common.json").bufferedReader().readText()
-        val user = repo.userGlossary(p.id).takeIf { it.isFile }?.readText()
-        val json = listOfNotNull(user) + shipped + common  // the user's terms win
-        fun settings(engine: String) = dev.screentrans.core.llm.LlmSettings(
-            model = prefs.llmModels[engine] ?: "", url = if (engine == "kaggle") prefs.kaggleUrl else "",
-            dailyLimit = prefs.dailyLimit, notes = p.llmNotes, liveModel = prefs.llmLiveModels[engine] ?: "",
-        )
-        // each mode's OCR, translator and model, chosen for this game ("" model: the app-wide one)
-        val modes = listOf(Profile.ONE_SHOT, Profile.LIVE).associateWith { mode ->
-            val provider = p.providerFor(mode).takeIf { it in Profile.ENGINES } ?: "local"  // Windows-only ones: local
-            val model = p.modelFor(mode)
-            val base = settings(provider)
-            val llm = when {
-                provider == "local" || model.isBlank() -> base
-                mode == Profile.LIVE -> base.copy(liveModel = model)
-                else -> base.copy(model = model)
-            }
-            dev.screentrans.core.ModeChoice(p.ocrFor(mode), provider, if (provider == "local") model else "", llm)
-        }
-        engine.submit(EngineJob<Bitmap>(nextId++, fullScreen = false, image = null,
-            control = EngineControl.SetGame(json, p.overrides, game = p.id, engine = p.engine, llm = settings(p.engine),
-                modes = modes, subtitles = subtitles.index(p.id))))
+        fun asset(name: String) = runCatching { context.assets.open(name).bufferedReader().use { it.readText() } }.getOrNull()
+        val shipped = runCatching { context.assets.list("glossary/games") }.getOrNull().orEmpty().sorted()
+        val user = runCatching { repo.userGlossary(p.id).takeIf { it.isFile }?.readText() }.getOrNull()
+        val json = listOfNotNull(user) + (shipped.map { "glossary/games/$it" } + "glossary/common.json").mapNotNull(::asset)
+        val (translator, llm) = screens.engineTranslator(p)
+        translatorSet = nextId++
+        engine.submit(EngineJob<Bitmap>(translatorSet, fullScreen = false, image = null,
+            control = EngineControl.SetGame(json, p.overrides, game = p.id, provider = translator.provider, model = translator.model,
+                llm = llm, ocr = listOf(Profile.ONE_SHOT, Profile.LIVE).associateWith { p.ocrFor(it) },
+                subtitles = runCatching { subtitles.index(p.id) }.getOrNull())))
+    }
+
+    /** Time has passed since the job was asked for: the engine may be at another game. */
+    private fun useGameOf(id: String) {
+        if (engineGame != id) useGame(profile(id))
     }
 
     private fun showGameMenu() {
@@ -466,14 +468,18 @@ class Controller(
             regionJob = nextId++
             if (cap.looksBlack) maybeBlocked.add(regionJob)
             history.sent(regionJob, oneShot(p, cap, px))
-            engine.submit(EngineJob(regionJob, fullScreen = false, image = frame, regions = px))
+            useGameOf(p.id)
+            engine.submit(EngineJob(regionJob, fullScreen = false, image = frame, regions = px, game = p.id))
             when (val s = engine.state.value) {
                 is EngineState.Failed -> showCard(px.first(), s.message, true)
                 is EngineState.Loading -> showLoadingStages(px.first())  // follows MODEL → OCR like Live / full screen
                 EngineState.Ready -> {
                     val id = regionJob
                     delay(300)
-                    if (regionJob == id) showCard(px.first(), "Đang dịch…")
+                    if (regionJob == id) {
+                        showCard(px.first(), "Đang dịch…")
+                        translatingCard = cards.lastOrNull()
+                    }
                 }
             }
         }
@@ -499,7 +505,7 @@ class Controller(
 
     // ---- history --------------------------------------------------------------------------------
     private fun oneShot(p: Profile, cap: Captured, regions: List<IntArray>): OneShot<Bitmap> =
-        OneShot(p.id, cap.frame, regions, cap.ownScreen) { screens.translatorLabel(p, Profile.ONE_SHOT) }
+        OneShot(p.id, cap.frame, regions, cap.ownScreen)
 
     /** The recorded result [segments] of [job] is the home page's picture too. */
     private fun keepPicture(job: OneShot<Bitmap>, segments: List<Segment>) =
@@ -554,6 +560,7 @@ class Controller(
     }
 
     private var loadingCard: ResultCard? = null
+    private var translatingCard: ResultCard? = null  // "Đang dịch…" of the region job
 
     private fun closeLoadingCard() {
         loadingCard?.let { overlays.remove(it); cards.remove(it); syncLivePause() }
@@ -570,13 +577,15 @@ class Controller(
         val params = LiveParams(intervalMs = p.intervalMs, settleMs = p.settleMs,
             changeThreshold = p.changeThreshold.toFloat(), partialIntervalMs = 500)
         val ignorePx = ProfileLogic.ignoreOf(p).map { it.toPx(capturer.width, capturer.height) }
-        val onSentence = history.live(p.id) { screens.translatorLabel(p, Profile.LIVE) }
+        val onSentence = history.live(p.id)
+        val beforeTranslate = { useGameOf(p.id) }
         val onShown = { frame: Bitmap, segments: List<Segment>, regions: List<IntArray> ->
             captures.offer(LastCapture(p.id, frame, segments, regions))
         }
         if (p.scope == "screen") {
             live.start(listOf(intArrayOf(0, 0, capturer.width, capturer.height)), "screen", ignorePx, params, p.style,
-                prefs.textScale, prefs.longText != "shrink", prefs.dim, subtitles.index(p.id), onSentence, onShown)
+                prefs.textScale, prefs.longText != "shrink", prefs.dim, subtitles.index(p.id), p.id, beforeTranslate, onSentence,
+                onShown)
             bubble.live = true
             onLiveChanged(true)
             return
@@ -590,7 +599,7 @@ class Controller(
             return
         }
         live.start(px, "region", ignorePx, params, p.style, prefs.textScale, prefs.longText != "shrink", prefs.dim,
-            subtitles.index(p.id), onSentence, onShown)
+            subtitles.index(p.id), p.id, beforeTranslate, onSentence, onShown)
         bubble.live = true
         onLiveChanged(true)
     }
@@ -650,7 +659,7 @@ class Controller(
         val model = engine.activeModelId.ifEmpty { AppEngine.MODEL_ID }  // the engine that translated (e.g. gemini:…)
         for (f in fixes) repo.logCorrection(id, model, f.source, f.machine, f.corrected)
         engine.submit(EngineJob<Bitmap>(nextId++, fullScreen = false, image = null,
-            control = EngineControl.Correct(fixes.map { it.source to it.corrected }, terms)))
+            control = EngineControl.Correct(fixes.map { it.source to it.corrected }, terms, id)))
         fixes.forEach { live.applyCorrection(it.source, it.corrected) }
         val fixed = fixes.associate { it.source to it.corrected }
         history.edited(game ?: id, fixed)
@@ -765,7 +774,8 @@ class Controller(
             (engine.state.value as? EngineState.Failed)?.let { l.finish(); showCard(null, it.message, true) }
             showLoadingStages()
             history.sent(fullJob, oneShot(profile, cap, emptyList()))
-            engine.submit(EngineJob(fullJob, fullScreen = true, image = frame))
+            useGameOf(profile.id)
+            engine.submit(EngineJob(fullJob, fullScreen = true, image = frame, game = profile.id))
         }
     }
 
@@ -833,11 +843,33 @@ class Controller(
         syncLivePause()
     }
 
+    /**
+     * The one-shot job took its text back (another translator, another game) or a newer one replaced it: nothing says "Đang
+     * dịch…" any more, what is translated already stays.
+     */
+    private fun endWithdrawn(jobId: Int) {
+        when (jobId) {
+            regionJob -> {
+                regionJob = -1
+                translatingCard?.let { overlays.remove(it); cards.remove(it) }
+                translatingCard = null
+            }
+            fullJob -> {
+                fullJob = -1
+                val shown = layer ?: return
+                shown.finish()
+                if (shown.isEmpty) { overlays.remove(shown); layer = null }
+                history.failed(jobId, onScreen = layer != null)?.let { (job, segments) -> keepPicture(job, segments) }
+            }
+        }
+        syncLivePause()
+    }
+
     private fun onEvent(e: EngineEvent) {
         when (e) {
             is EngineEvent.SegmentReady -> if (e.jobId == fullJob) {
                 layer?.add(e.segment)
-                history.partial(e.jobId, e.segment)
+                history.partial(e.jobId, e.segment, e.translator)
             }
             is EngineEvent.Done -> {
                 val game = history.gameOf(e.jobId)
@@ -848,7 +880,7 @@ class Controller(
                     regionJob -> {
                         regionJob = -1
                         if (blocked) showCard(regionsPx.firstOrNull(), BLOCKED, true) else showRegionResults(e.segments, game)
-                        history.done(e.jobId, e.segments)?.let { keepPicture(it, e.segments) }
+                        history.done(e.jobId, e.segments, e.translator)?.let { keepPicture(it, e.segments) }
                     }
                     fullJob -> {
                         fullJob = -1
@@ -857,14 +889,14 @@ class Controller(
                         layer?.finish()
                         if (blocked) showCard(null, BLOCKED, true)
                         // the user may have closed the layer before the end
-                        history.done(e.jobId, e.segments, onScreen = layer != null)?.let { keepPicture(it, e.segments) }
+                        history.done(e.jobId, e.segments, e.translator, onScreen = layer != null)?.let { keepPicture(it, e.segments) }
                     }
                     else -> history.dropped(e.jobId)  // a newer press replaced it: not shown
                 }
             }
             is EngineEvent.JobFailed -> {
                 when {
-                    e.why == SUPERSEDED -> Unit
+                    e.why == SUPERSEDED || e.why == OTHER_GAME -> endWithdrawn(e.jobId)
                     e.jobId == regionJob -> { regionJob = -1; showCard(regionsPx.firstOrNull(), e.why, true) }
                     e.jobId == fullJob -> {
                         fullJob = -1; layer?.finish(); showCard(null, e.why, true)
@@ -874,13 +906,15 @@ class Controller(
                 history.dropped(e.jobId)
             }
             is EngineEvent.Notice -> android.widget.Toast.makeText(context, e.message, android.widget.Toast.LENGTH_LONG).show()
-            is EngineEvent.Used -> CaptureService.reportUsed(e.mode, e.ocr, e.translator)
+            is EngineEvent.Used -> CaptureService.reportUsed(e.mode, e.ocr)
             is EngineEvent.Fallback -> {
                 CaptureService.reportFallback(e.mode, e.wanted, e.used, e.reason)
-                // once per new reason (the engine dedupes); "Không bật được" already came as a Notice
-                if (!e.reason.startsWith("Không bật được")) android.widget.Toast.makeText(context,
+                android.widget.Toast.makeText(context,  // once per new reason (the engine dedupes)
                     "${if (e.mode == Profile.LIVE) "Live" else "Dịch một lần"}: dùng ${e.used} thay ${e.wanted} — ${e.reason}",
                     android.widget.Toast.LENGTH_LONG).show()
+            }
+            is EngineEvent.Translator -> inUseGame?.takeIf { e.setGameId == translatorSet }?.let { game ->
+                CaptureService.reportTranslator(e.fallback.takeIf { it.isNotEmpty() }?.let { TranslatorFailure(game, e.name, it, e.reason) })
             }
             else -> Unit  // live events: LiveController collects them
 

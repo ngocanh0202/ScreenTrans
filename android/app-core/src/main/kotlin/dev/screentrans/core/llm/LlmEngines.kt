@@ -10,7 +10,6 @@ data class LlmSettings(
     val url: String = "",
     val dailyLimit: Int = 50_000,
     val notes: String = "",
-    val liveModel: String = "",  // empty: Live uses [model]
 )
 
 /** Saved API keys (Android Keystore in the app); "" when none. */
@@ -19,15 +18,13 @@ fun interface KeyProvider {
 }
 
 /**
- * The game's translation engine: null for the on-device model, else one [LlmTranslator] per engine / model /
+ * The game's translation engine: null for the on-device model or one that cannot be used yet, else one [LlmTranslator] per engine / model /
  * URL / key, reused across games (each game gets its notes, corrections and saved context). Same as the Windows
  * worker's _use_engine. Use from the engine thread.
  */
 class LlmEngines(
     private val dir: File,
     private val keys: KeyProvider,
-    private val local: SentenceTranslator,
-    private val localModelId: String,
     private val clientFactory: (engine: String, key: String, model: String, url: String) -> LlmClient =
         { e, k, m, u -> makeClient(e, k, m, u) },
 ) {
@@ -37,8 +34,9 @@ class LlmEngines(
     private val contexts = ContextStore(dir)
     private val usage = UsageStore(dir)
 
-    fun use(game: String?, engine: String, s: LlmSettings, examples: List<Pair<String, String>>): LlmTranslator? {
-        if (engine !in NAMES) return null
+    fun use(game: String?, engine: String, s: LlmSettings, examples: List<Pair<String, String>>,
+            standIn: () -> Pair<SentenceTranslator, String>): LlmTranslator? {
+        if (engine !in NAMES || (engine == "kaggle" && s.url.isBlank())) return null
         val key = keys.key(engine)
         if (key.isEmpty()) {
             if (noKeyTold.add(engine)) notify("Chưa nhập key cho ${NAMES[engine]} — dùng model trên máy.")
@@ -46,12 +44,12 @@ class LlmEngines(
         }
         noKeyTold.remove(engine)
         val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { "%02x".format(it) }
-        val id = listOf(engine, s.model, s.liveModel, s.url, digest)
+        val id = listOf(engine, s.model, s.url, digest)
         val tr = translators.getOrPut(id) {
-            val live = if (s.liveModel.isNotBlank() && s.liveModel != s.model) clientFactory(engine, key, s.liveModel, s.url) else null
-            LlmTranslator(engine, clientFactory(engine, key, s.model, s.url), local, localModelId, usage, s.dailyLimit,
-                { notify(it) }, contexts = contexts, liveClient = live)
+            LlmTranslator(engine, clientFactory(engine, key, s.model, s.url), standIn, usage, s.dailyLimit, { notify(it) },
+                contexts = contexts)
         }
+        tr.standIn = standIn
         tr.dailyLimit = s.dailyLimit
         tr.setGame(game, s.notes, examples)
         return tr

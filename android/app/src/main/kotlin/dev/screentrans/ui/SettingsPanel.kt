@@ -13,7 +13,6 @@ data class SettingsValues(
     val textScale: Float,
     val growLong: Boolean,
     val game: String,
-    val translation: String = "",
     val screenScope: Boolean = false,
     val ocrScale: Float = 1f,
     val dim: Float = dev.screentrans.core.Layout.DEFAULT_DIM,
@@ -28,7 +27,9 @@ class SettingsPanel(
     onDim: (up: Boolean) -> Unit,
     onGrowLong: (Boolean) -> Unit,
     onOcrScale: (Float) -> Unit,
-    onTranslation: () -> Unit,
+    /** The game's translator (TranslatorPicker); the caller renders it. */
+    translator: android.view.View,
+    onKeys: () -> Unit,
     onModels: () -> Unit,
     tools: List<PanelTile>,
     updateTiles: List<PanelTile> = emptyList(),
@@ -53,7 +54,6 @@ class SettingsPanel(
             show()
         }
     }.apply { id = ocrScaleId }
-    private val translation = context.dashboardButton("", icon = context.getDrawable(R.drawable.ic_outline_translate)?.apply { setTint(ScreenTheme.primary) }) { open(onTranslation) }
     private val profile = context.dashboardLabel("", 13f, ScreenTheme.muted)
 
     // update tile(s) rendered at the bottom; state declared BEFORE init so renderUpdateTiles is safe to call in init
@@ -87,7 +87,8 @@ class SettingsPanel(
         val body = LinearLayout(context).apply { orientation = VERTICAL }
         body.addDashboardCard("Bộ dịch").apply {
             addDashboardItem(profile)
-            addDashboardItem(translation)
+            addDashboardItem(translator)
+            addDashboardItem(context.dashboardButton("Khóa API, model, ghi chú", icon = context.getDrawable(R.drawable.ic_outline_key)?.apply { setTint(ScreenTheme.primary) }) { open(onKeys) })
             addDashboardItem(context.dashboardButton("Quản lý model", icon = context.getDrawable(R.drawable.ic_outline_model)?.apply { setTint(ScreenTheme.primary) }) { open(onModels) })
         }
         body.addDashboardCard("Hiển thị").apply {
@@ -131,7 +132,6 @@ class SettingsPanel(
 
     fun render(values: SettingsValues) {
         profile.text = values.game
-        translation.text = values.translation
         readable.markDashboardChoice(values.readable)
         likeGame.markDashboardChoice(!values.readable)
         grow.markDashboardChoice(values.growLong)

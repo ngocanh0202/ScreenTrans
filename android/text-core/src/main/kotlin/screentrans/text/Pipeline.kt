@@ -153,6 +153,10 @@ class Pipeline(
     private val overrides = LinkedHashMap<String, String>().apply { overrides.forEach { (k, v) -> put(normalizeText(k), v) } }
     private var engine: RemoteEngine? = null
 
+    /** The sentences translated last were for the remote engine, but the on-device model did (some of) them. */
+    var fellBack = false
+        private set
+
     /** The game being translated (credits the training rows), updated on each setGame. */
     var game: String = ""
         private set
@@ -193,6 +197,7 @@ class Pipeline(
     fun setGame(glossary: Glossary, overrides: Map<String, String>, game: String = this.game) {
         this.game = game
         this.glossary = glossary
+        fellBack = false
         this.overrides.clear()
         overrides.forEach { (k, v) -> this.overrides[normalizeText(k)] = v }
         engine?.setExamples(examples())
@@ -225,6 +230,7 @@ class Pipeline(
         val done = HashMap<String, String>()
         val todo = mutableListOf<String>()
         val ns = cacheNs
+        fellBack = false
         for (s in sentences.distinct()) {
             val fixed = overrides[normalizeText(s)]
             if (fixed != null) {  // the user's own translation wins over cache and model
@@ -249,6 +255,7 @@ class Pipeline(
                 return done
             }
             // unavailable right now: the on-device model, cached under its own name (never the remote one)
+            fellBack = true
             val localNs = ns(e.localModelId)
             val rest = todo.filter { s -> cache.get(localNs, s)?.also { done[s] = it } == null }
             if (rest.isNotEmpty()) done.putAll(translateLocal(rest, e.local, localNs, e.localModelId))

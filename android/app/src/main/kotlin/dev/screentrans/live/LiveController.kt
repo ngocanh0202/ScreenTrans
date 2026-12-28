@@ -69,6 +69,8 @@ class LiveController(
     private val frames = HashMap<Int, Bitmap>()      // OCR job -> the frame it reads (to sample colours)
     private var lastOcrFrame: Bitmap? = null
     private var shown: (Bitmap) -> Unit = {}
+    private var game: String? = null
+    private var beforeTranslate: () -> Unit = {}
     private val styles = HashMap<String, BlockStyle>()
     private val drawnStyles = HashMap<String, BlockStyle>()
     private val regionStyles = HashMap<Int, BlockStyle>()
@@ -130,7 +132,9 @@ class LiveController(
               params: LiveParams = LiveParams(partialIntervalMs = 500), styleName: String = "match",
               textScale: Float = 1f, growLong: Boolean = true, dim: Float = dev.screentrans.core.Layout.DEFAULT_DIM,
               subtitles: dev.screentrans.core.subtitles.SubtitleIndex? = null,
-              onSentence: (source: String, translation: String, kind: String) -> Unit = { _, _, _ -> },
+              /** Every translation belongs to [game]; [beforeTranslate] makes sure the engine has it. */
+              game: String? = null, beforeTranslate: () -> Unit = {},
+              onSentence: (source: String, translation: String, kind: String, translator: String) -> Unit = { _, _, _, _ -> },
               onShown: (frame: Bitmap, segments: List<Segment>, regions: List<IntArray>) -> Unit = { _, _, _ -> }) {
         stop()
         style = styleName
@@ -142,6 +146,8 @@ class LiveController(
         blackReported = false
         sawGame = false
         startedAt = SystemClock.uptimeMillis()
+        this.game = game
+        this.beforeTranslate = beforeTranslate
         val s = LiveSession(params, scopeName, regionsPx.size, host = this, onSentence = onSentence, ownScreen = { OwnScreen.open })
         s.subtitles = subtitles  // phụ đề dịch sẵn: passages of the game's subtitles are drawn, not translated
         session = s
@@ -311,7 +317,10 @@ class LiveController(
     override fun requestTranslate(paragraphs: List<List<Paragraph>>, speaker: String?): Int {
         val id = newId()
         log("translate $id: " + paragraphs.flatten().joinToString(" | ") { "\"${it.text}\"" })
-        engine.submit(EngineJob<Bitmap>(id, fullScreen = false, image = null, liveParagraphs = paragraphs, liveSpeaker = speaker))
+        beforeTranslate()
+        val s = session
+        engine.submit(EngineJob<Bitmap>(id, fullScreen = false, image = null, liveParagraphs = paragraphs, liveSpeaker = speaker,
+            game = game, wanted = { s?.running == true }))  // stopped: what waits is not sent
         return id
     }
 
@@ -374,7 +383,7 @@ class LiveController(
             }
             is EngineEvent.Partial -> {
                 if (s.owns(e.jobId)) log("partial ${e.jobId}: " + e.segments.flatten().joinToString(" | ") { "\"${it.source}\" → \"${it.translation}\"" })
-                s.onPartial(e.jobId, e.segments)
+                s.onPartial(e.jobId, e.segments, e.translator)
                 if (s.owns(e.jobId)) lastOcrFrame?.let(shown)
             }
             is EngineEvent.Done -> s.onJobEnded(e.jobId)
@@ -384,7 +393,7 @@ class LiveController(
                 s.onJobFailed(e.jobId, superseded = e.why == SUPERSEDED)
             }
             is EngineEvent.SegmentReady -> Unit
-            is EngineEvent.Notice, is EngineEvent.Used, is EngineEvent.Fallback -> Unit  // shown by Controller
+            is EngineEvent.Notice, is EngineEvent.Used, is EngineEvent.Fallback, is EngineEvent.Translator -> Unit  // shown by Controller
         }
     }
 }

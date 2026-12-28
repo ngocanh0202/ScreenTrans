@@ -31,19 +31,11 @@ class ProfileFixturesTest {
     }
 
     @Test
-    fun `one engine for the game applies to both modes, also after a save`() {
-        val saved = Profile.parse(Profile("a").serialize())!!  // a saved profile names each mode's translator
-        val p = Profile.parse(saved.withEngine("claude").serialize())!!
-        assertEquals(listOf("claude", "claude", "claude"), listOf(p.engine, p.providerFor("one_shot"), p.providerFor("live")))
-    }
-
-    @Test
-    fun `a choice for one mode leaves the other`() {
-        val p = Profile("a", engine = "claude", ocr = "paddle").withChoice(Profile.LIVE, ocr = "mlkit", provider = "gemini", model = "m")
-        assertEquals(listOf("mlkit", "gemini", "m"), listOf(p.ocrFor("live"), p.providerFor("live"), p.modelFor("live")))
-        assertEquals(listOf("paddle", "claude", ""), listOf(p.ocrFor("one_shot"), p.providerFor("one_shot"), p.modelFor("one_shot")))
-        val again = Profile.parse(p.serialize())!!
-        assertEquals(listOf("gemini", "claude", "mlkit"), listOf(again.providerFor("live"), again.providerFor("one_shot"), again.ocrFor("live")))
+    fun `another translator applies to the game and survives a save, each mode keeps its OCR`() {
+        val old = Profile.parse(Profile("a", ocr = "paddle").serialize())!!
+        val p = Profile.parse(old.withTranslator("claude", "m").withChoice(Profile.LIVE, ocr = "mlkit").serialize())!!
+        assertEquals("claude" to "m", p.translator())
+        assertEquals("paddle" to "mlkit", p.ocrFor("one_shot") to p.ocrFor("live"))
     }
 
     @Test

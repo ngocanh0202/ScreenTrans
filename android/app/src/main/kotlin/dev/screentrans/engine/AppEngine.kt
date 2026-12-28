@@ -41,7 +41,7 @@ object AppEngine {
     const val MODEL_ID = "opus-mt-en-vi"
     const val PADDLE = "PP-OCRv5"
     const val ML_KIT = "ML Kit"
-    private const val KEEP_MODELS = 2  // other on-device models loaded at once (one per mode)
+    private const val KEEP_MODELS = 1  // on-device models loaded beside the default one (the game's)
 
     private fun marian(dir: File): Pair<Translator, SentenceTranslator> {
         val mt = Translator(dir, threads = 2)
@@ -98,7 +98,7 @@ object AppEngine {
             }
         }
         val default = reader("auto")
-        // other downloaded models, one per mode at most (Settings → Model chose the default one above)
+        // the downloaded model the game chose, beside the default one above
         val others = LinkedHashMap<String, Pair<Translator, SentenceTranslator>>(4, 0.75f, true)
         fun local(id: String): Pair<SentenceTranslator, String>? {
             others[id]?.let { return it.second to id }
@@ -112,7 +112,7 @@ object AppEngine {
             return loaded.second to id
         }
         // remote LLM engines per game (Phase 5): keys from the Android Keystore, context / usage under filesDir/llm
-        val llm = dev.screentrans.core.llm.LlmEngines(File(context.filesDir, "llm"), KeyVault(context), translator, modelId)
+        val llm = dev.screentrans.core.llm.LlmEngines(File(context.filesDir, "llm"), KeyVault(context))
         return EngineBundle(
             ocr = default.read,
             pipeline = pipeline, warmUp = { mt.translate("Hello.") },
@@ -125,7 +125,7 @@ object AppEngine {
             notice = ocrNotice,
             ocrFor = ::reader,
             localFor = ::local,
-            keepLocal = { ids ->  // a model no mode chose any more gives its native memory back (spec decision 3)
+            keepLocal = { ids ->  // a model the game does not use any more gives its native memory back (spec decision 3)
                 others.keys.filter { it !in ids }.forEach { id -> others.remove(id)?.first?.close() }
             },
         )

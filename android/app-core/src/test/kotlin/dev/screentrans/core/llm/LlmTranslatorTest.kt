@@ -38,7 +38,7 @@ class LlmTranslatorTest {
     private fun make(client: LlmClient = FakeClient(), limit: Int = 50_000, clock: Clock = Clock(),
                      day: Array<LocalDate> = arrayOf(LocalDate.of(2026, 11, 19))): Pair<LlmTranslator, MutableList<String>> {
         val notes = mutableListOf<String>()
-        val tr = LlmTranslator("gemini", client, local, "opus", UsageStore(dir) { day[0] }, limit, { notes.add(it) },
+        val tr = LlmTranslator("gemini", client, { local to "opus" }, UsageStore(dir) { day[0] }, limit, { notes.add(it) },
             clock, ContextStore(dir))
         return tr to notes
     }
@@ -167,7 +167,7 @@ class LlmTranslatorTest {
         val usage = object : UsageStore(dir, { LocalDate.of(2026, 11, 19) }) {
             override fun add(chars: Int) = throw java.io.IOException("locked")
         }
-        val tr = LlmTranslator("gemini", FakeClient(), local, "opus", usage, 50_000, {}, Clock(), null)
+        val tr = LlmTranslator("gemini", FakeClient(), { local to "opus" }, usage, 50_000, {}, Clock(), null)
         assertEquals(listOf("LLM Hi."), tr.translateCtx(listOf("Hi."), emptyMap()))
     }
 
@@ -197,17 +197,61 @@ class LlmTranslatorTest {
     }
 
     @Test
-    fun `live jobs use the live model and cache apart`() {
-        val main = object : FakeClient() { override val model = "gemini-pro" }
-        val live = object : FakeClient() { override val model = "gemini-lite" }
-        val tr = LlmTranslator("gemini", main, local, "opus", UsageStore(dir), 50_000, {}, Clock(), null, liveClient = live)
-        assertEquals("gemini:gemini-pro", tr.modelId)
-        tr.live = true
-        assertEquals("gemini:gemini-lite", tr.modelId)
+    fun `the reason follows the last failure and ends with a real answer`() {
+        val clock = Clock()
+        val c = FakeClient()
+        val (tr, _) = make(c, clock = clock)
+        fun ask(error: Exception?, reply: String? = null): Pair<String, Boolean> {
+            c.error = error
+            c.reply = reply
+            tr.translateCtx(listOf("Hi."), emptyMap())
+            clock.t += 31_000
+            return tr.fallbackReason to tr.answered
+        }
+        assertEquals("không kết nối được" to false, ask(RemoteError("network", "Gemini", "https://x/?key=SECRET")))
+        assertEquals("hết hạn mức / quá nhiều yêu cầu" to false, ask(RemoteError("quota", "Gemini")))
+        assertEquals("" to true, ask(null))
+        assertEquals("trả lời không hợp lệ" to false, ask(null, "no json, and it quotes the game"))
+        assertEquals("sai khóa API" to false, ask(RemoteError("auth", "Gemini")))
+    }
+
+    @Test
+    fun `nothing left today is not the same as too little left`() {
+        val day = arrayOf(LocalDate.of(2026, 11, 19))
+        val c = FakeClient()
+        val (tr, _) = make(c, limit = 10, day = day)
+        tr.translateCtx(listOf("Hello."), emptyMap())
+        assertNull(tr.translateCtx(listOf("Goodbye."), emptyMap()))
+        assertEquals("phần còn lại của giới hạn hôm nay không đủ", tr.fallbackReason)
+        assertEquals(listOf("LLM Hey."), tr.translateCtx(listOf("Hey."), emptyMap()))  // a shorter one is still sent
+        assertFalse(tr.available())  // Live asks this first
+        assertEquals("đã tới giới hạn hôm nay" to false, tr.fallbackReason to tr.answered)
+        day[0] = LocalDate.of(2026, 11, 20)
+        assertTrue(tr.available())
+    }
+
+    @Test
+    fun `text taken back is neither sent nor counted`() {
+        val c = FakeClient()
+        val (tr, _) = make(c)
+        tr.beforeRequest = { throw Withdrawn() }
+        kotlin.test.assertFailsWith<Withdrawn> { tr.translateCtx(listOf("Hi."), emptyMap()) }
+        assertEquals(0, UsageStore(dir) { LocalDate.of(2026, 11, 19) }.used())
+        var asked = 0
+        tr.beforeRequest = { if (++asked == 2) throw Withdrawn() }  // while the call waits for its thread
+        kotlin.test.assertFailsWith<Withdrawn> { tr.translateCtx(listOf("Hi."), emptyMap()) }
+        assertEquals(0, c.calls.size)
+        tr.beforeRequest = {}
+        assertEquals(listOf("LLM Hi."), tr.translateCtx(listOf("Hi."), emptyMap()))  // no back-off
+    }
+
+    @Test
+    fun `the speaker of the game before is not sent with another game`() {
+        val c = FakeClient()
+        val (tr, _) = make(c)
+        tr.setSpeaker("Vertin")
+        tr.setGame("b.game", "", emptyList())
         tr.translateCtx(listOf("Hi."), emptyMap())
-        assertEquals(1, live.calls.size); assertEquals(0, main.calls.size)
-        tr.live = false
-        tr.translateCtx(listOf("Yo."), emptyMap())
-        assertTrue("- Hi." in main.calls.single().second)  // one shared context
+        assertFalse("Vertin" in c.calls.single().second)
     }
 }

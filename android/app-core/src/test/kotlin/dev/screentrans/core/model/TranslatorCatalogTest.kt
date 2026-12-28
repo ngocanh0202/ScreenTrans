@@ -28,9 +28,7 @@ class TranslatorCatalogTest {
             }
             val downloading = c["downloading"].asJsonObject.entrySet().associate { it.key to it.value.asInt }
             val failed = c["failed"].asJsonArray.map { it.asString }.toSet()
-            val choices = c["choices"].takeIf { it.isJsonObject }?.asJsonObject?.entrySet()?.associate { (mode, v) ->
-                mode to (v.asJsonArray[0].asString to v.asJsonArray[1].asString)
-            }
+            val choices = c["choices"].takeIf { it.isJsonArray }?.asJsonArray?.let { it[0].asString to it[1].asString }
             val got = TranslatorCatalog.build(rows, offline, online, downloading, failed, choices)
                 .map { listOf(it.provider, it.model, it.group, it.label, it.status) }
             val want = c["expected"].asJsonArray.map { r -> r.asJsonArray.map { it.asString } }

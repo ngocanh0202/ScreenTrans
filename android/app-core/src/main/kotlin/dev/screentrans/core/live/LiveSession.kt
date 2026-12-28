@@ -42,8 +42,11 @@ class LiveSession(
     areaMinIntervalMs: Int = 1000,
     areaMaxBlocks: Int = 30,
     private val host: LiveHost,
-    /** (source, translation, "text" | "subtitle"): a finished sentence is shown, once per block. Main thread. */
-    private val onSentence: (String, String, String) -> Unit = { _, _, _ -> },
+    /**
+     * (source, translation, "text" | "subtitle", what translated it): a finished sentence is shown, once per block. Main
+     * thread.
+     */
+    private val onSentence: (String, String, String, String) -> Unit = { _, _, _, _ -> },
     /** ScreenTrans' own screen may cover the game: what Live reads meanwhile is not told to onSentence. */
     private val ownScreen: () -> Boolean = { false },
 ) {
@@ -86,14 +89,20 @@ class LiveSession(
     private val fixed = HashMap<String, String>()  // the user's corrections: a late machine translation never wins
     private val known = LinkedHashMap<String, String>()  // sentence -> translation shown in this run (oldest first)
 
-    private fun remember(source: String, translation: String) {
+    private val makers = HashMap<String, String>()  // sentence in known -> what translated it
+
+    /** [translator] null: the one that is known already (the user's own words change nothing about who translated). */
+    private fun remember(source: String, translation: String, translator: String? = null) {
+        // a later partial of the same job repeats the sentences before it
+        if (translator != null && (known[source] != translation || source !in makers)) makers[source] = translator
         known.remove(source)
         known[source] = translation
-        while (known.size > KNOWN_MAX) known.remove(known.keys.first())
+        while (known.size > KNOWN_MAX) known.keys.first().let { known.remove(it); makers.remove(it) }
     }
     private var pending: Boolean? = true  // translate what is already on screen; true = final OCR
     private var lastNow = 0
-    var running = true
+    @Volatile
+    var running = true  // read by the engine before each request, too
         private set
     var ocrJob = -1
         private set
@@ -332,12 +341,12 @@ class LiveSession(
         val passage = st.passage
         if (st.subs && passage != null && passage != st.toldPassage) {
             st.toldPassage = passage
-            onSentence(passage.first, passage.second, "subtitle")
+            onSentence(passage.first, passage.second, "subtitle", "")
         }
         if (st.kind != Kind.TEXT || st.subs) return  // a name may have been read as text before
         for (k in 0 until st.done) {
             val (source, translation) = st.shown[k] ?: continue
-            if (st.told.add(k to source)) onSentence(source, translation, "text")
+            if (st.told.add(k to source)) onSentence(source, translation, "text", makers[source].orEmpty())
         }
         if (st.told.size > TOLD_MAX) st.told.retainAll(st.shown.map { (k, v) -> k to v.first }.toSet())
     }
@@ -346,7 +355,8 @@ class LiveSession(
         if (overlaysInCapture) machine.onOverlayChanged()
     }
 
-    fun onPartial(jobId: Int, perRegion: List<List<Segment>>) {
+    /** [translator]: what made the newest sentence of [perRegion]. */
+    fun onPartial(jobId: Int, perRegion: List<List<Segment>>, translator: String = "") {
         val request = requests[jobId] ?: return
         if (!running) return
         val flat = perRegion.flatten()
@@ -357,7 +367,7 @@ class LiveSession(
             if (tr.isNullOrEmpty() || tr == "…" || item.index >= st.sentences.size || st.sentences[item.index] != item.source ||
                 seg.source != item.source) return@forEach
             st.shown[item.index] = item.source to (fixed[item.source] ?: tr)
-            remember(item.source, st.shown.getValue(item.index).second)
+            remember(item.source, st.shown.getValue(item.index).second, translator)
             touched += item.region to item.key
         }
         touched.forEach { (i, key) ->
