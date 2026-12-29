@@ -322,6 +322,7 @@ class HomePage(QScrollArea):
     def resizeEvent(self, event) -> None:
         self._arrange(self.width() + NAV_WIDTH >= SIDE_FROM)
         super().resizeEvent(event)
+        self._fit_preview()  # a page higher than the window keeps its size when only the height changes
 
     def _arrange(self, beside: bool) -> None:
         """The quick settings beside the page, or under it. Under it the translator goes up to the main actions:

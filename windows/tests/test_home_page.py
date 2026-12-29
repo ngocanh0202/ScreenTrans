@@ -471,15 +471,12 @@ def test_the_picture_leaves_the_main_buttons_in_sight(qtbot, size, picture):
         assert home.preview.mapTo(home.main, QPoint()).y() < home.translate_button.mapTo(home.main, QPoint()).y()
 
 
-@pytest.mark.parametrize("width", [900, 1040, 1120, 1300, 1500])
-def test_the_page_comes_to_rest_at_every_height(qtbot, monkeypatch, width):
-    """Whether the page scrolls must not change its own height: the scroll bar came and went for ever."""
+def _at_rest(monkeypatch):
+    """A check that nothing on the page is fitted any more once the events of a change are done."""
     fits, real = [], HomePage._fit_preview
     monkeypatch.setattr(HomePage, "_fit_preview", lambda self: (fits.append(1), real(self)))
-    window = _window(qtbot, size=(width, 600))
-    window.home.preview.set_frame(Image.new("RGB", (1600, 900), "white"))
-    for height in range(700, 960, 2):
-        window.resize(width, height)
+
+    def rests():
         fits.clear()
         for _ in range(12):
             QApplication.processEvents(QEventLoop.AllEvents, 5)
@@ -488,7 +485,38 @@ def test_the_page_comes_to_rest_at_every_height(qtbot, monkeypatch, width):
         fits.clear()
         for _ in range(4):
             QApplication.processEvents(QEventLoop.AllEvents, 5)
-        assert fits == [], height
+        return fits == []
+
+    return rests
+
+
+@pytest.mark.parametrize("width", [900, 1120])
+def test_the_picture_follows_the_height_of_the_window(qtbot, monkeypatch, width):
+    def fresh(height):
+        home = _window(qtbot, size=(width, height)).home
+        home.preview.set_frame(Image.new("RGB", (1600, 900), "white"))
+        QApplication.processEvents()
+        return home.preview.height()
+
+    expected = {height: fresh(height) for height in (600, 1000)}
+    assert expected[600] < expected[1000]
+    rests = _at_rest(monkeypatch)
+    window = _window(qtbot, size=(width, 600))
+    window.home.preview.set_frame(Image.new("RGB", (1600, 900), "white"))
+    for height in (1000, 600, 1000):
+        window.resize(width, height)
+        assert rests() and window.home.preview.height() == expected[height]
+
+
+@pytest.mark.parametrize("width", [900, 1040, 1120, 1300, 1500])
+def test_the_page_comes_to_rest_at_every_height(qtbot, monkeypatch, width):
+    """Whether the page scrolls must not change its own height: the scroll bar came and went for ever."""
+    rests = _at_rest(monkeypatch)
+    window = _window(qtbot, size=(width, 600))
+    window.home.preview.set_frame(Image.new("RGB", (1600, 900), "white"))
+    for height in range(700, 960, 2):
+        window.resize(width, height)
+        assert rests(), height
 
 
 def test_the_scroll_bar_has_its_place_and_shows_only_when_needed(qtbot):
