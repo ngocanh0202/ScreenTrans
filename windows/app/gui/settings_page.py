@@ -37,14 +37,16 @@ NOTES_HEIGHT = 96
 SCENE = (800, 380)
 SCENE_LINES = (  # source, translation, left, top
     ("The last boat leaves at dawn.", "Chuyến đò cuối rời bến lúc rạng đông.", 60, 270),
-    ("Bring the lantern, and don't tell Mira.", "Mang theo cây đèn, và đừng nói với Mira.", 60, 314),
+    # longer than its source by far: shows what "Bản dịch dài" does
+    ("Bring a lantern.", "Nhớ mang theo cây đèn, và đừng kể với Mira.", 60, 314),
 )
 SCENE_LINE = 34  # height of a line of text in the scene
 
 SAVED = "Đã lưu."
 NOT_SAVED = "Không lưu được. Nội dung vẫn còn ở đây, hãy thử lại."
 ONLY_HISTORY = "Xóa Lịch sử không xóa dữ liệu dịch (translations.jsonl), bộ nhớ đệm và ngữ cảnh của mô hình qua mạng."
-STILL_ON_DISK = ("Lịch sử của {} không còn hiện trong app, nhưng chưa xóa được file trên máy. "
+CLEARED = "Đã xóa lịch sử của {}."
+STILL_ON_DISK = ("Lịch sử cũ của {} không còn hiện trong app, nhưng chưa xóa được file trên máy. "
                  "App cũng tự thử lại khi thoát.")
 
 
@@ -210,6 +212,7 @@ class SettingsPage(QWidget):
         self._values, self._game = values, game
         self._read_key, self._history_games = on_read_key or (lambda provider: ""), history_games
         self._pending_clears, self._clearing = pending_clears, ""  # the latter: whose history is being deleted
+        self._left_on_disk = ""  # whose deletion the page last said is not done
         self._refused = False
         self._group = ""
         self._testing = False
@@ -754,6 +757,7 @@ class SettingsPage(QWidget):
         combo.setPlaceholderText("Chưa có lịch sử")
         combo.setEnabled(combo.count() > 0)
         pending = "" if self._clearing else self._pending_clears()
+        self._left_on_disk = pending or self._left_on_disk
         self.clear_game.setEnabled(combo.count() > 0 and not self._clearing)
         self.clear_all.setEnabled(not self._clearing)
         self.clear_again_button.setVisible(bool(pending))
@@ -772,12 +776,14 @@ class SettingsPage(QWidget):
         self._confirm("Xóa lịch sử", f"Xóa lịch sử của {of}? Không lấy lại được.", "Xóa", clear)
 
     def _clear_again(self) -> None:
-        self._clearing = self._pending_clears()
-        if self._clearing:
+        if self._pending_clears():
+            self._clearing = self._left_on_disk
             self.clear_again.emit()
-        self._show_history()
+            self._show_history()
+        else:  # it reached the disk by itself since the page said it did not
+            self._show_history(CLEARED.format(self._left_on_disk))
 
     def history_cleared(self) -> None:
         """Answers `clear_history` and `clear_again`: it was tried, pending_clears() tells what is left."""
         cleared, self._clearing = self._clearing, ""
-        self._show_history(f"Đã xóa lịch sử của {cleared}.")
+        self._show_history(CLEARED.format(cleared))

@@ -461,6 +461,16 @@ def test_trying_a_deletion_again_deletes_nothing_else(qtbot):
     assert page.asked == [("clear_again",)] and not page.clear_all.isEnabled()
 
 
+def test_trying_again_says_it_when_the_deletion_ended_by_itself_meanwhile(qtbot):
+    left = ["Ashfall Keep"]
+    page = _page(qtbot, group="data", pending_clears=lambda: left[0])
+    assert page.clear_note.text().startswith("Lịch sử cũ của Ashfall Keep")  # Live may have added new sentences since
+    left[0] = ""
+    page.clear_again_button.click()
+    assert page.asked == [] and page.clear_note.isVisible() and not page.clear_again_button.isVisible()
+    assert page.clear_note.text() == "Đã xóa lịch sử của Ashfall Keep." and page.clear_all.isEnabled()
+
+
 # ==== in the app ==========================================================================================================
 def _file(tmp_path):
     return json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))

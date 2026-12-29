@@ -35,7 +35,8 @@ def outline_icon(name: str, on_primary: bool = False) -> QIcon:
     """Outline-style icon (SVG asset) for a UI control; call sites pick the colour from COLORS.
 
     A checked button paints the accent fill, so the On state carries a dark glyph instead of the
-    light idle one. `on_primary=True` is for buttons that always sit on the accent fill.
+    light idle one. `on_primary=True` is for buttons that always sit on the accent fill. On a disabled button the
+    icon is as dim as the text.
     """
     source = QIcon(str(ASSETS / f"{name}.svg"))
     icon = QIcon() if on_primary else QIcon(source)
@@ -44,6 +45,9 @@ def outline_icon(name: str, on_primary: bool = False) -> QIcon:
         icon.addPixmap(dark, QIcon.Mode.Normal, QIcon.State.On)
         if on_primary:
             icon.addPixmap(dark, QIcon.Mode.Normal, QIcon.State.Off)
+        dim = _tinted(source, size, COLORS["text_secondary"])
+        for state in (QIcon.State.Off, QIcon.State.On):
+            icon.addPixmap(dim, QIcon.Mode.Disabled, state)
     return icon
 
 

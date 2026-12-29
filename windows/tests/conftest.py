@@ -10,6 +10,8 @@ from app.history import HistoryStore
 
 # Tests run in the background: Qt draws in memory and opens no window on the desktop. Set QT_QPA_PLATFORM=windows to see them.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.name == "nt":  # the background platform finds no font by itself: texts would have no true width or shape
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Fonts"))
 
 _ids = itertools.count(1)
 

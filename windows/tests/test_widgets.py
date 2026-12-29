@@ -254,7 +254,7 @@ def test_rows_in_columns_make_the_list_as_high_as_they_need(qtbot):
 def test_long_text_wraps_and_only_the_last_line_is_cut(qtbot):
     font = QApplication.font()
     width = QFontMetrics(font).horizontalAdvance("n" * 20)
-    text = "one two \U0001F3AE three four five six seven eight nine ten"  # an emoji is two of Qt's characters
+    text = "one two \U0001F3AE three four five six seven eight nine ten eleven twelve"  # an emoji is two of Qt's characters
     lines = _wrap(text, font, width, 2)
     assert len(lines) == 2 and lines[-1].endswith("…") and "\U0001F3AE" in "".join(lines)
     assert text.startswith(lines[0]) and "�" not in "".join(lines)

@@ -217,6 +217,15 @@ def test_primary_action_buttons_use_a_dark_icon(qtbot):
     assert _dominant_opaque_colour(_image(save.icon())) == "#121212"
 
 
+@pytest.mark.parametrize("primary", [False, True])
+def test_the_icon_of_a_disabled_button_is_as_dim_as_its_text(qapp, primary):
+    icon = outline_icon("delete", on_primary=primary)
+    for state in (QIcon.State.Off, QIcon.State.On):
+        dim = icon.pixmap(16, 16, QIcon.Mode.Disabled, state).toImage()
+        assert _dominant_opaque_colour(dim) == COLORS["text_secondary"].lower()
+    assert _dominant_opaque_colour(icon.pixmap(16, 16).toImage()) != COLORS["text_secondary"].lower()
+
+
 def test_menu_icons_follow_the_selection(qtbot):
     window = MainWindow(QIcon(), OCR_OPTIONS)
     qtbot.addWidget(window)
