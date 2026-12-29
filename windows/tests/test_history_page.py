@@ -1078,78 +1078,29 @@ def test_a_correction_waits_for_a_profile_that_cannot_be_read(qtbot, tmp_path, m
     assert _overrides(tmp_path, "other.exe") == {"Old.": "Cũ.", "Hello.": "Chào cậu."} and not page.unsaved()
 
 
-def _settings(app, hold, **changes):
-    changes = changes or {"style": "classic", "llm_notes": "Mới."}
-
-    class Page:
-        def __init__(self, values):
-            self.shown = values
-
-        def exec(self):
-            return True
-
-        def values(self):
-            hold()  # it was read when the page opened, and changed since
-            return replace(self.shown, **changes)
-
-    app._settings_factory = Page
-    app.open_settings()
-
-
 CHANGES = {"translator": lambda app: app.select_translator("claude"), "style": lambda app: app.set_style("classic"),
            "ocr": lambda app: app.select_ocr("live", "windows"), "window scope": lambda app: app.set_window_scope("screen"),
            "live scope": lambda app: app.set_live_scope("screen"), "clear": lambda app: app.clear_live_regions(),
-           "region": lambda app: app._on_live_region_selected((100, 100, 200, 50))}
+           "region": lambda app: app._on_live_region_selected((100, 100, 200, 50)),
+           "notes": lambda app: app._settings_page.save_notes()}
 
 
-@pytest.mark.parametrize("change", [*CHANGES, "settings"])
+@pytest.mark.parametrize("change", CHANGES)
 def test_no_choice_replaces_a_profile_that_cannot_be_read(qtbot, tmp_path, monkeypatch, change):
     _saved(tmp_path, overrides={"Old.": "Cũ."}, llm_notes="Mira: nữ.", regions=[(0.0, 0.0, 0.5, 0.5)])
     app, *_ = _played(qtbot, tmp_path)
     said = []
     app.notify = said.append
+    app.open_settings()
+    app._settings_page.notes.setPlainText("Tobin: nam.")
     monkeypatch.setattr(app, "_unusable", lambda *args: False)
     path = tmp_path / "profiles" / "game.exe.json"
     before = path.read_bytes()
     with monkeypatch.context() as held:
-        if change == "settings":
-            _settings(app, lambda: _hold(held, path))
-        else:
-            _hold(held, path)
-            CHANGES[change](app)
-    assert path.read_bytes() == before
-    assert len(said) == 1 and "Không lưu được" in said[0] and "Mira" not in said[0]
-    if change == "settings":
-        _settings(app, lambda: None)
-    else:
+        _hold(held, path)
         CHANGES[change](app)
+    assert path.read_bytes() == before
+    assert len(said) == 1 and "Không lưu được" in said[0] and "Mira" not in said[0] and "Tobin" not in said[0]
+    CHANGES[change](app)
     now = ProfileStore(tmp_path / "profiles").get("game.exe")
     assert path.read_bytes() != before and now.overrides == {"Old.": "Cũ."} and now.name == "Game"
-
-
-@pytest.mark.parametrize("held_while", ["it opens", "it is saved"])
-@pytest.mark.parametrize("game_part", [{}, {"ocr": "windows", "style": "match", "llm_notes": "Mới."}])
-def test_settings_refuse_only_the_game_part_of_a_profile_in_trouble(qtbot, tmp_path, monkeypatch, held_while, game_part):
-    """A page that opened without the profile shows defaults: they are not what the user chose for the game."""
-    if held_while == "it is saved" and not game_part:
-        game_part = {"style": "match"}
-    _saved(tmp_path, overrides={"Old.": "Cũ."}, llm_notes="Mira: nữ.", style="classic", one_shot_ocr="rapid", live_ocr="rapid")
-    app, worker, *_ = _played(qtbot, tmp_path)
-    said = []
-    app.notify = said.append
-    path = tmp_path / "profiles" / "game.exe.json"
-    before = path.read_bytes()
-    held = pytest.MonkeyPatch()
-    try:
-        if held_while == "it opens":
-            _hold(held, path)
-        _settings(app, held.undo if held_while == "it opens" else lambda: _hold(held, path),
-                  opacity=0.5, daily_limit=7, **game_part)
-    finally:
-        held.undo()
-    assert path.read_bytes() == before
-    assert len(said) == 1 and "Không lưu được" in said[0]
-    saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
-    assert (saved["opacity"], saved["llm"]["daily_limit"]) == (0.5, 7)  # what is not of the game
-    sent = [job.payload for job in worker.all_jobs if job.mode == "set_game"][-1]
-    assert (sent["ocr"], sent["overrides"]) == ("rapid", {"Old.": "Cũ."})  # what holds, not what was refused

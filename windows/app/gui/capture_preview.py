@@ -18,6 +18,7 @@ from app.gui.source_picker import _pixmap
 from app.gui.theme import COLORS, RADIUS, SPACE
 from app.gui.translation_layout import LayoutBlock, block_rect, place_blocks, preferred_size, text_rotation
 from app.gui.widgets import wrapped_label
+from app.live.style import sample_image_style
 from app.pipeline import Segment
 from app.screen_session import NormalizedRegion
 
@@ -37,6 +38,7 @@ class CapturePreview(QWidget):
     def __init__(self, cfg: OverlayCfg, parent=None):
         super().__init__(parent)
         self._cfg = cfg
+        self._match = False  # draw in the colours of the picture ("Giống game")
         self._image: Image.Image | None = None  # the last good picture; nobody draws into a captured frame
         self._black = False                     # a black one came after it
         self._scaled: tuple[QSize, QPixmap] | None = None
@@ -92,6 +94,11 @@ class CapturePreview(QWidget):
     def set_segments(self, segments: Iterable[Segment]) -> None:
         """The translations to draw, their boxes in the pixels of the frame."""
         self._segments, self._blocks = list(segments), None
+        self.update()
+
+    def set_style(self, style: str) -> None:
+        """How the game draws its translations: "classic" (as long as nobody says otherwise) or "match"."""
+        self._match = style == "match"
         self.update()
 
     def set_regions(self, regions: Iterable[NormalizedRegion]) -> None:
@@ -185,7 +192,7 @@ class CapturePreview(QWidget):
     def _placed(self) -> list[LayoutBlock]:
         """The translations laid out over the frame, as the overlay in the game does it."""
         cfg = self._cfg
-        key = cfg.text_scale, cfg.opacity, cfg.long_text
+        key = cfg.text_scale, cfg.opacity, cfg.long_text, self._match
         if self._blocks is None or self._blocks[0] != key:
             blocks = [self._block(s) for s in self._segments if s.translation or s.kind == "name"]
             place_blocks(blocks, QRect(0, 0, *self._image.size), cfg.long_text)
@@ -194,11 +201,14 @@ class CapturePreview(QWidget):
 
     def _block(self, seg: Segment) -> LayoutBlock:
         is_name = seg.kind == "name"
+        colors = sample_image_style(self._image, seg.box, seg.line_height, seg.angle) if self._match else None
         return LayoutBlock(QRect(*block_rect(seg.box, (0, 0))), seg.source if is_name else seg.translation,
                            preferred_size(seg.line_height or seg.box[3] - seg.box[1], 1.0, self._cfg.text_scale),
-                           seg.kind, QColor(COLORS["warning" if is_name else "text_primary"]),
-                           background(self._cfg.opacity), seg.angle, text_rotation(QPointF(0, 0), seg.angle),
-                           line_height=seg.line_height, pitch=seg.line_pitch)
+                           seg.kind,
+                           QColor(*colors.text) if colors else QColor(COLORS["warning" if is_name else "text_primary"]),
+                           QColor(*colors.bg) if colors else background(self._cfg.opacity),
+                           seg.angle, text_rotation(QPointF(0, 0), seg.angle), line_height=seg.line_height,
+                           pitch=seg.line_pitch)
 
 
 def _shrunk(image: Image.Image, size: tuple[int, int]) -> Image.Image:

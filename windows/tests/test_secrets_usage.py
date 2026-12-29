@@ -1,6 +1,8 @@
 """DPAPI key store and the daily character counter."""
 from datetime import date
 
+import pytest
+
 from app.secrets import KeyStore
 from app.usage import Usage
 
@@ -38,3 +40,13 @@ def test_usage_counts_per_day_and_limits(tmp_path):  # RF4
 def test_a_broken_usage_file_starts_from_zero(tmp_path):
     (tmp_path / "usage.json").write_text("{nope", encoding="utf-8")
     assert Usage(tmp_path).used() == 0
+
+
+def test_a_key_file_that_cannot_be_read_is_not_saved_over(tmp_path, monkeypatch):
+    """Held by another program for a moment: the other keys in it must not be lost."""
+    KeyStore(tmp_path).set("gemini", "k-1")
+    with monkeypatch.context() as held:
+        held.setattr(type(tmp_path), "read_bytes", lambda self: (_ for _ in ()).throw(PermissionError()))
+        with pytest.raises(OSError):
+            KeyStore(tmp_path).set("claude", "k-2")
+    assert KeyStore(tmp_path).get("gemini") == "k-1"

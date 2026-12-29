@@ -323,25 +323,25 @@ def test_render_does_not_emit_change_signals(qtbot):
 
 
 def test_background_darkness_is_only_in_the_settings(qtbot):
-    from app.gui.settings_dialog import SettingsDialog, SettingsValues
+    from app.gui.settings_dialog import OPACITIES, SettingsValues
+    from app.gui.settings_page import SettingsPage
 
     window = _window(qtbot)
     assert not [w for w in window.findChildren(QLabel) if "Độ tối nền" in w.text()]
-    page = SettingsDialog(SettingsValues(1.0, opacity=0.85))  # a hand-edited value: the nearest step
+    page = SettingsPage(SettingsValues(1.0, opacity=0.85), "")  # a hand-edited value: the nearest step
     qtbot.addWidget(page)
     assert "Độ tối nền" in [w.text() for w in page.findChildren(QLabel)]
-    assert page.opacity.currentText() == "88%"
-    assert [page.opacity.itemData(i) for i in range(page.opacity.count())][:3] == [0.5, 0.65, 0.8]  # as on Android
-    page.opacity.setCurrentIndex(page.opacity.findData(0.65))
-    assert page.values().opacity == 0.65
+    assert page.opacity.label.text() == "88%"
+    assert [value for value, _ in OPACITIES][:3] == [0.5, 0.65, 0.8]  # as on Android
 
 
 def test_ocr_scale_is_explained_in_the_settings(qtbot):
-    from app.gui.settings_dialog import SettingsDialog, SettingsValues
+    from app.gui.settings_dialog import SettingsValues
+    from app.gui.settings_page import SettingsPage
 
     window = _window(qtbot)
     assert all("nhận diện" not in combo.accessibleName().lower() for combo in window.findChildren(QComboBox))
-    page = SettingsDialog(SettingsValues(1.0))
+    page = SettingsPage(SettingsValues(1.0), "")
     qtbot.addWidget(page)
     assert any("Bỏ sót chữ nhỏ" in label.text() for label in page.findChildren(QLabel))
 

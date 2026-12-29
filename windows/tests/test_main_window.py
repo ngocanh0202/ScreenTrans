@@ -3,11 +3,12 @@ import json
 import pytest
 from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt
 from PySide6.QtGui import QCloseEvent, QIcon, QWheelEvent
-from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton, QScrollArea, QVBoxLayout
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton, QVBoxLayout
 
 from app.gui import theme
 from app.gui.main_window import MainWindow, MainWindowState
-from app.gui.settings_dialog import SettingsDialog, SettingsValues
+from app.gui.settings_dialog import SettingsValues
+from app.gui.settings_page import SettingsPage
 
 BASE = MainWindowState(status="Sẵn sàng", live_running=False, live_scope="region", text_scale=1.25,
                        region_hotkey="Ctrl+Alt+T", fullscreen_hotkey="Ctrl+Alt+F", live_hotkey="Ctrl+Alt+L")
@@ -28,39 +29,45 @@ def _wheel_down(widget):
     QApplication.sendEvent(widget, event)
 
 
-def test_wheel_over_settings_spinbox_scrolls_without_changing_its_value(qtbot):
+def _keys(qtbot):
+    """The keys of an online translator in the smallest window: the group is longer than that."""
     window = _window(qtbot)
-    page = SettingsDialog(SettingsValues(text_scale=1.0, hotkeys={}, ocr="windows",
-                                         key_provider="gemini", daily_limit=50_000))  # a cloud engine: the limit is on
-    qtbot.addWidget(page)
-    window.push_page(page, "settings", "Cài đặt", lambda _: None)
-    scroll = next(w for w in window.stack.currentWidget().findChildren(QScrollArea))
-    qtbot.waitUntil(lambda: scroll.verticalScrollBar().maximum() > 0)
+    page = SettingsPage(SettingsValues(1.0, daily_limit=50_000), "Lantern Road")
+    window.set_page("settings", page)
+    window.show_page("settings")
+    window.resize(900, 600)
+    window.show()
+    window.activateWindow()
+    qtbot.waitUntil(window.isActiveWindow)
+    page.show_group("keys")
+    scroll = page.stack.currentWidget().verticalScrollBar()
+    qtbot.waitUntil(lambda: scroll.maximum() > 0)
+    return page, scroll
+
+
+def test_wheel_over_settings_spinbox_scrolls_without_changing_its_value(qtbot):
+    page, scroll = _keys(qtbot)
     page.limit.setFocus()
     qtbot.waitUntil(page.limit.hasFocus)
+    scroll.setValue(0)
 
     _wheel_down(page.limit)
 
     assert page.limit.value() == 50_000
-    assert scroll.verticalScrollBar().value() > 0
+    assert scroll.value() > 0
 
 
 def test_wheel_over_editable_combo_scrolls_without_changing_the_model(qtbot):
-    window = _window(qtbot)
-    page = SettingsDialog(SettingsValues(text_scale=1.0, hotkeys={}, ocr="windows",
-                                         key_provider="gemini"))
-    qtbot.addWidget(page)
-    window.push_page(page, "settings", "Cài đặt", lambda _: None)
-    scroll = next(w for w in window.stack.currentWidget().findChildren(QScrollArea))
-    qtbot.waitUntil(lambda: scroll.verticalScrollBar().maximum() > 0)
-    page.model_combo.setFocus()
-    qtbot.waitUntil(page.model_combo.lineEdit().hasFocus)
-    before = page.llm_model.text()
+    page, scroll = _keys(qtbot)
+    page.model.setFocus()
+    qtbot.waitUntil(page.model.lineEdit().hasFocus)
+    before = page.model.currentText()
+    scroll.setValue(0)
 
-    _wheel_down(page.model_combo.lineEdit())
+    _wheel_down(page.model.lineEdit())
 
-    assert page.llm_model.text() == before
-    assert scroll.verticalScrollBar().value() > 0
+    assert page.model.currentText() == before
+    assert scroll.value() > 0
 
 
 def test_close_and_minimize_hide_without_destroying(qtbot):

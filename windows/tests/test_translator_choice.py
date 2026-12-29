@@ -17,6 +17,7 @@ from app.translate.catalog import CatalogItem
 from app.translate.providers import NAMES, TranslatorStatus, kind
 from fakes import FakeTranslator
 from test_app import FakeCaptureBackend, _app, _committed_source, _selected_monitor_live, game
+from test_history_page import _answer
 from test_worker_modes import IMG, _wait, run_worker  # noqa: F401 (a fixture)
 
 FIXTURES = Path(__file__).resolve().parents[2] / "shared" / "fixtures"
@@ -212,9 +213,10 @@ def test_saved_live_models_are_ignored_but_not_deleted(qtbot, tmp_path):
     app.select_translator("gemini", "")
     assert "gemini-3.5-flash-lite" not in str(_set_games(app)[-1])
     app.open_settings()
-    page = app.window.pages()[-1]
+    page = app._settings_page
+    page.show_group("keys")
     page.limit.setValue(2000)
-    page.accept()
+    page.save_keys()
     saved = _settings(tmp_path)
     assert saved["llm"]["live_models"] == live and saved["llm"]["later"] == 1 and saved["llm"]["daily_limit"] == 2000
     assert saved["model"] == "vinai-en2vi"  # the default model is no setting any more: what was saved stays
@@ -224,10 +226,10 @@ def test_saved_live_models_are_ignored_but_not_deleted(qtbot, tmp_path):
 def test_online_without_any_key_stays_offline_and_opens_the_key_field(app, tmp_path):
     app.window.home.translator_picker.kinds.buttons["online"].click()
     assert _choice(app) == ("local", "") and app.window.home.translator_picker.kinds.value() == "offline"
-    page = app.window.pages()[-1]
-    assert page.key_provider.currentData() == "gemini" and not page.key.isHidden()
+    page = app._settings_page
+    assert page.provider.currentData() == "gemini" and page.key.isVisible()
     page.key.setText("AIza-1")
-    page.accept()
+    page.save_keys()
     assert _choice(app) == ("local", "")  # set up, but never switched on silently
     app.window.home.translator_picker.kinds.buttons["online"].click()
     assert _choice(app)[0] == "gemini"
@@ -344,8 +346,9 @@ def test_a_wrong_key_is_said_until_the_game_is_sent_again(app, tmp_path):
     refused()
     before = len(_set_games(app))
     app.open_settings()
-    values = app.window.pages()[-1].values()
-    app._apply_settings(replace(values, keys={"gemini": "k"}), app._window_profile(), app._llm_settings(), KeyStore(tmp_path))
+    app._settings_page.show_group("keys")
+    app._settings_page.key.setText("k")
+    app._settings_page.save_keys()
     assert len(_set_games(app)) == before + 1  # the same key saved again
     assert app.translator_status() == TranslatorStatus("online", "Gemini")
 
@@ -424,11 +427,11 @@ def test_a_deleted_key_stops_every_job(app, tmp_path):
     _key(tmp_path, "gemini")
     app.select_translator("gemini", "")
     app.open_settings()
-    page = app.window.pages()[-1]
-    page.accept()
+    page = app._settings_page
+    page.show_group("keys")
+    page.delete_key.click()
     assert app.worker.stopped == [app._window_profile().id]
-    app._apply_settings(replace(page.values(), delete_keys=("gemini",)), app._window_profile(), app._llm_settings(),
-                        KeyStore(tmp_path))
+    _answer(page, "Xóa khóa")
     assert app.worker.stopped[-1] is None and _set_games(app)[-1]["provider"] == "local"
 
 
@@ -470,7 +473,7 @@ def test_tray_home_models_and_settings_show_the_same_choice(app, tmp_path):
     _key(tmp_path, "claude")
     app.refresh_window()
     app.open_settings()
-    settings = app.window.pages()[-1]
+    settings = app._settings_page
     app.open_models()
     models = app.window.pages()[-1]
     choice = ("claude", "claude-haiku-5-5")
@@ -479,17 +482,20 @@ def test_tray_home_models_and_settings_show_the_same_choice(app, tmp_path):
     def shown():
         checked = [key for key, action in app.model_actions.items() if action.isChecked()]
         return (_choice(app), checked, app.window.home.translator_picker.combo.currentData(),
-                settings.translator_picker.combo.currentData(), [i.provider for i in models.items if i.in_use])
+                [i.provider for i in models.items if i.in_use])
 
-    assert shown() == (choice, [choice], choice, choice, ["claude"])
+    assert shown() == (choice, [choice], choice, ["claude"])
     models.select("local", DEFAULT)
     models.use_button.click()
     local = ("local", DEFAULT)
-    assert shown() == (local, [local], local, local, ["local"])
+    assert shown() == (local, [local], local, ["local"])
+    app.window.show_page("settings")
+    assert settings.translator_picker.combo.currentData() == local
     settings.translator_picker.kinds.buttons["online"].click()
-    assert shown() == (choice, [choice], choice, choice, ["claude"])
-    settings.accept()  # saving the page keeps what was chosen while it was open
-    assert _choice(app) == choice
+    assert settings.translator_picker.combo.currentData() == choice
+    app.open_models()
+    models = app.window.pages()[-1]
+    assert shown() == (choice, [choice], choice, ["claude"])
     assert "Quản lý model…" in [action.text() for action in app.models_menu.actions()]
 
 
@@ -498,20 +504,19 @@ def test_a_tray_entry_that_is_not_usable_keeps_its_check_mark_off(app):
     app.model_actions[row].trigger()
     assert not app.model_actions[row].isChecked()
     assert [key for key, action in app.model_actions.items() if action.isChecked()] == [("local", DEFAULT)]
-    assert app.window.pages()[-1].key_provider.currentData() == "gemini"
+    assert app._settings_page.provider.currentData() == "gemini"
 
 
 def test_the_open_settings_page_comes_back_with_the_key_when_the_window_was_hidden(app):
     app.open_settings()
-    page = app.window.pages()[-1]
+    page = app._settings_page
     app.window.close()
     app.select_translator("claude", "")  # from the tray
-    assert app.window.isVisible() and app.window.pages() == [page] and page.key_provider.currentData() == "claude"
+    assert page.isVisible() and page.key.isVisible() and page.provider.currentData() == "claude"
 
 
 def test_configure_from_the_model_page_inside_settings_returns_to_the_key(app):
     from app.gui.models_dialog import ModelsDialog
-    from app.gui.settings_dialog import SettingsDialog
 
     app._models_factory = lambda *a, **kw: ModelsDialog(*a, **kw, fetch=lambda url, **_: [], background=False)
     app.open_settings()
@@ -519,8 +524,8 @@ def test_configure_from_the_model_page_inside_settings_returns_to_the_key(app):
     models = app.window.pages()[-1]
     models.select("claude", "")
     models.configure_button.click()
-    (page,) = app.window.pages()
-    assert isinstance(page, SettingsDialog) and page.key_provider.currentData() == "claude"
+    page = app._settings_page
+    assert app.window.pages() == [] and page.isVisible() and page.provider.currentData() == "claude"
 
 
 # ---- the worker ---------------------------------------------------------------------------------------------

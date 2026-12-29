@@ -1,7 +1,8 @@
 """The user's rule for forms: an input box always has a row of its own (its caption above it, its buttons below)."""
 import pytest
 from PySide6.QtCore import QPoint, QRect
-from PySide6.QtWidgets import QAbstractSpinBox, QComboBox, QLineEdit, QPlainTextEdit, QScrollBar, QTextEdit, QWidget
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QLineEdit, QPlainTextEdit, QScrollBar,
+                               QTextEdit, QWidget)
 
 INPUTS = (QLineEdit, QComboBox, QAbstractSpinBox, QPlainTextEdit, QTextEdit)
 
@@ -55,11 +56,13 @@ def _main_window(qtbot):
 
 
 def _settings(qtbot):
-    from app.gui.settings_dialog import SettingsDialog, SettingsValues
+    from app.gui.settings_dialog import SettingsValues
+    from app.gui.settings_page import SettingsPage
 
-    d = SettingsDialog(SettingsValues(1.0, key_provider="gemini", saved_keys=("gemini", "google")))
-    qtbot.addWidget(d)
-    return d
+    page = SettingsPage(SettingsValues(1.0, key_provider="gemini", saved_keys=("gemini", "google")), "Lantern Road")
+    qtbot.addWidget(page)
+    page.resize(948, 720)
+    return page
 
 
 def _models(qtbot, tmp_path):
@@ -105,6 +108,17 @@ def test_every_input_box_has_a_row_of_its_own(qtbot, tmp_path, window):
     top = _show(qtbot, build())
     if window == "main_window":
         top = top.stack  # the menu runs down the side of every page
+    if window == "settings":
+        for group, provider in (("translator", ""), ("display", ""), ("ocr", ""), ("keys", "gemini"), ("keys", "kaggle"),
+                                ("data", "")):  # the others have nothing to fill in
+            top.show_group(group)
+            if provider:
+                top.show_provider(provider)
+            QApplication.processEvents()  # laid out
+            column = top.stack.currentWidget().widget()
+            assert any(_shown(w, column) for w in column.findChildren(QWidget) if isinstance(w, INPUTS)), group
+            assert _row_mates(column) == [], group
+        return
     columns = [top.main, top.side] if window == "history" else [top]  # the list stands beside what is chosen in it
     for column in columns:
         assert any(_shown(w, column) for w in column.findChildren(QWidget) if isinstance(w, INPUTS))

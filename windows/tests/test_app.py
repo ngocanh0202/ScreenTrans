@@ -1104,28 +1104,22 @@ def test_i5_switching_to_a_game_without_regions_keeps_live_and_no_selector(qtbot
     assert selector.begun == 0 and app.live.running and app._live_game == "game.exe"
 
 
-def test_settings_window_applies_and_remembers(qtbot, tmp_path):
+def test_settings_page_applies_and_remembers(qtbot, tmp_path, monkeypatch):
     import json
 
-    from app.gui.settings_dialog import SettingsValues
+    from app.ocr import engines
     from app.profiles import ProfileStore
 
+    monkeypatch.setattr(engines, "available", lambda name: True)
     _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
     app, factory, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
     hotkeys.triggered.emit("toggle_live")
-
-    class FakeSettings:
-        def __init__(self, values):
-            self.shown = values
-
-        def exec(self):
-            return True
-
-        def values(self):
-            return SettingsValues(1.25, self.shown.hotkeys, "rapid", opacity=1.0, ocr_scale=2.0)
-
-    app._settings_factory = FakeSettings
     app.open_settings()
+    page = app._settings_page
+    page.scale_changed.emit(1.25)
+    page.opacity_changed.emit(1.0)
+    page.ocr_scale_changed.emit(2.0)
+    page.ocr_changed.emit("one_shot", "rapid")
     assert (app.config.overlay.text_scale, app.config.overlay.opacity, app.config.ocr.upscale) == (1.25, 1.0, 2.0)
     saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
     assert (saved["opacity"], saved["ocr_scale"]) == (1.0, 2.0) and "long_text" not in saved
@@ -1138,34 +1132,25 @@ def test_settings_window_applies_and_remembers(qtbot, tmp_path):
     assert app.last_message == "RapidOCR không tải được"
 
 
-def test_settings_window_saves_the_remote_engine_and_its_key_apart(qtbot, tmp_path):
+def test_settings_page_saves_the_remote_engine_and_its_key_apart(qtbot, tmp_path):
     import json
 
-    from app.gui.settings_dialog import SettingsValues
     from app.profiles import ProfileStore
     from app.secrets import KeyStore
 
     _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
     app, factory, hotkeys, *_ = _live_app(qtbot, tmp_path, game())
     hotkeys.triggered.emit("toggle_live")  # the game is now known
-    shown = []
-
-    class FakeSettings:
-        def __init__(self, values):
-            shown.append(values)
-
-        def exec(self):
-            return True
-
-        def values(self):
-            v = shown[-1]
-            return SettingsValues(v.text_scale, v.hotkeys, v.ocr,
-                                  llm_models={"claude": "claude-haiku-5-5"}, daily_limit=1000,
-                                  keys={"claude": "sk-ant-SECRET"}, llm_notes="Vertin: nữ.")
-
-    app._settings_factory = FakeSettings
     app.profiles.save(app.profiles.get("game.exe").with_translator("claude"))  # chosen before its key was deleted
     app.open_settings()
+    page = app._settings_page
+    page.notes.setPlainText("Vertin: nữ.")
+    page.save_notes()
+    page.show_group("keys")
+    page.key.setText("sk-ant-SECRET")
+    page.model.setCurrentText("claude-haiku-5-5")
+    page.limit.setValue(1000)
+    page.save_keys()
     assert ProfileStore(tmp_path / "profiles").get("game.exe").translator() == ("claude", "")
     assert KeyStore(tmp_path).get("claude") == "sk-ant-SECRET"
     saved = (tmp_path / "settings.json").read_text(encoding="utf-8")
@@ -1175,8 +1160,10 @@ def test_settings_window_saves_the_remote_engine_and_its_key_apart(qtbot, tmp_pa
     assert job.payload["llm"] == {"model": "claude-haiku-5-5", "url": "", "daily_limit": 1000, "data_dir": str(tmp_path),
                                   "notes": "Vertin: nữ."}
     assert ProfileStore(tmp_path / "profiles").get("game.exe").llm_notes == "Vertin: nữ."
+    app.window.show_page("home")
     app.open_settings()  # shown again: the key is known to be saved, the provider is the game's
-    assert shown[-1].key_provider == "claude" and "claude" in shown[-1].saved_keys and shown[-1].daily_limit == 1000
+    page.show_group("translator"), page.show_group("keys")
+    assert page.provider.currentData() == "claude" and page.delete_key.isEnabled() and page.limit.value() == 1000
 
 
 def test_m2_a_corrupt_user_glossary_is_kept_aside_not_overwritten(qtbot, tmp_path):
@@ -1201,32 +1188,6 @@ def test_m3_a_failed_set_game_is_sent_again(qtbot, tmp_path):
     hotkeys.triggered.emit("toggle_live")
     hotkeys.triggered.emit("toggle_live")
     assert len([j for j in w.all_jobs if j.mode == "set_game"]) == 2
-
-
-def test_settings_window_deletes_a_saved_key(qtbot, tmp_path):
-    from app.gui.settings_dialog import SettingsValues
-    from app.secrets import KeyStore
-
-    _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
-    app, factory, hotkeys, *_ = _live_app(qtbot, tmp_path, game())
-    hotkeys.triggered.emit("toggle_live")
-    KeyStore(tmp_path).set("gemini", "AIza-1")
-
-    class FakeSettings:
-        def __init__(self, values):
-            self.v = values
-
-        def exec(self):
-            return True
-
-        def values(self):
-            v = self.v
-            return SettingsValues(v.text_scale, v.hotkeys, v.ocr, key_provider="gemini",
-                                  delete_keys=("gemini",))
-
-    app._settings_factory = FakeSettings
-    app.open_settings()
-    assert KeyStore(tmp_path).get("gemini") == ""
 
 
 def test_terms_window_edits_the_game_glossary_and_reloads_it(qtbot, tmp_path):
@@ -1389,8 +1350,8 @@ def test_live_button_keeps_window_visible_and_starts_live(qtbot, tmp_path):
     assert ProfileStore(tmp_path / "profiles").get("game.exe").regions == [(0.0, 0.0, 0.5, 0.5)]
 
 
-def test_worker_and_dialog_changes_refresh_window(qtbot, tmp_path):
-    from app.gui.settings_dialog import SettingsValues
+def test_worker_and_settings_changes_refresh_window(qtbot, tmp_path, monkeypatch):
+    from app.ocr import engines
     from app.profiles import ProfileStore
 
     _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
@@ -1421,19 +1382,14 @@ def test_worker_and_dialog_changes_refresh_window(qtbot, tmp_path):
     app.stop_live()
     assert not app._window_state().live_running
 
-    class FakeSettings:
-        def __init__(self, values):
-            self.shown = values
-
-        def exec(self):
-            return True
-
-        def values(self):
-            return SettingsValues(1.25, self.shown.hotkeys, "rapid", opacity=0.8, ocr_scale=1.5,
-                                  long_text_mode="shrink")
-
-    app._settings_factory = FakeSettings
+    monkeypatch.setattr(engines, "available", lambda name: True)
     app.open_settings()
+    page = app._settings_page
+    page.scale_changed.emit(1.25)
+    page.opacity_changed.emit(0.8)
+    page.ocr_scale_changed.emit(1.5)
+    page.long_text_changed.emit("shrink")
+    page.ocr_changed.emit("one_shot", "rapid")
     state = app._window_state()
     assert (state.text_scale, state.one_shot_ocr) == (1.25, "rapid")
     assert (app.config.overlay.opacity, app.config.ocr.upscale) == (0.8, 1.5)
@@ -1651,29 +1607,13 @@ def test_window_ocr_keeps_live_profile_when_foreground_changes(qtbot, tmp_path, 
     assert app.live.running and app._live_game == "a.exe" and selector.begun == 0
 
 
-def test_window_full_settings_edits_live_profile_when_foreground_changes(qtbot, tmp_path):
-    from app.gui.settings_dialog import SettingsValues
+def test_the_menus_settings_edit_live_profile_when_foreground_changes(qtbot, tmp_path):
     from app.profiles import ProfileStore
 
     app, _, selector = _live_a_foreground_b(qtbot, tmp_path)
-    shown = []
-
-    class FakeSettings:
-        def __init__(self, values):
-            self.v = values
-            shown.append(values)
-
-        def exec(self):
-            return True
-
-        def values(self):
-            v = self.v
-            return SettingsValues(v.text_scale, v.hotkeys, v.ocr, llm_models=v.llm_models,
-                                  kaggle_url=v.kaggle_url, daily_limit=v.daily_limit, saved_keys=v.saved_keys,
-                                  used_today=v.used_today, llm_notes="Live profile notes")
-
-    app._settings_factory = FakeSettings
-    app.open_window_settings()
+    app.window.nav.buttons["settings"].click()
+    app._settings_page.notes.setPlainText("Live profile notes")
+    app._settings_page.save_notes()
 
     store = ProfileStore(tmp_path / "profiles")
     assert store.get("a.exe").llm_notes == "Live profile notes"
@@ -1684,32 +1624,20 @@ def test_window_full_settings_edits_live_profile_when_foreground_changes(qtbot, 
 def test_settings_terms_and_models_open_as_pages_of_the_one_window(qtbot, tmp_path):
     from PySide6.QtWidgets import QApplication, QDialog
 
-    from app.gui.settings_dialog import SettingsDialog
-
     app, *_ = _live_app(qtbot, tmp_path, game())
     app._models_factory = lambda *args, **kw: QDialog()  # no network in tests
     app.show_window()
     app.open_settings()
     app.open_settings()  # clicked again (tray / window): still one settings page
-    pages = app.window.pages()
-    assert len(pages) == 1 and isinstance(pages[0], SettingsDialog)
-    pages[0].models_button.click()  # Cài đặt → Quản lý model…: stacked inside the window
-    pages[0].terms_button.click()
-    assert len(app.window.pages()) == 3
+    assert app.window.pages() == [] and app.window.stack.currentWidget() is app._settings_page
+    app.open_models()  # stacked inside the window
+    app.edit_terms()
+    assert len(app.window.pages()) == 2
     shown = [w for w in QApplication.topLevelWidgets() if w.isVisible() and isinstance(w, QDialog)]
     assert shown == []  # no dialog window on top of another
     for page in reversed(app.window.pages()):
         page.reject()
-    assert app.window.pages() == [] and app.window.stack.currentWidget() is app.window.home
-
-
-def test_saving_the_settings_page_applies_it(qtbot, tmp_path):
-    app, *_ = _live_app(qtbot, tmp_path, game())
-    app.open_settings()
-    page = app.window.pages()[0]
-    page.opacity.setCurrentIndex(page.opacity.findData(1.0))
-    page.accept()
-    assert app.config.overlay.opacity == 1.0 and app.window.pages() == []
+    assert app.window.pages() == [] and app.window.stack.currentWidget() is app._settings_page
 
 
 def test_models_page_gets_the_encrypted_token_store_and_the_private_repo(qtbot, tmp_path):
@@ -1741,20 +1669,14 @@ def test_saving_settings_keeps_the_private_models_repo(qtbot, tmp_path):
 
     (tmp_path / "settings.json").write_text(json.dumps({"private_models_repo": "me/my-private"}), encoding="utf-8")
     app, *_ = _live_app(qtbot, tmp_path, game())
-
-    class FakeSettings:
-        def __init__(self, values):
-            self.v = values
-
-        def exec(self):
-            return True
-
-        def values(self):
-            return self.v
-
-    app._settings_factory = FakeSettings
     app.open_settings()
-    assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["private_models_repo"] == "me/my-private"
+    page = app._settings_page
+    page.show_group("keys")
+    page.limit.setValue(2000)
+    page.save_keys()
+    page.opacity_changed.emit(1.0)
+    saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    assert saved == {"private_models_repo": "me/my-private", "llm": {"models": {}, "daily_limit": 2000}, "opacity": 1.0}
 
 
 def test_a_live_region_belongs_to_the_window_under_it_not_the_last_one_in_front(qtbot, tmp_path):
@@ -1826,13 +1748,17 @@ def test_no_update_button_on_main_screen_or_tray(qtbot, tmp_path):
     assert all("cập nhật" not in a.text().lower() for a in app._menu.actions())
 
 
-def test_update_button_at_bottom_of_settings(qtbot, tmp_path):
+def test_update_button_in_the_settings(qtbot, tmp_path):
     app, *_ = _app(qtbot, tmp_path=tmp_path)
+    clicked = []
+    app._check_now = lambda: clicked.append(True)
 
     app.open_settings()
-    dialog = app._settings_update_dialog
-    assert dialog.update_button.text() == "Kiểm tra cập nhật"
-    assert dialog.layout().itemAt(dialog.layout().count() - 1).widget() is dialog.update_button
+    app._settings_page.show_group("update")
+    button = app._settings_page.update_button
+    assert button.isVisible() and button.text() == "Kiểm tra cập nhật"
+    button.click()
+    assert clicked == [True]
 
 
 def test_settings_show_the_current_version(qtbot, tmp_path):
@@ -1840,7 +1766,7 @@ def test_settings_show_the_current_version(qtbot, tmp_path):
 
     app, *_ = _app(qtbot, tmp_path=tmp_path)
     app.open_settings()
-    assert app.window.pages()[0].version_label.text() == f"Phiên bản {BUILD_VERSION}"
+    assert app._settings_page.version_label.text() == f"Phiên bản {BUILD_VERSION}"
 
 
 def test_update_click_is_ignored_while_downloading(qtbot, tmp_path, monkeypatch):
@@ -1938,41 +1864,20 @@ def test_dev_build_manual_check_never_contacts_the_release_server(qtbot, tmp_pat
     assert calls == []
 
 
-def test_render_update_after_settings_closed_does_not_raise_and_still_opens_dialog(qtbot, tmp_path, monkeypatch):
+def test_an_update_found_while_the_settings_are_hidden_opens_its_dialog_and_shows_there_later(qtbot, tmp_path, monkeypatch):
     import app.main as main_mod
     from app.update import UpdateInfo
 
     app, *_ = _app(qtbot, tmp_path=tmp_path)
     monkeypatch.setattr(main_mod, "BUILD_VERSION", "v0.7.0")
-
     app.open_settings()
-    app._settings_update_dialog.reject()  # close settings page -> Qt destroys it
-    qtbot.wait(50)
+    app.window.show_page("home")
 
     info = UpdateInfo("v0.8.0", "ScreenTrans-windows.zip", "https://dl/zip", 100, None)
-    app._render_update()  # must not raise on a stale settings dialog
     app.update_found.emit(info)  # auto-found still opens the update dialog
     qtbot.waitUntil(lambda: app._update_dialog is not None)
     assert app._update.phase == "available"
-
-
-def test_manual_check_starts_download_when_settings_already_closed(qtbot, tmp_path, monkeypatch):
-    import app.main as main_mod
-    from app.update import UpdateInfo
-
-    app, *_ = _app(qtbot, tmp_path=tmp_path)
-    monkeypatch.setattr(main_mod, "BUILD_VERSION", "v0.7.0")
-    downloads = []
-    monkeypatch.setattr(app, "_start_download", lambda info: downloads.append(info.version))
-
-    app.open_settings()
-    app._settings_update_dialog.reject()
-    app._render_update()  # stale; must not raise
-
-    info = UpdateInfo("v0.8.0", "ScreenTrans-windows.zip", "https://dl/zip", 100, None)
-    app._on_update_found(info)
-    app._start_download(info)
-    assert downloads == ["v0.8.0"]
+    assert app._settings_page.update_button.text() == "Có bản mới v0.8.0 — Tải cập nhật"
 
 
 def test_update_dialog_shows_release_notes_when_present(qtbot, tmp_path, monkeypatch):
@@ -2500,17 +2405,16 @@ def test_quit_writes_the_history(qtbot, tmp_path):
 def test_the_menu_opens_the_existing_pages(qtbot, tmp_path):
     from PySide6.QtWidgets import QDialog
 
-    from app.gui.settings_dialog import SettingsDialog
-
     app, *_ = _live_app(qtbot, tmp_path, game())
     app._models_factory = lambda *args, **kw: QDialog()  # no network in tests
     app._subtitles_factory = lambda *args, **kw: QDialog()
     app.show_window()
     window = app.window
-    for name in ("terms", "subtitles", "models", "settings"):
+    for name in ("terms", "subtitles", "models"):
         window.nav.buttons[name].click()
         assert len(window.pages()) == 1 and window.current_page() == name  # the page before it was closed
-    assert isinstance(window.pages()[0], SettingsDialog)
+    window.nav.buttons["settings"].click()
+    assert window.pages() == [] and window.stack.currentWidget() is app._settings_page
     window.nav.buttons["home"].click()
     assert window.pages() == [] and window.stack.currentWidget() is window.home
 

@@ -42,8 +42,9 @@ from app.gui.models_dialog import ModelsDialog
 from app.gui.terms_dialog import TermsDialog
 from app.gui.update_dialog import UpdateDialog
 from app.gui.settings_dialog import (
-    LONG_TEXT_MODES, OPACITIES, SCALES, SettingsDialog, SettingsValues, load_settings, save_settings,
+    LONG_TEXT_MODES, OPACITIES, OVERLAY_STYLES, SCALES, SettingsValues, load_settings, update_settings,
 )
+from app.gui.settings_page import SettingsPage
 from app.gui.foreground import current_game, game_window, window_at as window_at_point
 from app.history import Entry, HistoryStore
 from app.ocr.deskew import shifted
@@ -127,6 +128,7 @@ class TrayApp(QObject):
     download_progress = Signal(str, int)  # "<provider>/<model>", percent
     download_done = Signal(str, str)      # "<provider>/<model>", error ("" = ok)
     history_changed = Signal(str)         # game id: sentences of that game were added or corrected
+    history_cleared = Signal(bool)        # a deletion was tried; whether some of it is still on the disk
 
     def __init__(
         self,
@@ -219,11 +221,7 @@ class TrayApp(QObject):
         self._one_shots: dict[int, tuple[str, dict[str, str]]] = {}
         self._history_failed = False
         self._subtitle_cache: dict = {}  # game id -> ((mtime, size), app.subtitles.Index | None)
-        self._settings_profile = self._profile()  # whose settings the open settings page shows
-        self._settings_factory = lambda values: SettingsDialog(
-            values, self._settings_profile.name, on_terms=self.edit_terms, on_models=self.open_models,
-            on_read_key=self._read_provider_key,
-            on_translator=lambda provider, model: self.select_translator(provider, model, self._settings_profile.id))
+        self._settings_profile = self._profile()  # whose settings the settings page shows
         self._terms_factory = TermsDialog
         from app.gui.subtitles_page import SubtitlesPage
 
@@ -232,7 +230,6 @@ class TrayApp(QObject):
         self._update = UpdateState()
         self._update_zip: Path | None = None
         self._manual_checking = False
-        self._settings_update_dialog = None
         self.update_found.connect(self._on_update_found)
         self.update_progress.connect(self._on_update_progress)
         self.update_done.connect(self._on_update_done)
@@ -299,7 +296,7 @@ class TrayApp(QObject):
         self.model_actions: dict[tuple[str, str], QAction] = {}  # (provider, model) -> its entry
         self._model_menu_rows: list = []
         self._fill_model_menu([], ("", ""))
-        menu.addAction("Cài đặt…", self.open_settings)
+        menu.addAction("Cài đặt…", lambda: self.open_settings())
         menu.addAction("Mở thư mục dữ liệu", self._open_data_dir)
         menu.addSeparator()
         menu.addAction("Thoát", self.quit)
@@ -334,15 +331,15 @@ class TrayApp(QObject):
         self._preview_timer.timeout.connect(self._refresh_preview)
         self.window.home.in_sight.connect(self._on_home_in_sight)
         self._build_history()
+        self._build_settings()
         self._recent_id = ""  # the game whose sentences the home page shows
         self._recent_timer = QTimer(self, singleShot=True, interval=self.RECENT_AFTER_MS)
         self._recent_timer.timeout.connect(self._refresh_recent)
         self.history_changed.connect(self._on_history_changed)
         self.window.visibilityChanged.connect(self._on_window_visibility_changed)
         self._floating_button: FloatingButton | None = None
-        if getattr(self.config, "floating_button", True):
-            self._floating_button = FloatingButton()
-            self._floating_button.clicked.connect(self.show_window)
+        if self.config.floating_button:
+            self._add_floating_button()
         # another app in front (the game clicked): the window goes to the "T" button instead of staying behind it
         QApplication.instance().applicationStateChanged.connect(self._on_application_state)
         self.refresh_window()
@@ -451,7 +448,7 @@ class TrayApp(QObject):
     def _on_page_requested(self, page: str) -> None:
         """A menu entry was chosen: its page is filled, or (until it has one) its dialog opens."""
         handlers = {"history": self._show_history, "terms": self.edit_terms, "subtitles": self.open_subtitles,
-                    "models": self.open_models, "settings": self.open_window_settings}
+                    "models": self.open_models, "settings": self._show_settings}
         if page in handlers:
             handlers[page]()
 
@@ -707,8 +704,11 @@ class TrayApp(QObject):
         return self._translator_name(*self._resolve(p)[:2])
 
     def _game_profile(self, game: str) -> Profile:
-        """The game's profile; the window's own when it is that game (it may not be saved yet)."""
+        """The game's profile; the window's own, or the settings page's, when it is that game (it may not be saved
+        yet)."""
         p = self._window_profile()
+        if p.id != game and self._settings_profile.id == game:
+            return self.profiles.fresh(self._settings_profile)
         return p if p.id == game else self.profiles.get_or_default(game, "Mặc định" if game == DEFAULT_ID else "")
 
     def _save_profile(self, p: Profile) -> bool:
@@ -733,19 +733,20 @@ class TrayApp(QObject):
         if kind(provider) == "online" and model == self._cloud_model(provider):
             model = ""  # the app-wide model: the game keeps following it
         if self._unusable(provider, model):
-            self._set_up_translator(provider, model)
+            self._set_up_translator(provider, model, game)
             self.refresh_window()
             return
         p = self._game_profile(game) if game else self._window_profile()
         old = p.translator()
-        if self._named(*old) == self._named(provider, model):
+        if self._named(*old) == self._named(provider, model) and not p.unread:  # defaults are not its choice
             self.refresh_window()  # the tray unchecked the entry that was clicked again
             return
         p = p.with_translator(provider, model)
         if not self._save_profile(p):
             return
-        self._save_setting("last_translator", {of_kind: list(choice) for of_kind, choice in {
-            **self._last_translators(), kind(old[0]): old, kind(provider): (provider, model)}.items()})
+        last = {of_kind: list(choice) for of_kind, choice in {
+            **self._last_translators(), kind(old[0]): old, kind(provider): (provider, model)}.items()}
+        self._save_settings(lambda s: s.update(last_translator=last), tell=False)  # the choice itself is saved
         self._stop_sending(p.id)  # at once, also when the worker has gone on to another game since
         if p.id in (self._window_profile().id, self._worker_game):
             self._translator_fallback = None
@@ -769,12 +770,12 @@ class TrayApp(QObject):
         if self.worker is not None:
             self.worker.stop_sending(game)
 
-    def _set_up_translator(self, provider: str, model: str = "") -> None:
+    def _set_up_translator(self, provider: str, model: str = "", game: str = "") -> None:
         """Open the place where this translator is made usable: its row in "Quản lý model", or its key."""
         if kind(provider) == "offline":
             self.open_models((provider, model))
         else:
-            self.open_settings(use_live_profile=True, key_provider=provider)
+            self.open_settings(self._game_profile(game) if game else self._window_profile(), provider)
 
     def refresh_window(self) -> None:
         state = self._window_state()
@@ -783,8 +784,8 @@ class TrayApp(QObject):
         for page in self.window.pages():  # a download or a new choice shows there too
             if isinstance(page, ModelsDialog):
                 page.update_catalog()
-            elif isinstance(page, SettingsDialog):
-                self._render_picker(page.translator_picker, self._game_profile(self._settings_profile.id))
+        if self._settings_page.isVisible():  # a hidden one catches up when it is shown
+            self._render_settings()
 
     def _on_tray_activated(self, reason) -> None:
         if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
@@ -887,23 +888,8 @@ class TrayApp(QObject):
             text = f"Cập nhật & khởi động lại ({s.info.version})"
         return text, s.phase != "downloading"
 
-    def _clear_settings_update(self, dialog) -> None:
-        if self._settings_update_dialog is dialog:
-            self._settings_update_dialog = None
-
-    def _refresh_settings_update(self, text: str | None, enabled: bool = True) -> None:
-        dialog = self._settings_update_dialog
-        if dialog is None or not hasattr(dialog, "set_update"):
-            return
-        try:
-            dialog.set_update(text, enabled)
-        except RuntimeError:
-            # the settings page was closed and its Qt widgets destroyed; never let update rendering
-            # abort `_render_update` (and with it `_on_update_found` / `_start_download`).
-            self._settings_update_dialog = None
-
     def _render_update(self) -> None:
-        self._refresh_settings_update(*self._update_button_state())
+        self._settings_page.set_update(*self._update_button_state())
 
     @Slot(object)
     def _on_update_found(self, info) -> None:
@@ -1152,9 +1138,7 @@ class TrayApp(QObject):
             return
 
         def save_repo(repo: str) -> None:  # not a secret: settings.json (the token stays in the key store)
-            values = load_settings(self._data_dir())
-            values["private_models_repo"] = repo
-            save_settings(self._data_dir(), values)
+            self._save_settings(lambda s: s.update(private_models_repo=repo))
 
         repo = load_settings(self._data_dir()).get("private_models_repo")
         dialog = self._models_factory(self._data_dir(), self.config.models.manifest_url,
@@ -1184,11 +1168,14 @@ class TrayApp(QObject):
             self._ask_before_quitting(self._quit_now)
 
     def _ask_before_quitting(self, go: Callable[[], None]) -> None:
-        page = self._history_page
-        if page.unsaved():
-            self.window.show_page("history")
-            self.window.bring_up()
-        page.leave_for(go)
+        """First about what was typed on the settings page, then about the history page."""
+        def ask(key: str, page, then: Callable[[], None]) -> None:
+            if page.unsaved():
+                self.window.show_page(key)
+                self.window.bring_up()
+            page.leave_for(then)
+
+        ask("settings", self._settings_page, lambda: ask("history", self._history_page, go))
 
     def _quit_now(self) -> None:
         if self._closing:
@@ -2018,50 +2005,87 @@ class TrayApp(QObject):
         self.live_action.setChecked(True)
         self.refresh_window()
 
-    # ---- settings window ----------------------------------------------------------------------------
-    def _save_display_settings(self) -> None:
-        """Merge quick display choices; never discard the remote-engine settings beside them."""
-        values = load_settings(self._data_dir())
-        values.pop("long_text", None)  # removed option
-        values.update({"text_scale": self.config.overlay.text_scale, "opacity": self.config.overlay.opacity,
-                       "ocr_scale": self.config.ocr.upscale, "ocr_scale_version": 1})
-        save_settings(self._data_dir(), values)
+    # ---- settings page ------------------------------------------------------------------------------
+    def _save_settings(self, change: Callable[[dict], None], tell: bool = True) -> bool:
+        """Change settings.json, and only what `change` changes. False: it could not be saved, the user was told
+        (`tell`), and the window shows again what holds."""
+        def changed(values: dict) -> None:
+            values.pop("long_text", None)  # removed option
+            change(values)
 
-    def set_style(self, style: str) -> None:
-        profile = self._window_profile()
-        if style in ("classic", "match") and style != profile.style:
-            profile.style = style
-            if not self._save_profile(profile):
-                return
+        try:
+            update_settings(self._data_dir(), changed)
+        except OSError as e:
+            log.warning("settings: not saved (%s)", type(e).__name__)
+            if tell:
+                self.notify("Không lưu được cài đặt. Hãy thử lại.")
+                self.refresh_window()
+            return False
+        return True
+
+    def set_style(self, style: str, game: str = "") -> None:
+        """How translations are drawn in a game ("" = the one the window shows)."""
+        shown = self._window_profile()
+        profile = self._game_profile(game) if game else shown
+        if style not in dict(OVERLAY_STYLES) or (style == profile.style and not profile.unread):
+            return
+        profile.style = style
+        if not self._save_profile(profile):
+            return
+        if profile.id == shown.id:
             self._close_overlays()
+            self._restart_live()
+        self.refresh_window()
+
+    def set_text_scale(self, value: float) -> None:
+        if value not in dict(SCALES):
+            raise ValueError(f"Unknown text scale: {value}")
+        if self._save_settings(lambda s: s.update(text_scale=value)):
+            self.config.overlay.text_scale = float(value)
             self._restart_live()
             self.refresh_window()
 
-    def set_text_scale(self, value: float) -> None:
-        if value not in [scale for scale, _ in SCALES]:
-            raise ValueError(f"Unknown text scale: {value}")
-        self.config.overlay.text_scale = float(value)
-        self._save_display_settings()
-        self._restart_live()
-        self.refresh_window()
-
     def set_opacity(self, value: float) -> None:
-        if value not in [v for v, _ in OPACITIES]:
+        if value not in dict(OPACITIES):
             raise ValueError(f"Unknown background darkness: {value}")
-        self.config.overlay.opacity = float(value)
-        self._save_display_settings()
-        self._restart_live()
-        self.refresh_window()
+        if self._save_settings(lambda s: s.update(opacity=value)):
+            self.config.overlay.opacity = float(value)
+            self._restart_live()
+            self.refresh_window()
+
+    def set_long_text(self, mode: str) -> None:
+        if mode not in dict(LONG_TEXT_MODES):
+            raise ValueError(f"Unknown long text mode: {mode}")
+        if self._save_settings(lambda s: s.update(long_text_mode=mode)):
+            self.config.overlay.long_text = mode
+            self._restart_live()
+            self.refresh_window()
 
     def set_ocr_scale(self, value: float) -> None:
         from app.ocr.windows_ocr import OCR_SCALES
 
-        if value not in [v for v, _ in OCR_SCALES]:
+        if value not in dict(OCR_SCALES):
             raise ValueError(f"Unknown OCR scale: {value}")
-        self.config.ocr.upscale = float(value)
-        self._save_display_settings()
-        self._send_ocr_scale()
+        if self._save_settings(lambda s: s.update(ocr_scale=value, ocr_scale_version=1)):
+            self.config.ocr.upscale = float(value)
+            self._send_ocr_scale()
+            self.refresh_window()
+
+    def set_floating_button(self, on: bool) -> None:
+        """The "T" button that stands in for the hidden window."""
+        if not self._save_settings(lambda s: s.update(floating_button=on)):
+            return
+        self.config.floating_button = on
+        if self._floating_button is not None:
+            self._floating_button.close()
+            self._floating_button = None
+        if on:
+            self._add_floating_button()
         self.refresh_window()
+
+    def _add_floating_button(self) -> None:
+        self._floating_button = FloatingButton()
+        self._floating_button.clicked.connect(self.show_window)
 
     def _send_ocr_scale(self) -> None:
         setter = getattr(self.worker, "set_ocr_scale", None)  # test fakes may not have it
@@ -2071,50 +2095,51 @@ class TrayApp(QObject):
     def set_ocr(self, engine: str) -> None:
         self.select_ocr("one_shot", engine)
 
-    def select_ocr(self, mode: str, engine: str) -> None:
-        """The game's OCR engine for one mode; the other mode keeps its own."""
+    def select_ocr(self, mode: str, engine: str, game: str = "") -> None:
+        """The OCR engine of a game ("" = the one the window shows) for one mode; the other mode keeps its own."""
         from app.ocr import engines
 
         if mode not in MODES:
             return
         if engine not in [e.name for e in engines.WINDOWS] or not engines.available(engine):
             engine = "windows"
-        p = self._window_profile().with_choice(mode, ocr=engine)
+        shown = self._window_profile()
+        p = (self._game_profile(game) if game else shown).with_choice(mode, ocr=engine)
         if mode == "one_shot":
             p.ocr = engine  # read by older builds
         if not self._save_profile(p):
             return
-        self._ocr_used[mode] = ""
-        self._ocr_fallback.pop(mode, None)
-        self._worker_game = None
-        if self.live is not None and self.live.running:
-            self._restart_live()
-        else:
-            self._send_set_game(p)
+        if p.id in (shown.id, self._worker_game):
+            self._ocr_used[mode] = ""
+            self._ocr_fallback.pop(mode, None)
+            self._worker_game = None
+        if p.id == shown.id:
+            if self.live is not None and self.live.running:
+                self._restart_live()
+            else:
+                self._send_set_game(p)
         self.refresh_window()
 
     def set_save_history(self, on: bool) -> None:
         """Off: new sentences stay in memory for this session; what is on the disk stays until the user deletes it."""
-        self.config.logging.save_history = on
-        self.history.set_enabled(on)
-        self._save_setting("save_history", on)
+        if self._save_settings(lambda s: s.update(save_history=on)):
+            self.config.logging.save_history = on
+            self.history.set_enabled(on)
+            self.refresh_window()
 
     def set_save_pairs(self, on: bool) -> None:
         """translations.jsonl ("Ghi dữ liệu dịch"), also for a replaced worker that is still finishing a job."""
+        if not self._save_settings(lambda s: s.update(save_pairs=on)):
+            return
         self.config.logging.save_pairs = on
         for worker in [self.worker, *(worker for _, worker in self._retired)]:
             setter = getattr(worker, "set_save_pairs", None)  # test fakes may not have it
             if callable(setter):
                 setter(on)
-        self._save_setting("save_pairs", on)
-
-    def _save_setting(self, key: str, value) -> None:
-        values = load_settings(self._data_dir())
-        values[key] = value
-        save_settings(self._data_dir(), values)
+        self.refresh_window()
 
     def _apply_saved_settings(self) -> None:
-        """data_dir/settings.json (written by the settings window) overrides config.yaml."""
+        """data_dir/settings.json (written by the settings page) overrides config.yaml."""
         s = load_settings(self._data_dir())
         o = self.config.overlay
         if isinstance(s.get("text_scale"), (int, float)) and 0.5 <= s["text_scale"] <= 2:
@@ -2132,6 +2157,8 @@ class TrayApp(QObject):
         for key in ("save_history", "save_pairs"):
             if isinstance(s.get(key), bool):
                 setattr(self.config.logging, key, s[key])
+        if isinstance(s.get("floating_button"), bool):
+            self.config.floating_button = s["floating_button"]
 
     def _llm_settings(self) -> dict:
         """Non-secret remote-engine settings from settings.json: models, Custom server URL, daily limit."""
@@ -2205,115 +2232,160 @@ class TrayApp(QObject):
         self.notify(f"Tải {NAMES[provider]} lỗi: {error}" if error else f"Đã tải {NAMES[provider]}.")
         self.refresh_window()
 
-    def open_window_settings(self) -> None:
-        self.open_settings(use_live_profile=True)
+    def _build_settings(self) -> None:
+        def games() -> list[tuple[str, str]]:
+            return [(game, p.name or p.id) for game in self.history.games() for p in [self._game_profile(game)]]
 
-    def open_settings(self, use_live_profile: bool = False, key_provider: str = "") -> None:
-        """`key_provider`: an online translator whose key (or server) the page shows at once, ready to be typed."""
+        def apply(values: SettingsValues) -> None:
+            if not self._apply_settings(values, self._settings_profile, self._settings_llm):
+                page.not_saved()
+
+        self._settings_page = page = SettingsPage(self._settings_values(self._settings_profile),
+                                                  self._settings_profile.name, self._read_provider_key, games)
+        for asked, do in ((page.scale_changed, self.set_text_scale), (page.opacity_changed, self.set_opacity),
+                          (page.long_text_changed, self.set_long_text), (page.ocr_scale_changed, self.set_ocr_scale),
+                          (page.floating_button_changed, self.set_floating_button),
+                          (page.save_history_changed, self.set_save_history),
+                          (page.save_pairs_changed, self.set_save_pairs), (page.credentials_saved, apply),
+                          (page.clear_history, self.clear_history), (page.open_data_dir, self._open_data_dir),
+                          (page.update_clicked, self._on_update_clicked), (page.quit_requested, self.quit),
+                          (page.read_again, self._render_settings), (page.in_sight, self._render_settings)):
+            asked.connect(do)
+        # of the game the page shows, whichever is in front meanwhile
+        page.style_changed.connect(lambda style: self.set_style(style, self._settings_profile.id))
+        page.ocr_changed.connect(lambda mode, engine: self.select_ocr(mode, engine, self._settings_profile.id))
+        page.translator_chosen.connect(
+            lambda provider, model: self.select_translator(provider, model, self._settings_profile.id))
+        self.history_cleared.connect(self._on_history_cleared)
+        self.window.set_page("settings", page)
+        self._render_update()
+
+    def _settings_values(self, p: Profile) -> SettingsValues:
         from app.secrets import KeyStore
 
-        if self.window.child_page("settings") is not None:  # one settings page; what was typed there stays
-            self.window.show_page("settings")
-            self.window.bring_up()
-            page = self.window.child_page("settings")
-            if key_provider and isinstance(page, SettingsDialog):
-                page.show_provider(key_provider)
-            return
-        hk = self.config.hotkeys
-        p0 = self._window_profile() if use_live_profile else self._profile()
-        self._settings_profile = p0
-        llm = self._llm_settings()
-        keys = KeyStore(self._data_dir())
+        hk, overlay = self.config.hotkeys, self.config.overlay
+        self._settings_llm = llm = self._llm_settings()  # what the page was filled with
+        keys = KeyStore(self._data_dir())._load()  # one decrypt for every provider
         saved_keys = tuple(e for e in NAMES if e not in ON_DEVICE and keys.get(e))
-        provider = p0.translator()[0]
-        shown = SettingsValues(self.config.overlay.text_scale,
-                               {"Dịch vùng": display_combo(hk.translate_region),
-                                "Toàn màn hình": display_combo(hk.translate_fullscreen),
-                                "Bật/tắt Live": display_combo(hk.toggle_live),
-                                "Sửa bản dịch": display_combo(hk.edit_last)},
-                               p0.ocr_for("one_shot") if p0.ocr_for("one_shot") != "auto" else "windows",
-                               key_provider=provider if kind(provider) == "online" else (*saved_keys, "gemini")[0],
-                               llm_models=llm["models"], kaggle_url=llm["kaggle_url"],
-                               daily_limit=llm["daily_limit"],
-                               saved_keys=saved_keys,
-                               used_today=Usage(self._data_dir()).used(), llm_notes=p0.llm_notes,
-                               opacity=self.config.overlay.opacity, ocr_scale=self.config.ocr.upscale,
-                               floating_button=getattr(self.config, "floating_button", True),
-                               long_text_mode=self.config.overlay.long_text, style=p0.style)
-        dialog = self._settings_factory(shown)
-        if isinstance(dialog, SettingsDialog):
-            self._render_picker(dialog.translator_picker, p0)
-            if key_provider:
-                dialog.show_provider(key_provider)
-        if hasattr(dialog, "update_clicked"):
-            dialog.update_clicked.connect(self._on_update_clicked)
-        self._settings_update_dialog = dialog
-        if hasattr(dialog, "set_update"):
-            dialog.set_update(*self._update_button_state())
-        self._present(dialog, "settings", "Cài đặt", lambda: self._apply_settings(dialog.values(), p0, llm, keys),
-                      on_close=lambda: self._clear_settings_update(dialog))
+        provider = p.translator()[0]
+        return SettingsValues(
+            overlay.text_scale,
+            {"Dịch vùng": display_combo(hk.translate_region), "Toàn màn hình": display_combo(hk.translate_fullscreen),
+             "Bật/tắt Live": display_combo(hk.toggle_live), "Sửa bản dịch": display_combo(hk.edit_last)},
+            opacity=overlay.opacity, long_text_mode=overlay.long_text, ocr_scale=self.config.ocr.upscale,
+            floating_button=self.config.floating_button, save_history=self.config.logging.save_history,
+            save_pairs=self.config.logging.save_pairs, game_read=not p.unread, style=p.style,
+            ocr=self._ocr_choice(p, "one_shot"), live_ocr=self._ocr_choice(p, "live"), llm_notes=p.llm_notes,
+            key_provider=provider if kind(provider) == "online" else (*saved_keys, "gemini")[0],
+            llm_models=llm["models"], kaggle_url=llm["kaggle_url"], daily_limit=llm["daily_limit"],
+            used_today=Usage(self._data_dir()).used(), saved_keys=saved_keys)
 
-    def _apply_settings(self, v: SettingsValues, p: Profile, llm: dict, keys) -> None:
-        """Save what the settings page returned, to the profile that filled it (even if the game in front changed).
-        The translator is not among it: that choice took effect when it was made."""
-        guessed = p.unread  # the page showed defaults, not what is saved: nothing of the game is taken from it
-        p = self.profiles.fresh(p)  # with the translator chosen while the page was open
-        ocr = p.ocr_for("one_shot") if p.ocr_for("one_shot") != "auto" else "windows"  # as the page shows it
-        if guessed:
-            v = replace(v, ocr=ocr, style=p.style, llm_notes=p.llm_notes)
-        for engine in v.delete_keys:
-            keys.set(engine, "")
-        for engine, key in v.keys.items():  # encrypted, never in settings.json
-            keys.set(engine, key)
-        if v.delete_google_key or v.google_key:
-            keys.set("google", v.google_key)
-        new_llm = {"models": dict(v.llm_models), "kaggle_url": v.kaggle_url, "daily_limit": v.daily_limit}
-        engine_changed = (bool(v.keys) or bool(v.delete_keys) or bool(v.google_key) or v.delete_google_key
-                          or new_llm != llm or v.llm_notes != p.llm_notes)
-        ocr_changed = v.ocr != ocr or engine_changed
-        style_changed = v.style in ("classic", "match") and v.style != p.style
-        chosen = replace(p, unread=guessed or p.unread)
-        if style_changed:
-            chosen.style = v.style
-        if ocr_changed:  # the settings page's OCR is one-shot's
-            chosen.ocr, chosen.one_shot_ocr, chosen.llm_notes = v.ocr, v.ocr, v.llm_notes
-        if (guessed or ocr_changed or style_changed) and self._save_profile(chosen):
-            p = chosen  # otherwise what is saved still holds; what is not of the game is saved all the same
-        if ocr_changed:
-            self._worker_game = None  # send the game (with its OCR engine) to the worker again
-        if engine_changed or style_changed:
+    def _render_settings(self) -> None:
+        """Fill the page with what holds now, for the game it shows."""
+        p = self.profiles.fresh(self._settings_profile)
+        if not p.unread or self._settings_profile.unread:  # out of reach for a moment: what was read last stays
+            self._settings_profile = p
+        p = self._settings_profile
+        self._settings_page.render(self._settings_values(p), p.name or p.id)
+        self._render_picker(self._settings_page.translator_picker, p)
+
+    def _show_settings(self) -> None:
+        """Its menu entry: the game of the window, unless notes are still being typed for another."""
+        if not self._settings_page.notes_unsaved():
+            self._settings_profile = self._window_profile()
+        self._render_settings()
+
+    def open_settings(self, p: Profile | None = None, key_provider: str = "") -> None:
+        """The settings with those of this game (None: the one in front, also while Live runs on another).
+        `key_provider`: an online translator whose key (or server) the page shows at once, ready to be typed."""
+        p, page = p or self._profile(), self._settings_page
+        self.window.show_page("settings")
+        self.window.bring_up()
+        if self.window.pages():  # e.g. a model is being downloaded there
+            return
+
+        def go() -> None:
+            if not page.notes_unsaved():
+                self._settings_profile = p
+                self._render_settings()
+            if key_provider:
+                page.show_provider(key_provider)
+
+        if p.id == self._settings_profile.id:
+            go()
+        else:
+            page.leave_game(go)
+
+    def _apply_settings(self, v: SettingsValues, p: Profile, llm: dict) -> bool:
+        """Save what was typed on the settings page: keys, servers, or the notes, those to the profile that filled the
+        page. `llm`: what it was filled with, only what differs from that is saved. False: not all of it was saved,
+        and the user was told."""
+        from app.secrets import KeyStore
+
+        online, saved = False, True
+        models = {e: v.llm_models.get(e) for e in {**llm["models"], **v.llm_models}
+                  if v.llm_models.get(e) != llm["models"].get(e)}
+        plain = {name: value for name, value in (("kaggle_url", v.kaggle_url), ("daily_limit", v.daily_limit))
+                 if value != llm[name]}
+        if models or plain:
+            def change(settings: dict) -> None:
+                # older builds also keep a model per provider for Live there: ignored, not deleted
+                old = settings.get("llm") if isinstance(settings.get("llm"), dict) else {}
+                names = {**(old["models"] if isinstance(old.get("models"), dict) else {}), **models}
+                settings["llm"] = {**old, **plain, "models": {e: name for e, name in names.items() if name}}
+
+            if not self._save_settings(change):
+                return False
+            online = True
+        if v.keys or v.delete_keys:
+            keys = KeyStore(self._data_dir())
+            try:
+                for engine, key in {**dict.fromkeys(v.delete_keys, ""), **v.keys}.items():
+                    keys.set(engine, key)  # encrypted, never in settings.json
+                online = True
+                if v.delete_keys:
+                    self._stop_sending()  # nothing more with a deleted key; each game is sent to the worker again
+            except OSError as e:
+                log.warning("keys: not saved (%s)", type(e).__name__)
+                self.notify("Không lưu được khóa API. Hãy thử lại.")
+                saved = False
+        notes = v.llm_notes != p.llm_notes
+        if notes and not self._save_profile(replace(self.profiles.fresh(p), llm_notes=v.llm_notes)):
+            notes = saved = False
+        shown = self._window_profile()
+        if online or (notes and p.id in (shown.id, self._worker_game)):
+            self._worker_game = None
+        if online or (notes and p.id == shown.id):
             self._close_overlays()
-        if engine_changed:  # the status waits for the first result with the new key / server
-            self._translator_fallback = None
-        if v.delete_keys or v.delete_google_key:
-            self._stop_sending()  # nothing more with a deleted key; each game is sent to the worker again
-        self.config.overlay.text_scale, self.config.overlay.opacity = v.text_scale, v.opacity
-        self.config.overlay.long_text = v.long_text_mode
-        scale_changed = v.ocr_scale != self.config.ocr.upscale
-        self.config.ocr.upscale = v.ocr_scale
-        self.config.floating_button = v.floating_button
-        if v.floating_button and self._floating_button is None:
-            self._floating_button = FloatingButton()
-            self._floating_button.clicked.connect(self.show_window)
-            self.window.visibilityChanged.connect(self._on_window_visibility_changed)
-        elif not v.floating_button and self._floating_button is not None:
-            self._floating_button.close()
-            self._floating_button = None
-        values = load_settings(self._data_dir())  # keep keys this page does not edit (e.g. private_models_repo)
-        values.pop("long_text", None)
-        values.update({"text_scale": v.text_scale, "opacity": v.opacity, "ocr_scale": v.ocr_scale,
-                       "ocr_scale_version": 1,
-                       # older builds also keep a model per provider for Live there: ignored, not deleted
-                       "llm": {**(values["llm"] if isinstance(values.get("llm"), dict) else {}), **new_llm},
-                       "floating_button": v.floating_button, "long_text_mode": v.long_text_mode})
-        save_settings(self._data_dir(), values)
-        if scale_changed:
-            self._send_ocr_scale()
-        if self._selected_live or (self.live is not None and self.live.running):
-            self._restart_live()
-        elif ocr_changed:
-            self._send_set_game(p)
+            self._translator_fallback = None  # the status waits for the first result with the new key / server
+            if self._selected_live or (self.live is not None and self.live.running):
+                self._restart_live()
+            else:
+                self._send_set_game(shown)
         self.refresh_window()
+        return saved
+
+    def clear_history(self, game: str | None = None) -> None:
+        """Delete the sentences of one game, or of all; whether they are off the disk is told once that is known."""
+        games = self.history.games() if game is None else [game]
+        self.history.clear(game)
+        for cleared in games:
+            self.history_changed.emit(cleared)
+
+        def run() -> None:
+            self.history.flush()
+            try:
+                self.history_cleared.emit(self.history.clear_pending())
+            except RuntimeError:
+                pass  # the app was closed meanwhile
+
+        threading.Thread(target=run, name="history-clear", daemon=True).start()
+
+    @Slot(bool)
+    def _on_history_cleared(self, pending: bool) -> None:
+        self._settings_page.history_cleared(pending)
+        if pending:
+            self.notify("Chưa xóa được file lịch sử trên máy. Hãy thử xóa lại.")
 
     def _forget_in_use(self) -> None:
         self._ocr_used = {mode: "" for mode in MODES}
@@ -2376,9 +2448,7 @@ class TrayApp(QObject):
         repo = load_settings(self._data_dir()).get("subtitles_repo")
 
         def save_repo(value: str) -> None:  # not a secret: settings.json (the token stays in the key store)
-            values = load_settings(self._data_dir())
-            values["subtitles_repo"] = value
-            save_settings(self._data_dir(), values)
+            self._save_settings(lambda s: s.update(subtitles_repo=value))
 
         page = self._subtitles_factory(p.name or p.id, index.file if index is not None else None,
                                        can_attach=can_attach, on_attach=lambda f: self._attach_subtitles(p if can_attach else None, f),

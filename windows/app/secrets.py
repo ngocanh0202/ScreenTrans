@@ -40,7 +40,14 @@ class KeyStore:
 
     def _load(self) -> dict[str, str]:
         try:
-            data = json.loads(unprotect(self.path.read_bytes()).decode("utf-8"))
+            return self._parse(self.path.read_bytes())
+        except OSError:
+            return {}
+
+    @staticmethod
+    def _parse(raw: bytes) -> dict[str, str]:
+        try:
+            data = json.loads(unprotect(raw).decode("utf-8"))
         except (OSError, ValueError):
             return {}
         return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)} if isinstance(data, dict) else {}
@@ -49,7 +56,10 @@ class KeyStore:
         return self._load().get(engine, "")
 
     def set(self, engine: str, key: str) -> None:
-        keys = self._load()
+        try:
+            keys = self._parse(self.path.read_bytes())
+        except FileNotFoundError:  # any other error is not "no keys": the others would be lost
+            keys = {}
         key = (key or "").strip()
         if key:
             keys[engine] = key

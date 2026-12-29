@@ -726,11 +726,12 @@ _STYLE = Template("""
     QPushButton#back:hover { background: $bg_surface; }
     QPushButton#back:focus { border-color: $primary; }
 
-    QFrame#nav { background: $bg_page; border: 0; border-right: 1px solid $border; }
+    QFrame#nav, QFrame#groups { background: $bg_page; border: 0; border-right: 1px solid $border; }
     QPushButton[nav="true"] { background: transparent; color: $text_secondary; border: 1px solid transparent;
                               text-align: left; padding: ${s}px; font-size: ${body}px; }
     QPushButton[nav="true"]:hover { background: $bg_surface; color: $text_primary; }
     QPushButton[nav="true"]:checked { background: $bg_glow; color: $primary; font-weight: 600; }
+    QFrame#groups QPushButton[nav="true"]:checked { background: $bg_surface_elevated; color: $text_primary; }
     QPushButton[nav="true"]:focus { border-color: $text_secondary; }
 
     QFrame#segmented { background: $bg_surface; border: 1px solid $border; border-radius: ${control}px; }
@@ -753,6 +754,10 @@ _STYLE = Template("""
     QLineEdit:disabled, QPlainTextEdit:disabled, QSpinBox:disabled, QComboBox:disabled { color: $text_secondary; }
     QCheckBox, QRadioButton { color: $text_primary; border: 1px solid transparent; border-radius: ${control}px; padding: 2px; }
     QCheckBox:focus, QRadioButton:focus { border-color: $text_secondary; }
+    QCheckBox { spacing: ${s}px; }
+    QCheckBox::indicator { width: 16px; height: 16px; background: $bg_surface; border: 1px solid $text_secondary;
+                           border-radius: 4px; }
+    QCheckBox::indicator:checked { background: $bg_surface_elevated; image: url("$check"); }
 
     QListView#sentences { background: transparent; border: 0; outline: 0; }
     QTableWidget, QListWidget { background: $bg_surface; color: $text_primary; alternate-background-color: $bg_page;
@@ -781,4 +786,5 @@ _STYLE = Template("""
 
 def stylesheet() -> str:
     """The dark theme of the main window and of our own dialogs."""
-    return _STYLE.substitute(COLORS, arrow=(ASSETS / "expand_more.svg").as_posix(), **TYPE, **SPACE, **RADIUS)
+    return _STYLE.substitute(COLORS, arrow=(ASSETS / "expand_more.svg").as_posix(),
+                             check=(ASSETS / "check.svg").as_posix(), **TYPE, **SPACE, **RADIUS)

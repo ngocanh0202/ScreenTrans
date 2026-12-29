@@ -103,19 +103,10 @@ def test_hy_mt_not_ready_is_shown_not_silent(app, monkeypatch):
 
 
 def test_cloud_without_key_opens_its_settings(app):
-    shown = []
-
-    class FakeSettings:
-        def __init__(self, values):
-            shown.append(values)
-
-        def exec(self):
-            return False
-
-    app._settings_factory = FakeSettings
     app.select_translator("gemini", "")
+    page = app._settings_page
     assert app._window_profile().translator() == ("local", "")
-    assert [v.key_provider for v in shown] == ["gemini"]
+    assert page.isVisible() and page.current_group() == "keys" and page.provider.currentData() == "gemini"
 
 
 def test_old_profile_keeps_its_engine(app, tmp_path):

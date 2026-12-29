@@ -13,7 +13,8 @@ from PySide6.QtWidgets import QPushButton
 from app.gui import icons
 from app.gui.icons import outline_icon, tinted_icon
 from app.gui.main_window import MainWindow, MainWindowState
-from app.gui.settings_dialog import SettingsDialog, SettingsValues
+from app.gui.settings_dialog import SettingsValues
+from app.gui.settings_page import SettingsPage
 from app.gui.theme import COLORS
 
 
@@ -180,9 +181,9 @@ def test_button_labels_have_no_emoji_or_glyph_icons(qtbot):
     window = MainWindow(QIcon(), OCR_OPTIONS)
     qtbot.addWidget(window)
     window.render(STATE)
-    dialog = SettingsDialog(SettingsValues(1.0, key_provider="google"))
-    qtbot.addWidget(dialog)
-    for widget in (window, dialog):
+    page = SettingsPage(SettingsValues(1.0, key_provider="google"), "")
+    qtbot.addWidget(page)
+    for widget in (window, page):
         for button in widget.findChildren(QPushButton):
             assert not EMOJI.search(button.text()), f"emoji in button text: {button.text()!r}"
 
@@ -210,9 +211,9 @@ def test_primary_action_buttons_use_a_dark_icon(qtbot):
     window.render(STATE)
     for button in (window.home.empty.button, window.home.translate_button):
         assert _dominant_opaque_colour(_image(button.icon())) == "#121212", button.text()
-    dialog = SettingsDialog(SettingsValues(1.0))
-    qtbot.addWidget(dialog)
-    save = next(b for b in dialog.findChildren(QPushButton) if b.property("role") == "primary")
+    page = SettingsPage(SettingsValues(1.0), "")
+    qtbot.addWidget(page)
+    save = next(b for b in page.findChildren(QPushButton) if b.property("role") == "primary")
     assert _dominant_opaque_colour(_image(save.icon())) == "#121212"
 
 
