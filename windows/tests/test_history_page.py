@@ -1,11 +1,12 @@
 """The history page: finding a sentence, correcting it, taking terms from it, and that nothing typed is lost."""
 import itertools
 import json
+import os
 from dataclasses import replace
 
 import pytest
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
-from PySide6.QtGui import QIcon, QTextCursor
+from PySide6.QtGui import QIcon, QInputMethodEvent, QTextCursor
 from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QPushButton
 
 from app.gui.history_page import HistoryPage
@@ -293,6 +294,27 @@ def test_new_sentences_leave_the_cursor_and_undo_of_an_untouched_box(qtbot, stor
     _add(store, ("One more.", "Thêm một câu."))
     _changed(qtbot, page)
     assert page.edit.textCursor().position() == len("Cầu gãy") and page.edit.document().isRedoAvailable()
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_new_sentences_leave_what_is_being_composed(qtbot, store, gone):
+    """A Vietnamese input method shows its letters in the box before they are part of the text."""
+    _add(store, (ROWS[3][0], "Cầu gãy"))
+    page = _page(qtbot, store)
+    _click(qtbot, page, 0)
+    page.edit.moveCursor(QTextCursor.End)
+    QApplication.sendEvent(page.edit, QInputMethodEvent("nhé", []))
+    if gone:
+        store.clear(GAME)
+    _add(store, (ROWS[0][0] if gone else ROWS[3][0], "Máy dịch lại."))
+    _changed(qtbot, page)
+    assert page.edit.textCursor().block().layout().preeditAreaText() == "nhé"
+    done = QInputMethodEvent("", [])
+    done.setCommitString("nhé")
+    QApplication.sendEvent(page.edit, done)
+    assert page.edit.toPlainText() == "Cầu gãynhé" and page.unsaved()
+    page.discard_button.click()
+    assert page.edit.toPlainText() == ("" if gone else "Máy dịch lại.")
 
 
 def test_a_stream_of_sentences_is_read_now_and_then(qtbot, store, monkeypatch):
@@ -978,3 +1000,126 @@ def test_quitting_with_nothing_unsaved_does_not_ask(typing):
     app._history_page.discard_button.click()
     app.quit()
     assert done == ["quit"] and _question(app._history_page) is None
+
+
+@pytest.mark.parametrize("cause", ["cannot be renamed", "cannot be read"])
+def test_terms_beside_a_glossary_in_trouble_stay_on_the_page(qtbot, tmp_path, monkeypatch, cause):
+    app, worker, *_ = _played(qtbot, tmp_path)
+    said = []
+    app.notify = said.append
+    path = app._user_glossary("game.exe")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("[1, 2", encoding="utf-8")
+    _add(app.history, ("Hello there.", "Xin chào."), game="game.exe")
+    app.edit_last()
+    page = app._history_page
+    page.terms._add_term("Hello", None)
+    with monkeypatch.context() as held:
+        if cause == "cannot be read":
+            _hold(held, path)
+        else:
+            real = os.replace
+            held.setattr("os.replace", lambda a, b: _refuse() if a == path else real(a, b))
+        page.save_button.click()
+    assert path.read_text(encoding="utf-8") == "[1, 2" and len(said) == 1
+    assert page.terms.parsed_terms() == [("Hello", None)] and _correct_jobs(worker) == []
+
+
+def test_every_broken_glossary_is_kept(qtbot, tmp_path):
+    app, *_ = _played(qtbot, tmp_path)
+    path = app._user_glossary("game.exe")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for text in ("[one", "[two"):
+        path.write_text(text, encoding="utf-8")
+        app._save_terms("game.exe", [("Hello", None)])
+    assert {p.read_text(encoding="utf-8") for p in path.parent.iterdir() if ".bad" in p.name} == {"[one", "[two"}
+
+
+@pytest.mark.parametrize("cause", ["cannot be renamed", "cannot be read"])
+def test_the_terms_page_does_not_open_over_a_glossary_in_trouble(qtbot, tmp_path, monkeypatch, cause):
+    """Saving it would replace what the user has."""
+    app, *_ = _played(qtbot, tmp_path)
+    said, opened = [], []
+    app.notify = said.append
+    app._terms_factory = lambda rows, name: opened.append(rows)
+    path = app._user_glossary("game.exe")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("[1, 2", encoding="utf-8")
+    with monkeypatch.context() as held:
+        held.setattr("os.replace", _refuse)
+        if cause == "cannot be read":
+            _hold(held, path)
+        app.edit_terms()
+    assert opened == [] and len(said) == 1 and path.read_text(encoding="utf-8") == "[1, 2"
+
+
+# ---- a profile that cannot be read for a moment is not replaced by a default one
+def _hold(monkeypatch, path):
+    real = type(path).read_text
+    monkeypatch.setattr(type(path), "read_text",
+                        lambda self, *args, **kwargs: _refuse() if self == path else real(self, *args, **kwargs))
+
+
+def test_a_correction_waits_for_a_profile_that_cannot_be_read(qtbot, tmp_path, monkeypatch):
+    app, worker, *_ = _played(qtbot, tmp_path)
+    app.notify = lambda text: None
+    _saved(tmp_path, "other.exe", overrides={"Old.": "Cũ."}, llm_notes="Mira: nữ.")
+    path = tmp_path / "profiles" / "other.exe.json"
+    before = path.read_bytes()
+    _add(app.history, ("Hello.", "Xin chào."), game="other.exe")
+    app._open_entry(app.history.entries("other.exe")[0])
+    page = app._history_page
+    with monkeypatch.context() as held:
+        _hold(held, path)
+        _correct(app, "Chào cậu.")
+        assert page.unsaved() and "Không lưu được" in page.save_note.text() and _correct_jobs(worker) == []
+    assert path.read_bytes() == before
+    page.save_button.click()
+    assert _overrides(tmp_path, "other.exe") == {"Old.": "Cũ.", "Hello.": "Chào cậu."} and not page.unsaved()
+
+
+def _settings(app, hold):
+    class Page:
+        def __init__(self, values):
+            self.shown = values
+
+        def exec(self):
+            return True
+
+        def values(self):
+            hold()  # it was read when the page opened, and changed since
+            return replace(self.shown, style="classic", llm_notes="Mới.")
+
+    app._settings_factory = Page
+    app.open_settings()
+
+
+CHANGES = {"translator": lambda app: app.select_translator("claude"), "style": lambda app: app.set_style("classic"),
+           "ocr": lambda app: app.select_ocr("live", "windows"), "window scope": lambda app: app.set_window_scope("screen"),
+           "live scope": lambda app: app.set_live_scope("screen"), "clear": lambda app: app.clear_live_regions(),
+           "region": lambda app: app._on_live_region_selected((100, 100, 200, 50))}
+
+
+@pytest.mark.parametrize("change", [*CHANGES, "settings"])
+def test_no_choice_replaces_a_profile_that_cannot_be_read(qtbot, tmp_path, monkeypatch, change):
+    _saved(tmp_path, overrides={"Old.": "Cũ."}, llm_notes="Mira: nữ.", regions=[(0.0, 0.0, 0.5, 0.5)])
+    app, *_ = _played(qtbot, tmp_path)
+    said = []
+    app.notify = said.append
+    monkeypatch.setattr(app, "_unusable", lambda *args: False)
+    path = tmp_path / "profiles" / "game.exe.json"
+    before = path.read_bytes()
+    with monkeypatch.context() as held:
+        if change == "settings":
+            _settings(app, lambda: _hold(held, path))
+        else:
+            _hold(held, path)
+            CHANGES[change](app)
+    assert path.read_bytes() == before
+    assert len(said) == 1 and "Không lưu được" in said[0] and "Mira" not in said[0]
+    if change == "settings":
+        _settings(app, lambda: None)
+    else:
+        CHANGES[change](app)
+    now = ProfileStore(tmp_path / "profiles").get("game.exe")
+    assert path.read_bytes() != before and now.overrides == {"Old.": "Cũ."} and now.name == "Game"

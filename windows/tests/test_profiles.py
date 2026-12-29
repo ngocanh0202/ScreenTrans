@@ -103,3 +103,67 @@ def test_store_lists_every_saved_profile(tmp_path):
     (tmp_path / "profiles" / "broken.json").write_text("{", encoding="utf-8")
     assert sorted(p.id for p in store.all()) == ["a.exe", "b.exe"]
     assert ProfileStore(tmp_path / "none").all() == []
+
+
+def _unreadable(monkeypatch, path):
+    """Another program holds the file for a moment."""
+    real = type(path).read_text
+
+    def read_text(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError("held")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(path), "read_text", read_text)
+
+
+def test_a_profile_that_could_not_be_read_is_never_saved_over(tmp_path, monkeypatch):
+    store = ProfileStore(tmp_path)
+    store.save(Profile("a.exe", "A", overrides={"Hello.": "Chào."}))
+    path = tmp_path / "a.exe.json"
+    before = path.read_bytes()
+    with monkeypatch.context() as held:
+        _unreadable(held, path)
+        assert store.get("a.exe") is None  # reading alone goes on with the defaults
+        fallback = store.get_or_default("a.exe", "Game")
+        assert fallback.name == "Game" and store.fresh(Profile("a.exe", "Old")).name == "Old"
+        with pytest.raises(OSError):
+            store.save(store.fresh(Profile("a.exe", "Old")))
+    for changed in (fallback, fallback.with_translator("claude"), fallback.with_choice("live", ocr="rapid")):
+        with pytest.raises(OSError):  # also when it can be read again by now
+            store.save(changed)
+    assert path.read_bytes() == before
+    store.save(store.get_or_default("a.exe"))
+    assert path.read_bytes() == before
+
+
+def test_a_broken_profile_that_cannot_be_set_aside_is_not_saved_over(tmp_path, monkeypatch):
+    path = tmp_path / "a.exe.json"
+    path.write_text("{broken", encoding="utf-8")
+    store = ProfileStore(tmp_path)
+    with monkeypatch.context() as held:
+        held.setattr("os.replace", lambda *args: (_ for _ in ()).throw(PermissionError("held")))
+        profile = store.get_or_default("a.exe")
+    with pytest.raises(OSError):
+        store.save(profile)
+    assert path.read_text(encoding="utf-8") == "{broken"
+
+
+def test_every_broken_profile_is_kept(tmp_path):
+    store = ProfileStore(tmp_path)
+    for text in ("{one", "{two", "{three"):
+        (tmp_path / "a.exe.json").write_text(text, encoding="utf-8")
+        store.save(store.get_or_default("a.exe"))
+    kept = {p.read_text(encoding="utf-8") for p in tmp_path.iterdir() if ".bad" in p.name}
+    assert kept == {"{one", "{two", "{three"} and [p.id for p in store.all()] == ["a.exe"]
+
+
+def test_migration_waits_for_a_profile_that_cannot_be_read(tmp_path, monkeypatch):
+    (tmp_path / "live_regions.json").write_text("[[192, 540, 1536, 270]]", encoding="utf-8")
+    store = ProfileStore(tmp_path / "profiles")
+    store.save(Profile("_default", "Mặc định", overrides={"Hello.": "Chào."}))
+    path = tmp_path / "profiles" / "_default.json"
+    with monkeypatch.context() as held:
+        _unreadable(held, path)
+        store.migrate_phase4a(tmp_path, screen=(0, 0, 1920, 1080))
+    assert store.get("_default").overrides == {"Hello.": "Chào."} and (tmp_path / "live_regions.json").exists()

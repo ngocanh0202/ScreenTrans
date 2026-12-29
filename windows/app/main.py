@@ -48,7 +48,7 @@ from app.gui.foreground import current_game, game_window, window_at as window_at
 from app.history import Entry, HistoryStore
 from app.ocr.deskew import shifted
 from app.pipeline import sentence_segments
-from app.profiles import DEFAULT_ID, Profile, ProfileStore, _rel, to_rel
+from app.profiles import DEFAULT_ID, Profile, ProfileStore, _rel, set_aside, to_rel
 from app.process_lifecycle import HelperProcesses, remaining_ms
 from app.screen_session import CaptureSource, ScreenSession
 from app.wgc_capture import WindowsCaptureBackend
@@ -711,6 +711,20 @@ class TrayApp(QObject):
         p = self._window_profile()
         return p if p.id == game else self.profiles.get_or_default(game, "Mặc định" if game == DEFAULT_ID else "")
 
+    def _save_profile(self, p: Profile) -> bool:
+        """False: it could not be saved, the user was told, and the window shows again what holds."""
+        try:
+            self.profiles.save(p)
+        except OSError as e:
+            log.warning("profile: not saved (%s)", type(e).__name__)
+            self.notify("Không lưu được thiết lập của game. Hãy thử lại.")
+            scope = self._window_profile().scope
+            for sc, action in self.live_scope_actions.items():
+                action.setChecked(sc == scope)
+            self.refresh_window()
+            return False
+        return True
+
     def select_translator(self, provider: str, model: str = "", game: str = "") -> None:
         """Choose the translator of a game ("" = the one the window shows), for one-shot and Live alike. One that
         cannot be used yet changes nothing: the place where it is set up opens instead."""
@@ -728,7 +742,8 @@ class TrayApp(QObject):
             self.refresh_window()  # the tray unchecked the entry that was clicked again
             return
         p = p.with_translator(provider, model)
-        self.profiles.save(p)
+        if not self._save_profile(p):
+            return
         self._save_setting("last_translator", {of_kind: list(choice) for of_kind, choice in {
             **self._last_translators(), kind(old[0]): old, kind(provider): (provider, model)}.items()})
         self._stop_sending(p.id)  # at once, also when the worker has gone on to another game since
@@ -1889,7 +1904,8 @@ class TrayApp(QObject):
             p.regions.append(rel)
         else:
             p.ignore.append(rel)
-        self.profiles.save(p)
+        if not self._save_profile(p):
+            return
         if purpose == "replace" or was_live:
             self.start_live()
 
@@ -1917,7 +1933,8 @@ class TrayApp(QObject):
             return
         p = self._profile()
         p.regions, p.ignore = [], []
-        self.profiles.save(p)
+        if not self._save_profile(p):
+            return
         if self.live is not None and self.live.running and p.scope == "region":
             self.stop_live()
 
@@ -1927,7 +1944,8 @@ class TrayApp(QObject):
             return
         p = self._profile()
         p.scope = scope
-        self.profiles.save(p)
+        if not self._save_profile(p):
+            return
         if self.live is not None and self.live.running:
             self.start_live()  # restart with the new scope
         self.refresh_window()
@@ -1942,7 +1960,8 @@ class TrayApp(QObject):
             return
         p = self._window_profile()
         p.scope = scope
-        self.profiles.save(p)
+        if not self._save_profile(p):
+            return
         for sc, action in self.live_scope_actions.items():
             action.setChecked(sc == p.scope)
         if p.scope == "region" and not p.regions:
@@ -2012,7 +2031,8 @@ class TrayApp(QObject):
         profile = self._window_profile()
         if style in ("classic", "match") and style != profile.style:
             profile.style = style
-            self.profiles.save(profile)
+            if not self._save_profile(profile):
+                return
             self._close_overlays()
             self._restart_live()
             self.refresh_window()
@@ -2062,7 +2082,8 @@ class TrayApp(QObject):
         p = self._window_profile().with_choice(mode, ocr=engine)
         if mode == "one_shot":
             p.ocr = engine  # read by older builds
-        self.profiles.save(p)
+        if not self._save_profile(p):
+            return
         self._ocr_used[mode] = ""
         self._ocr_fallback.pop(mode, None)
         self._worker_game = None
@@ -2235,7 +2256,7 @@ class TrayApp(QObject):
     def _apply_settings(self, v: SettingsValues, p: Profile, llm: dict, keys) -> None:
         """Save what the settings page returned, to the profile that filled it (even if the game in front changed).
         The translator is not among it: that choice took effect when it was made."""
-        p = self.profiles.get(p.id) or p  # with the translator chosen while the page was open
+        p = self.profiles.fresh(p)  # with the translator chosen while the page was open
         for engine in v.delete_keys:
             keys.set(engine, "")
         for engine, key in v.keys.items():  # encrypted, never in settings.json
@@ -2252,7 +2273,7 @@ class TrayApp(QObject):
         if ocr_changed:
             p.ocr, p.one_shot_ocr, p.llm_notes = v.ocr, v.ocr, v.llm_notes  # the settings page's OCR is one-shot's
         if ocr_changed or style_changed:
-            self.profiles.save(p)
+            self._save_profile(p)  # when that fails: what is not of the game is saved all the same
         if ocr_changed:
             self._worker_game = None  # send the game (with its OCR engine) to the worker again
         if engine_changed or style_changed:
@@ -2558,17 +2579,17 @@ class TrayApp(QObject):
         rows: list = []
         if path.exists():
             try:
-                parsed = parse(path.read_text(encoding="utf-8"))
-            except OSError:
-                parsed = None
-            if parsed is None:  # keep the broken file for the user, start a new one
                 try:
-                    os.replace(path, path.with_name(path.name + ".bad"))
-                except OSError:
-                    pass
-                self.notify(f"File thuật ngữ hỏng, đã đổi tên thành {path.name}.bad.")
-            else:
-                rows = parsed
+                    parsed = parse(path.read_text(encoding="utf-8"))
+                except UnicodeDecodeError:
+                    parsed = None
+                if parsed is None:  # keep the broken file for the user, start a new one
+                    self.notify(f"File thuật ngữ hỏng, đã đổi tên thành {set_aside(path).name}.")
+            except OSError as e:  # an empty page would be saved over the user's terms
+                log.warning("terms: not opened (%s)", type(e).__name__)
+                self.notify("Không mở được file thuật ngữ. Hãy thử lại.")
+                return
+            rows = parsed or []
         dialog = self._terms_factory(rows, p.name or p.id)
         self._present(dialog, "terms", f"Thuật ngữ — {p.name or p.id}",
                       lambda: self._save_term_rows(dialog, p, path))
@@ -2607,10 +2628,7 @@ class TrayApp(QObject):
             data = None
         if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
             if path.exists():  # keep the broken file for the user instead of overwriting their terms
-                try:
-                    os.replace(path, path.with_name(path.name + ".bad"))
-                except OSError:
-                    pass
+                set_aside(path)
             data = {"entries": []}
         for src, target in terms:
             entry = {"source": src, "type": "map" if target else "keep", "case_sensitive": True}

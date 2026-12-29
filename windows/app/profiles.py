@@ -17,6 +17,16 @@ STYLES = ("match", "classic")  # Live colours: sampled from the game / white on 
 DEFAULT_ID = "_default"
 
 
+def set_aside(path: Path) -> Path:
+    """Rename a broken file of the user, so that a new one can be written; an earlier one keeps its name."""
+    kept, n = path.with_name(path.name + ".bad"), 1
+    while kept.exists():
+        n += 1
+        kept = path.with_name(f"{path.name}.bad{n}")
+    os.replace(path, kept)
+    return kept
+
+
 def _norm(text: str) -> str:
     return " ".join(text.split())
 
@@ -90,6 +100,7 @@ class Profile:
     overrides: dict[str, str] = field(default_factory=dict)
     one_shot_ocr: str | None = None       # None: the `ocr` field
     live_ocr: str = "auto"
+    unread: bool = field(default=False, compare=False)  # stands in for a file that could not be read: never saved
 
     def ocr_for(self, mode: str) -> str:
         return self.live_ocr if mode == "live" else (self.one_shot_ocr or self.ocr)
@@ -179,20 +190,31 @@ class ProfileStore:
         return self.dir / f"{safe}.json"
 
     def get(self, game_id: str) -> Profile | None:
+        return self._read(game_id)[0]
+
+    def _read(self, game_id: str) -> tuple[Profile | None, bool]:
+        """The saved profile, and whether another may be saved in its place."""
         path = self._path(game_id)
         try:
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             text = None  # saved by another editor in another encoding: treat as broken
+        except FileNotFoundError:
+            return None, True
         except OSError:
-            return None
+            return None, False
         p = Profile.parse(text) if text is not None else None
         if p is None:  # keep the broken file for the user, start over with defaults
             try:
-                os.replace(path, path.with_name(path.name + ".bad"))
+                set_aside(path)
             except OSError:
-                pass
-        return p
+                return None, False
+        return p, True
+
+    def fresh(self, profile: Profile) -> Profile:
+        """What is saved for its game now; itself when there is nothing, or nothing that can be read."""
+        saved, replaceable = self._read(profile.id)
+        return saved or replace(profile, unread=not replaceable)
 
     def all(self) -> list[Profile]:
         """Every readable saved profile (a broken file is skipped and left alone)."""
@@ -207,9 +229,11 @@ class ProfileStore:
         return profiles
 
     def get_or_default(self, game_id: str, name: str = "") -> Profile:
-        return self.get(game_id) or Profile(game_id, name)
+        return self.fresh(Profile(game_id, name))
 
     def save(self, profile: Profile) -> None:
+        if profile.unread:
+            raise OSError("the saved profile could not be read")
         path = self._path(profile.id)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".tmp")
@@ -224,7 +248,10 @@ class ProfileStore:
         old = data_dir / FILE
         if not old.exists():
             return
-        if self.get(DEFAULT_ID) is None:
+        saved, replaceable = self._read(DEFAULT_ID)
+        if not replaceable:
+            return  # the next start tries again
+        if saved is None:
             p = Profile(DEFAULT_ID, "Mặc định", scope=load_live_scope(data_dir),
                         regions=[r for r in (_rel(list(to_rel(px, screen))) for px in load_live_regions(data_dir)) if r])
             self.save(p)

@@ -213,8 +213,8 @@ class HistoryPage(QWidget):
 
     def _follow_store(self, entries: list[Entry]) -> None:
         """The chosen sentence was translated again, corrected, or is gone."""
-        if self._entry is None:
-            return
+        if self._entry is None or self.edit.textCursor().block().layout().preeditAreaText():
+            return  # or an input method is composing: its letters are not in the text yet, and would be lost
         now = next((e for e in entries if same_sentence(e, self._entry)), None)
         if now is None:
             if not self.unsaved() and self._listed:
