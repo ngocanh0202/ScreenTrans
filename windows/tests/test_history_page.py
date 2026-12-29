@@ -1,10 +1,11 @@
 """The history page: finding a sentence, correcting it, taking terms from it, and that nothing typed is lost."""
 import itertools
 import json
+from dataclasses import replace
 
 import pytest
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QIcon, QTextCursor
 from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QPushButton
 
 from app.gui.history_page import HistoryPage
@@ -52,6 +53,12 @@ def _page(qtbot, store, size=(1120, 720), game=GAME, known=()):
     QApplication.processEvents()
     assert window.size() == QSize(*size)
     return page
+
+
+def _changed(qtbot, page, game=GAME):
+    """New sentences were recorded; the page shows them a moment later."""
+    page.history_changed(game)
+    qtbot.wait(300)
 
 
 def _listed(page):
@@ -160,6 +167,11 @@ def test_an_empty_or_equal_text_is_nothing_to_save(qtbot, store, text):
     _click(qtbot, page, 0)
     page.edit.setPlainText(text)
     assert not page.unsaved() and not page.save_button.isEnabled()
+    changed = text != ROWS[3][1]  # the box can still be put back as it was
+    assert page.discard_button.isEnabled() == changed
+    if changed:
+        page.discard_button.click()
+        assert page.edit.toPlainText() == ROWS[3][1] and not page.discard_button.isEnabled()
 
 
 def test_what_was_typed_can_be_discarded(qtbot, store):
@@ -185,7 +197,7 @@ def test_a_subtitle_is_marked_and_cannot_be_changed(qtbot, store):
     _word(qtbot, page, 1)
     assert page.terms.picker.selection() == ""
     _add(store, *ROWS[:1])
-    page.history_changed(GAME)
+    _changed(qtbot, page)
     _click(qtbot, page, 0)
     assert not page.edit.isReadOnly() and page.save_button.isVisible() and page.terms.isVisible()
 
@@ -240,7 +252,7 @@ def test_new_sentences_leave_what_is_being_typed(qtbot, store):
     page.terms.target.setText("Lão")
     for source in ("One more.", ROWS[2][0]):  # another sentence, then the one being corrected is met again
         _add(store, (source, "Máy dịch lại."))
-        page.history_changed(GAME)
+        _changed(qtbot, page)
         assert _listed(page)[0] == source and _highlighted(page) == ROWS[2][0]
         assert page.edit.toPlainText() == "Đang gõ" and page.edit.textCursor().position() == 3
         assert page.terms.picker.selection() == "Old" and page.terms.target.text() == "Lão"
@@ -249,6 +261,52 @@ def test_new_sentences_leave_what_is_being_typed(qtbot, store):
     page.save_button.click()
     (_, entry, text), = saved
     assert entry.translation == "Máy dịch lại." and text == "Đang gõ"
+
+
+@pytest.mark.parametrize("typed", ["", "Cầu gãy ", " "])
+def test_new_sentences_leave_even_an_empty_box_alone(qtbot, store, typed):
+    _add(store, (ROWS[3][0], "Cầu gãy"))
+    page = _page(qtbot, store)
+    _click(qtbot, page, 0)
+    page.edit.selectAll()
+    qtbot.keyClick(page.edit, Qt.Key_Delete)
+    page.edit.insertPlainText(typed)
+    for row in (("One more.", "Thêm một câu."), (ROWS[3][0], "Máy dịch lại.")):
+        _add(store, row)
+        _changed(qtbot, page)
+        assert page.edit.toPlainText() == typed and page.edit.textCursor().position() == len(typed)
+    qtbot.keyClicks(page.edit, "nhe")
+    assert page.edit.toPlainText() == typed + "nhe"
+    for _ in range(20):
+        page.edit.undo()
+    assert page.edit.toPlainText() == "Cầu gãy"
+
+
+def test_new_sentences_leave_the_cursor_and_undo_of_an_untouched_box(qtbot, store):
+    _add(store, (ROWS[3][0], "Cầu gãy"))
+    page = _page(qtbot, store)
+    _click(qtbot, page, 0)
+    page.edit.moveCursor(QTextCursor.End)
+    qtbot.keyClicks(page.edit, "x")
+    page.edit.undo()
+    page.edit.moveCursor(QTextCursor.End)
+    _add(store, ("One more.", "Thêm một câu."))
+    _changed(qtbot, page)
+    assert page.edit.textCursor().position() == len("Cầu gãy") and page.edit.document().isRedoAvailable()
+
+
+def test_a_stream_of_sentences_is_read_now_and_then(qtbot, store, monkeypatch):
+    _add(store, *ROWS)
+    page = _page(qtbot, store)
+    fills = []
+    monkeypatch.setattr(page.list, "set_entries", lambda rows, _real=page.list.set_entries: (fills.append(1), _real(rows)))
+    for i in range(40):
+        _add(store, (f"Line {i}.", f"Câu {i}."))
+        page.history_changed(GAME)
+        qtbot.wait(10)
+    assert 1 <= len(fills) <= 6  # neither once for each, nor only when the stream ends
+    qtbot.wait(300)
+    assert _listed(page)[0] == "Line 39."
 
 
 def test_new_sentences_do_not_move_the_list_under_the_reader(qtbot, store):
@@ -260,7 +318,7 @@ def test_new_sentences_do_not_move_the_list_under_the_reader(qtbot, store):
     view = page.list.view
     first = view.indexAt(QPoint(5, 5)).data(Qt.UserRole)
     _add(store, ("One more.", "Thêm một câu."))
-    page.history_changed(GAME)
+    _changed(qtbot, page)
     assert view.indexAt(QPoint(5, 5)).data(Qt.UserRole) == first and _highlighted(page) == "Line 57."
 
 
@@ -270,7 +328,7 @@ def test_an_untouched_sentence_shows_its_newest_translation(qtbot, store):
     _click(qtbot, page, 0)
     _word(qtbot, page, 1)
     _add(store, (ROWS[3][0], "Cầu gãy."))
-    page.history_changed(GAME)
+    _changed(qtbot, page)
     assert page.edit.toPlainText() == "Cầu gãy." and page.terms.picker.selection() == "bridge" and not page.unsaved()
 
 
@@ -414,7 +472,7 @@ def test_at_most_one_filled_button(qtbot, store):
         return [b for b in page.findChildren(QPushButton) if b.isVisible() and b.property("role") == "primary"]
     assert len(filled()) == 1
     _add(store, *ROWS)
-    page.history_changed(GAME)
+    _changed(qtbot, page)
     assert filled() == []
     _click(qtbot, page, 0)
     assert filled() == [page.save_button]
@@ -669,6 +727,26 @@ def test_the_edit_button_of_a_result_opens_that_sentence(qtbot, tmp_path):
     _close(app)
 
 
+def test_the_edit_button_leaves_no_old_text_behind(qtbot, tmp_path):
+    app, worker, job = _selected_job(qtbot, tmp_path)
+    worker.job_done.emit(job.id, [Segment("text", "Bye.", "Tạm biệt.", (0, 60, 100, 80))])
+    overlay, = app._selected_overlays.values()
+
+    def press_edit():
+        qtbot.mouseClick(overlay, Qt.LeftButton, pos=overlay.blocks[0].fit.bounds.center())
+        shown = overlay.detail.text()
+        overlay.detail.edit_button.click()
+        assert not overlay.detail.isVisible()
+        return shown
+
+    assert "Tạm biệt." in press_edit()
+    _correct(app, "Chào nhé.")
+    shown = press_edit()
+    assert "Chào nhé." in shown and "Tạm biệt." not in shown
+    assert app._history_page.edit.toPlainText() == "Chào nhé." and not app._history_page.unsaved()
+    _close(app)
+
+
 def test_the_edit_button_works_before_the_whole_screen_is_done(qtbot, tmp_path):
     """Its sentences are recorded only then."""
     app, worker, hotkeys, _, _ = _played(qtbot, tmp_path)
@@ -679,14 +757,14 @@ def test_the_edit_button_works_before_the_whole_screen_is_done(qtbot, tmp_path):
     page = app._history_page
     assert page.edit.toPlainText() == "Xin chào." and page.edit.isVisible()
     _add(app.history, ("Another.", "Khác."), game="game.exe")
-    page.history_changed("game.exe")
+    _changed(qtbot, page, "game.exe")
     assert page.edit.isVisible()
     _correct(app, "Chào cậu.")
     assert "Chào cậu." in app.fullscreen_overlay.text() and _overrides(tmp_path) == {"Hello.": "Chào cậu."}
     worker.job_done.emit(job.id, [SEGS[1]])
     entry = app.history.entries("game.exe")[0]
     assert (entry.source, entry.translation, entry.edited) == ("Hello.", "Chào cậu.", True)
-    assert _highlighted(page) == "Hello."
+    qtbot.waitUntil(lambda: _highlighted(page) == "Hello.")
 
 
 # ---- which game, and when it reads the history
@@ -717,8 +795,8 @@ def test_a_page_nobody_sees_does_not_read_the_history(qtbot, tmp_path, monkeypat
     page = app._history_page
     _add(app.history, ("Hello.", "Xin chào."), game="game.exe")
     app.window.nav.buttons["history"].click()
-    read, real = [], app.history.entries
-    monkeypatch.setattr(app.history, "entries", lambda *args: (read.append(1), real(*args))[1])
+    read = []  # Home reads its recent sentences, so not the reads of the store
+    monkeypatch.setattr(page.list, "set_entries", lambda rows, _real=page.list.set_entries: (read.append(1), _real(rows)))
     hides = {"home": lambda: app.window.show_page("home"), "hidden": app.window.hide, "covered": app.edit_terms}
     shows = {"home": lambda: app.window.show_page("history"), "hidden": app.show_window,
              "covered": lambda: app.window.pages()[0].reject()}
@@ -726,6 +804,7 @@ def test_a_page_nobody_sees_does_not_read_the_history(qtbot, tmp_path, monkeypat
         hides[way]()
         read.clear()
         app._record("game.exe", "live", [(f"Line {n}.", f"Câu {n}.", "text")], lambda: "opus-mt")
+        qtbot.wait(300)
         assert read == [], way
         shows[way]()
         assert _listed(page)[0] == f"Line {n}.", way
@@ -760,3 +839,142 @@ def test_a_result_takes_a_correction_whatever_its_spacing():
                    sentences=(("Go  north.", "Đi bắc."), ("Bye.", "Tạm biệt.")))
     assert replace_translation(whole, fixed).translation == "Đi lên phía bắc."
     assert replace_translation(part, fixed).translation == "Đi lên phía bắc. Tạm biệt."
+
+
+def test_a_correction_is_never_drawn_over_a_subtitle():
+    said = ("Bye.", "Tạm biệt.")
+    subtitle = Segment("text", "Bye.", "Tạm biệt.", (0, 0, 9, 9), sentences=(said,), passage=said)
+    for segment in (subtitle, replace(subtitle, sentences=())):
+        assert replace_translation(segment, {"Bye.": "Chào."}) == segment
+
+
+# ---- when it cannot be saved
+def _refuse(*args, **kwargs):
+    raise PermissionError("Hello. Xin chào.")
+
+
+@pytest.mark.parametrize("what", ["text", "terms"])
+def test_what_cannot_be_saved_stays_unsaved(qtbot, tmp_path, monkeypatch, caplog, what):
+    app, worker, *_ = _played(qtbot, tmp_path)
+    said = []
+    app.notify = said.append
+    _add(app.history, ("Hello there.", "Xin chào."), game="game.exe")
+    app.edit_last()
+    page = app._history_page
+    if what == "text":
+        page.edit.setPlainText("Chào cậu.")
+    else:
+        page.terms._add_term("Hello", "Chào")
+    with monkeypatch.context() as broken:
+        broken.setattr("os.replace", _refuse)  # both files are written beside the old one first
+        page.save_button.click()
+        assert page.unsaved() and page.save_button.isEnabled() and "Đã lưu" not in page.save_note.text()
+        assert "Không lưu được" in page.save_note.text() and len(said) == 1
+        for text in ("Hello", "Chào", "Xin"):
+            assert text not in said[0] + caplog.text
+        assert _correct_jobs(worker) == [] and app._profile().overrides == {}
+        assert app.history.entries("game.exe")[0].translation == "Xin chào."
+        page.show_game("other.exe")  # saving from the question does not lose it either
+        _answer(page, "Lưu")
+        assert page.game == "game.exe" and page.unsaved()
+    page.save_button.click()
+    assert not page.unsaved() and "Đã lưu" in page.save_note.text() and len(_correct_jobs(worker)) == 1
+
+
+def test_text_is_saved_when_only_the_terms_cannot_be(qtbot, tmp_path, monkeypatch):
+    app, *_ = _played(qtbot, tmp_path)
+    _add(app.history, ("Hello there.", "Xin chào."), game="game.exe")
+    app.edit_last()
+    page = app._history_page
+    page.terms._add_term("Hello", None)
+    monkeypatch.setattr(app, "_save_terms", _refuse)
+    _correct(app, "Chào cậu.")
+    assert _overrides(tmp_path) == {"Hello there.": "Chào cậu."}
+    assert page.terms.parsed_terms() == [("Hello", None)] and "Không lưu được" in page.save_note.text()
+
+
+def test_terms_that_cannot_be_read_are_not_overwritten(qtbot, tmp_path, monkeypatch):
+    app, *_ = _played(qtbot, tmp_path)
+    app._save_terms("game.exe", [("Vertin", None)])
+    path = app._user_glossary("game.exe")
+    before = path.read_bytes()
+    with monkeypatch.context() as broken:
+        broken.setattr(type(path), "read_text", _refuse)
+        with pytest.raises(PermissionError):
+            app._save_terms("game.exe", [("Mira", None)])
+    assert path.read_bytes() == before
+
+
+# ---- quitting
+@pytest.fixture
+def typing(qtbot, tmp_path, monkeypatch):
+    """The app with something unsaved on the history page, behind another page, and its window hidden."""
+    import app.main as m
+
+    app, *_ = _played(qtbot, tmp_path)
+    done = []
+    monkeypatch.setattr(m.QApplication, "quit", staticmethod(lambda: done.append("quit")))
+    _add(app.history, ("Hello.", "Xin chào."), ("Bye.", "Tạm biệt."), game="game.exe")
+    app.edit_last()
+    app._history_page.edit.setPlainText("Đang gõ")
+    app.window.show_page("home")
+    app.window.hide()
+    yield app, done
+    app._history_page._edit(None)
+    app.quit()
+
+
+@pytest.mark.parametrize("answer", ["Lưu", "Bỏ thay đổi", "Ở lại"])
+def test_quitting_asks_about_unsaved_text(typing, tmp_path, answer):
+    app, done = typing
+    page = app._history_page
+    app.quit()
+    assert done == [] and not app._closing and page.isVisible() and _question(page) is not None
+    _answer(page, answer)
+    assert done == ([] if answer == "Ở lại" else ["quit"])
+    assert _overrides(tmp_path) == ({"Bye.": "Đang gõ"} if answer == "Lưu" else {})
+    if answer == "Ở lại":
+        assert page.isVisible() and page.edit.toPlainText() == "Đang gõ"
+
+
+def test_quitting_takes_over_a_question_that_is_open(typing):
+    app, done = typing
+    page = app._history_page
+    app.show_window()
+    app.window.show_page("history")
+    _, other = app.history.entries("game.exe")
+    page.select(other)
+    app.quit()
+    assert done == [] and len([box for box in page.findChildren(QMessageBox) if box.isVisible()]) == 1
+    _answer(page, "Bỏ thay đổi")
+    assert done == ["quit"]
+
+
+def test_quitting_stops_when_the_text_cannot_be_saved(typing, monkeypatch):
+    app, done = typing
+    with monkeypatch.context() as broken:
+        broken.setattr("os.replace", _refuse)
+        app.quit()
+        _answer(app._history_page, "Lưu")
+    assert done == [] and app._history_page.edit.toPlainText() == "Đang gõ"
+
+
+@pytest.mark.parametrize("answer", ["Bỏ thay đổi", "Ở lại"])
+def test_an_update_is_not_started_before_the_answer(typing, monkeypatch, answer):
+    import app.main as m
+
+    app, done = typing
+    monkeypatch.setattr(m.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(m, "prepare_apply", lambda *args: "plan")
+    monkeypatch.setattr(m, "start_apply", done.append)
+    app._apply_update()
+    assert done == []
+    _answer(app._history_page, answer)
+    assert done == (["plan", "quit"] if answer == "Bỏ thay đổi" else [])
+
+
+def test_quitting_with_nothing_unsaved_does_not_ask(typing):
+    app, done = typing
+    app._history_page.discard_button.click()
+    app.quit()
+    assert done == ["quit"] and _question(app._history_page) is None

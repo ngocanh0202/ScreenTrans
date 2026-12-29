@@ -116,10 +116,14 @@ class FullscreenOverlay(QWidget):
             self.detail.close()
         index = next(index for index, candidate in enumerate(self.blocks) if candidate is block)
         self.detail = ResultOverlay(self.cfg)
-        self.detail.edit_requested.connect(lambda segment=self.segments[index]: self.edit_requested.emit(segment))
+        self.detail.edit_requested.connect(lambda segment=self.segments[index]: self._edit(segment))
         self.detail.show_segments([self.segments[index]], show_source=True)
         local = block.fit.bounds.translated(self.screen_geometry.topLeft())
         self.detail.present(local, self.screen_geometry)
+
+    def _edit(self, segment: Segment) -> None:
+        self.detail.close()  # it would go on showing the text from before the correction
+        self.edit_requested.emit(segment)
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:

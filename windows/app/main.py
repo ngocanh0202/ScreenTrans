@@ -425,9 +425,14 @@ class TrayApp(QObject):
         self._history_page = page = HistoryPage(self.history, lambda game: self._game_profile(game).name,
                                                 self._known_terms)
         page.go_home.connect(lambda: self.window.show_page("home"))
-        page.corrected.connect(lambda game, entry, text: self._apply_corrections(
+
+        def apply(game: str, fixes: list[Correction], terms: list) -> None:
+            if not self._apply_corrections(game, fixes, terms):
+                page.not_saved()
+
+        page.corrected.connect(lambda game, entry, text: apply(
             game, [Correction(entry.source, entry.translation, text)], []))
-        page.terms_added.connect(lambda game, terms: self._apply_corrections(game, [], terms))
+        page.terms_added.connect(lambda game, terms: apply(game, [], terms))
         self.window.set_page("history", page)
         self.history_changed.connect(page.history_changed)
 
@@ -980,13 +985,17 @@ class TrayApp(QObject):
         if not getattr(sys, "frozen", False):
             self.notify("Chỉ bản đóng gói (exe) mới cập nhật được.")
             return
-        try:
-            plan = prepare_apply(self._update_zip, Path(sys.executable).resolve().parent, self._data_dir())
-        except UpdateError as e:
-            self.notify(f"Cập nhật: {e}")
-            return
-        start_apply(plan)
-        self.quit()
+
+        def apply() -> None:
+            try:
+                plan = prepare_apply(self._update_zip, Path(sys.executable).resolve().parent, self._data_dir())
+            except UpdateError as e:
+                self.notify(f"Cập nhật: {e}")
+                return
+            start_apply(plan)
+            self._quit_now()
+
+        self._ask_before_quitting(apply)  # the update waits for the app to end: nothing starts before the answer
 
     def restart_worker(self) -> None:
         self._worker_game = None  # a new pipeline starts with the default glossary
@@ -1155,6 +1164,18 @@ class TrayApp(QObject):
         return not self._closing and self.sender() is self.worker
 
     def quit(self) -> None:
+        """The user wants to quit. The end of the Windows session does not come through here and is not held up."""
+        if not self._closing:
+            self._ask_before_quitting(self._quit_now)
+
+    def _ask_before_quitting(self, go: Callable[[], None]) -> None:
+        page = self._history_page
+        if page.unsaved():
+            self.window.show_page("history")
+            self.window.bring_up()
+        page.leave_for(go)
+
+    def _quit_now(self) -> None:
         if self._closing:
             return
         self._closing = True
@@ -2476,18 +2497,26 @@ class TrayApp(QObject):
         """What a one-shot job translated, with the corrections of its game that were saved while it ran."""
         return [replace_translation(s, job[1]) for s in segments] if job is not None and job[1] else segments
 
-    def _apply_corrections(self, game: str, fixes: list[Correction], terms: list) -> None:
-        """Save them to the game they belong to, whichever is current now, and draw again what shows them."""
+    def _apply_corrections(self, game: str, fixes: list[Correction], terms: list) -> bool:
+        """Save them to the game they belong to, whichever is current now, and draw again what shows them.
+        False: they could not be saved, and the user was told (the page sends texts and terms one at a time)."""
         if not fixes and not terms:
-            return
+            return True
         p = self._game_profile(game)
-        if fixes:
-            for fix in fixes:
-                p.overrides.pop(normalize(fix.source), None)  # newest last
-                p.overrides[normalize(fix.source)] = fix.corrected
-            self.profiles.save(p)
-        if terms:
-            self._save_terms(game, terms)
+        before = dict(p.overrides)
+        try:
+            if terms:
+                self._save_terms(game, terms)
+            if fixes:
+                for fix in fixes:
+                    p.overrides.pop(normalize(fix.source), None)  # newest last
+                    p.overrides[normalize(fix.source)] = fix.corrected
+                self.profiles.save(p)
+        except OSError as e:
+            p.overrides = before
+            log.warning("corrections: not saved (%s)", type(e).__name__)
+            self.notify("Không lưu được bản sửa. Hãy thử lại.")
+            return False
         self.worker.submit(Job(next(self._ids), "correct", None, (0, 0), payload={
             "game": game, "corrections": [[f.source, f.machine, f.corrected] for f in fixes],
             "terms": [[src, target] for src, target in terms]}))
@@ -2505,6 +2534,7 @@ class TrayApp(QObject):
         if fixed and self._last_segments and self._last_game == game:
             self._last_segments = [replace_translation(s, fixed) for s in self._last_segments]
             self._redraw_result(fixed)
+        return True
 
     def _redraw_result(self, fixed: dict[str, str]) -> None:
         for overlay in self._selected_overlays.values():
@@ -2571,7 +2601,7 @@ class TrayApp(QObject):
         path = self._user_glossary(game_id)
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except OSError:
+        except FileNotFoundError:  # any other error is not "no terms yet": they would be overwritten
             data = {"entries": []}
         except ValueError:
             data = None
@@ -2588,12 +2618,14 @@ class TrayApp(QObject):
                 entry["target"] = target
             data["entries"].append(entry)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, path)
 
 
 def replace_translation(seg, fixed: dict[str, str]):
     """A one-shot segment after the user corrected some of its sentences (`fixed`: by normalized source)."""
-    if seg.kind != "text":
+    if seg.kind != "text" or seg.passage is not None:  # a ready-made subtitle is never corrected
         return seg
     if not seg.sentences:  # one sentence as a whole
         text = fixed.get(normalize(seg.source))

@@ -6,7 +6,7 @@ question, whatever happens around it: new sentences, another sentence or game ch
 from collections.abc import Callable
 from dataclasses import replace
 
-from PySide6.QtCore import QModelIndex, Qt, Signal
+from PySide6.QtCore import QModelIndex, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
 
@@ -21,6 +21,7 @@ SIDE_WIDTH = 320
 EDIT_HEIGHT = 96
 SAVE_NOTE = "Lần sau gặp đúng câu này sẽ dùng bản của bạn."
 SAVED = "Đã lưu. " + SAVE_NOTE
+NOT_SAVED = "Không lưu được. Nội dung vẫn còn ở đây, hãy thử lại."
 
 
 class HistoryPage(QWidget):
@@ -28,13 +29,20 @@ class HistoryPage(QWidget):
     terms_added = Signal(str, list)       # game, [(source, target or None: keep it as it is)]
     go_home = Signal()
 
+    REFRESH_AFTER_MS = 200  # sentences that come close together are one refresh
+
     def __init__(self, store: HistoryStore, name_of: Callable[[str], str], known_terms: Callable[[str], set[str]],
                  parent=None):
         super().__init__(parent)
         self._store, self._name_of, self._known_terms = store, name_of, known_terms
         self.game = ""
         self._entry: Entry | None = None  # the sentence that is being corrected
+        self._given = self._shown = ""  # the translation the page last put in the box, and how the box shows it
+        self._refused = False
         self._question: QMessageBox | None = None
+        self._after_question: Callable[[], None] | None = None
+        self._refresh_timer = QTimer(self, singleShot=True, interval=self.REFRESH_AFTER_MS)
+        self._refresh_timer.timeout.connect(self._refresh_seen)
         columns = QHBoxLayout(self)
         columns.setContentsMargins(0, 0, 0, 0)
         columns.setSpacing(0)
@@ -147,6 +155,11 @@ class HistoryPage(QWidget):
     def history_changed(self, game: str) -> None:
         """Live adds sentences all the time: only a page somebody sees is worth filling."""
         if self.isVisible() and (game == self.game or self.game_combo.findData(game) < 0):
+            if not self._refresh_timer.isActive():  # not started again: a steady stream must not postpone it
+                self._refresh_timer.start()
+
+    def _refresh_seen(self) -> None:
+        if self.isVisible():
             self.refresh()
 
     def showEvent(self, event) -> None:
@@ -207,10 +220,15 @@ class HistoryPage(QWidget):
             if not self.unsaved() and self._listed:
                 self._edit(None)
             return
-        typed = bool(self._new_text())
         self._entry, self._listed = now, True
-        if not typed and self.edit.toPlainText() != now.translation:
-            self.edit.setPlainText(now.translation)
+        if self.edit.toPlainText() == self._shown and now.translation != self._given:
+            self._put(now.translation)
+        self._changed_buttons()
+
+    def _put(self, translation: str) -> None:
+        """Into the box, which forgets its cursor and what can be undone: only for another text."""
+        self.edit.setPlainText(translation)
+        self._given, self._shown = translation, self.edit.toPlainText()
         self._changed_buttons()
 
     # ---- the chosen sentence -----------------------------------------------------------------------------------
@@ -227,14 +245,14 @@ class HistoryPage(QWidget):
         self.choose_hint.setVisible(entry is None)
         self.side_area.setVisible(entry is not None)
         if entry is None:
-            self.edit.clear()
+            self._put("")
             self.terms.set_sentence("")
             return
         read_only = entry.kind == "subtitle"  # drawn before any correction is looked up
         self._heading.setText("Phụ đề" if read_only else "Sửa bản dịch")
         self.read_only_note.setVisible(read_only)
         self.edit.setReadOnly(read_only)
-        self.edit.setPlainText(entry.translation)
+        self._put(entry.translation)
         self.terms.picker.setEnabled(not read_only)
         self.terms.set_sentence(entry.source, self._known_terms(entry.game))
         for widget in self._correcting:
@@ -256,24 +274,43 @@ class HistoryPage(QWidget):
     def _changed_buttons(self) -> None:
         unsaved = self.unsaved()
         self.save_button.setEnabled(unsaved)
-        self.discard_button.setEnabled(unsaved)
+        self.discard_button.setEnabled(unsaved or self.edit.toPlainText() != self._shown)
 
-    def save(self) -> None:
+    def not_saved(self) -> None:
+        """Answers `corrected` or `terms_added`, while it is emitted: that could not be saved."""
+        self._refused = True
+
+    def _ask_to_save(self, signal, *args) -> bool:
+        self._refused = False
+        signal.emit(*args)
+        return not self._refused
+
+    def save(self) -> bool:
+        """Whether all of it was saved; what was not stays as it was typed."""
         entry, text = self._entry, self._new_text()
         self.terms.add_typed()
         terms = self.terms.parsed_terms()
-        self.terms.clear_terms()
-        if text:
+        text_saved = not text or self._ask_to_save(self.corrected, entry.game, entry, text)
+        terms_saved = not terms or self._ask_to_save(self.terms_added, entry.game, terms)
+        if text and text_saved:
             self._entry = replace(entry, translation=text, edited=True)
-            self.edit.setPlainText(text)
-            self.corrected.emit(entry.game, entry, text)
-        if terms:
-            self.terms_added.emit(entry.game, terms)
-        self.save_note.setText(SAVED)
+            self._put(text)
+            self._fill()
+        if terms_saved:
+            self.terms.clear_terms()
+        saved = text_saved and terms_saved
+        self.save_note.setText(SAVED if saved else NOT_SAVED)
+        return saved
 
     def _discard(self) -> None:
         self._edit(self._entry, self._listed)
         self._fill()
+
+    def leave_for(self, go: Callable[[], None]) -> None:
+        """As for another sentence, for something that ends the page, such as quitting: it takes over an open question."""
+        if self._question is not None:
+            self._after_question = go
+        self._leave(go)
 
     def _leave(self, go: Callable[[], None]) -> None:
         """Do what leaves the chosen sentence; first ask what becomes of something that was typed for it."""
@@ -283,6 +320,7 @@ class HistoryPage(QWidget):
         if not self.unsaved():
             go()
             return
+        self._after_question = go
         box = self._question = QMessageBox(QMessageBox.NoIcon, "Bản sửa chưa lưu",
                                            "Câu đang sửa có thay đổi chưa lưu.", parent=self)
         save = box.addButton("Lưu", QMessageBox.AcceptRole)
@@ -294,15 +332,13 @@ class HistoryPage(QWidget):
         box.setDefaultButton(save)
 
         def answered() -> None:
-            self._question = None
+            then, self._question, self._after_question = self._after_question, None, None
             clicked = box.clickedButton()
             box.deleteLater()
-            if clicked is save:
-                self.save()
-            if clicked in (save, drop):
-                go()
-            self._fill()  # with the sentence that is open now highlighted
-            self._show_games()
+            if clicked is drop or (clicked is save and self.save()):
+                then()
+            if self.isVisible():  # not after quitting
+                self.refresh()  # with the sentence that is open now highlighted
 
         box.finished.connect(answered)
         box.open()  # never exec(): translations go on behind it
