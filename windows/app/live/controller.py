@@ -515,10 +515,11 @@ class LiveController(QObject):
                 continue
             x, y = self.regions[i][0] - self._origin[0], self.regions[i][1] - self._origin[1]
             name = st.kind == "name"
-            source = text if name else " ".join(st.shown[k][0] for k in range(st.done) if k in st.shown)
+            sentences = tuple(st.shown[k] for k in range(st.done) if k in st.shown) if st.kind == "text" else ()
+            source = text if name else " ".join(source for source, _ in sentences)
             out.append(Segment("name" if name else "text", source, None if name else text,
                                shifted(st.box, st.angle, x, y), st.angle,
-                               st.font_px / FONT_PER_LINE if st.font_px else 0.0, st.pitch))
+                               st.font_px / FONT_PER_LINE if st.font_px else 0.0, st.pitch, sentences))
         return out
 
     def apply_correction(self, source: str, corrected: str) -> None:

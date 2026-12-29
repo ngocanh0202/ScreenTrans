@@ -26,7 +26,7 @@ from app.gui.fullscreen import FullscreenOverlay
 from app.gui.home_page import RECENT, MainWindowState
 from app.gui.hotkeys import HotkeyManager
 from app.gui.live_overlay import AreaOverlay, DesktopAreaOverlay
-from app.gui.main_window import MainWindow
+from app.gui.main_window import EXCLUDED, MainWindow
 from app.gui.overlay import ResultOverlay, physical_to_logical, screen_for_physical, source_is_covered
 from app.gui.theme import MENU_STYLE, SPACE
 from app.gui.selector import RegionSelector
@@ -357,15 +357,14 @@ class TrayApp(QObject):
     def _refresh_preview(self) -> None:
         """Hand on what the capture and Live have anyway: nothing is captured or read for the preview."""
         capture = self.selected_capture
-        if capture is not None and capture.frame is not None:
-            self.window.home.preview.set_frame(capture.frame.image)
+        if capture is not None and capture.last_frame is not None:
+            self.window.home.preview.set_frame(capture.last_frame.image)
         self._preview_live()
 
     def _preview_live(self) -> None:
-        """Live's translations, once they change: until then a one-shot made meanwhile is the newest. While the source
-        cannot be read Live clears its blocks; the last picture keeps them."""
-        if not self._selected_live or self.live is None or not self.live.running \
-                or self.selected_capture.status not in READABLE:
+        """Live's translations, once they change: until then a one-shot made meanwhile is the newest. While Live has no
+        regions it waits for a source that cannot be read, and has cleared its blocks; the last picture keeps them."""
+        if not self._selected_live or self.live is None or not self.live.running or not self.live.regions:
             return
         shown = self.live.preview_segments()
         if shown != self._live_previewed:
@@ -501,7 +500,8 @@ class TrayApp(QObject):
         elif source:
             said.append((source, source_failed))
         if self._load_error is not None:  # "Thử lại" stands beside it. A press that failed for it says nothing new
-            said = [(self._ready_status(), True), *(part for part in said if self._load_error not in part[0])]
+            said = [(self._ready_status(), True), *(part for part in said
+                                                      if not self._load_error or self._load_error not in part[0])]
         elif live_running and not source and self.status_action.text() == loading.READY:
             if not said:
                 return LIVE_RUNS, "live"
@@ -1470,6 +1470,8 @@ class TrayApp(QObject):
 
     def _selected_geometry_changed(self) -> None:
         source = self.selected_capture
+        if source.status not in READABLE:
+            self._refresh_preview()  # the last there is, before Live clears its blocks; the window may be hidden
         self._close_overlays()
         self._live_previewed = None  # another size drops the translations from the preview
         if self._selected_live and (self.live is None or not self.live.running
@@ -1503,9 +1505,10 @@ class TrayApp(QObject):
             return True
         modern = sys.getwindowsversion().build >= 19041
         for window in QApplication.topLevelWidgets():
-            control = isinstance(window, MainWindow) and QGuiApplication.platformName() == "windows"
+            control = ((isinstance(window, MainWindow) or window.property(EXCLUDED) is not None)
+                       and QGuiApplication.platformName() == "windows")
             if (control or isinstance(window, (AreaOverlay, FullscreenOverlay, ResultOverlay))) and window.isVisible():
-                if not modern or not getattr(window, "capture_excluded", False):
+                if not modern or not (getattr(window, "capture_excluded", False) or window.property(EXCLUDED)):
                     return False
         return True
 
@@ -2338,7 +2341,7 @@ class TrayApp(QObject):
         return self._data_dir() / "glossary" / "games" / f"{game_id}.json"
 
     def stop_live(self) -> None:
-        self._preview_live()  # its last translations: the window may have been hidden all the time
+        self._refresh_preview()  # its last translations: the window may have been hidden all the time
         self._selected_live = False
         if self.live is not None:
             self.live.stop()

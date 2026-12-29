@@ -755,6 +755,7 @@ _STYLE = Template("""
 
     QScrollBar:vertical { background: transparent; width: 10px; margin: 2px 2px 2px 0; border: 0; }
     QScrollBar::handle:vertical { background: $border; border-radius: 3px; min-height: 32px; margin: 0 2px; }
+    QScrollBar::handle:vertical:disabled { background: transparent; }
     QScrollBar::handle:vertical:hover { background: $secondary; margin: 0; border-radius: 4px; }
     QScrollBar::handle:vertical:pressed { background: $primary; margin: 0; border-radius: 4px; }
     QScrollBar:horizontal { background: transparent; height: 10px; margin: 0 2px 2px 2px; border: 0; }

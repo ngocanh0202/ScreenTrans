@@ -25,6 +25,7 @@ FIRST_SIZE = QSize(1120, 720)  # logical pixels, like every size here: Qt applie
 SMALLEST_SIZE = QSize(900, 600)
 LARGEST_SIDE = 16384  # a saved side above this is a broken file, not a screen
 OVERHANG = 8  # the invisible borders of a snapped window may reach this far outside the screen
+EXCLUDED = "captureExcluded"  # on a list, menu or tooltip that was shown: whether Windows keeps it out of captures
 
 
 HOME_SIGNALS = ("select_source", "translate_selected", "toggle_live", "select_live_region", "retry", "open_entry",
@@ -84,11 +85,12 @@ class MainWindow(QMainWindow):
         QApplication.instance().installEventFilter(self)
 
     def eventFilter(self, watched, event):
-        """Wheel over a value control scrolls its page instead of silently changing the setting. Lists, menus and
-        tooltips are windows of their own: like this one they stay out of what is captured."""
+        """Wheel over a value control scrolls its page instead of silently changing the setting. The lists, menus and
+        tooltips of this window are windows of their own: like this one they stay out of what is captured."""
         kind = event.type()
-        if kind == QEvent.Show and isinstance(watched, QWidget) and watched.isWindow():
-            exclude_from_capture(int(watched.winId()))
+        if kind == QEvent.Show and isinstance(watched, QWidget) and watched.isWindow() and self._owns(watched):
+            # kept as a Qt property: Python's object for a list that Qt made does not last as long as the list
+            watched.setProperty(EXCLUDED, exclude_from_capture(int(watched.winId())))
         if kind != QEvent.KeyPress and kind != QEvent.Wheel:  # every event of the app comes through here
             return False
         if (kind == QEvent.KeyPress and event.key() in (Qt.Key_Return, Qt.Key_Enter)
@@ -108,6 +110,15 @@ class MainWindow(QMainWindow):
                     QApplication.sendEvent(area.viewport(), event)
                     return True
         return False
+
+    def _owns(self, window: QWidget) -> bool:
+        """Not the T button or the tray's menu. Only this window has tooltips; on Windows Qt gives them no parent."""
+        if window.windowType() == Qt.ToolTip:
+            return True
+        parent = window.parentWidget()
+        while parent is not None and parent is not self:
+            parent = parent.parentWidget()
+        return parent is not None
 
     def showEvent(self, event) -> None:
         self.capture_excluded = exclude_from_capture(int(self.winId()))

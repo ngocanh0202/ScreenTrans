@@ -4,11 +4,12 @@ from dataclasses import replace
 
 import pytest
 from PIL import Image
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt
+from PySide6.QtCore import QEvent, QEventLoop, QObject, QPoint, QPointF, QRect, QSize, Qt
 from PySide6.QtGui import QIcon, QWheelEvent
 from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QPushButton, QScrollArea
 
 from app.gui import theme
+from app.gui.home_page import HomePage
 from app.gui.main_window import MainWindow, MainWindowState
 from app.gui.widgets import BADGE_TEXT_WIDTH, plain_tooltip
 from app.history import Entry
@@ -470,6 +471,36 @@ def test_the_picture_leaves_the_main_buttons_in_sight(qtbot, size, picture):
         assert home.preview.mapTo(home.main, QPoint()).y() < home.translate_button.mapTo(home.main, QPoint()).y()
 
 
+@pytest.mark.parametrize("width", [900, 1040, 1120, 1300, 1500])
+def test_the_page_comes_to_rest_at_every_height(qtbot, monkeypatch, width):
+    """Whether the page scrolls must not change its own height: the scroll bar came and went for ever."""
+    fits, real = [], HomePage._fit_preview
+    monkeypatch.setattr(HomePage, "_fit_preview", lambda self: (fits.append(1), real(self)))
+    window = _window(qtbot, size=(width, 600))
+    window.home.preview.set_frame(Image.new("RGB", (1600, 900), "white"))
+    for height in range(700, 960, 2):
+        window.resize(width, height)
+        fits.clear()
+        for _ in range(12):
+            QApplication.processEvents(QEventLoop.AllEvents, 5)
+            if len(fits) > 30:
+                break
+        fits.clear()
+        for _ in range(4):
+            QApplication.processEvents(QEventLoop.AllEvents, 5)
+        assert fits == [], height
+
+
+def test_the_scroll_bar_has_its_place_and_shows_only_when_needed(qtbot):
+    window = _window(qtbot, size=(1120, 600))
+    home, width = window.home, window.home.viewport().width()
+    assert home.verticalScrollBar().maximum() > 0 and home.verticalScrollBar().isEnabled()
+    window._available = lambda: QRect(0, 0, 3000, 2000)
+    window.resize(1120, 1200)
+    qtbot.waitUntil(lambda: home.verticalScrollBar().maximum() == 0)
+    assert home.viewport().width() == width and not home.verticalScrollBar().isEnabled()
+
+
 def test_the_page_follows_the_shape_of_the_picture(qtbot):
     preview = _window(qtbot, size=(1120, 720)).home.preview
     for picture, height in (((1600, 900), 9 / 16), ((1600, 500), 5 / 16), ((1600, 900), 9 / 16)):
@@ -811,6 +842,13 @@ def test_a_load_error_does_not_hide_a_lost_source(qtbot, played):
     assert _status(played) == ("Lỗi: mạng lỗi", "problem")
     played.selected_capture._receive("expired", None)
     assert _status(played) == ("Lỗi: mạng lỗi · Nguồn đã đóng hoặc mất kết nối. Hãy chọn lại nguồn.", "problem")
+
+
+def test_a_load_error_without_a_text_hides_nothing(qtbot, played):
+    job = next(j for j in played.worker.jobs if j.mode == "prepare")
+    played.worker.job_failed.emit(job.id, "")
+    played.selected_capture._receive("expired", None)
+    assert "Nguồn đã đóng" in _status(played)[0]
 
 
 def test_a_broken_pipeline_is_named_once(qtbot, played):

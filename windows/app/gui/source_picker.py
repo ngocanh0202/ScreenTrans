@@ -303,6 +303,7 @@ class SelectedCapture(QObject):
         self.ignore = []
         self.scope = "region"
         self.frame = None
+        self.last_frame = None     # the same, but kept when the source is gone, until another one is chosen
         self.status = "waiting"
         self.revision = 0
         self.dialog = None
@@ -406,6 +407,7 @@ class SelectedCapture(QObject):
     def _commit(self, source, status, frame, scope, region, done) -> None:
         previous = self.source
         self.source, self.status, self.frame, self.scope = source, status, frame, scope
+        self.last_frame = frame
         self.regions = [region] if region else []
         self.ignore = []
         self._fresh_after = 0.0
@@ -554,6 +556,7 @@ class SelectedCapture(QObject):
         previous, previous_status = self.frame, self.status
         if frame is not None or status == "expired":
             self.frame = frame
+            self.last_frame = frame or self.last_frame
         self.status = status
         changed = ((status in READABLE) != (previous_status in READABLE)
                    or (status not in READABLE and status != previous_status)

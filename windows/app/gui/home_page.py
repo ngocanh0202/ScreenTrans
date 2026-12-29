@@ -140,6 +140,13 @@ class HomePage(QScrollArea):
         self.setFrameShape(QFrame.NoFrame)
         self.setFocusPolicy(Qt.NoFocus)  # only what can be used is a Tab stop
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # everything shrinks to the window width
+        # Always there: the height of the picture follows the width of the page, so a bar that comes and goes with the
+        # height of the page would send both round in circles
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
+        bar = self.verticalScrollBar()
+        bar.rangeChanged.connect(lambda low, high: bar.setEnabled(high > low))  # disabled: not drawn
+        bar.setEnabled(False)
+        self._fitting = False
         self._beside: bool | None = None
         self.preview = CapturePreview(overlay or OverlayCfg())
         self.preview.choose_region.connect(self.select_live_region)
@@ -365,7 +372,7 @@ class HomePage(QScrollArea):
 
     def _fit_preview(self) -> None:
         """As high as the picture is at this width, but never so high that what follows it leaves the window."""
-        if self.preview.isHidden():
+        if self._fitting or self.preview.isHidden():
             return
         box, edges = self._main_box, self._main_box.contentsMargins()
         width = self.main.width() - edges.left() - edges.right()
@@ -377,7 +384,13 @@ class HomePage(QScrollArea):
         picture = self.preview.picture()
         shape = picture.height / picture.width if picture is not None else PREVIEW_SHAPE
         room = self.viewport().height() - used - box.spacing()
-        self.preview.setFixedHeight(max(PREVIEW_LOWEST, min(ceil(width * shape), room)))
+        height = max(PREVIEW_LOWEST, min(ceil(width * shape), room))
+        if not self.preview.minimumHeight() == self.preview.maximumHeight() == height:
+            self._fitting = True
+            try:
+                self.preview.setFixedHeight(height)
+            finally:
+                self._fitting = False
 
     # ---- showing the state ---------------------------------------------------------------------------------------
     def render(self, state: MainWindowState) -> None:

@@ -4,8 +4,9 @@ from dataclasses import replace
 
 import pytest
 from PIL import Image
-from PySide6.QtCore import QRect
+from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QPalette
+from PySide6.QtWidgets import QLabel, QMenu
 
 from app.config import Overlay
 from app.gui.capture_preview import CapturePreview
@@ -200,7 +201,7 @@ def _see(app, color, size=None):
     """The source sends another picture."""
     capture = app.selected_capture
     capture._poll.stop()
-    capture.frame = replace(capture.frame, image=_picture(color, size or capture.frame.image.size))
+    capture._receive("ready", replace(capture.frame, image=_picture(color, size or capture.frame.image.size)))
 
 
 def _color(app):
@@ -353,6 +354,58 @@ def test_live_and_one_shot_translations_are_both_shown_the_newest_wins(qtbot, tm
     source.shutdown()
 
 
+@pytest.mark.parametrize("expires", [True, False])
+def test_a_source_lost_while_the_window_is_hidden_leaves_its_last_picture(qtbot, played, expires):
+    played.window.hide()  # the game is in front
+    _see(played, GREEN)
+    if expires:
+        played.selected_capture._receive("expired", None)
+    played.show_window()
+    assert _color(played) == GREEN
+
+
+@pytest.mark.parametrize("end", ["expired", "paused", "stopped"])
+def test_what_live_showed_last_comes_with_the_picture_it_belongs_to(qtbot, tmp_path, end):
+    app, backend, source = _selected_monitor_live(qtbot, tmp_path)
+    app.show_window()
+    _live_reads(app, "Run.")
+    app._refresh_preview()
+    app.window.hide()
+    _see(app, GREEN)
+    _live_reads(app, "Wait.")
+    if end == "stopped":
+        app.stop_live()
+        _see(app, WHITE)
+        assert _color(app) == GREEN  # already there, with the text over it
+    else:
+        source._receive(end, None)
+        if app.live.running:
+            app.live.tick(app.live._clock() + next(_later))  # Live clears its blocks
+        app._restart_live()  # e.g. a setting that is changed meanwhile
+    app.show_window()
+    assert _said(app) == ["VI Wait."] and (end == "stopped" or _color(app) == GREEN)
+    source.shutdown()
+
+
+def test_a_correction_after_live_shows_in_the_preview(qtbot, tmp_path):
+    from types import SimpleNamespace
+
+    app, backend, source = _selected_monitor_live(qtbot, tmp_path)
+    app.show_window()
+    app.live._pending = True
+    app.live.tick(app.live._clock() + next(_later))
+    job = next(j for j in reversed(app.worker.jobs) if j.mode == "live_ocr")
+    app.worker.ocr_done.emit(job.id, [[Paragraph("text", "Run. Hide.", ["Run.", "Hide."], 10, 20, 150, 40)]])
+    job = next(j for j in reversed(app.worker.jobs) if j.mode == "live_translate")
+    app.worker.partial.emit(job.id, [[Segment("text", t, f"VI {t}", (0, 0, 1, 1)) for t in ("Run.", "Hide.")]])
+    app.stop_live()
+    assert _said(app) == ["VI Run. VI Hide."]
+    fix = SimpleNamespace(source="Hide.", machine="VI Hide.", corrected="Trốn đi.")
+    app._apply_corrections(SimpleNamespace(corrections=lambda: [fix], parsed_terms=list), False, "g")
+    assert _said(app) == ["VI Run. Trốn đi."]
+    source.shutdown()
+
+
 def test_a_correction_shows_in_the_preview(qtbot, played):
     from app.main import replace_translation
 
@@ -383,7 +436,7 @@ def test_pictures_are_never_written_to_disk(qtbot, played, tmp_path, monkeypatch
 
 
 # ---- never our own window ----------------------------------------------------------------------------------
-def test_every_window_of_ours_is_kept_out_of_captures(qtbot, played, monkeypatch):
+def test_the_windows_of_the_main_window_are_kept_out_of_captures(qtbot, played, monkeypatch):
     """Lists, tooltips and menus are windows of their own: over a captured screen they would be read and shown."""
     from app.gui import main_window
 
@@ -395,9 +448,52 @@ def test_every_window_of_ours_is_kept_out_of_captures(qtbot, played, monkeypatch
     qtbot.waitUntil(popup.isVisible)
     assert int(popup.winId()) in kept_out and popup is not played.window
     combo.hidePopup()
+    menu = QMenu(combo)
+    tip = QLabel("tip", None, Qt.ToolTip)  # as Qt makes them on Windows: without a parent
+    qtbot.addWidget(tip)
+    for window in (menu, tip):
+        window.show()
+        assert int(window.winId()) in kept_out
+        window.hide()
     played.window.hide()
     played.show_window()
     assert int(played.window.winId()) in kept_out and played.window.capture_excluded
+
+
+def test_the_t_button_and_the_tray_menu_stay_in_the_users_screenshots(qtbot, played, monkeypatch):
+    from app.gui import main_window
+
+    kept_out = []
+    monkeypatch.setattr(main_window, "exclude_from_capture", lambda hwnd: kept_out.append(hwnd) or True)
+    played.window.hide()
+    button = played._floating_button
+    assert button.isVisible()
+    played._menu.show()
+    assert played._menu.isVisible()
+    played._menu.hide()
+    assert kept_out == []
+
+
+@pytest.mark.parametrize("excluded", [True, False])
+def test_a_list_that_could_not_be_kept_out_stops_the_reading_of_a_screen(qtbot, played, monkeypatch, excluded):
+    from app import main
+    from app.gui import main_window
+
+    monkeypatch.setattr(main.QGuiApplication, "platformName", staticmethod(lambda: "windows"))
+    played.window.capture_excluded = True
+    ours = [played.window, played._floating_button, played.window.home.style_combo.view().window()]
+    monkeypatch.setattr(main.QApplication, "topLevelWidgets", staticmethod(lambda: ours))  # not those of other tests
+    screen, clean = played.selected_capture.source, played._clean_selected_capture
+    assert screen.kind == "monitor" and clean(screen)
+    monkeypatch.setattr(main_window, "exclude_from_capture", lambda hwnd: excluded)
+    combo = played.window.home.style_combo
+    combo.showPopup()
+    qtbot.waitUntil(combo.view().window().isVisible)
+    assert clean(screen) == excluded
+    combo.hidePopup()
+    assert clean(screen)
+    played.window.hide()  # the T button is not meant to be kept out, and stops nothing
+    assert played._floating_button.isVisible() and clean(screen)
 
 
 def test_a_screen_that_shows_our_window_is_neither_previewed_nor_read(qtbot, tmp_path):

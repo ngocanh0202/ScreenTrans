@@ -300,6 +300,7 @@ def test_preview_segments_are_the_drawn_blocks_at_their_place_in_the_frame():
     assert by_source["Mira"].box == (100, 40, 160, 50)
     text = by_source["Hello. Bye."]
     assert (text.translation, text.box) == ("VI Hello. VI Bye.", (100, 80, 400, 100))
+    assert text.sentences == (("Hello.", "VI Hello."), ("Bye.", "VI Bye."))
     turned = by_source["Go now."]
     assert (turned.angle, turned.line_height, turned.line_pitch) == (10.0, 18, 20)
     drawn, moved = bounds((5, 12, 150, 30), 10.0), bounds(turned.box, 10.0)

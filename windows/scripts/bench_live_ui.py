@@ -4,7 +4,9 @@ Runs the real LiveController, AreaOverlay, HistoryStore and home page with a fak
 of invented text, by turns with and without history + preview. Nothing is shown on the screen or read from it.
 
 Usage (from the repo root, under a minute):
-  .venv\\Scripts\\python windows/scripts/bench_live_ui.py [--sentences 200] [--frame 1920x1080]
+  .venv\\Scripts\\python windows/scripts/bench_live_ui.py [--sentences 200] [--frame 1920x1080] [--blocks 1]
+
+--blocks 30: a screen full of text, of which one block changes with every sentence.
 """
 import argparse
 import itertools
@@ -38,7 +40,7 @@ LIMIT_MS = 2.0
 TURN = 20             # sentences with, then as many without
 PREVIEW_EVERY_MS = 500  # as TrayApp
 PAUSE_S = (0.03, 0.09)  # between two sentences: the results fall anywhere between two refreshes of the preview
-BOX = (120, 800, 1100, 850)
+BOX = (120, 960, 1100, 1010)
 
 
 class Results(QObject):
@@ -70,6 +72,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--sentences", type=int, default=200, help="for each of the two ways")
     ap.add_argument("--frame", default="1920x1080")
+    ap.add_argument("--blocks", type=int, default=1, help="on the screen at a time, 1 to 30")
     args = ap.parse_args()
     size = tuple(int(side) for side in args.frame.split("x"))
     qt = QApplication([])
@@ -77,7 +80,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as folder:
         store = HistoryStore(Path(folder) / "history")
         try:
-            times, refreshes = run(qt, store, pictures, size, rng, args.sentences)
+            times, refreshes = run(qt, store, pictures, size, rng, args.sentences, args.blocks)
         finally:
             store.close()
     medians = {}
@@ -89,11 +92,11 @@ def main() -> int:
     print(f"one refresh of the preview: n={len(refreshes)}  median {statistics.median(refreshes):.2f} ms  "
           f"max {max(refreshes):.2f} ms")
     difference = medians[True] - medians[False]
-    print(f"frame {args.frame}: median difference {difference:+.2f} ms (limit {LIMIT_MS:g} ms)")
+    print(f"frame {args.frame}, blocks {args.blocks}: median difference {difference:+.2f} ms (limit {LIMIT_MS:g} ms)")
     return 0 if difference <= LIMIT_MS else 1
 
 
-def run(qt, store, pictures, size, rng, count):
+def run(qt, store, pictures, size, rng, count, blocks):
     cfg, jobs, extra = Overlay(), [], False
     window = MainWindow(QIcon(), [("windows", "Windows OCR", True)], overlay=cfg)
     window.render(MainWindowState(status="Live đang chạy", tone="live", live_running=True, live_scope="screen",
@@ -112,6 +115,22 @@ def run(qt, store, pictures, size, rng, count):
                           scope="screen", use_timer=False, desktop=True, on_sentence=on_sentence)
     live.start_relative([(0.0, 0.0, 1.0, 1.0)], lambda: (0, 0, *size))
     results, preview, refreshes = Results(), window.home.preview, []
+
+    # the rest of the screen, translated before the measuring starts: four columns above the dialogue
+    still = []
+    for index in range(blocks - 1):
+        left, top = 40 + index % 4 * 460, 30 + index // 4 * 90
+        text = f"Sign {index} points to the harbour."
+        still.append(Paragraph("text", text, [text], left, top, left + 400, top + 36, line_height=30))
+    if still:
+        live._pending = True
+        live.tick(next(clock))
+        live.on_ocr_done(jobs[-1].id, [still])
+        done = [Segment("text", p.text, f"Biển {index} chỉ đường ra bến cảng.", (0, 0, 1, 1))
+                for index, p in enumerate(still)]
+        live.on_partial(jobs[-1].id, [done])
+        live.on_job_done(jobs[-1].id)
+        qt.processEvents()
 
     def refresh():
         started = time.perf_counter()
@@ -149,7 +168,7 @@ def run(qt, store, pictures, size, rng, count):
         text = f"The ferry number {number} leaves at dawn."
         live._pending = True
         live.tick(next(clock))
-        live.on_ocr_done(jobs[-1].id, [[Paragraph("text", text, [text], *BOX, line_height=40)]])
+        live.on_ocr_done(jobs[-1].id, [[*still, Paragraph("text", text, [text], *BOX, line_height=40)]])
         job = jobs[-1]
 
         def translate(job=job, text=text, number=number, pause=rng.uniform(*PAUSE_S)):
@@ -160,6 +179,7 @@ def run(qt, store, pictures, size, rng, count):
         threading.Thread(target=translate, daemon=True).start()
         waiting.exec()
         qt.processEvents()
+        assert len(live.preview_segments()) == blocks
         jobs.clear()
     timer.stop()
     live.stop()
