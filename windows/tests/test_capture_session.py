@@ -477,7 +477,7 @@ from app.wgc_worker import Desktop
 create = ctypes.windll.user32.CreateWindowExW
 create.argtypes = [W.DWORD, W.LPCWSTR, W.LPCWSTR, W.DWORD, *[ctypes.c_int] * 4, W.HWND, W.HMENU, W.HINSTANCE, W.LPVOID]
 create.restype = W.HWND
-assert create(0x08000080, 'STATIC', 'ScreenTrans list fixture', 0x90000000, 0, 0, 2, 2, None, None, None, None)
+assert create(0x08000080, 'STATIC', 'ScreenTrans list fixture', 0x90000000, -3000, -3000, 2, 2, None, None, None, None)
 listed = lambda app: [t.label for t in Desktop(app).list() if 'ScreenTrans list fixture' in t.label]
 os.getpid, own = lambda: -1, os.getpid()  # here the app and the helper are one process
 print(len(listed(0)), len(listed(own)))

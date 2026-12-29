@@ -111,6 +111,7 @@ uv pip install --python .venv -r windows/requirements-dev.txt
 .venv\Scripts\python -m pytest -q
 ```
 
+- Test chạy ngầm, không mở cửa sổ nào trên màn hình. Nhóm test dùng màn hình và bàn phím thật chỉ chạy khi thêm `-m local`.
 - Chạy app Windows từ mã nguồn: `cd windows; ..\.venv\Scripts\python -m app` (thêm `--config <file>` nếu cần).
 - Android: build trên CI (`build-android`); test JVM chạy được trên máy có JDK 17: `cd android; ./gradlew :text-core:test :app-core:test`.
 - **RapidOCR · PP-OCRv6 Small** chạy trên máy và được đóng gói trong bản Windows. Chạy từ mã nguồn thì cài `uv pip install --python .venv -r windows/requirements-rapidocr.txt`, rồi chọn **Cài đặt → Bộ OCR**. Nếu đang nâng cấp môi trường đã có RapidOCR PP-OCRv4, chạy `uv pip uninstall --python .venv rapidocr-onnxruntime opencv-python` trước khi cài.

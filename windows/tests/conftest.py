@@ -1,11 +1,15 @@
 """No test may touch the user's real data folder, or leave a history file or its writer thread open.
 Nor may the windows it made slow down the tests after it."""
 import itertools
+import os
 import sys
 
 import pytest
 
 from app.history import HistoryStore
+
+# Tests run in the background: Qt draws in memory and opens no window on the desktop. Set QT_QPA_PLATFORM=windows to see them.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 _ids = itertools.count(1)
 
