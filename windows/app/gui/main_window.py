@@ -29,8 +29,8 @@ EXCLUDED = "captureExcluded"  # on a list, menu or tooltip that was shown: wheth
 
 
 HOME_SIGNALS = ("select_source", "use_source", "refresh_sources", "translate_selected", "toggle_live",
-                "select_live_region", "retry", "open_entry", "translator_chosen", "live_scope_changed", "ocr_changed", "style_changed",
-                "scale_changed")
+                "select_live_region", "retry", "open_entry", "translator_chosen", "live_scope_changed", "ocr_changed",
+                "style_changed", "scale_changed")
 
 
 class MainWindow(QMainWindow):

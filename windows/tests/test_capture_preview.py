@@ -265,7 +265,7 @@ def _commit_another(app):
     source = replace(backend.sources[0], source_id=backend.open(backend.sources[0].source_id))
     status, frame = backend.read(source.source_id)
     green = replace(frame, image=_picture(GREEN, frame.image.size))
-    app.selected_capture._commit(source, status, green, "whole", None, None)
+    app.selected_capture._commit(source, status, green, "whole", None)
 
 
 def _translate(qtbot, app, segments):

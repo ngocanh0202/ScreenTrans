@@ -548,7 +548,8 @@ def test_capture_scope_matrix(qtbot, tmp_path):
         source = replace(candidate, source_id=backend.open(candidate.source_id))
         status, frame = backend.read(source.source_id)
         region = NormalizedRegion(0.25, 0.2, 0.75, 0.8) if scope == "region" else None
-        app.selected_capture._commit(source, status, frame, scope, region, None)
+        app.selected_capture._commit(source, status, frame, scope, None)
+        app.selected_capture.regions = [region] if region else []
         left, top, width, height = frame.bounds
         x, y, w, h = region.pixels(width, height) if region else (0, 0, width, height)
         if live:
@@ -578,7 +579,7 @@ def _committed_source(qtbot, tmp_path):
     candidate = backend.sources[1]
     selected = replace(candidate, source_id=backend.open(candidate.source_id))
     status, frame = backend.read(selected.source_id)
-    app.selected_capture._commit(selected, status, frame, "whole", None, None)
+    app.selected_capture._commit(selected, status, frame, "whole", None)
     qtbot.waitUntil(lambda: any(j.mode == "prepare" for j in factory.workers[0].jobs))  # sent once the commit is over
     return app, factory
 
@@ -797,7 +798,7 @@ def test_full_source_batches_overlay_positions_and_skips_the_covered_text(qtbot,
     candidate = backend.sources[0]
     selected = replace(candidate, source_id=backend.open(candidate.source_id))
     status, frame = backend.read(selected.source_id)
-    capture._commit(selected, status, frame, "whole", None, None)
+    capture._commit(selected, status, frame, "whole", None)
     app._translate_selected()
     qtbot.waitUntil(lambda: any(job.mode == "fullscreen" for job in worker.jobs))
     job = next(job for job in worker.jobs if job.mode == "fullscreen")
@@ -2310,7 +2311,7 @@ def _selected_job(qtbot, tmp_path):
     candidate = backend.sources[0]
     selected = replace(candidate, source_id=backend.open(candidate.source_id), app_id="game.exe")
     status, frame = backend.read(selected.source_id)
-    capture._commit(selected, status, frame, "whole", None, None)
+    capture._commit(selected, status, frame, "whole", None)
     app._translate_selected()
     qtbot.waitUntil(lambda: any(job.mode == "fullscreen" for job in worker.jobs))
     return app, worker, next(job for job in worker.jobs if job.mode == "fullscreen")

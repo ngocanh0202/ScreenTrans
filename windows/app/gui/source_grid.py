@@ -58,6 +58,8 @@ class SourceTile(QPushButton):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.source: CaptureSource | None = None
+        self.pressed_source: CaptureSource | None = None  # a new list may change `source` before the release
+        self.pressed.connect(lambda: setattr(self, "pressed_source", self.source))
         self.setProperty("tile", True)
         self.thumb, self.name, self.note = _Thumb(), ElidedLabel(), ElidedLabel()
         self.note.setObjectName("muted")
@@ -80,6 +82,14 @@ class SourceTile(QPushButton):
         self.setToolTip(plain_tooltip(source.label))
         self.setAccessibleName(f"{source.label}, {note}" if note else source.label)
 
+    def clear(self) -> None:
+        self.source = self.pressed_source = None
+        self.name.setText("")
+        self.note.setText("")
+        self.thumb.set_image(None)
+        self.setToolTip("")
+        self.setAccessibleName("")
+
     def height_at(self, width: int) -> int:
         inside = width - 2 * SPACE["xs"]
         texts = self.name.sizeHint().height() + self.note.sizeHint().height()
@@ -94,16 +104,18 @@ class SourceGrid(QWidget):
         self.tiles = [SourceTile(self) for _ in range(MAX_TILES)]  # always the same ones: the focus and its order stay
         for tile in self.tiles:
             tile.hide()
-            tile.clicked.connect(lambda checked=False, tile=tile: self.chosen.emit(tile.source))
+            tile.clicked.connect(lambda checked=False, tile=tile: self.chosen.emit(tile.pressed_source))
 
     def show_sources(self, sources: Sequence[tuple[CaptureSource, Image.Image | None]], known: Collection[str]) -> None:
-        """A picture that has not arrived yet leaves the one this source had."""
+        """A picture that has not arrived yet leaves the one this source had. Tiles without a source keep nothing."""
         before = {(tile.source.kind, tile.source.label): tile.thumb.image for tile in self.tiles if tile.source}
         for tile, (source, image) in zip(self.tiles, sources):
             note = "" if source.kind == "monitor" else "Đã có hồ sơ" if source.app_id in known else "Chưa có hồ sơ"
             tile.show_source(source, image or before.get((source.kind, source.label)), note)
         for index, tile in enumerate(self.tiles):
             tile.setVisible(index < len(sources))
+            if index >= len(sources):
+                tile.clear()
         self._place()
 
     def resizeEvent(self, event) -> None:

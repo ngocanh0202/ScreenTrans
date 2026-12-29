@@ -1,5 +1,6 @@
 """The home page: what it says, what its controls ask for, and that it stays whole at every size and with every text."""
 import itertools
+import threading
 from dataclasses import replace
 
 import pytest
@@ -42,6 +43,7 @@ READY = replace(START, source_state="live", capture_kind="window", capture_label
                 in_use_ocr={"one_shot": "Windows OCR", "live": "Windows OCR — RapidOCR · PP-OCRv6 Small: no onnxruntime"})
 FALLBACK = TranslatorStatus("online", "Gemini", "opus-mt-en-vi", "không kết nối được")
 OCR_OPTIONS = [("windows", "Windows OCR", True), ("rapid", "RapidOCR", True), ("missing", "Missing OCR", False)]
+CLOSED = "Cửa sổ đó đã đóng. Hãy chọn nguồn khác."
 SLOW = "Chậm khoảng 5 giây mỗi lượt đọc trên CPU, Live sẽ trễ so với lời thoại."
 NEXT_STEPS = ["Chọn cửa sổ game.", "Chọn vùng có lời thoại, hoặc dịch toàn bộ.",
               "Bấm Dịch một lần, hoặc bật Live để tự dịch."]
@@ -594,6 +596,27 @@ def test_a_tile_says_what_it_is_and_asks_for_its_source(qtbot):
     assert white == [True, False, True]
 
 
+def test_a_list_that_arrives_during_the_press_does_not_change_what_was_pressed(qtbot):
+    window = _window(qtbot, START, (1120, 720), _sources(2))
+    home = window.home
+    tile, pressed = home.grid.tiles[0], home.grid.tiles[0].source
+    middle = tile.rect().center()
+    qtbot.mousePress(tile, Qt.LeftButton, pos=middle)
+    home.show_tiles(_sources(2)[::-1])
+    assert tile.source != pressed
+    with qtbot.waitSignal(window.use_source) as asked:
+        qtbot.mouseRelease(tile, Qt.LeftButton, pos=middle)
+    assert asked.args == [pressed]
+
+
+def test_a_tile_that_is_not_shown_keeps_nothing_of_its_window(qtbot):
+    home = _window(qtbot, START, (1120, 720), _sources(3)).home
+    home.show_tiles(_sources(1))
+    assert home.grid.tiles[0].thumb.image is not None
+    assert all((tile.source, tile.thumb.image, tile.name.text(), tile.toolTip(), tile.accessibleName())
+               == (None, None, "", "", "") for tile in home.grid.tiles[1:])
+
+
 def test_a_screen_is_named_without_a_profile(qtbot):
     home = _window(qtbot, START, (1120, 720)).home
     home.show_tiles([(CaptureSource("m", "monitor", "Màn hình 1 · 1920 × 1080", (0, 0, 1920, 1080)), None)])
@@ -918,10 +941,66 @@ def test_a_window_closed_before_the_click(qtbot, desk):
     backend.windows = [w for w in backend.windows if w.app_id != "b.exe"]
     app.window.home.grid.tiles[0].click()
     qtbot.waitUntil(lambda: _offered(app) == ["A", "C"] and not app.selected_capture._listing)
-    assert _status(app) == ("Nguồn đã thay đổi.", "problem") and app.selected_capture.source is None
+    assert _status(app) == (CLOSED, "problem") and app.selected_capture.source is None
     app.window.home.refresh_button.click()
     assert _status(app)[1] == ""  # it was said, and the list is new
     _listed(qtbot, app)
+
+
+@pytest.mark.parametrize("away", ["another page", "hidden"])
+def test_what_was_said_about_a_source_is_over_when_the_page_comes_back(qtbot, desk, away):
+    app, backend = desk
+    app.show_window()
+    _listed(qtbot, app)
+    del backend.windows[1]
+    app.window.home.grid.tiles[0].click()
+    qtbot.waitUntil(lambda: _status(app)[0] == CLOSED)
+    if away == "hidden":
+        app.window.hide()
+        app.show_window()
+    else:
+        app.window.show_page("history")
+        app.window.show_page("home")
+    assert CLOSED not in _status(app)[0] and _status(app)[1] == ""
+
+
+def test_an_error_that_nobody_saw_waits_for_the_page(qtbot, desk):
+    app, backend = desk
+    app.show_window()
+    _listed(qtbot, app)
+    app.window.show_page("history")
+    app.selected_capture.message.emit("Không mở được.")
+    app.window.show_page("home")
+    assert _status(app) == ("Không mở được.", "problem")
+    app.window.show_page("history")
+    app.window.show_page("home")
+    assert "Không mở được." not in _status(app)[0]
+
+
+def test_a_source_that_is_being_opened_is_still_said_when_the_page_comes_back(qtbot, desk, monkeypatch):
+    app, backend = desk
+    app.show_window()
+    _listed(qtbot, app)
+    go, real = threading.Event(), backend.open
+    monkeypatch.setattr(backend, "open", lambda token: (go.wait(5), real(token))[1])
+    app.window.home.grid.tiles[0].click()
+    app.window.show_page("history")
+    app.window.show_page("home")
+    assert _status(app)[0] == "Đang mở nguồn…"
+    go.set()
+    qtbot.waitUntil(lambda: app.selected_capture.source is not None)
+
+
+def test_the_pictures_of_the_other_windows_go_once_a_source_is_chosen(qtbot, desk):
+    app, backend = desk
+    app.show_window()
+    _listed(qtbot, app)
+    tiles = app.window.home.grid.tiles
+    app.window.home.scope_choice.buttons["screen"].click()  # there is no source yet: they stay
+    assert sum(tile.thumb.image is not None for tile in tiles) == 3 and len(_offered(app)) == 3
+    tiles[0].click()
+    qtbot.waitUntil(lambda: app.selected_capture.source is not None)
+    assert not [tile for tile in tiles if tile.thumb.image is not None or tile.source is not None]
 
 
 def test_the_screens_are_offered_too(qtbot, desk):

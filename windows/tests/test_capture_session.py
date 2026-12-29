@@ -356,9 +356,38 @@ def test_a_source_closed_before_the_click_is_reported_and_the_tiles_are_listed_a
     del desk.windows[0]
     capture.use(gone)
     qtbot.waitUntil(lambda: _names(given[-1]) == ["b"] and not capture._listing)
-    assert said == ["Nguồn đã thay đổi."] and capture.source is None
+    assert said == ["Cửa sổ đó đã đóng. Hãy chọn nguồn khác."] and capture.source is None
     capture.use(given[-1][0][0])
     qtbot.waitUntil(lambda: capture.source is not None)
+
+
+def test_a_screen_that_is_gone_is_not_called_a_window(qtbot, capturing):
+    desk = Desk(monitors=2)
+    capture, said = capturing(desk), []
+    capture.message.connect(said.append)
+    gone = _tiles(qtbot, capture, "monitor")[1][0]
+    del desk.monitors[1]
+    capture.use(gone)
+    qtbot.waitUntil(lambda: bool(said))
+    assert said == ["Màn hình đó không còn nữa. Hãy chọn nguồn khác."]
+
+
+@pytest.mark.parametrize("twins", [False, True])
+def test_a_window_that_moved_is_not_called_closed(qtbot, capturing, twins):
+    """Its tile is old enough that the token is gone. Of two windows with one title neither may be taken by chance."""
+    from dataclasses import replace
+
+    desk = Desk("a", "b")
+    capture, said = capturing(desk), []
+    capture.message.connect(said.append)
+    tile = _tiles(qtbot, capture)[0][0]
+    desk.tokens = {}
+    desk.windows[0] = replace(desk.windows[0], bounds=(50, 60, 320, 180))
+    if twins:
+        desk.windows.append(replace(desk.windows[0], bounds=(90, 90, 320, 180)))
+    capture.use(tile)
+    qtbot.waitUntil(lambda: bool(said) or capture.source is not None)
+    assert said == (["Nguồn đã thay đổi."] if twins else []) and (capture.source is None) == twins
 
 
 def test_a_click_does_not_wait_for_the_other_pictures(qtbot, capturing):

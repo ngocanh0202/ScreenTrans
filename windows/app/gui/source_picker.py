@@ -408,7 +408,7 @@ class SelectedCapture(QObject):
                 return
             self._tiles = None
             source, status, frame = result
-            self._commit(source, status, frame, self.scope, None, done)
+            self._commit(source, status, frame, self.scope, done)
 
         self.tasks.submit(load, loaded)
 
@@ -417,11 +417,15 @@ class SelectedCapture(QObject):
         try:
             return self.backend.open(candidate.source_id)
         except Exception:
-            same = next((s for s in self.backend.list_sources()
-                         if replace(s, source_id=candidate.source_id) == candidate), None)
-            if same is None:
+            alike = [s for s in self.backend.list_sources()
+                     if (s.kind, s.label, s.app_id) == (candidate.kind, candidate.label, candidate.app_id)]
+            if not alike:
+                gone = "Cửa sổ đó đã đóng" if candidate.kind == "window" else "Màn hình đó không còn nữa"
+                raise RuntimeError(f"{gone}. Hãy chọn nguồn khác.") from None
+            same = next((s for s in alike if s.bounds == candidate.bounds), None)
+            if same is None and len(alike) > 1:  # it was moved, and another one looks like it
                 raise
-            return self.backend.open(same.source_id)
+            return self.backend.open((same or alike[0]).source_id)
 
     # ---- the sources offered on the home page ----------------------------------------------------------------------
     def list_tiles(self, kind, known, done) -> None:
@@ -473,11 +477,11 @@ class SelectedCapture(QObject):
 
         self.tasks.submit(self.backend.list_sources, listed)
 
-    def _commit(self, source, status, frame, scope, region, done) -> None:
+    def _commit(self, source, status, frame, scope, done) -> None:
         previous = self.source
         self.source, self.status, self.frame, self.scope = source, status, frame, scope
         self.last_frame = frame
-        self.regions = [region] if region else []
+        self.regions = []
         self.ignore = []
         self._fresh_after = 0.0
         self._changed()

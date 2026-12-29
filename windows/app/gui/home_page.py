@@ -394,9 +394,8 @@ class HomePage(QScrollArea):
         self.empty.setVisible(tiles == [])
         self.refresh_button.setVisible(tiles != [])  # there the empty state has it
         self.grid.setVisible(bool(tiles))
-        if tiles:
-            self.grid.show_sources(tiles, known)
-        elif tiles is not None:
+        self.grid.show_sources(tiles or (), known)
+        if tiles == []:
             title, text = NO_SOURCES[self.kind_choice.value()]
             self.empty.title.setText(title)
             self.empty.text.setText(text)

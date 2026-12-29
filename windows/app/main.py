@@ -166,6 +166,7 @@ class TrayApp(QObject):
         self._selected_overlays = {}
         self._capture_message = ""
         self._capture_failed = False  # the message is an error
+        self._capture_seen = False  # it was on the home page while that was in sight
         self._load_error: str | None = None  # why the translator / OCR did not load; "Thử lại" is shown
         self._loading: tuple[int, int] | None = None  # worker loading: (done, total) bytes, (0, 0) busy, None idle
         self._prepare_jobs: dict[int, tuple] = {}     # unfinished prepare job -> (mode, set_game id, provider)
@@ -355,6 +356,7 @@ class TrayApp(QObject):
         if in_sight:
             self._refresh_preview()
             self._preview_timer.start()
+            self._drop_seen_message()
             self._list_sources()
         else:
             self._preview_timer.stop()
@@ -1461,6 +1463,15 @@ class TrayApp(QObject):
         known = {p.id for p in self.profiles.all()}
         capture.list_tiles(home.kind_choice.value(), known, lambda tiles: home.show_tiles(tiles, known))
 
+    def _drop_seen_message(self) -> None:
+        """The page comes back with a new list: what was said about a source of the old one is over."""
+        capture = self.selected_capture
+        if capture is None or capture.source is not None or self._capture_message in ("", OPENING):
+            return
+        if self._capture_seen:
+            self._capture_status("")
+        self._capture_seen = True
+
     def _refresh_sources(self) -> None:
         if self._capture_message:  # e.g. that a source was closed: the new list no longer has it
             self._capture_status("")
@@ -1480,6 +1491,7 @@ class TrayApp(QObject):
 
     def _capture_status(self, message: str, failed: bool = False) -> None:
         self._capture_message, self._capture_failed = message, failed
+        self._capture_seen = self.window.home.isVisible()
         if message and not self.window.isVisible():
             self.notify(message)
         self.refresh_window()
@@ -1488,11 +1500,14 @@ class TrayApp(QObject):
         self._close_overlays()
         self._capture_message = ""
         self._forget_preview()
+        if self.selected_capture.source is not None:
+            self.window.home.show_tiles(None)  # pictures of windows that have nothing to do with this one
         if self._selected_live:
             self._start_selected_live()
         self._refresh_preview()
         # Load now, before the first Live / Dịch press. Decided once the commit is over: a Live press with no
-        # source yet turns Live on in the commit's done callback, right after this signal, and must load only Live.
+        # source yet turns Live on in the commit's done callback, right after this signal, and loads only Live. When
+        # it still has to ask for a region, one-shot loads meanwhile: both modes share the translator.
         QTimer.singleShot(0, self._prepare_selected_source)
         self.refresh_window()
 
