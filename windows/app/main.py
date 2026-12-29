@@ -2256,7 +2256,11 @@ class TrayApp(QObject):
     def _apply_settings(self, v: SettingsValues, p: Profile, llm: dict, keys) -> None:
         """Save what the settings page returned, to the profile that filled it (even if the game in front changed).
         The translator is not among it: that choice took effect when it was made."""
+        guessed = p.unread  # the page showed defaults, not what is saved: nothing of the game is taken from it
         p = self.profiles.fresh(p)  # with the translator chosen while the page was open
+        ocr = p.ocr_for("one_shot") if p.ocr_for("one_shot") != "auto" else "windows"  # as the page shows it
+        if guessed:
+            v = replace(v, ocr=ocr, style=p.style, llm_notes=p.llm_notes)
         for engine in v.delete_keys:
             keys.set(engine, "")
         for engine, key in v.keys.items():  # encrypted, never in settings.json
@@ -2266,14 +2270,15 @@ class TrayApp(QObject):
         new_llm = {"models": dict(v.llm_models), "kaggle_url": v.kaggle_url, "daily_limit": v.daily_limit}
         engine_changed = (bool(v.keys) or bool(v.delete_keys) or bool(v.google_key) or v.delete_google_key
                           or new_llm != llm or v.llm_notes != p.llm_notes)
-        ocr_changed = v.ocr != (p.ocr_for("one_shot") if p.ocr_for("one_shot") != "auto" else "windows") or engine_changed
+        ocr_changed = v.ocr != ocr or engine_changed
         style_changed = v.style in ("classic", "match") and v.style != p.style
+        chosen = replace(p, unread=guessed or p.unread)
         if style_changed:
-            p.style = v.style
-        if ocr_changed:
-            p.ocr, p.one_shot_ocr, p.llm_notes = v.ocr, v.ocr, v.llm_notes  # the settings page's OCR is one-shot's
-        if ocr_changed or style_changed:
-            self._save_profile(p)  # when that fails: what is not of the game is saved all the same
+            chosen.style = v.style
+        if ocr_changed:  # the settings page's OCR is one-shot's
+            chosen.ocr, chosen.one_shot_ocr, chosen.llm_notes = v.ocr, v.ocr, v.llm_notes
+        if (guessed or ocr_changed or style_changed) and self._save_profile(chosen):
+            p = chosen  # otherwise what is saved still holds; what is not of the game is saved all the same
         if ocr_changed:
             self._worker_game = None  # send the game (with its OCR engine) to the worker again
         if engine_changed or style_changed:
