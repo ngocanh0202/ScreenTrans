@@ -709,6 +709,9 @@ _STYLE = Template("""
     QPushButton[step="true"] { background: transparent; border-color: transparent; padding: 0; }
     QPushButton[step="true"]:hover { background: $border; }
     QPushButton[step="true"]:focus { border-color: $primary; }
+    QPushButton[tile="true"] { background: transparent; border-color: transparent; padding: 0; }
+    QPushButton[tile="true"]:hover { background: $bg_surface; border-color: $border; }
+    QPushButton[tile="true"]:focus { border-color: $primary; }
     QPushButton#back { background: transparent; color: $text_primary; border-color: transparent; font-weight: 600;
                        padding: 6px 4px; }
     QPushButton#back:hover { background: $bg_surface; }

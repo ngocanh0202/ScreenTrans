@@ -28,13 +28,16 @@ OVERHANG = 8  # the invisible borders of a snapped window may reach this far out
 EXCLUDED = "captureExcluded"  # on a list, menu or tooltip that was shown: whether Windows keeps it out of captures
 
 
-HOME_SIGNALS = ("select_source", "translate_selected", "toggle_live", "select_live_region", "retry", "open_entry",
-                "translator_chosen", "live_scope_changed", "ocr_changed", "style_changed", "scale_changed")
+HOME_SIGNALS = ("select_source", "use_source", "refresh_sources", "translate_selected", "toggle_live",
+                "select_live_region", "retry", "open_entry", "translator_chosen", "live_scope_changed", "ocr_changed", "style_changed",
+                "scale_changed")
 
 
 class MainWindow(QMainWindow):
     # HOME_SIGNALS: what the home page asks for (see HomePage), passed on
     select_source = Signal()
+    use_source = Signal(object)
+    refresh_sources = Signal()
     translate_selected = Signal()
     toggle_live = Signal()
     select_live_region = Signal()

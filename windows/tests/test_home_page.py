@@ -13,9 +13,10 @@ from app.gui.home_page import HomePage
 from app.gui.main_window import MainWindow, MainWindowState
 from app.gui.widgets import BADGE_TEXT_WIDTH, plain_tooltip
 from app.history import Entry
-from app.screen_session import NormalizedRegion
+from app.screen_session import CaptureSource, NormalizedRegion
 from app.translate.catalog import CatalogItem
 from app.translate.providers import TranslatorStatus
+from test_capture_session import Desk
 from test_app import SEGS, _app, _committed_source, _selected_monitor_live, FakeCaptureBackend
 
 CATALOG = (
@@ -46,9 +47,18 @@ NEXT_STEPS = ["Chọn cửa sổ game.", "Chọn vùng có lời thoại, hoặc
               "Bấm Dịch một lần, hoặc bật Live để tự dịch."]
 
 
-def _window(qtbot, state=READY, size=None):
+def _sources(count, kind="window"):
+    """What SelectedCapture.list_tiles gives: every second one has a picture."""
+    names = ["Lantern Road", "Ashfall Keep", "Notes", "Paper Boats", "Radio", "Weather"][:count]
+    return [(CaptureSource(name, kind, f"{name}  ·  {name.split()[0].lower()}.exe", (0, 0, 1600, 900),
+                           app_id=f"{name.split()[0].lower()}.exe"),
+             None if index % 2 else Image.new("RGB", (384, 216), "white")) for index, name in enumerate(names)]
+
+
+def _window(qtbot, state=READY, size=None, tiles=None):
     window = MainWindow(QIcon(), OCR_OPTIONS)
     qtbot.addWidget(window)
+    window.home.show_tiles(tiles)
     window.render(state)
     if size is not None:
         window._available = lambda: QRect(0, 0, 1920, 1040)
@@ -115,10 +125,11 @@ def test_the_whole_scope_is_named_after_the_source(qtbot, kind, label):
     assert [b.text() for b in home.scope_choice.buttons.values()] == ["Vùng", label]
 
 
-def test_without_a_source_choosing_one_is_the_main_action(qtbot):
-    home = _window(qtbot, START).home
+def test_without_a_source_the_page_is_about_choosing_one(qtbot):
+    home = _window(qtbot, START, tiles=_sources(2)).home
     assert home.game_label.text() == "Chọn cửa sổ game để bắt đầu"
-    assert home.start_button.isVisibleTo(home) and home.start_button.property("role") == "primary"
+    assert home.start_button.isVisibleTo(home) and home.start_button.text() == "Xem tất cả nguồn"
+    assert [tile.isVisibleTo(home) for tile in home.grid.tiles] == [True, True] + [False] * 4
     for useless in (home.translate_button, home.live_button, home.source_button, home.preview):
         assert not useless.isVisibleTo(home)
     with qtbot.waitSignal(home.select_source):
@@ -155,13 +166,23 @@ def test_a_lost_source_stands_out(qtbot):
     assert home.status_label.property("tone") == "problem" and home.source_button.isVisibleTo(home)
 
 
+def _filled(window):
+    return [b for b in window.findChildren(QPushButton) if b.property("role") == "primary" and b.isVisibleTo(window)]
+
+
 @pytest.mark.parametrize("state", [
-    START, READY, replace(START, recent=RECENT, recent_game="Lantern Road"), replace(READY, live_running=True),
+    READY, replace(READY, live_running=True), replace(READY, needs_region=True),
     replace(READY, status="Lỗi: x", can_retry=True), replace(READY, recent=()), replace(READY, source_state="lost")])
 def test_exactly_one_filled_button(qtbot, state):
-    window = _window(qtbot, state)
-    filled = [b for b in window.findChildren(QPushButton) if b.property("role") == "primary" and b.isVisibleTo(window)]
-    assert len(filled) == 1
+    window = _window(qtbot, state, tiles=[])
+    assert _filled(window) == [window.home.translate_button]
+
+
+def test_among_the_sources_no_button_is_filled(qtbot):
+    window = _window(qtbot, START, tiles=_sources(6))
+    assert _filled(window) == []  # the tiles are what to press
+    window.home.show_tiles([])
+    assert _filled(window) == [window.home.empty.button]
 
 
 # ---- translator ------------------------------------------------------------------------------------------------
@@ -288,7 +309,8 @@ def test_render_does_not_emit_change_signals(qtbot):
     window = _window(qtbot)
     emitted = []
     for name in ("scale_changed", "style_changed", "ocr_changed", "translator_chosen", "live_scope_changed", "open_entry",
-                 "select_source", "toggle_live", "translate_selected", "select_live_region", "retry"):
+                 "select_source", "toggle_live", "translate_selected", "select_live_region", "retry",
+                 "use_source", "refresh_sources"):
         for owner in (window, window.home):
             getattr(owner, name).connect(lambda *args, name=name: emitted.append((name, args)))
     window.render(replace(READY, live_scope="screen", text_scale=0.8, style="classic", one_shot_ocr="rapid",
@@ -376,12 +398,14 @@ def _long(state, translator_status):
     TranslatorStatus("offline", LONG_NAME), TranslatorStatus("online", LONG_NAME),
     TranslatorStatus("online", LONG_NAME, LONG_NAME, LONG_NAME)], ids=["offline", "online", "fallback"])
 def test_long_names_do_not_widen(qtbot, state, size, translator_status):
-    window = _window(qtbot, _long(state, translator_status), size)
+    window = _window(qtbot, _long(state, translator_status), size,
+                     [(CaptureSource("", "window", f"{LONG_NAME}  ·  {n}.exe", (0, 0, 9, 9), app_id=f"{n}.exe"), None)
+                      for n in range(6)])
     home = window.home
     assert home.translator_badge.label.width() <= BADGE_TEXT_WIDTH
     assert home.translator_badge.note.isVisible() == bool(translator_status.fallback)
     assert home.widget().width() == home.viewport().width() and home.horizontalScrollBar().maximum() == 0
-    buttons = [home.start_button] if state is START else [home.translate_button, home.live_button]
+    buttons = [home.grid.tiles[0]] if state is START else [home.translate_button, home.live_button]
     assert all(_in_sight(home, button) for button in buttons)
     name = window.home.recent_title.text().removeprefix("Lần chơi trước, ")
     if state is READY:
@@ -550,6 +574,128 @@ def test_the_state_reaches_the_picture(qtbot):
     assert not preview.isVisible()
 
 
+# ---- choosing a source on the page ---------------------------------------------------------------------------------------
+def test_a_tile_says_what_it_is_and_asks_for_its_source(qtbot):
+    window = _window(qtbot, START, (1120, 720))
+    home, sources = window.home, _sources(3)
+    home.show_tiles(sources, {"ashfall.exe"})
+    tiles = home.grid.tiles
+    assert [tile.name.text() for tile in tiles[:3]] == ["Lantern Road", "Ashfall Keep", "Notes"]
+    assert [tile.note.text() for tile in tiles[:3]] == ["Chưa có hồ sơ", "Đã có hồ sơ", "Chưa có hồ sơ"]
+    assert tiles[1].accessibleName() == "Ashfall Keep  ·  ashfall.exe, Đã có hồ sơ"
+    for tile, (source, picture) in zip(tiles, sources):  # with a picture or without one
+        with qtbot.waitSignal(window.use_source) as asked:
+            qtbot.mouseClick(tile, Qt.LeftButton, pos=tile.name.geometry().center())
+        assert asked.args == [source]
+        tile.setFocus()
+        with qtbot.waitSignal(window.use_source):
+            qtbot.keyClick(tile, Qt.Key_Return)
+    white = [tile.grab().toImage().pixelColor(tile.thumb.geometry().center()).name() == "#ffffff" for tile in tiles[:3]]
+    assert white == [True, False, True]
+
+
+def test_a_screen_is_named_without_a_profile(qtbot):
+    home = _window(qtbot, START, (1120, 720)).home
+    home.show_tiles([(CaptureSource("m", "monitor", "Màn hình 1 · 1920 × 1080", (0, 0, 1920, 1080)), None)])
+    tile = home.grid.tiles[0]
+    assert (tile.name.text(), tile.note.text()) == ("Màn hình 1 · 1920 × 1080", "")
+    assert tile.accessibleName() == "Màn hình 1 · 1920 × 1080"
+
+
+def test_no_window_says_what_to_do(qtbot):
+    window = _window(qtbot, START, (1120, 720), [])
+    home = window.home
+    assert f"{home.empty.title.text()} {home.empty.text.text()}" == "Chưa thấy cửa sổ nào. Mở game rồi bấm Làm mới."
+    assert home.empty.isVisible() and not home.grid.isVisible() and home.start_button.isVisible()
+    with qtbot.waitSignal(window.refresh_sources):
+        home.empty.button.click()
+    assert [b.text() for b in home.start.findChildren(QPushButton) if b.isVisible()].count("Làm mới") == 1
+
+
+def test_before_the_first_list_it_says_that_it_looks(qtbot):
+    home = _window(qtbot, START, (1120, 720)).home
+    assert home.looking.isVisible() and not home.empty.isVisible() and not home.grid.isVisible()
+    home.show_tiles(_sources(1))
+    assert not home.looking.isVisible() and home.grid.isVisible()
+
+
+def test_another_kind_of_source_is_asked_for(qtbot):
+    window = _window(qtbot, START, (1120, 720), _sources(2))
+    home = window.home
+    assert home.kind_choice.value() == "window"
+    with qtbot.waitSignal(window.refresh_sources):
+        home.kind_choice.buttons["monitor"].click()
+    assert home.kind_choice.value() == "monitor"
+    assert home.looking.isVisible() and not home.grid.isVisible()  # no window is offered as a screen
+    home.show_tiles([])
+    assert "màn hình" in home.empty.title.text()
+
+
+def test_a_picture_stays_until_the_new_one_is_there(qtbot):
+    home = _window(qtbot, START, (1120, 720), _sources(1)).home
+    listed = [(replace(source, source_id="new"), None) for source, _ in _sources(2)]
+    home.show_tiles(listed)
+    assert home.grid.tiles[0].thumb.image is not None and home.grid.tiles[1].thumb.image is None
+    assert home.grid.tiles[0].source.source_id == "new"
+
+
+@pytest.mark.parametrize("size, columns", [((900, 600), 3), ((1120, 720), 3), ((1900, 1000), 6)])
+def test_the_tiles_stand_side_by_side_inside_the_page(qtbot, size, columns):
+    home = _window(qtbot, START, size, _sources(6)).home
+    places = [tile.geometry() for tile in home.grid.tiles]
+    assert len({place.top() for place in places}) == 6 // columns and len({place.size().toTuple() for place in places}) == 1
+    assert all(home.grid.rect().contains(place) for place in places)
+    assert not any(a.intersects(b) for a, b in itertools.combinations(places, 2))
+    assert all(_in_sight(home, part) for part in (*home.grid.tiles, home.start_button, home.refresh_button))
+
+
+@pytest.mark.parametrize("width", [900, 1039, 1040, 1120, 1300, 1400, 1500])
+@pytest.mark.parametrize("count", [2, 6])
+def test_the_page_with_tiles_comes_to_rest_at_every_size(qtbot, width, count):
+    """Its scroll bar must not start the circle again that the picture of the source once had."""
+    window = _window(qtbot, replace(START, recent=RECENT, recent_game="Lantern Road"), (width, 600), _sources(count))
+
+    class Changes(QObject):
+        count = 0
+
+        def eventFilter(self, watched, event):
+            self.count += event.type() in (QEvent.Resize, QEvent.LayoutRequest)
+            return False
+
+    changes = Changes()
+    for part in (window.home.main, window.home.start, window.home.grid, window.home.viewport()):
+        part.installEventFilter(changes)
+    for wide, height in [*((width, h) for h in range(600, 1000, 6)), *((width + w, 700) for w in range(0, 60, 3))]:
+        window.resize(wide, height)
+        for _ in range(8):
+            QApplication.processEvents(QEventLoop.AllEvents, 5)
+        changes.count = 0
+        for _ in range(3):
+            QApplication.processEvents(QEventLoop.AllEvents, 5)
+        assert changes.count == 0, (wide, height)
+
+
+@pytest.mark.parametrize("size", [(900, 600), (1120, 720)])
+def test_a_missing_region_is_asked_for_over_the_picture(qtbot, size):
+    window = _window(qtbot, replace(READY, needs_region=True), size)
+    preview = window.home.preview
+    preview.set_frame(Image.new("RGB", (1600, 900), "white"))
+    QApplication.processEvents()
+    button = preview.region_button
+    assert preview.note.isVisible() and "vùng" in preview.note.text()
+    assert abs(button.geometry().center().x() - preview.width() // 2) <= 1 and button.y() > preview.note.y()
+    with qtbot.waitSignal(window.select_live_region):
+        button.click()
+    window.render(replace(READY, regions=(NormalizedRegion(0, 0, 1, 1),)))
+    QApplication.processEvents()
+    assert not preview.note.isVisible() and button.geometry().right() > preview.width() - 20 and button.y() < 20
+
+
+def test_trouble_with_the_source_comes_before_the_missing_region(qtbot):
+    home = _window(qtbot, replace(READY, needs_region=True, source_state="lost", source_reason="Nguồn đã đóng.")).home
+    assert home.preview.note.text().startswith("Nguồn đã đóng.") and not home.preview.region_button.isVisibleTo(home)
+
+
 def _tab_walk(qtbot, window):
     first = window.nav.buttons["settings"]
     window.activateWindow()
@@ -566,16 +712,18 @@ def _tab_walk(qtbot, window):
 
 
 @pytest.mark.parametrize("size", [(900, 600), (1120, 720)])
-@pytest.mark.parametrize("state", [replace(READY, can_retry=True), START])
-def test_tab_reaches_every_control_in_the_order_of_the_page(qtbot, state, size):
-    window = _window(qtbot, state, size)
+@pytest.mark.parametrize("state, tiles", [(replace(READY, can_retry=True), None), (START, 5), (START, 0)])
+def test_tab_reaches_every_control_in_the_order_of_the_page(qtbot, state, tiles, size):
+    window = _window(qtbot, state, size, None if tiles is None else _sources(tiles))
     for width in (900, 1120, size[0]):  # the order follows the shape of the page, however often it changes
         window.resize(width, size[1])
         QApplication.processEvents()
     home, seen = window.home, _tab_walk(qtbot, window)
     source = state is not START
     picker = [home.translator_picker.kinds.buttons["offline"], home.translator_picker.combo]
-    main = [home.retry_button, home.preview.region_button, home.translate_button, home.live_button] if source else [home.start_button]
+    main = ([home.retry_button, home.preview.region_button, home.translate_button, home.live_button] if source
+            else [home.kind_choice.buttons["window"], *home.grid.tiles[:tiles],
+                  *([home.start_button, home.refresh_button] if tiles else [home.empty.button, home.start_button])])
     recent = [home.recent_list.view] if source else []
     place = [*([home.source_button] if source else []), home.scope_choice.buttons["region"]]
     rest = [home.one_shot_ocr_combo, home.live_ocr_combo, home.style_combo, home.scale_stepper.down,
@@ -642,11 +790,11 @@ def _content_margins(button):
 
 
 @pytest.mark.parametrize("name", ["translate_button", "live_button", "source_button", "region_button",
-                                  "start_button", "retry_button"])
+                                  "start_button", "refresh_button", "retry_button"])
 def test_icon_and_label_are_centered_in_buttons(qtbot, name):
     """The user's rule: an icon button or a text button shows its icon + text together in the middle."""
-    state = START if name == "start_button" else replace(READY, can_retry=True)
-    button = _button(_window(qtbot, state, (1120, 720)).home, name)
+    state = START if name in ("start_button", "refresh_button") else replace(READY, can_retry=True)
+    button = _button(_window(qtbot, state, (1120, 720), _sources(3)).home, name)
     assert not button.icon().isNull()
     left, right = _content_margins(button)
     assert abs(left - right) <= 8 * button.devicePixelRatioF(), (name, left, right)
@@ -656,6 +804,157 @@ def test_icon_and_label_are_centered_in_buttons(qtbot, name):
 def _record(app, game, *texts):
     for text in texts:
         app._record(game, "one_shot", [(f"{text}.", f"Câu {text}.", "text")], lambda: "opus-mt")
+
+
+@pytest.fixture
+def desk(qtbot, tmp_path):
+    """The app without a source, and three open windows; the game "b" has a profile."""
+    from app.profiles import Profile, ProfileStore
+
+    ProfileStore(tmp_path / "profiles").save(Profile("b.exe", "Game B"))
+    backend = Desk("a", "b", "c")
+    app, factory, *_ = _app(qtbot, tmp_path=tmp_path, capture_backend=backend)
+    app._live_timer_enabled = False
+    factory.workers[0].ready.emit()
+    app.window.hide()  # the start shows it; each test does so itself
+    qtbot.waitUntil(lambda: not app.selected_capture._listing)
+    backend.lists, backend.previewed = 0, []
+    yield app, backend
+    app.selected_capture.shutdown()
+    backend.hold.set()
+
+
+def _offered(app):
+    return [tile.name.text() for tile in app.window.home.grid.tiles if not tile.isHidden()]
+
+
+def _listed(qtbot, app):
+    qtbot.waitUntil(lambda: bool(_offered(app)) and not app.selected_capture._listing)
+
+
+def test_the_page_offers_the_open_windows_and_known_games_first(qtbot, desk):
+    app, backend = desk
+    assert backend.lists == 0  # nobody sees the page yet
+    app.show_window()
+    _listed(qtbot, app)
+    assert _offered(app) == ["B", "A", "C"] and backend.lists == 1
+    assert [tile.note.text() for tile in app.window.home.grid.tiles[:3]] == ["Đã có hồ sơ"] + ["Chưa có hồ sơ"] * 2
+
+
+def test_the_list_is_new_when_the_page_or_the_window_comes_back(qtbot, desk):
+    app, backend = desk
+    app.show_window()
+    _listed(qtbot, app)
+    app.window.hide()
+    del backend.windows[0]
+    app.show_window()
+    qtbot.waitUntil(lambda: _offered(app) == ["B", "C"] and not app.selected_capture._listing)
+    app.window.show_page("history")
+    del backend.windows[0]
+    app.window.show_page("home")
+    qtbot.waitUntil(lambda: _offered(app) == ["C"] and not app.selected_capture._listing)
+    assert backend.lists == 3 and backend.most_active == 1
+
+
+def test_nothing_is_captured_for_a_page_that_was_left(qtbot, desk):
+    app, backend = desk
+    backend.hold.clear()
+    app.show_window()
+    qtbot.waitUntil(lambda: backend.active == 1)
+    app.window.hide()
+    backend.hold.set()
+    qtbot.wait(80)
+    assert len(backend.previewed) == 1
+
+
+@pytest.mark.parametrize("scope", ["region", "screen"])
+def test_a_click_on_a_tile_is_enough(qtbot, desk, scope):
+    app, backend = desk
+    app.set_window_scope(scope)
+    app.show_window()
+    _listed(qtbot, app)
+    home, capture = app.window.home, app.selected_capture
+    home.grid.tiles[1].click()
+    assert home.status_label.text() == "Đang mở nguồn…"
+    qtbot.waitUntil(lambda: capture.source is not None)
+    assert capture.dialog is None and home.start.isHidden() and home.preview.isVisible()
+    assert home.game_label.text().startswith("A") and app._profile().id == "a.exe"
+    assert "Đang mở" not in home.status_label.text()
+    assert home.preview.picture() is not None and ("vùng" in home.preview.note.text()) == (scope == "region")
+    lists = backend.lists
+    app.window.hide()
+    app.show_window()
+    qtbot.wait(50)
+    assert backend.lists == lists  # a source is chosen: there is nothing to offer
+
+
+@pytest.mark.parametrize("press", ["translate_button", "live_button"])
+def test_both_main_buttons_ask_for_the_missing_region(qtbot, desk, press):
+    from app.gui.source_picker import RegionPicker
+
+    app, backend = desk
+    app.show_window()
+    _listed(qtbot, app)
+    home, capture = app.window.home, app.selected_capture
+    home.grid.tiles[0].click()
+    qtbot.waitUntil(lambda: capture.source is not None)
+    for confirmed in (False, True):
+        getattr(home, press).click()
+        qtbot.waitUntil(lambda: isinstance(capture.dialog, RegionPicker))
+        capture.dialog._selected(NormalizedRegion(0, 0.5, 1, 1))
+        (capture.dialog.accept if confirmed else capture.dialog.reject)()
+        assert capture.source is not None and app._window_state().needs_region == (not confirmed)
+        assert app._selected_live == (confirmed and press == "live_button")
+    if press == "translate_button":
+        qtbot.waitUntil(lambda: any(job.mode == "region" for job in app.worker.jobs))
+    else:
+        assert app.live.running
+
+
+def test_a_window_closed_before_the_click(qtbot, desk):
+    app, backend = desk
+    app.show_window()
+    _listed(qtbot, app)
+    backend.windows = [w for w in backend.windows if w.app_id != "b.exe"]
+    app.window.home.grid.tiles[0].click()
+    qtbot.waitUntil(lambda: _offered(app) == ["A", "C"] and not app.selected_capture._listing)
+    assert _status(app) == ("Nguồn đã thay đổi.", "problem") and app.selected_capture.source is None
+    app.window.home.refresh_button.click()
+    assert _status(app)[1] == ""  # it was said, and the list is new
+    _listed(qtbot, app)
+
+
+def test_the_screens_are_offered_too(qtbot, desk):
+    app, backend = desk
+    app.show_window()
+    _listed(qtbot, app)
+    app.window.home.kind_choice.buttons["monitor"].click()
+    qtbot.waitUntil(lambda: _offered(app) == ["Màn hình 1 · 640 × 360"])
+
+
+def test_live_waits_for_the_region_of_another_source(qtbot, desk):
+    app, backend = desk
+    app.set_window_scope("screen")
+    app.show_window()
+    _listed(qtbot, app)
+    capture = app.selected_capture
+    capture.use(app.window.home.grid.tiles[0].source)
+    qtbot.waitUntil(lambda: capture.source is not None)
+    capture.scope, capture.regions = "region", [NormalizedRegion(0, 0.5, 1, 1)]
+    app.toggle_live()
+    _loaded(app)
+    assert _status(app) == ("Live đang chạy", "live")
+    first = capture.source
+    capture.use(backend.list_sources()[1])
+    qtbot.waitUntil(lambda: capture.source != first)
+    qtbot.wait(20)
+    _loaded(app)
+    assert _status(app) == ("Live đang đợi vùng dịch.", "") and "Dừng Live" in app.window.home.live_button.text()
+    capture.regions = [NormalizedRegion(0, 0, 1, 1)]
+    capture._changed()
+    qtbot.wait(20)
+    _loaded(app)
+    assert _status(app) == ("Live đang chạy", "live") and app.live.running
 
 
 @pytest.fixture

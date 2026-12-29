@@ -2,10 +2,11 @@
 
 It only shows the MainWindowState it is given and asks through its signals; TrayApp decides.
 """
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from math import ceil
 
+from PIL import Image
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QComboBox, QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton,
@@ -16,12 +17,13 @@ from app.gui.capture_preview import CapturePreview
 from app.gui.icons import outline_icon, tinted_icon
 from app.gui.overlay import FONT
 from app.gui.settings_dialog import OVERLAY_STYLES, SCALES
+from app.gui.source_grid import SourceGrid
 from app.gui.theme import COLORS, SPACE
-from app.gui.widgets import (NAV_WIDTH, ElidedLabel, Segmented, SentenceList, Stepper, TranslatorBadge, TranslatorPicker,
-                             plain_tooltip, wrapped_label)
+from app.gui.widgets import (NAV_WIDTH, ElidedLabel, EmptyState, Segmented, SentenceList, Stepper, TranslatorBadge,
+                             TranslatorPicker, plain_tooltip, wrapped_label)
 from app.gui.widgets import field as form_row
 from app.history import Entry
-from app.screen_session import NormalizedRegion
+from app.screen_session import CaptureSource, NormalizedRegion
 from app.translate.providers import TranslatorStatus
 
 RECENT = 5             # sentences under "Vừa dịch"
@@ -32,6 +34,10 @@ PREVIEW_LOWEST = 120
 RECENT_IN_SIGHT = 120    # what the picture leaves below the main actions: the title and the newest sentences
 STEP_SIZE = 26
 STEP_HEIGHTS = (50, 84)  # like a row of the sentences that take their place
+NO_SOURCES = {  # kind -> (what is missing, what to do)
+    "window": ("Chưa thấy cửa sổ nào.", "Mở game rồi bấm Làm mới."),
+    "monitor": ("Chưa thấy màn hình nào.", "Bấm Làm mới để tìm lại."),
+}
 STEPS = ("Chọn cửa sổ game.", "Chọn vùng có lời thoại, hoặc dịch toàn bộ.",
          "Bấm Dịch một lần, hoặc bật Live để tự dịch.")
 
@@ -118,7 +124,9 @@ class _Guide(QWidget):
 
 
 class HomePage(QScrollArea):
-    select_source = Signal()
+    select_source = Signal()              # among all of them, in a dialog
+    use_source = Signal(object)           # CaptureSource: one of the tiles was chosen
+    refresh_sources = Signal()            # list the sources of kind_choice (again)
     translate_selected = Signal()
     toggle_live = Signal()
     select_live_region = Signal()
@@ -201,16 +209,36 @@ class HomePage(QScrollArea):
         header.addWidget(self.translator_badge.note)
         box.addLayout(header)
 
-        # ---- no source yet: choosing one is the main action
+        # ---- no source yet: choosing one is what the page is for
         self.start = QWidget()
-        hint = wrapped_label()
-        hint.setText("Mở game, rồi chọn cửa sổ hoặc màn hình cần dịch.")
-        self.start_button = self._action("Chọn nguồn chụp…", "capture", self.select_source.emit, primary=True)
+        self.kind_choice = Segmented([("window", "Cửa sổ"), ("monitor", "Màn hình")])
+        self.kind_choice.set_value("window")
+        self.kind_choice.changed.connect(self._kind_changed)
+        self.looking = QLabel("Đang tìm…")
+        self.looking.setObjectName("muted")
+        self.grid = SourceGrid()
+        self.grid.chosen.connect(self.use_source)
+        self.empty = EmptyState("", "", "Làm mới")
+        self.start_button, self.refresh_button = QPushButton("Xem tất cả nguồn"), QPushButton("Làm mới")
+        self.start_button.setIcon(outline_icon("capture"))
+        self.start_button.clicked.connect(self.select_source.emit)
+        self.refresh_button.setIcon(outline_icon("refresh"))
+        for button in (self.refresh_button, self.empty.button):
+            button.clicked.connect(self.refresh_sources.emit)
+        self.empty.button.setIcon(outline_icon("refresh", on_primary=True))
+        more = QHBoxLayout()
+        more.setSpacing(SPACE["m"])
+        more.addWidget(self.start_button)
+        more.addWidget(self.refresh_button)
+        more.addStretch(1)
         start = QVBoxLayout(self.start)
         start.setContentsMargins(0, 0, 0, 0)
         start.setSpacing(SPACE["m"])
-        start.addWidget(hint)
-        start.addWidget(self.start_button)
+        start.addWidget(form_row("Loại nguồn", self.kind_choice))
+        for part in (self.looking, self.grid, self.empty):
+            start.addWidget(part)
+        start.addLayout(more)
+        self.show_tiles(None)
         box.addWidget(self.start)
 
         box.addWidget(self.preview)
@@ -349,13 +377,33 @@ class HomePage(QScrollArea):
         # a frame that hands its focus to one of its parts (Segmented, SentenceList) is named itself: Qt moves its parts
         picker = [self.translator_picker.kinds, self.translator_picker.combo]
         place = [self.source_button, self.scope_choice]
-        order = [self.retry_button, self.start_button, self.preview.region_button, self.preview.source_button,
+        order = [self.retry_button, self.kind_choice, *self.grid.tiles, self.empty.button, self.start_button,
+                 self.refresh_button, self.preview.region_button, self.preview.source_button,
                  self.translate_button, self.live_button,
                  *([] if beside else picker), self.recent_list, *place, *(picker if beside else []),
                  self.one_shot_ocr_combo, self.live_ocr_combo, self.style_combo, self.scale_stepper.down,
                  self.scale_stepper.up]
         for before, after in zip(order, order[1:]):
             QWidget.setTabOrder(before, after)
+
+    # ---- the sources to choose from ------------------------------------------------------------------------------
+    def show_tiles(self, tiles: Sequence[tuple[CaptureSource, Image.Image | None]] | None,
+                   known: Collection[str] = ()) -> None:
+        """What SelectedCapture.list_tiles found (None: it is looking); `known`: the apps that have a profile."""
+        self.looking.setVisible(tiles is None)
+        self.empty.setVisible(tiles == [])
+        self.refresh_button.setVisible(tiles != [])  # there the empty state has it
+        self.grid.setVisible(bool(tiles))
+        if tiles:
+            self.grid.show_sources(tiles, known)
+        elif tiles is not None:
+            title, text = NO_SOURCES[self.kind_choice.value()]
+            self.empty.title.setText(title)
+            self.empty.text.setText(text)
+
+    def _kind_changed(self) -> None:
+        self.show_tiles(None)
+        self.refresh_sources.emit()
 
     # ---- the picture of the source -------------------------------------------------------------------------------
     def showEvent(self, event) -> None:
@@ -435,7 +483,7 @@ class HomePage(QScrollArea):
         self.loading_bar.setVisible(not idle)
 
     def _show_source(self, state: MainWindowState) -> None:
-        self.preview.set_state(state.source_state, state.source_reason)
+        self.preview.set_state(state.source_state, state.source_reason, state.needs_region)
         self.preview.set_regions(state.regions)
         self.preview.setVisible(bool(state.source_state))
 

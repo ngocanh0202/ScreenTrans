@@ -50,7 +50,7 @@ from app.ocr.deskew import shifted
 from app.pipeline import sentence_segments
 from app.profiles import DEFAULT_ID, Profile, ProfileStore, _rel, to_rel
 from app.process_lifecycle import HelperProcesses, remaining_ms
-from app.screen_session import ScreenSession
+from app.screen_session import CaptureSource, ScreenSession
 from app.wgc_capture import WindowsCaptureBackend
 from app.paths import default_config_path
 from app.translate.providers import (DAILY_LIMIT, NAMES, NO_ADDRESS, NO_KEY, ON_DEVICE, WRONG_KEY, TranslatorStatus,
@@ -75,6 +75,8 @@ QUIT_WAIT_MS = 3000
 LOADING = "Đang tải model…"
 TRANSLATING = "Đang dịch…"
 LIVE_RUNS = "Live đang chạy"
+LIVE_NEEDS_REGION = "Live đang đợi vùng dịch."
+OPENING = "Đang mở nguồn…"
 ONE_SHOT_STOPPED = "Đã dừng lần dịch vì bộ dịch vừa đổi."
 
 
@@ -313,6 +315,8 @@ class TrayApp(QObject):
         self.window = MainWindow(app_icon(), options, data_dir=self._data_dir(),
                                  overlay=self.config.overlay)
         self.window.select_source.connect(self._choose_source)
+        self.window.use_source.connect(self._use_source)
+        self.window.refresh_sources.connect(self._refresh_sources)
         self.window.translate_selected.connect(lambda: self._run_from_window(self._translate_selected))
         self.window.translator_chosen.connect(self.select_translator)
         self.window.toggle_live.connect(lambda: self._run_from_window(self.toggle_live))
@@ -351,8 +355,11 @@ class TrayApp(QObject):
         if in_sight:
             self._refresh_preview()
             self._preview_timer.start()
+            self._list_sources()
         else:
             self._preview_timer.stop()
+            if self.selected_capture is not None:
+                self.selected_capture.stop_tiles()
 
     def _refresh_preview(self) -> None:
         """Hand on what the capture and Live have anyway: nothing is captured or read for the preview."""
@@ -494,6 +501,8 @@ class TrayApp(QObject):
         if busy:
             return self.status_action.text(), ""
         source, source_failed = self._source_message()
+        if live_running and not source and self._needs_region():
+            source, source_failed = LIVE_NEEDS_REGION, False
         said = []  # (text, whether it is a problem)
         if self._capture_message:
             said.append((self._capture_message, self._capture_failed))
@@ -533,7 +542,7 @@ class TrayApp(QObject):
             capture_kind=source.kind if source else "", capture_label=source.label if source else "",
             source_state=source_state, source_reason=self._source_reason(),
             regions=tuple(selected.regions) if source is not None and selected.scope == "region" else (),
-            needs_region=source is not None and selected.scope == "region" and not selected.regions,
+            needs_region=self._needs_region(),
             recent=recent, recent_game=recent_game,
             translators=tuple(rows), translator=choice, translator_kind=choice_kind, translator_targets=targets,
             translator_status=self.translator_status(p),
@@ -1442,6 +1451,29 @@ class TrayApp(QObject):
     def _choose_source(self) -> None:
         if self.selected_capture is not None:
             self.selected_capture.choose_source(self.window)
+
+    # ---- the sources offered on the home page ----------------------------------------------------------
+    def _list_sources(self) -> None:
+        """Only while there is none; the page is in sight."""
+        capture, home = self.selected_capture, self.window.home
+        if capture is None or capture.source is not None:
+            return
+        known = {p.id for p in self.profiles.all()}
+        capture.list_tiles(home.kind_choice.value(), known, lambda tiles: home.show_tiles(tiles, known))
+
+    def _refresh_sources(self) -> None:
+        if self._capture_message:  # e.g. that a source was closed: the new list no longer has it
+            self._capture_status("")
+        self._list_sources()
+
+    def _use_source(self, source: CaptureSource) -> None:
+        self._capture_status(OPENING)  # until it is chosen, or could not be opened
+        self.selected_capture.use(source)
+
+    def _needs_region(self) -> bool:
+        capture = self.selected_capture
+        return (capture is not None and capture.source is not None and capture.scope == "region"
+                and not capture.regions)
 
     def _capture_problem(self, message: str) -> None:
         self._capture_status(message, failed=True)

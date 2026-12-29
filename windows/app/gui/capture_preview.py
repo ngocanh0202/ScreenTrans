@@ -27,6 +27,7 @@ NOTE_WIDTH = 420
 WAITING = "Chưa có hình của nguồn."
 BLACK_FRAME = "Khung hình mới bị đen."
 LAST_PICTURE = "Đây là hình gần nhất."
+NO_REGION = "Chưa có vùng dịch. Hãy chọn phần có lời thoại."
 
 
 class CapturePreview(QWidget):
@@ -43,6 +44,7 @@ class CapturePreview(QWidget):
         self._regions: list[NormalizedRegion] = []
         self._blocks: tuple[tuple, list[LayoutBlock]] | None = None
         self._state = self._reason = ""
+        self._needs_region = False
         self.setAccessibleName("Ảnh xem trước nguồn chụp")
 
         self.region_button = QPushButton("Chọn vùng dịch…")
@@ -55,6 +57,7 @@ class CapturePreview(QWidget):
         self.note.setAlignment(Qt.AlignCenter)
         self.note.setMaximumWidth(NOTE_WIDTH)
         corner, middle, box = QHBoxLayout(), QHBoxLayout(), QVBoxLayout(self)
+        self._corner, self._box = corner, box
         corner.addStretch(1)
         corner.addWidget(self.region_button)
         middle.addStretch(1)
@@ -95,9 +98,17 @@ class CapturePreview(QWidget):
         self._regions = list(regions)
         self.update()
 
-    def set_state(self, state: str, reason: str = "") -> None:
-        """`state`: MainWindowState.source_state; `reason`: why the source cannot be read now ("": it can)."""
-        self._state, self._reason = state, reason
+    def set_state(self, state: str, reason: str = "", needs_region: bool = False) -> None:
+        """`state`: MainWindowState.source_state; `reason`: why the source cannot be read now ("": it can);
+        `needs_region`: one is to be translated, and none is chosen: the picture invites to do so."""
+        if needs_region != self._needs_region:
+            self._corner.removeWidget(self.region_button)
+            self._box.removeWidget(self.region_button)
+            if needs_region:  # under the note
+                self._box.insertWidget(self._box.indexOf(self.source_button), self.region_button, 0, Qt.AlignHCenter)
+            else:
+                self._corner.addWidget(self.region_button)
+        self._state, self._reason, self._needs_region = state, reason, needs_region
         self._show_notes()
 
     def picture(self) -> Image.Image | None:
@@ -114,7 +125,7 @@ class CapturePreview(QWidget):
         if self._image is None:
             text = trouble or WAITING
         else:
-            text = f"{trouble} {LAST_PICTURE}" if trouble else ""
+            text = f"{trouble} {LAST_PICTURE}" if trouble else NO_REGION if self._needs_region else ""
         self.note.setText(text)
         self.note.setVisible(bool(text))
         self.setAccessibleDescription(text)

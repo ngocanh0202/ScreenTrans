@@ -285,6 +285,7 @@ def _style_dialog(dialog: QDialog) -> None:
 
 
 READABLE = ("ready", "waiting")
+MAX_TILES = 6  # sources offered on the home page
 
 
 class SelectedCapture(QObject):
@@ -310,6 +311,9 @@ class SelectedCapture(QObject):
         self._loading = False
         self._reading = 0          # capture reads in flight (poll and read_once share it)
         self._once_request = 0
+        self._tiles = None         # (kind, known, done) of the sources the home page wants to offer
+        self._tiles_run = 0        # raised by whatever ends a running list of them
+        self._listing = False
         self.can_read = lambda source: True
         self._fresh_after = 0.0
         self._poll = QTimer(self)
@@ -318,17 +322,17 @@ class SelectedCapture(QObject):
 
     def require(self, scope, parent, done) -> None:
         if self.source is None or self.status == "expired":
-            self.choose_source(parent, scope, done)
+            self.choose_source(parent, lambda: self.require(scope, parent, done))
         elif scope == "region" and not self.regions:
             self.choose_region(parent, done=done)
         else:
             self._set_scope(scope)
             done()
 
-    def choose_source(self, parent, scope=None, done=None) -> None:
+    def choose_source(self, parent, done=None) -> None:
         if self._loading or self.dialog:
             return
-        scope = scope or self.scope
+        self._tiles_run += 1  # the picker lists the sources itself, and with that the older tokens are gone
         picker = SourcePicker(parent)
         self.dialog = picker
         latest_preview = None
@@ -367,7 +371,9 @@ class SelectedCapture(QObject):
             candidate = picker.selection() if result == QDialog.Accepted else None
             picker.deleteLater()
             if candidate is not None:
-                self._open_candidate(candidate, scope, parent, done)
+                self.use(candidate, done)
+            else:
+                self._list_tiles()
 
         picker.refresh_requested.connect(refresh)
         picker.preview_requested.connect(preview)
@@ -376,11 +382,15 @@ class SelectedCapture(QObject):
         picker.open()
         refresh()
 
-    def _open_candidate(self, candidate, scope, parent, done) -> None:
+    def use(self, candidate, done=None) -> None:
+        """Open this source and take it at once: the scope stays, a region is chosen later."""
+        if self._loading or self.dialog:
+            return
         self._loading = True
+        self._tiles_run += 1
 
         def load():
-            source = replace(candidate, source_id=self.backend.open(candidate.source_id))
+            source = replace(candidate, source_id=self._open(candidate))
             try:
                 status, frame = self.backend.read(source.source_id, wait=1.6)
                 if frame is None:
@@ -394,15 +404,74 @@ class SelectedCapture(QObject):
             self._loading = False
             if error:
                 self.message.emit(str(error))
+                self._list_tiles()
                 return
+            self._tiles = None
             source, status, frame = result
-            if scope == "region":
-                self._pick_region(frame, parent, lambda region: self._commit(
-                    source, status, frame, scope, region, done) if region else self._close(source))
-            else:
-                self._commit(source, status, frame, scope, None, done)
+            self._commit(source, status, frame, self.scope, None, done)
 
         self.tasks.submit(load, loaded)
+
+    def _open(self, candidate) -> str:
+        """The backend forgets a list after two minutes, or once there is a newer one: look for the source again."""
+        try:
+            return self.backend.open(candidate.source_id)
+        except Exception:
+            same = next((s for s in self.backend.list_sources()
+                         if replace(s, source_id=candidate.source_id) == candidate), None)
+            if same is None:
+                raise
+            return self.backend.open(same.source_id)
+
+    # ---- the sources offered on the home page ----------------------------------------------------------------------
+    def list_tiles(self, kind, known, done) -> None:
+        """Give `done` up to MAX_TILES sources of this kind, those of the apps in `known` first, as (source, picture)
+        pairs: at once without pictures, then again with each picture that arrives. A newer call replaces this one, and
+        waits until what runs now is over. While a source is chosen nothing is listed; if none was, it starts again."""
+        self._tiles = kind, known, done
+        self._tiles_run += 1
+        self._list_tiles()
+
+    def stop_tiles(self) -> None:
+        """Nobody looks at them any more."""
+        self._tiles = None
+        self._tiles_run += 1
+
+    def _list_tiles(self) -> None:
+        if self._tiles is None or self._listing or self._loading or self.dialog:
+            return
+        kind, known, done = self._tiles
+        run, tiles = self._tiles_run, []
+        fetch = getattr(self.backend, "preview", None)
+        self._listing = True
+
+        def listed(sources, error):
+            if run == self._tiles_run:
+                if error:
+                    self.message.emit(str(error))
+                offered = sorted((s for s in sources or [] if s.kind == kind), key=lambda s: s.app_id not in known)
+                tiles.extend((source, None) for source in offered[:MAX_TILES])
+                done(list(tiles))
+            next_picture(0)
+
+        def next_picture(index):
+            """One at a time, so that a click on a tile waits for no more than one of them."""
+            if run != self._tiles_run:
+                self._listing = False
+                self._list_tiles()
+            elif index == len(tiles) or fetch is None:
+                self._listing = False
+            else:
+                source = tiles[index][0]
+                self.tasks.submit(lambda: fetch(source.source_id), lambda image, _: arrived(index, image))
+
+        def arrived(index, image):
+            if run == self._tiles_run and image is not None:
+                tiles[index] = tiles[index][0], image
+                done(list(tiles))
+            next_picture(index + 1)
+
+        self.tasks.submit(self.backend.list_sources, listed)
 
     def _commit(self, source, status, frame, scope, region, done) -> None:
         previous = self.source
@@ -422,7 +491,7 @@ class SelectedCapture(QObject):
         if self._loading or self.dialog:
             return
         if self.source is None or self.status == "expired":
-            self.choose_source(parent, "region", done)
+            self.choose_source(parent, lambda: self.choose_region(parent, done=done))
             return
         selected = self.source
         self._loading = True
@@ -571,6 +640,7 @@ class SelectedCapture(QObject):
 
     def shutdown(self) -> None:
         self._poll.stop()
+        self.stop_tiles()
         if self.dialog:
             self.dialog.reject()
         self.tasks.shutdown()

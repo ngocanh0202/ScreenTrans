@@ -160,8 +160,9 @@ def test_main_window_buttons_all_have_icons(qtbot):
     qtbot.addWidget(window)
     window.render(STATE)
     home = window.home
-    for button in (home.start_button, home.translate_button, home.live_button, home.retry_button, home.source_button,
-                   home.preview.region_button, home.scale_stepper.up, home.scale_stepper.down, *window.nav.buttons.values()):
+    for button in (home.start_button, home.refresh_button, home.empty.button, home.translate_button, home.live_button,
+                   home.retry_button, home.source_button, home.preview.region_button, home.scale_stepper.up,
+                   home.scale_stepper.down, *window.nav.buttons.values()):
         assert not button.icon().isNull(), button.text()
 
 
@@ -207,7 +208,7 @@ def test_primary_action_buttons_use_a_dark_icon(qtbot):
     window = MainWindow(QIcon(), OCR_OPTIONS)
     qtbot.addWidget(window)
     window.render(STATE)
-    for button in (window.home.start_button, window.home.translate_button):
+    for button in (window.home.empty.button, window.home.translate_button):
         assert _dominant_opaque_colour(_image(button.icon())) == "#121212", button.text()
     dialog = SettingsDialog(SettingsValues(1.0))
     qtbot.addWidget(dialog)
