@@ -8,18 +8,16 @@ from math import ceil
 
 from PIL import Image
 from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QComboBox, QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton,
-                               QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+                               QSizePolicy, QVBoxLayout, QWidget)
 
 from app.config import Overlay as OverlayCfg
 from app.gui.capture_preview import CapturePreview
 from app.gui.icons import outline_icon, tinted_icon
-from app.gui.overlay import FONT
 from app.gui.settings_dialog import OVERLAY_STYLES, SCALES
 from app.gui.source_grid import SourceGrid
 from app.gui.theme import COLORS, SPACE
-from app.gui.widgets import (NAV_WIDTH, ElidedLabel, EmptyState, Segmented, SentenceList, Stepper, TranslatorBadge,
+from app.gui.widgets import (NAV_WIDTH, ElidedLabel, EmptyState, PageArea, Segmented, SentenceList, Stepper, TranslatorBadge,
                              TranslatorPicker, plain_tooltip, wrapped_label)
 from app.gui.widgets import field as form_row
 from app.history import Entry
@@ -123,7 +121,7 @@ class _Guide(QWidget):
             step.set_done(value)
 
 
-class HomePage(QScrollArea):
+class HomePage(PageArea):
     select_source = Signal()              # among all of them, in a dialog
     use_source = Signal(object)           # CaptureSource: one of the tiles was chosen
     refresh_sources = Signal()            # list the sources of kind_choice (again)
@@ -139,21 +137,10 @@ class HomePage(QScrollArea):
     scale_changed = Signal(float)
     in_sight = Signal(bool)               # this page is shown in a visible window, or no longer
 
-    main: QWidget | None = None  # QScrollArea filters events from its first line on, before the parts are there
+    main: QWidget | None = None  # a scroll area filters events from its first line on, before the parts are there
 
     def __init__(self, ocr_options: list[tuple[str, str, bool]], overlay: OverlayCfg | None = None, parent=None):
         super().__init__(parent)
-        self.setFont(QFont(FONT, 10))
-        self.setWidgetResizable(True)
-        self.setFrameShape(QFrame.NoFrame)
-        self.setFocusPolicy(Qt.NoFocus)  # only what can be used is a Tab stop
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # everything shrinks to the window width
-        # Always there: the height of the picture follows the width of the page, so a bar that comes and goes with the
-        # height of the page would send both round in circles
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
-        bar = self.verticalScrollBar()
-        bar.rangeChanged.connect(lambda low, high: bar.setEnabled(high > low))  # disabled: not drawn
-        bar.setEnabled(False)
         self._fitting = False
         self._beside: bool | None = None
         self.preview = CapturePreview(overlay or OverlayCfg())
@@ -174,8 +161,6 @@ class HomePage(QScrollArea):
         self.setWidget(content)
         self._arrange(True)
         self.main.installEventFilter(self)
-        for part in content.findChildren(QWidget):  # under a stylesheet a widget that is styled again (_restyle) or
-            part.setFont(self.font())               # moves (_arrange) loses a font it only inherited
 
     def _build_main(self) -> QWidget:
         """Header, picture of the source, main actions, recent sentences."""

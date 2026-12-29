@@ -9,16 +9,15 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QIcon
-from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QFrame, QHBoxLayout, QLineEdit, QMainWindow,
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QHBoxLayout, QLineEdit, QMainWindow,
                                QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from app.config import Overlay as OverlayCfg
 from app.gui.home_page import HomePage, MainWindowState
 from app.gui.icons import outline_icon
-from app.gui.overlay import FONT
 from app.gui.settings_dialog import FILE as SETTINGS_FILE, save_settings
-from app.gui.theme import NAV, SPACE
-from app.gui.widgets import ElidedLabel, NavRail, stylesheet
+from app.gui.theme import FONT, FONT_POINTS, NAV, SPACE
+from app.gui.widgets import ElidedLabel, NavRail, PageArea, stylesheet
 from app.gui.win32 import exclude_from_capture
 
 FIRST_SIZE = QSize(1120, 720)  # logical pixels, like every size here: Qt applies the screen's scaling
@@ -58,7 +57,7 @@ class MainWindow(QMainWindow):
         self._visible = False
         self.setWindowTitle("ScreenTrans")
         self.setWindowIcon(icon)
-        self.setFont(QFont(FONT, 10))
+        self.setFont(QFont(FONT, FONT_POINTS))
         self._data_dir = data_dir                # where settings.json keeps the window's size; None: not kept
         self.setMinimumSize(SMALLEST_SIZE)
         self.resize((self.load_window_size() or FIRST_SIZE).expandedTo(SMALLEST_SIZE))
@@ -304,10 +303,8 @@ class MainWindow(QMainWindow):
         header.addWidget(back)
         header.addWidget(heading, 1)
         box.addLayout(header)
-        area = QScrollArea()
-        area.setWidgetResizable(True)
-        area.setFrameShape(QFrame.NoFrame)
-        area.setWidget(page)
+        area = PageArea(page)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)  # some dialogs are wider than the smallest window
         box.addWidget(area, 1)
         container.page = page
         page.finished.connect(lambda result, c=container: self._page_finished(c, result, on_finished))

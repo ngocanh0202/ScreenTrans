@@ -7,15 +7,15 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from PySide6.QtCore import QModelIndex, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QScrollArea,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QVBoxLayout,
+                               QWidget)
 
 from app.cache import normalize
 from app.gui.correct_dialog import TermEditor
 from app.gui.icons import outline_icon
 from app.gui.leave_guard import LeaveGuard
 from app.gui.theme import SPACE
-from app.gui.widgets import EmptyState, OpenedSelect, SentenceList, field, same_sentence, wrapped_label
+from app.gui.widgets import EmptyState, OpenedSelect, PageArea, SentenceList, field, same_sentence, wrapped_label
 from app.history import Entry, HistoryStore
 
 SIDE_WIDTH = 320
@@ -121,12 +121,7 @@ class HistoryPage(QWidget):
                        self._terms_heading, self.terms):
             box.addWidget(widget)
         box.addStretch(1)
-        self.side_area = QScrollArea()
-        self.side_area.setWidgetResizable(True)
-        self.side_area.setFrameShape(QFrame.NoFrame)
-        self.side_area.setFocusPolicy(Qt.NoFocus)  # only what can be used is a Tab stop
-        self.side_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.side_area.setWidget(content)
+        self.side_area = PageArea(content)
         outer = QVBoxLayout(side)
         outer.setContentsMargins(1, 0, 0, 0)  # its line at the left stays free
         outer.addWidget(self.choose_hint, 0, Qt.AlignTop)

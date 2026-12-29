@@ -31,7 +31,7 @@ ITEMS = [CatalogItem("local", "m", "offline", "m", "installed", "Đã tải · �
 GAMES = [("lantern.exe", "Lantern Road"), ("ash.exe", "Ashfall Keep")]
 SIGNALS = ("scale_changed", "opacity_changed", "style_changed", "long_text_changed", "ocr_changed", "ocr_scale_changed",
            "floating_button_changed", "translator_chosen", "save_history_changed", "save_pairs_changed", "credentials_saved",
-           "clear_history", "open_data_dir", "update_clicked", "quit_requested", "read_again")
+           "clear_history", "clear_again", "open_data_dir", "update_clicked", "quit_requested", "read_again")
 
 
 @pytest.fixture(autouse=True)
@@ -405,8 +405,11 @@ def test_defaults_are_not_shown_as_the_games_own_settings(qtbot, group):
     assert page.scale.isVisible() == (group == "display")  # what is not of the game goes on working
     notice = page.unread[group]
     assert notice.isVisible() and "Chưa đọc được" in notice.text.text()
-    notice.button.click()
-    assert page.asked == [("read_again",)]
+    first = notice.text.text()
+    notice.button.click()  # and it still cannot be read
+    assert page.asked == [("read_again",)] and "Vẫn chưa đọc được" in notice.text.text()
+    page.render(page._values, "Ashfall Keep")  # another game, for which nobody tried yet
+    assert notice.text.text() == first
     page.render(V, "Lantern Road")
     assert all(w.isVisible() for w in own[group]) and not notice.isVisible()
 
@@ -432,15 +435,30 @@ def test_the_data_group_says_what_stays(qtbot):
     assert text in [w.text() for w in page.findChildren(QLabel) if w.isVisible()]
 
 
-@pytest.mark.parametrize("pending", [False, True])
+@pytest.mark.parametrize("pending", ["", "Ashfall Keep"])
 def test_the_page_says_whether_the_history_is_off_the_disk(qtbot, pending):
-    page = _page(qtbot, group="data")
-    page.clear_all.click()
+    left = [pending]
+    page = _page(qtbot, group="data", pending_clears=lambda: left[0])
+    _choose(page.history_game, "ash.exe")
+    page.clear_game.click()
     _answer(page, "Xóa")
+    page.show_group("ocr"), page.show_group("data")
+    assert page.clear_note.text() == "Đang xóa…" and not page.clear_again_button.isVisible()
     assert not page.clear_all.isEnabled() and not page.clear_game.isEnabled()
-    page.history_cleared(pending)
-    assert page.clear_all.isEnabled()
-    assert ("chưa xóa được" in page.clear_note.text()) == pending and page.clear_note.isVisible()
+    page.history_cleared()
+    assert page.clear_all.isEnabled() and "Ashfall Keep" in page.clear_note.text() and page.clear_note.isVisible()
+    assert ("chưa xóa được" in page.clear_note.text()) == page.clear_again_button.isVisible() == bool(pending)
+    page.show_group("ocr"), page.show_group("data")
+    assert page.clear_note.isVisible() == bool(pending)  # what was done is old; what is left still holds
+    left[0] = ""  # reached the disk meanwhile
+    page.show_group("ocr"), page.show_group("data")
+    assert not page.clear_note.isVisible() and not page.clear_again_button.isVisible()
+
+
+def test_trying_a_deletion_again_deletes_nothing_else(qtbot):
+    page = _page(qtbot, group="data", pending_clears=lambda: "Ashfall Keep")
+    page.clear_again_button.click()
+    assert page.asked == [("clear_again",)] and not page.clear_all.isEnabled()
 
 
 # ==== in the app ==========================================================================================================
@@ -596,8 +614,7 @@ def test_a_settings_file_that_cannot_be_read_is_not_saved_over(qtbot, tmp_path, 
     app.notify = said.append
     page = _open(app, "display")
     changes = (lambda: page.scale.up.click(), lambda: page.opacity.down.click(), lambda: _choose(page.long_text, "shrink"),
-               lambda: page.floating_button.click(), lambda: _choose(page.ocr_scale, 2.0), lambda: page.save_history.click(),
-               lambda: page.save_pairs.click())
+               lambda: page.floating_button.click(), lambda: _choose(page.ocr_scale, 2.0))
     with monkeypatch.context() as held:
         _hold(held, tmp_path / "settings.json")
         for number, change in enumerate(changes, 1):
@@ -606,10 +623,33 @@ def test_a_settings_file_that_cannot_be_read_is_not_saved_over(qtbot, tmp_path, 
     assert (tmp_path / "settings.json").read_bytes() == before
     c = app.config
     assert (c.overlay.text_scale, c.overlay.opacity, c.overlay.long_text, c.ocr.upscale) == (0.8, 0.94, "grow", 0.0)
-    assert c.floating_button and c.logging.save_history and c.logging.save_pairs
+    assert c.floating_button
     assert (page.scale.label.text(), page.opacity.label.text()) == ("80%", "94%")  # the true values again
     assert page.long_text.currentData() == "grow" and page.ocr_scale.currentData() == 0.0
-    assert page.floating_button.isChecked() and page.save_history.isChecked() and page.save_pairs.isChecked()
+    assert page.floating_button.isChecked()
+
+
+@pytest.mark.parametrize("key, name", [("save_history", "Lưu lịch sử"), ("save_pairs", "Ghi dữ liệu dịch")])
+def test_nothing_more_is_kept_when_off_cannot_be_saved(qtbot, tmp_path, monkeypatch, key, name):
+    app, worker, *_ = _played(qtbot, tmp_path)
+    pairs, said = [], []
+    worker.set_save_pairs, app.notify = pairs.append, said.append
+    page = _open(app, "data")
+    box = getattr(page, key)
+    assert not page.session_note.isVisible()
+    with monkeypatch.context() as held:
+        held.setattr("os.replace", _refuse)
+        box.click()
+        assert not box.isChecked() and getattr(app.config.logging, key) is False and len(said) == 1 and name in said[0]
+        assert app.history._enabled == (key != "save_history") and pairs == ([False] if key == "save_pairs" else [])
+        assert page.session_note.isVisible() and name in page.session_note.text() and "lại bật" in page.session_note.text()
+        box.click()  # on again: it cannot be saved, so it stays off
+        assert not box.isChecked() and getattr(app.config.logging, key) is False and "Không lưu được" in said[1]
+        assert page.session_note.isVisible()
+    box.click()
+    assert box.isChecked() and not page.session_note.isVisible()
+    box.click()
+    assert _file(tmp_path)[key] is False and not page.session_note.isVisible() and len(said) == 2
 
 
 def test_a_broken_settings_file_is_kept_beside_the_new_one(tmp_path):
@@ -795,23 +835,33 @@ def test_deleting_the_history_deletes_only_that(qtbot, tmp_path):
     assert app.window.home.recent_list.entries() == []
 
 
-def test_a_history_file_that_cannot_be_deleted_is_told(qtbot, tmp_path, monkeypatch):
+def test_a_history_file_that_cannot_be_deleted_is_told_and_tried_again(qtbot, tmp_path, monkeypatch):
     app, *_ = _played(qtbot, tmp_path)
     said = []
     app.notify = said.append
-    _add(app.history, ("Hello.", "Xin chào."), game="game.exe")
+    for game_id in ("game.exe", "ash.exe"):
+        _add(app.history, ("Hello.", "Xin chào."), game=game_id)
     app.history.flush()
     page = _open(app, "data")
+    _choose(page.history_game, "ash.exe")
     with monkeypatch.context() as held:
         held.setattr("app.history._replace", _refuse)
-        page.clear_all.click()
+        page.clear_game.click()
         _answer(page, "Xóa")
         qtbot.waitUntil(page.clear_all.isEnabled)
-    assert "chưa xóa được" in page.clear_note.text() and len(said) == 1 and app.history.entries("game.exe") == []
-    page.clear_all.click()  # again, now that it can be done
-    _answer(page, "Xóa")
+        for number in (1, 2):
+            assert "chưa xóa được" in page.clear_note.text() and "ash.exe" in page.clear_note.text()
+            assert len(said) == number and "ash.exe" in said[-1]
+            if number == 1:
+                page.clear_again_button.click()  # still in the way
+                qtbot.waitUntil(page.clear_all.isEnabled)
+    assert page.history_game.currentData() == "game.exe"  # the next one stands there now
+    page.clear_again_button.click()
     qtbot.waitUntil(page.clear_all.isEnabled)
-    assert "chưa xóa được" not in page.clear_note.text() and list((tmp_path / "history").iterdir()) == []
+    assert "Đã xóa" in page.clear_note.text() and "ash.exe" in page.clear_note.text() and len(said) == 2
+    assert not page.clear_again_button.isVisible()
+    assert [p.name for p in (tmp_path / "history").iterdir()] == ["game.exe.jsonl"]
+    assert [e.source for e in app.history.entries("game.exe")] == ["Hello."]
 
 
 # ---- quitting

@@ -553,6 +553,18 @@ def test_clear_all_is_tried_again_when_the_folder_cannot_be_listed(open_store, t
     assert _sources(open_store()) == ["New."]
 
 
+def test_it_knows_which_games_deletion_is_not_on_the_disk(open_store, monkeypatch):
+    _seed(open_store, GAME, "other.exe")
+    store = open_store()
+    with monkeypatch.context() as m:
+        m.setattr(history, "_replace", _fail)
+        store.clear(GAME)
+        store.flush()
+    assert store.clear_pending() and store.clear_pending(GAME) and not store.clear_pending("other.exe")
+    store.flush()
+    assert not store.clear_pending(GAME) and _sources(store, "other.exe") == ["Old."]
+
+
 def test_close_tries_a_failed_clear_once_more(open_store, tmp_path, monkeypatch):
     _seed(open_store, GAME)
     store = open_store()

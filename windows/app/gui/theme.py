@@ -19,6 +19,7 @@ COLORS = {
     "error": "#D32F2F",
 }
 
+FONT, FONT_POINTS = "Segoe UI", 10
 TYPE = {"title": 20, "section": 14, "body": 13, "caption": 12}
 SPACE = {"xs": 4, "s": 8, "m": 12, "l": 16, "xl": 24}
 RADIUS = {"control": 8, "panel": 10}

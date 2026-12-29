@@ -128,7 +128,7 @@ class TrayApp(QObject):
     download_progress = Signal(str, int)  # "<provider>/<model>", percent
     download_done = Signal(str, str)      # "<provider>/<model>", error ("" = ok)
     history_changed = Signal(str)         # game id: sentences of that game were added or corrected
-    history_cleared = Signal(bool)        # a deletion was tried; whether some of it is still on the disk
+    history_cleared = Signal()            # a deletion was tried: _pending_clears() tells what is still on the disk
 
     def __init__(
         self,
@@ -220,6 +220,8 @@ class TrayApp(QObject):
         # one-shot job -> the game it was sent for, and that game's corrections saved while it runs: its rows come later
         self._one_shots: dict[int, tuple[str, dict[str, str]]] = {}
         self._history_failed = False
+        self._clears: set[str | None] = set()  # games (None: all) whose deletion may still have to reach the disk
+        self._off_until_restart: set[str] = set()  # save_history / save_pairs: off, which could not be saved
         self._subtitle_cache: dict = {}  # game id -> ((mtime, size), app.subtitles.Index | None)
         self._settings_profile = self._profile()  # whose settings the settings page shows
         self._terms_factory = TermsDialog
@@ -2122,14 +2124,24 @@ class TrayApp(QObject):
 
     def set_save_history(self, on: bool) -> None:
         """Off: new sentences stay in memory for this session; what is on the disk stays until the user deletes it."""
-        if self._save_settings(lambda s: s.update(save_history=on)):
+        if self._save_log_choice("save_history", "Lưu lịch sử", on):
             self.config.logging.save_history = on
             self.history.set_enabled(on)
             self.refresh_window()
 
+    def _save_log_choice(self, key: str, name: str, on: bool) -> bool:
+        """Whether the choice holds now. "Off" does at once even if it cannot be saved: the user wants nothing kept."""
+        if self._save_settings(lambda s: s.update({key: on}), tell=on):
+            self._off_until_restart.discard(key)
+            return True
+        if not on:
+            self._off_until_restart.add(key)
+            self.notify(f"Không lưu được cài đặt: “{name}” chỉ tắt đến khi thoát app, mở lại app thì lại bật.")
+        return not on
+
     def set_save_pairs(self, on: bool) -> None:
         """translations.jsonl ("Ghi dữ liệu dịch"), also for a replaced worker that is still finishing a job."""
-        if not self._save_settings(lambda s: s.update(save_pairs=on)):
+        if not self._save_log_choice("save_pairs", "Ghi dữ liệu dịch", on):
             return
         self.config.logging.save_pairs = on
         for worker in [self.worker, *(worker for _, worker in self._retired)]:
@@ -2241,13 +2253,15 @@ class TrayApp(QObject):
                 page.not_saved()
 
         self._settings_page = page = SettingsPage(self._settings_values(self._settings_profile),
-                                                  self._settings_profile.name, self._read_provider_key, games)
+                                                  self._settings_profile.name, self._read_provider_key, games,
+                                                  self._pending_clears)
         for asked, do in ((page.scale_changed, self.set_text_scale), (page.opacity_changed, self.set_opacity),
                           (page.long_text_changed, self.set_long_text), (page.ocr_scale_changed, self.set_ocr_scale),
                           (page.floating_button_changed, self.set_floating_button),
                           (page.save_history_changed, self.set_save_history),
                           (page.save_pairs_changed, self.set_save_pairs), (page.credentials_saved, apply),
-                          (page.clear_history, self.clear_history), (page.open_data_dir, self._open_data_dir),
+                          (page.clear_history, self.clear_history),
+                          (page.clear_again, self._finish_clearing), (page.open_data_dir, self._open_data_dir),
                           (page.update_clicked, self._on_update_clicked), (page.quit_requested, self.quit),
                           (page.read_again, self._render_settings), (page.in_sight, self._render_settings)):
             asked.connect(do)
@@ -2274,7 +2288,8 @@ class TrayApp(QObject):
              "Bật/tắt Live": display_combo(hk.toggle_live), "Sửa bản dịch": display_combo(hk.edit_last)},
             opacity=overlay.opacity, long_text_mode=overlay.long_text, ocr_scale=self.config.ocr.upscale,
             floating_button=self.config.floating_button, save_history=self.config.logging.save_history,
-            save_pairs=self.config.logging.save_pairs, game_read=not p.unread, style=p.style,
+            save_pairs=self.config.logging.save_pairs,
+            off_until_restart=tuple(self._off_until_restart), game_read=not p.unread, style=p.style,
             ocr=self._ocr_choice(p, "one_shot"), live_ocr=self._ocr_choice(p, "live"), llm_notes=p.llm_notes,
             key_provider=provider if kind(provider) == "online" else (*saved_keys, "gemini")[0],
             llm_models=llm["models"], kaggle_url=llm["kaggle_url"], daily_limit=llm["daily_limit"],
@@ -2368,24 +2383,37 @@ class TrayApp(QObject):
     def clear_history(self, game: str | None = None) -> None:
         """Delete the sentences of one game, or of all; whether they are off the disk is told once that is known."""
         games = self.history.games() if game is None else [game]
+        self._clears.add(game)
         self.history.clear(game)
         for cleared in games:
             self.history_changed.emit(cleared)
+        self._finish_clearing()
 
+    def _finish_clearing(self) -> None:
+        """Wait for the disk, which is tried once more where it failed before."""
         def run() -> None:
             self.history.flush()
             try:
-                self.history_cleared.emit(self.history.clear_pending())
+                self.history_cleared.emit()
             except RuntimeError:
                 pass  # the app was closed meanwhile
 
         threading.Thread(target=run, name="history-clear", daemon=True).start()
 
-    @Slot(bool)
-    def _on_history_cleared(self, pending: bool) -> None:
-        self._settings_page.history_cleared(pending)
+    def _pending_clears(self) -> str:
+        """The names of the games whose deleted sentences are still on the disk."""
+        self._clears = {game for game in self._clears if self.history.clear_pending(game)}
+        if None in self._clears:
+            return "mọi game"
+        profiles = [self._game_profile(game) for game in sorted(self._clears)]
+        return ", ".join(p.name or p.id for p in profiles)
+
+    @Slot()
+    def _on_history_cleared(self) -> None:
+        self._settings_page.history_cleared()
+        pending = self._pending_clears()
         if pending:
-            self.notify("Chưa xóa được file lịch sử trên máy. Hãy thử xóa lại.")
+            self.notify(f"Chưa xóa được file lịch sử của {pending} trên máy. Vào Cài đặt → Dữ liệu để thử lại.")
 
     def _forget_in_use(self) -> None:
         self._ocr_used = {mode: "" for mode in MODES}

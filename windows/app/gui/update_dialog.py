@@ -27,7 +27,7 @@ class UpdateDialog(QDialog):
         layout.setSpacing(12)
 
         title = QLabel("Có bản cập nhật mới")
-        title.setFont(QFont(FONT, 13, QFont.Bold))
+        title.setObjectName("title")
         layout.addWidget(title)
 
         info = QLabel(f"Phiên bản <b>{version}</b> trên GitHub.<br>"

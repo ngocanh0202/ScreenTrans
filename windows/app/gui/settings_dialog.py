@@ -30,6 +30,7 @@ class SettingsValues:
     floating_button: bool = True  # show a small floating button when the window is hidden
     save_history: bool = True
     save_pairs: bool = True  # translations.jsonl
+    off_until_restart: tuple[str, ...] = ()  # those of the two that are off, which could not be saved
     # ---- of the current game
     game_read: bool = True  # False: its settings could not be read, these are only defaults
     style: str | None = None

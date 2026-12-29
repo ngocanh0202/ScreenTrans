@@ -7,13 +7,12 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollA
 
 from app.config import Overlay as OverlayCfg
 from app.gui.icons import outline_icon
-from app.gui.theme import COLORS
+from app.gui.theme import COLORS, FONT
 from app.gui.win32 import exclude_from_capture
 from app.pipeline import Segment
 
 GAP = 6
 MIN_WIDTH = 420
-FONT = "Segoe UI"
 
 
 def background(opacity: float) -> QColor:

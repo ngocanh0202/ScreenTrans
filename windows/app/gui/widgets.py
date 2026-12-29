@@ -5,14 +5,14 @@ from string import Template
 
 from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QTextLayout, QTextOption
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QLabel, QListView, QPushButton, QSizePolicy,
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QLabel, QListView, QPushButton, QScrollArea, QSizePolicy,
                                QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
 
 from app.cache import normalize
 from app.gui.icons import ASSETS, outline_icon, tinted_icon
 from app.gui.model_choices import add_status_item, set_status_item
 from app.gui.settings_dialog import nearest
-from app.gui.theme import COLORS, RADIUS, SPACE, TYPE
+from app.gui.theme import COLORS, FONT, FONT_POINTS, RADIUS, SPACE, TYPE
 from app.history import Entry
 from app.translate.catalog import CatalogItem
 from app.translate.providers import NAMES, TranslatorStatus
@@ -679,7 +679,29 @@ class EmptyState(QWidget):
         self.button.setVisible(bool(action))
 
 
+class PageArea(QScrollArea):
+    """What a page of the window scrolls in. Its bar always has its place and is drawn only when there is something to
+    scroll: heights that follow the width (a picture, wrapped text) and a bar that comes and goes with the height would
+    send each other round in circles. Nothing is wider than the page."""
+
+    def __init__(self, content: QWidget | None = None, parent=None):
+        super().__init__(parent)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setFocusPolicy(Qt.NoFocus)  # only what can be used is a Tab stop
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
+        bar = self.verticalScrollBar()
+        bar.rangeChanged.connect(lambda low, high: bar.setEnabled(high > low))  # disabled: not drawn
+        bar.setEnabled(False)
+        if content is not None:
+            self.setWidget(content)
+
+
+# The typeface is a rule of its own: under a stylesheet a widget that joins the window later, moves or is styled again
+# loses a font it only inherits.
 _STYLE = Template("""
+    QWidget { font-family: "$font"; font-size: ${points}pt; }
     QMainWindow, QScrollArea, QWidget#content { background: $bg_page; color: $text_primary; }
     QFrame#card { background: transparent; border: 0; border-top: 1px solid $border; }
     QFrame#card[row="true"] { border-top: 0; border-bottom: 1px solid $border; }
@@ -787,4 +809,4 @@ _STYLE = Template("""
 def stylesheet() -> str:
     """The dark theme of the main window and of our own dialogs."""
     return _STYLE.substitute(COLORS, arrow=(ASSETS / "expand_more.svg").as_posix(),
-                             check=(ASSETS / "check.svg").as_posix(), **TYPE, **SPACE, **RADIUS)
+                             check=(ASSETS / "check.svg").as_posix(), font=FONT, points=FONT_POINTS, **TYPE, **SPACE, **RADIUS)

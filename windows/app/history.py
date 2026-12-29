@@ -231,10 +231,11 @@ class HistoryStore:
                 f.forget.add(game)
             self._schedule(f)
 
-    def clear_pending(self) -> bool:
-        """True while a deletion has not reached the disk; after flush() that means it failed."""
+    def clear_pending(self, game: str | None = None) -> bool:
+        """True while a deletion (of this game; None: any) has not reached the disk; after flush() that means it failed."""
         with self._cond:
-            return self._clear_all or any(f.clears != f.cleared for f in self._files.values())
+            return self._clear_all or any(f.clears != f.cleared for f in self._files.values()
+                                          if game is None or self._belongs(game, f.path))
 
     def set_enabled(self, on: bool) -> None:
         with self._cond:

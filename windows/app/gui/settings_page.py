@@ -11,8 +11,8 @@ from dataclasses import replace
 from PIL import Image
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPolygonF
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-                               QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QStackedWidget,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+                               QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox, QStackedWidget,
                                QVBoxLayout, QWidget)
 
 from app.build_info import BUILD_VERSION
@@ -25,8 +25,8 @@ from app.gui.settings_dialog import (KEY_PROVIDERS, LONG_TEXT_MODES, OPACITIES, 
                                      nearest)
 from app.gui.theme import COLORS, SETTINGS_GROUPS, SPACE
 from app.gui.translation_layout import font_at
-from app.gui.widgets import (NAV_ICON_SIZE, NavRail, OpenedSelect, Stepper, TranslatorPicker, field, plain_tooltip,
-                             wrapped_label)
+from app.gui.widgets import (NAV_ICON_SIZE, NavRail, OpenedSelect, PageArea, Stepper, TranslatorPicker, field,
+                             plain_tooltip, wrapped_label)
 from app.pipeline import Segment
 from app.translate.providers import NAMES
 from app.translate.remote import DEFAULT_MODELS, SUGGESTED_MODELS
@@ -44,8 +44,8 @@ SCENE_LINE = 34  # height of a line of text in the scene
 SAVED = "Đã lưu."
 NOT_SAVED = "Không lưu được. Nội dung vẫn còn ở đây, hãy thử lại."
 ONLY_HISTORY = "Xóa Lịch sử không xóa dữ liệu dịch (translations.jsonl), bộ nhớ đệm và ngữ cảnh của mô hình qua mạng."
-STILL_ON_DISK = ("Lịch sử không còn hiện trong app, nhưng chưa xóa được file trên máy. Hãy bấm xóa lại; "
-                 "app cũng tự thử lại khi thoát.")
+STILL_ON_DISK = ("Lịch sử của {} không còn hiện trong app, nhưng chưa xóa được file trên máy. "
+                 "App cũng tự thử lại khi thoát.")
 
 
 def sample_scene() -> tuple[Image.Image, list[Segment]]:
@@ -159,10 +159,13 @@ class _SaveRow(QWidget):
 class _Unread(QWidget):
     """In place of the game's own settings while they cannot be read: defaults would look like them."""
 
+    FIRST = "Chưa đọc được thiết lập của game này, nên chưa đổi được ở đây."
+    AGAIN = "Vẫn chưa đọc được thiết lập của game này. Hãy thử lại sau."
+
     def __init__(self, again: Callable[[], None]):
         super().__init__()
         self.text = wrapped_label("warning")
-        self.text.setText("Chưa đọc được thiết lập của game này, nên chưa đổi được ở đây.")
+        self.text.setText(self.FIRST)
         self.button = QPushButton("Đọc lại")
         self.button.setIcon(outline_icon("refresh"))
         self.button.clicked.connect(lambda: again())
@@ -188,6 +191,7 @@ class SettingsPage(QWidget):
     # ---- after "Lưu", or a question
     credentials_saved = Signal(object)    # SettingsValues as rendered, with what was typed in one group
     clear_history = Signal(object)        # game id, or None: of every game
+    clear_again = Signal()                # what pending_clears() names: try the disk once more, delete nothing else
     # ----
     open_data_dir = Signal()
     update_clicked = Signal()
@@ -197,12 +201,15 @@ class SettingsPage(QWidget):
     model_test_finished = Signal(str, object)
 
     def __init__(self, values: SettingsValues, game: str, on_read_key: Callable[[str], str] | None = None,
-                 history_games: Callable[[], list[tuple[str, str]]] = list, parent=None):
+                 history_games: Callable[[], list[tuple[str, str]]] = list, pending_clears: Callable[[], str] = str,
+                 parent=None):
         """`game`: the name of the game whose own settings are shown; `on_read_key(provider)`: its saved key;
-        `history_games()`: (id, name) of every game with sentences."""
+        `history_games()`: (id, name) of every game with sentences; `pending_clears()`: the names of those whose deleted
+        sentences are still on the disk."""
         super().__init__(parent)
-        self._values = values
+        self._values, self._game = values, game
         self._read_key, self._history_games = on_read_key or (lambda provider: ""), history_games
+        self._pending_clears, self._clearing = pending_clears, ""  # the latter: whose history is being deleted
         self._refused = False
         self._group = ""
         self._testing = False
@@ -249,7 +256,7 @@ class SettingsPage(QWidget):
         self._open_group(SETTINGS_GROUPS[0][0])
 
     # ---- the groups --------------------------------------------------------------------------------------------------
-    def _group_page(self, title: str) -> tuple[QScrollArea, QVBoxLayout]:
+    def _group_page(self, title: str) -> tuple[PageArea, QVBoxLayout]:
         content, form = QWidget(), QWidget()
         content.setObjectName("content")
         form.setMaximumWidth(CONTENT_WIDTH)
@@ -263,22 +270,22 @@ class SettingsPage(QWidget):
         heading = QLabel(title)
         heading.setObjectName("title")
         box.addWidget(heading)
-        area = QScrollArea()
-        area.setWidgetResizable(True)
-        area.setFrameShape(QFrame.NoFrame)
-        area.setFocusPolicy(Qt.NoFocus)  # only what can be used is a Tab stop
-        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        area.setWidget(content)
-        return area, box
+        return PageArea(content), box
 
     def _game_part(self, group: str, box: QVBoxLayout, *widgets: QWidget) -> None:
         """Settings each game has of its own: says of which one they are."""
         line = wrapped_label("muted")
         self._game_lines.append(line)
-        self.unread[group] = _Unread(self.read_again.emit)
+        self.unread[group] = _Unread(self._read_again)
         self._of_the_game += widgets
         for widget in (line, self.unread[group], *widgets):
             box.addWidget(widget)
+
+    def _read_again(self) -> None:
+        self.read_again.emit()  # the owner renders what it could read
+        if not self._values.game_read:
+            for notice in self.unread.values():
+                notice.text.setText(notice.AGAIN)
 
     @staticmethod
     def _heading(text: str) -> QLabel:
@@ -414,6 +421,7 @@ class SettingsPage(QWidget):
     def _build_data(self, box: QVBoxLayout) -> None:
         self.save_history = self._switch("Lưu lịch sử", self.save_history_changed)
         self.save_pairs = self._switch("Ghi dữ liệu dịch", self.save_pairs_changed)
+        self.session_note = wrapped_label("warning")
         self.history_game = OpenedSelect()
         self.history_game.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.history_game.setMinimumContentsLength(10)
@@ -423,16 +431,17 @@ class SettingsPage(QWidget):
             button.setIcon(outline_icon("delete"))
         self.clear_game.clicked.connect(lambda: self._ask_to_clear(self.history_game.currentData()))
         self.clear_all.clicked.connect(lambda: self._ask_to_clear(None))
-        self.clear_note = wrapped_label("muted")
-        self.clear_note.hide()
+        self.clear_note, self.clear_again_button = wrapped_label("muted"), QPushButton("Thử xóa lại")
+        self.clear_again_button.setIcon(outline_icon("refresh"))
+        self.clear_again_button.clicked.connect(self._clear_again)
         self.folder_button = QPushButton("Mở thư mục dữ liệu")
         self.folder_button.setIcon(outline_icon("folder"))
         self.folder_button.clicked.connect(lambda: self.open_data_dir.emit())
         for widget in (self.save_history, self._note("Câu đã dịch nằm trên máy này và không gửi đi đâu. Khi tắt, câu mới chỉ "
                                                      "giữ đến lúc thoát app; lịch sử cũ còn đến khi bạn xóa."),
                        self.save_pairs, self._note("Ghi câu gốc và bản dịch vào translations.jsonl trong thư mục dữ liệu."),
-                       self._heading("Xóa lịch sử"), field("Game", self.history_game), self.clear_game, self.clear_all,
-                       self.clear_note, self._note(ONLY_HISTORY), self._heading("Thư mục dữ liệu"), self.folder_button):
+                       self.session_note, self._heading("Xóa lịch sử"), field("Game", self.history_game), self.clear_game, self.clear_all,
+                       self.clear_note, self.clear_again_button, self._note(ONLY_HISTORY), self._heading("Thư mục dữ liệu"), self.folder_button):
             box.addWidget(widget)
 
     def _build_update(self, box: QVBoxLayout) -> None:
@@ -464,18 +473,22 @@ class SettingsPage(QWidget):
         if group == "keys":
             self._show_provider(self._values.key_provider)
         elif group == "data":
-            self._show_history_games()
+            self._show_history()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self.in_sight.emit()
-        self._show_history_games()
+        self._show_history()
 
     # ---- showing the values --------------------------------------------------------------------------------------------
     def render(self, values: SettingsValues, game: str) -> None:
         """Show these values, those of `game` among them. What is being typed stays."""
         typed_notes, typed, before = self.notes_unsaved(), self._typed_fields(), self._saved_fields()
         self._values = values
+        if values.game_read or game != self._game:
+            for notice in self.unread.values():
+                notice.text.setText(notice.FIRST)
+        self._game = game
         for line in self._game_lines:
             line.setText(f"Riêng của game: {game}")
             line.setToolTip(plain_tooltip(game))
@@ -498,6 +511,11 @@ class SettingsPage(QWidget):
         self.ocr_scale.show_value(self._ocr_scales[nearest(self._ocr_scales, values.ocr_scale)][0])
         self.save_history.setChecked(values.save_history)
         self.save_pairs.setChecked(values.save_pairs)
+        names = [box.text() for box, name in ((self.save_history, "save_history"), (self.save_pairs, "save_pairs"))
+                 if name in values.off_until_restart]
+        self.session_note.setText(f"Không lưu được lựa chọn tắt {' và '.join(f'“{name}”' for name in names)}: chỉ tắt đến khi "
+                                  "thoát app, mở lại app thì lại bật. Để thử lưu lại, hãy bật rồi tắt lần nữa.")
+        self.session_note.setVisible(bool(names))
         self.usage.setText(f"Đã dùng hôm nay: {values.used_today} ký tự")
         for show, now, old, new in zip((self.model.setCurrentText, self.url.setText, self.limit.setValue), typed, before,
                                        self._saved_fields()):
@@ -724,7 +742,8 @@ class SettingsPage(QWidget):
         self._show_review()
 
     # ---- history -----------------------------------------------------------------------------------------------------------
-    def _show_history_games(self) -> None:
+    def _show_history(self, done: str = "") -> None:
+        """The games with sentences, and what of a deletion is still to be done; `done`: what came of the last one."""
         if self._group != "data":  # listing them reads the disk
             return
         combo, chosen = self.history_game, self.history_game.currentData()
@@ -734,25 +753,31 @@ class SettingsPage(QWidget):
         combo.setCurrentIndex(max(0, combo.findData(chosen)) if combo.count() else -1)
         combo.setPlaceholderText("Chưa có lịch sử")
         combo.setEnabled(combo.count() > 0)
-        self.clear_game.setEnabled(combo.count() > 0 and self.clear_all.isEnabled())
+        pending = "" if self._clearing else self._pending_clears()
+        self.clear_game.setEnabled(combo.count() > 0 and not self._clearing)
+        self.clear_all.setEnabled(not self._clearing)
+        self.clear_again_button.setVisible(bool(pending))
+        note = "Đang xóa…" if self._clearing else STILL_ON_DISK.format(pending) if pending else done
+        self.clear_note.setText(note)
+        self.clear_note.setVisible(bool(note))
 
     def _ask_to_clear(self, game: str | None) -> None:
         of = "mọi game" if game is None else self.history_game.currentText()
 
         def clear() -> None:
-            self.clear_game.setEnabled(False)
-            self.clear_all.setEnabled(False)
-            self._tell_cleared("Đang xóa…")
+            self._clearing = of
             self.clear_history.emit(game)
+            self._show_history()
 
         self._confirm("Xóa lịch sử", f"Xóa lịch sử của {of}? Không lấy lại được.", "Xóa", clear)
 
-    def history_cleared(self, pending: bool) -> None:
-        """Answers `clear_history`; `pending`: some of it is still on the disk."""
-        self.clear_all.setEnabled(True)
-        self._show_history_games()
-        self._tell_cleared(STILL_ON_DISK if pending else "Đã xóa.")
+    def _clear_again(self) -> None:
+        self._clearing = self._pending_clears()
+        if self._clearing:
+            self.clear_again.emit()
+        self._show_history()
 
-    def _tell_cleared(self, text: str) -> None:
-        self.clear_note.setText(text)
-        self.clear_note.show()
+    def history_cleared(self) -> None:
+        """Answers `clear_history` and `clear_again`: it was tried, pending_clears() tells what is left."""
+        cleared, self._clearing = self._clearing, ""
+        self._show_history(f"Đã xóa lịch sử của {cleared}.")
