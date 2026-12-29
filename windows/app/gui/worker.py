@@ -25,7 +25,8 @@ class Job:
     origin: tuple[int, int]  # physical top-left of the image on the virtual screen
     images: list | None = None       # live_ocr: one image per watched region
     paragraphs: list | None = None   # live_translate: list of paragraphs per region
-    payload: dict | None = None      # correct: {"corrections": [[src, machine, fixed]], "terms": [[src, target|None]]}
+    payload: dict | None = None      # correct: {"game": id, "corrections": [[src, machine, fixed]],
+                                     # "terms": [[src, target|None]]}
                                      # set_game: {"game": id, "glossaries": [paths], "overrides": {src: fixed},
                                      #  "provider": its translator, "local_model": Marian model ("" = the default):
                                      #  that translator's own, or what works when an online one cannot,
@@ -539,10 +540,12 @@ class TranslationWorker(QObject):
         provider, segments = None, []
         try:
             if job.mode == "correct":
+                game = job.payload.get("game") or self._pipeline.game
                 for src, machine, fixed in job.payload.get("corrections", []):
-                    self._pipeline.correct(src, machine, fixed)
-                for src, target in job.payload.get("terms", []):
-                    self._pipeline.glossary.add_entry(src, target)
+                    self._pipeline.correct(src, machine, fixed, game)
+                if game == self._pipeline.game:  # another one gets them with its next set_game
+                    for src, target in job.payload.get("terms", []):
+                        self._pipeline.glossary.add_entry(src, target)
                 self.job_done.emit(job.id, [])
                 return
             if job.mode == "prepare":

@@ -15,7 +15,7 @@ from typing import Callable
 
 from PySide6.QtCore import QObject, QProcess, QRect, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QGuiApplication, QIcon
-from PySide6.QtWidgets import QApplication, QLabel, QMenu, QSystemTrayIcon, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 from app import factory, loading
 from app.capture import capture_region
@@ -28,7 +28,7 @@ from app.gui.hotkeys import HotkeyManager
 from app.gui.live_overlay import AreaOverlay, DesktopAreaOverlay
 from app.gui.main_window import EXCLUDED, MainWindow
 from app.gui.overlay import ResultOverlay, physical_to_logical, screen_for_physical, source_is_covered
-from app.gui.theme import MENU_STYLE, SPACE
+from app.gui.theme import MENU_STYLE
 from app.gui.selector import RegionSelector
 from app.gui.source_picker import READABLE, SelectedCapture
 from app.gui.win32 import cursor_pos_physical, monitor_rect_at
@@ -36,11 +36,11 @@ from app.gui.worker import SUPERSEDED, Job, start_worker
 from app.live.controller import LiveController
 from app.live.machine import LiveParams
 from app.cache import normalize
-from app.gui.correct_dialog import CorrectDialog
+from app.gui.correct_dialog import Correction
+from app.gui.history_page import HistoryPage
 from app.gui.models_dialog import ModelsDialog
 from app.gui.terms_dialog import TermsDialog
 from app.gui.update_dialog import UpdateDialog
-from app.gui.widgets import ElidedLabel, EmptyState, SentenceList
 from app.gui.settings_dialog import (
     LONG_TEXT_MODES, OPACITIES, SCALES, SettingsDialog, SettingsValues, load_settings, save_settings,
 )
@@ -213,13 +213,12 @@ class TrayApp(QObject):
         self._live_monitor: tuple[int, int, int, int] | None = None
         self._worker_game: str | None = None  # profile whose glossary/overrides the worker uses
         self._select_ctx = None
-        self._last_segments: list = []   # last one-shot result, for "edit the last translation"
+        self._last_segments: list = []   # last one-shot result, drawn again after a correction
         self._last_game: str | None = None  # the game it belongs to
         # one-shot job -> the game it was sent for, and that game's corrections saved while it runs: its rows come later
         self._one_shots: dict[int, tuple[str, dict[str, str]]] = {}
         self._history_failed = False
         self._subtitle_cache: dict = {}  # game id -> ((mtime, size), app.subtitles.Index | None)
-        self._dialog_factory = CorrectDialog
         self._settings_profile = self._profile()  # whose settings the open settings page shows
         self._settings_factory = lambda values: SettingsDialog(
             values, self._settings_profile.name, on_terms=self.edit_terms, on_models=self.open_models,
@@ -339,7 +338,6 @@ class TrayApp(QObject):
         self._recent_timer = QTimer(self, singleShot=True, interval=self.RECENT_AFTER_MS)
         self._recent_timer.timeout.connect(self._refresh_recent)
         self.history_changed.connect(self._on_history_changed)
-        self.window.visibilityChanged.connect(lambda visible: self._refresh_recent())
         self.window.visibilityChanged.connect(self._on_window_visibility_changed)
         self._floating_button: FloatingButton | None = None
         if getattr(self.config, "floating_button", True):
@@ -356,6 +354,7 @@ class TrayApp(QObject):
         if in_sight:
             self._refresh_preview()
             self._preview_timer.start()
+            self._refresh_recent()
             self._drop_seen_message()
             self._list_sources()
         else:
@@ -407,59 +406,46 @@ class TrayApp(QObject):
         return tuple(self.history.entries(self._recent_id)[:RECENT]), shown.name or shown.id
 
     def _on_history_changed(self, game: str) -> None:
-        if game == self._recent_id or not self._recent_id:
+        if self.window.home.isVisible() and (game == self._recent_id or not self._recent_id):
             if not self._recent_timer.isActive():  # not started again: a steady stream must not postpone it
                 self._recent_timer.start()
 
     def _refresh_recent(self) -> None:
-        if self.window.isVisible():  # Live adds sentences all the time: a hidden window catches up when it is shown
+        if self.window.home.isVisible():  # Live adds sentences all the time: a hidden page catches up when it is shown
             has_source = self.selected_capture is not None and self.selected_capture.source is not None
             self.window.home.show_recent(*self._recent(self._window_profile(), has_source), has_source)
 
     def _open_entry(self, entry: Entry) -> None:
-        """A recent sentence was clicked: the history of its game, with that sentence chosen."""
+        """The history of its game, with this sentence chosen."""
         self.window.show_page("history")
-        self._history_id = entry.game
-        self._refresh_history()
-        self._history_list.select(entry)
+        self.window.bring_up()
+        self._history_page.select(entry)
 
     def _build_history(self) -> None:
-        """The history of the current game, read-only for now."""
-        self._history_id = ""  # the game it shows; "": the one of the window
-        self._history_list = SentenceList()
-        self._history_empty = EmptyState("Chưa có câu nào", "Câu đã dịch của game này sẽ hiện ở đây. "
-                                         "Lịch sử chỉ nằm trên máy này.", "Về Trang chính")
-        self._history_empty.clicked.connect(lambda: self.window.show_page("home"))
-        self._history_game = ElidedLabel()
-        self._history_game.setObjectName("muted")
-        title = QLabel("Lịch sử")
-        title.setObjectName("title")
-        page = QWidget()
-        box = QVBoxLayout(page)
-        box.setContentsMargins(SPACE["xl"], SPACE["l"], SPACE["xl"], SPACE["l"])
-        box.setSpacing(SPACE["s"])
-        for widget in (title, self._history_game):
-            box.addWidget(widget)
-        box.addWidget(self._history_list, 1)
-        box.addWidget(self._history_empty, 1)
+        self._history_page = page = HistoryPage(self.history, lambda game: self._game_profile(game).name,
+                                                self._known_terms)
+        page.go_home.connect(lambda: self.window.show_page("home"))
+        page.corrected.connect(lambda game, entry, text: self._apply_corrections(
+            game, [Correction(entry.source, entry.translation, text)], []))
+        page.terms_added.connect(lambda game, terms: self._apply_corrections(game, [], terms))
         self.window.set_page("history", page)
-        self.history_changed.connect(lambda game: self._refresh_history())
-        self.window.visibilityChanged.connect(lambda visible: self._refresh_history())
+        self.history_changed.connect(page.history_changed)
 
-    def _refresh_history(self) -> None:
-        if not self.window.isVisible() or self.window.current_page() != "history":
-            return  # Live adds sentences all the time: only a list somebody sees is worth filling
-        p = self._game_profile(self._history_id) if self._history_id else self._window_profile()
-        entries = self.history.entries(p.id)
-        self._history_game.setText(p.name or p.id)
-        self._history_list.set_entries(entries)
-        self._history_list.setVisible(bool(entries))
-        self._history_empty.setVisible(not entries)
+    def _show_history(self) -> None:
+        """Its menu entry: the current game, unless something is still being typed there."""
+        if not self._history_page.unsaved():
+            self._history_page.show_game(self._played_game())
+
+    def _played_game(self) -> str:
+        """The current game; the one played last while none is known."""
+        game = self._window_profile().id
+        if game == DEFAULT_ID and not self.history.entries(game):
+            return next(iter(self.history.games()), game)
+        return game
 
     def _on_page_requested(self, page: str) -> None:
         """A menu entry was chosen: its page is filled, or (until it has one) its dialog opens."""
-        self._history_id = ""
-        handlers = {"history": self._refresh_history, "terms": self.edit_terms, "subtitles": self.open_subtitles,
+        handlers = {"history": self._show_history, "terms": self.edit_terms, "subtitles": self.open_subtitles,
                     "models": self.open_models, "settings": self.open_window_settings}
         if page in handlers:
             handlers[page]()
@@ -718,7 +704,7 @@ class TrayApp(QObject):
     def _game_profile(self, game: str) -> Profile:
         """The game's profile; the window's own when it is that game (it may not be saved yet)."""
         p = self._window_profile()
-        return p if p.id == game else self.profiles.get_or_default(game)
+        return p if p.id == game else self.profiles.get_or_default(game, "Mặc định" if game == DEFAULT_ID else "")
 
     def select_translator(self, provider: str, model: str = "", game: str = "") -> None:
         """Choose the translator of a game ("" = the one the window shows), for one-shot and Live alike. One that
@@ -774,7 +760,6 @@ class TrayApp(QObject):
         state = self._window_state()
         self.window.render(state)
         self._fill_model_menu(state.translators, state.translator)
-        self._refresh_history()
         for page in self.window.pages():  # a download or a new choice shows there too
             if isinstance(page, ModelsDialog):
                 page.update_catalog()
@@ -1123,7 +1108,6 @@ class TrayApp(QObject):
                 on_accept()
             if on_close is not None:
                 on_close()
-            self._refresh_history()  # it may be the page below, and was not kept up to date behind this one
 
         if isinstance(dialog, QWidget):
             self.window.push_page(dialog, key, title, finished)
@@ -1293,6 +1277,7 @@ class TrayApp(QObject):
         if self._selected_accepts(job_id):
             return
         if job_id == self._fullscreen_job and self.fullscreen_overlay is not None:
+            segment, = self._corrected(self._one_shots.get(job_id), [segment])
             self.fullscreen_overlay.add_segment(segment, self._fullscreen_origin)
             self._last_segments.append(segment)
 
@@ -1351,6 +1336,7 @@ class TrayApp(QObject):
             self._stale_until = None  # what the worker reports from here on is about the current choice
         self._end_download()  # a download this job started (e.g. a local fallback) is over with it
         job = self._one_shots.pop(job_id, None)
+        segments = self._corrected(job, segments)
         if self._selected_accepts(job_id):
             self._finish_selected(segments)
             self._record_one_shot(job, segments)
@@ -1747,7 +1733,7 @@ class TrayApp(QObject):
     def _new_translation_overlay(self, screen, capture_bounds=None, covered=(), *, style_image=None) -> FullscreenOverlay:
         result = FullscreenOverlay(self.config.overlay, QRect(screen.geometry()), screen.devicePixelRatio(),
                                    capture_bounds, covered, style_image=style_image)
-        result.edit_requested.connect(self.edit_last)
+        result.edit_requested.connect(self._edit_segment)
         return result
 
     def translate_fullscreen(self) -> None:
@@ -2468,51 +2454,69 @@ class TrayApp(QObject):
 
     # ---- corrections ------------------------------------------------------------------------------
     def edit_last(self) -> None:
-        live_on = self.live is not None and self.live.running
-        shown = self.live.shown_segments() if live_on else []
-        segments = sentence_segments(shown or self._last_segments)
-        if not [s for s in segments if s.translation]:
+        """The history of the current game, with the newest sentence that can be corrected chosen."""
+        newest = next((e for e in self.history.entries(self._played_game()) if e.kind == "text"), None)
+        if newest is None:
             self.notify("Chưa có bản dịch nào để sửa.")
-            return
-        p_now = self._live_profile() if live_on else self._profile()
-        game = (self._live_game if shown else self._last_game) or p_now.id  # another may be in front when it closes
-        dialog = self._dialog_factory(segments, known=self._known_terms(p_now.id))
-        self._present(dialog, "correct", "Sửa bản dịch", lambda: self._apply_corrections(dialog, live_on, game))
+        else:
+            self._open_entry(newest)
 
-    def _apply_corrections(self, dialog, live_on: bool, game: str) -> None:
-        """`game`: the one the corrected sentences belong to."""
-        fixes, terms = dialog.corrections(), dialog.parsed_terms()
+    def _edit_segment(self, segment) -> None:
+        """"Sửa" on one block of a result: its first sentence, which may not be recorded yet."""
+        said = [segment.passage] if segment.passage is not None else [
+            (s.source, s.translation) for s in sentence_segments([segment]) if s.translation]
+        if not said:
+            self.edit_last()
+            return
+        game = self._last_game or self._played_game()
+        self._open_entry(Entry(time.time(), game, *said[0], kind="subtitle" if segment.passage is not None else "text"))
+
+    @staticmethod
+    def _corrected(job: tuple[str, dict[str, str]] | None, segments: list) -> list:
+        """What a one-shot job translated, with the corrections of its game that were saved while it ran."""
+        return [replace_translation(s, job[1]) for s in segments] if job is not None and job[1] else segments
+
+    def _apply_corrections(self, game: str, fixes: list[Correction], terms: list) -> None:
+        """Save them to the game they belong to, whichever is current now, and draw again what shows them."""
         if not fixes and not terms:
             return
-        p = self._live_profile() if live_on else self._profile()
-        for f in fixes:
-            p.overrides[normalize(f.source)] = f.corrected
-        self.profiles.save(p)
+        p = self._game_profile(game)
+        if fixes:
+            for fix in fixes:
+                p.overrides.pop(normalize(fix.source), None)  # newest last
+                p.overrides[normalize(fix.source)] = fix.corrected
+            self.profiles.save(p)
         if terms:
-            self._save_terms(p.id, terms)
+            self._save_terms(game, terms)
         self.worker.submit(Job(next(self._ids), "correct", None, (0, 0), payload={
-            "corrections": [[f.source, f.machine, f.corrected] for f in fixes],
+            "game": game, "corrections": [[f.source, f.machine, f.corrected] for f in fixes],
             "terms": [[src, target] for src, target in terms]}))
-        fixed = {f.source: f.corrected for f in fixes}
+        fixed = {normalize(f.source): f.corrected for f in fixes}
         self._edit_history(game, fixed)
         for job_game, late in self._one_shots.values():
             if job_game == game:
                 late.update(fixed)
-        if live_on:
-            for src, text in fixed.items():
-                self.live.apply_correction(src, text)
-        preview = self.window.home.preview
-        preview.set_segments([replace_translation(s, fixed) for s in preview.segments()])
-        if fixed and self._last_segments:
+        if self.live is not None and self.live.running and self._live_game == game:
+            for fix in fixes:
+                self.live.apply_correction(fix.source, fix.corrected)
+        if self._window_profile().id == game:
+            preview = self.window.home.preview
+            preview.set_segments([replace_translation(s, fixed) for s in preview.segments()])
+        if fixed and self._last_segments and self._last_game == game:
             self._last_segments = [replace_translation(s, fixed) for s in self._last_segments]
-            if self.region_overlay is not None and self.region_overlay.isVisible():
-                if isinstance(self.region_overlay, FullscreenOverlay):
-                    self.region_overlay.set_segments(self._last_segments, self._region_rect[:2])
-                else:
-                    self.region_overlay.show_segments(self._last_segments, self.config.overlay.show_source)
-                    self._present_region()
-            elif self.fullscreen_overlay is not None and self.fullscreen_overlay.isVisible():
-                self.fullscreen_overlay.set_segments(self._last_segments, self._fullscreen_origin)
+            self._redraw_result(fixed)
+
+    def _redraw_result(self, fixed: dict[str, str]) -> None:
+        for overlay in self._selected_overlays.values():
+            overlay.set_segments([replace_translation(s, fixed) for s in overlay.segments], self._fullscreen_origin)
+        if self.region_overlay is not None and self.region_overlay.isVisible():
+            if isinstance(self.region_overlay, FullscreenOverlay):
+                self.region_overlay.set_segments(self._last_segments, self._region_rect[:2])
+            else:
+                self.region_overlay.show_segments(self._last_segments, self.config.overlay.show_source)
+                self._present_region()
+        elif self.fullscreen_overlay is not None and self.fullscreen_overlay.isVisible():
+            self.fullscreen_overlay.set_segments(self._last_segments, self._fullscreen_origin)
 
     def edit_terms(self) -> None:
         """Cài đặt → Thuật ngữ: the game's own terms, saved to its glossary file and applied at once."""
@@ -2588,14 +2592,15 @@ class TrayApp(QObject):
 
 
 def replace_translation(seg, fixed: dict[str, str]):
-    """A one-shot segment after the user corrected some of its sentences."""
+    """A one-shot segment after the user corrected some of its sentences (`fixed`: by normalized source)."""
     if seg.kind != "text":
         return seg
     if not seg.sentences:  # one sentence as a whole
-        return replace(seg, translation=fixed[seg.source]) if seg.source in fixed else seg
-    if not any(source in fixed for source, _ in seg.sentences):
+        text = fixed.get(normalize(seg.source))
+        return seg if text is None else replace(seg, translation=text)
+    if not any(normalize(source) in fixed for source, _ in seg.sentences):
         return seg
-    sentences = tuple((source, fixed.get(source, text)) for source, text in seg.sentences)
+    sentences = tuple((source, fixed.get(normalize(source), text)) for source, text in seg.sentences)
     return replace(seg, translation=" ".join(text for _, text in sentences), sentences=sentences)
 
 

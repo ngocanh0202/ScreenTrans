@@ -250,6 +250,23 @@ def test_correct_job_overrides_the_next_translation(qtbot, run_worker):
     assert segs[1].translation == "Chào cậu."
 
 
+def test_a_correction_for_another_game_changes_nothing_of_this_one(qtbot, tmp_path):
+    from app.datalog import CorrectionLogger
+
+    log = CorrectionLogger(tmp_path / "corrections.jsonl", True)
+    pipeline = Pipeline(FakeOcr(LINES), FakeTranslator(lambda s: "VI " + s), Glossary([]), TranslationCache(100, None),
+                        game="b.exe", corrections=log)
+    worker = TranslationWorker(lambda progress: pipeline)
+    worker._pipeline = pipeline
+    for game in ("a.exe", "b.exe"):
+        worker._run(Job(1, "correct", None, (0, 0), payload={
+            "game": game, "corrections": [["Hello there.", "x", f"Chào {game}"]], "terms": [[f"Term {game}", None]]}))
+        assert pipeline.overrides == ({} if game == "a.exe" else {"Hello there.": "Chào b.exe"})
+        assert list(pipeline.glossary.terms_in(["Term a.exe", "Term b.exe"])) == ([] if game == "a.exe" else ["Term b.exe"])
+    rows = (tmp_path / "corrections.jsonl").read_text(encoding="utf-8").splitlines()
+    assert ['"game": "a.exe"' in rows[0], '"game": "b.exe"' in rows[1]] == [True, True]  # each under its own game
+
+
 def test_live_translate_does_not_supersede_a_waiting_live_ocr(qtbot, run_worker):
     w, rec = run_worker(delay=0.3)
     qtbot.waitUntil(lambda: w.is_ready, timeout=5000)

@@ -1116,11 +1116,16 @@ def test_without_a_source_the_app_shows_the_last_game(qtbot, tmp_path):
     app.show_window()
     app.window.home.recent_list.activated.emit(state.recent[1])
     assert app.window.current_page() == "history"
-    assert app._history_game.text() == "Lantern Road"  # that sentence's game, although no source is chosen
-    assert app._history_list.view.currentIndex().data(Qt.UserRole) == state.recent[1]
+    page = app._history_page
+    assert page.game_combo.currentText() == "Lantern Road"  # that sentence's game, although no source is chosen
+    assert page.list.view.currentIndex().data(Qt.UserRole) == state.recent[1]
+    assert page.edit.toPlainText() == state.recent[1].translation
     app.window.nav.buttons["home"].click()
     app.window.nav.buttons["history"].click()
-    assert app._history_game.text() == app._window_profile().name  # from the menu: the current game
+    assert page.game_combo.currentText() == "Lantern Road"  # no game is known: the one of "Lần chơi trước"
+    _record(app, app._window_profile().id, "y")
+    app.window.nav.buttons["history"].click()
+    assert page.game_combo.currentText() == app._window_profile().name  # now there is something of the current one
     app.selected_capture.shutdown()
 
 

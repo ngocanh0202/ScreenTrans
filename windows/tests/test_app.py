@@ -1042,89 +1042,6 @@ def test_edit_last_without_results_says_so(qtbot, tmp_path):
     assert app.last_message == "Chưa có bản dịch nào để sửa."
 
 
-def test_edit_last_saves_overrides_terms_and_tells_the_worker(qtbot, tmp_path):
-    import json
-
-    from app.gui.correct_dialog import Correction
-    from app.profiles import ProfileStore
-
-    app, factory, hotkeys, selector, _, _ = _live_app(qtbot, tmp_path, game())
-
-    opened = []
-
-    class FakeDialog:
-        def __init__(self, segments, known=frozenset()):
-            self.segments = segments
-            opened.append(set(known))
-
-        def exec(self):
-            return True
-
-        def corrections(self):
-            return [Correction("Hello.", "Xin chào.", "Chào cậu.")]
-
-        def parsed_terms(self):
-            return [("Arcanist", None)]
-
-    app._dialog_factory = FakeDialog
-    factory.workers[0].ready.emit()
-    hotkeys.triggered.emit("translate_region")
-    selector.selected.emit((10, 10, 200, 100))
-    qtbot.waitUntil(lambda: bool(factory.workers[0].jobs), timeout=2000)
-    job = factory.workers[0].jobs[-1]
-    factory.workers[0].job_done.emit(job.id, SEGS)
-    hotkeys.triggered.emit("edit_last")
-    fix = factory.workers[0].all_jobs[-1]
-    assert fix.mode == "correct" and fix.payload["corrections"] == [["Hello.", "Xin chào.", "Chào cậu."]]
-    assert fix.payload["terms"] == [["Arcanist", None]]
-    assert ProfileStore(tmp_path / "profiles").get("game.exe").overrides == {"Hello.": "Chào cậu."}
-    terms = json.loads((tmp_path / "glossary" / "games" / "game.exe.json").read_text(encoding="utf-8"))
-    assert terms["entries"] == [{"source": "Arcanist", "type": "keep", "case_sensitive": True}]
-    assert "Chào cậu." in app.region_overlay.text()
-    hotkeys.triggered.emit("edit_last")  # opened again: the saved term is known (not suggested again)
-    assert opened[0] == set() and "Arcanist" in opened[-1]
-
-
-def test_edit_last_corrects_one_sentence_of_a_paragraph(qtbot, tmp_path):
-    from app.gui.correct_dialog import Correction
-    from app.profiles import ProfileStore
-
-    app, factory, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
-    offered = []
-
-    class FakeDialog:
-        def __init__(self, segments, known=frozenset()):
-            offered.append([(s.source, s.translation) for s in segments])
-
-        def exec(self):
-            return True
-
-        def corrections(self):
-            return [Correction("Go north.", "Đi bắc.", "Đi về phía bắc.")]
-
-        def parsed_terms(self):
-            return []
-
-    app._dialog_factory = FakeDialog
-    app._last_segments = [Segment("text", "Hello there. Go north.", "Xin chào. Đi bắc.", (0, 0, 10, 10),
-                                  sentences=(("Hello there.", "Xin chào."), ("Go north.", "Đi bắc.")))]
-    hotkeys.triggered.emit("edit_last")
-    assert offered == [[("Hello there.", "Xin chào."), ("Go north.", "Đi bắc.")]]
-    assert ProfileStore(tmp_path / "profiles").get("game.exe").overrides == {"Go north.": "Đi về phía bắc."}
-    shown = app._last_segments[0]
-    assert shown.translation == "Xin chào. Đi về phía bắc." and shown.source == "Hello there. Go north."
-    assert shown.sentences == (("Hello there.", "Xin chào."), ("Go north.", "Đi về phía bắc."))
-
-
-def test_edit_last_with_only_subtitles_and_names_says_so(qtbot, tmp_path):
-    app, _, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
-    app._dialog_factory = lambda *a, **k: pytest.fail("an empty dialog was opened")
-    app._last_segments = [Segment("name", "Keeper", None, (0, 0, 10, 10)),
-                          Segment("text", "A.", "Một.", (0, 0, 10, 10), passage=("A. B.", "Một. Hai."))]
-    hotkeys.triggered.emit("edit_last")
-    assert app.last_message == "Chưa có bản dịch nào để sửa."
-
-
 @pytest.mark.parametrize("style", ["match", "classic"])
 def test_live_uses_the_profile_style(qtbot, tmp_path, style):
     from app.profiles import ProfileStore
@@ -2385,30 +2302,15 @@ def test_live_switching_games_records_each_sentence_for_its_own_game(qtbot, tmp_
     assert [r[0] for r in _rows(app)] == ["Hello."] and [r[0] for r in _rows(app, "other.exe")] == ["Go north."]
 
 
-class _Fixes:
-    """A correction window that is accepted when the test says so."""
-
-    def __init__(self, source, corrected):
-        self.source, self.corrected = source, corrected
-
-    def corrections(self):
-        from app.gui.correct_dialog import Correction
-
-        return [Correction(self.source, "", self.corrected)]
-
-    def parsed_terms(self):
-        return []
+def _correct(app, source, corrected, game_id="game.exe"):
+    """On the history page, as the user does it."""
+    entry = next(e for e in app.history.entries(game_id) if e.source == source)
+    app._open_entry(entry)
+    app._history_page.edit.setPlainText(corrected)
+    app._history_page.save_button.click()
 
 
-def _corrections_window(app, monkeypatch, source, corrected):
-    accepts = []
-    app._dialog_factory = lambda segments, known=frozenset(): _Fixes(source, corrected)
-    monkeypatch.setattr(app, "_present", lambda dialog, key, title, on_accept=None, **kw: accepts.append(on_accept))
-    app.edit_last()
-    return accepts[0]
-
-
-def test_one_shot_correction_changes_the_row_of_its_own_game(qtbot, tmp_path, monkeypatch):
+def test_one_shot_correction_changes_the_row_of_its_own_game(qtbot, tmp_path):
     app, factory, hotkeys, selector, _, fg = _live_app(qtbot, tmp_path, game())
     worker = factory.workers[0]
     worker.ready.emit()
@@ -2416,17 +2318,19 @@ def test_one_shot_correction_changes_the_row_of_its_own_game(qtbot, tmp_path, mo
     app.history.add("other.exe", "Hello.", "Chào.", "", "one_shot")
     job = _region_job(qtbot, worker, hotkeys, selector)
     worker.job_done.emit(job.id, SEGS)
-    fg.game = game(exe="other.exe")  # in front before the window is even opened
+    fg.game = game(exe="other.exe")  # in front before the page is even opened
     app._check_foreground()
-    accept, changed = _corrections_window(app, monkeypatch, "Hello.", "Chào cậu."), []
+    changed = []
     app.history_changed.connect(changed.append)
-    accept()
+    app.region_overlay.edit_requested.emit(SEGS[1])  # "Sửa" on the result
+    app._history_page.edit.setPlainText("Chào cậu.")
+    app._history_page.save_button.click()
     entry, = app.history.entries("game.exe")
     assert (entry.translation, entry.edited) == ("Chào cậu.", True) and changed == ["game.exe"]
     assert _rows(app, "other.exe") == [("Hello.", "Chào.", "text")]
 
 
-def test_live_correction_changes_the_row_of_its_own_game(qtbot, tmp_path, monkeypatch):
+def test_live_correction_changes_the_row_of_its_own_game(qtbot, tmp_path):
     for exe in ("game.exe", "other.exe"):
         _saved(tmp_path, exe=exe, regions=[(0.0, 0.0, 0.5, 0.5)])
     app, factory, hotkeys, _, _, fg = _live_app(qtbot, tmp_path, game())
@@ -2437,16 +2341,17 @@ def test_live_correction_changes_the_row_of_its_own_game(qtbot, tmp_path, monkey
     hotkeys.triggered.emit("toggle_live")
     job, answer = _live_translation(app, worker)
     worker.partial.emit(job.id, answer)
-    accept = _corrections_window(app, monkeypatch, "Hello.", "Chào cậu.")
+    app.edit_last()
+    app._history_page.edit.setPlainText("Chào cậu.")
     fg.game = fg.windows["other.exe"] = game(exe="other.exe")
-    app._check_foreground()  # Live moves on while the window is open
+    app._check_foreground()  # Live moves on while it is typed
     assert app._live_game == "other.exe"
-    accept()
+    app._history_page.save_button.click()
     assert _rows(app) == [("Hello.", "Chào cậu.", "text")] and _rows(app, "other.exe") == [("Hello.", "Chào.", "text")]
 
 
 @pytest.mark.parametrize("known", [False, True])
-def test_a_sentence_corrected_while_the_full_screen_is_still_translating(qtbot, tmp_path, monkeypatch, known):
+def test_a_sentence_corrected_while_the_full_screen_is_still_translating(qtbot, tmp_path, known):
     app, factory, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
     worker = factory.workers[0]
     worker.ready.emit()
@@ -2456,7 +2361,9 @@ def test_a_sentence_corrected_while_the_full_screen_is_still_translating(qtbot, 
     hotkeys.triggered.emit("translate_fullscreen")
     job = worker.jobs[-1]
     worker.segment.emit(job.id, SEGS[1])
-    _corrections_window(app, monkeypatch, "Hello.", "Chào cậu.")()
+    app.fullscreen_overlay.edit_requested.emit(SEGS[1])
+    app._history_page.edit.setPlainText("Chào cậu.")
+    app._history_page.save_button.click()
     worker.job_done.emit(job.id, [SEGS[1], PARAGRAPH])
     rows = {e.source: (e.translation, e.edited) for e in app.history.entries("game.exe")}
     assert rows == {"Hello.": ("Chào cậu.", True), "Hello there.": ("Xin chào.", False), "Go north.": ("Đi bắc.", False)}
@@ -2464,8 +2371,8 @@ def test_a_sentence_corrected_while_the_full_screen_is_still_translating(qtbot, 
 
 @pytest.mark.parametrize("ends", ["done", "failed"])
 @pytest.mark.parametrize("mode", ["region", "selected"])
-def test_a_correction_saved_while_a_job_runs_stays(qtbot, tmp_path, monkeypatch, mode, ends):
-    """The window was opened for an earlier result; the running job still brings the old translation."""
+def test_a_correction_saved_while_a_job_runs_stays(qtbot, tmp_path, mode, ends):
+    """It was made on an earlier result; the running job still brings the old translation."""
     if mode == "selected":
         app, worker, job = _selected_job(qtbot, tmp_path)
     else:
@@ -2475,8 +2382,7 @@ def test_a_correction_saved_while_a_job_runs_stays(qtbot, tmp_path, monkeypatch,
         app._check_foreground()
         job = _region_job(qtbot, worker, hotkeys, selector)
     app.history.add("game.exe", "Hello.", "Xin chào.", "", "one_shot")
-    app._last_segments = [SEGS[1]]
-    _corrections_window(app, monkeypatch, "Hello.", "Chào cậu.")()
+    _correct(app, "Hello.", "Chào cậu.")
     if ends == "done":
         worker.job_done.emit(job.id, SEGS)
     else:
@@ -2522,7 +2428,9 @@ def test_history_failure_never_breaks_a_translation_or_leaks_text(qtbot, tmp_pat
     job = _region_job(qtbot, worker, hotkeys, selector)
     worker.job_done.emit(job.id, SEGS)
     assert "Xin chào." in app.region_overlay.text()
-    _corrections_window(app, monkeypatch, "Hello.", "Chào cậu.")()
+    app.region_overlay.edit_requested.emit(SEGS[1])  # it was not recorded, and can be corrected all the same
+    app._history_page.edit.setPlainText("Chào cậu.")
+    app._history_page.save_button.click()
     assert "Chào cậu." in app.region_overlay.text()
     hotkeys.triggered.emit("toggle_live")
     job, answer = _live_translation(app, worker)
@@ -2605,37 +2513,6 @@ def test_the_menu_opens_the_existing_pages(qtbot, tmp_path):
     assert isinstance(window.pages()[0], SettingsDialog)
     window.nav.buttons["home"].click()
     assert window.pages() == [] and window.stack.currentWidget() is window.home
-
-
-def test_the_history_page_follows_the_current_game(qtbot, tmp_path):
-    from PySide6.QtWidgets import QPushButton
-
-    app, _, _, _, _, fg = _live_app(qtbot, tmp_path, game())
-    app.show_window()
-    app._remember_game()
-    window = app.window
-    window.nav.buttons["history"].click()
-    page = window.stack.currentWidget()
-    back = next(b for b in page.findChildren(QPushButton) if b.isVisibleTo(page))
-    assert back.text() == "Về Trang chính" and not app._history_list.isVisibleTo(page)
-    app._record("game.exe", "one_shot", [("Hello.", "Xin chào.", "text")], lambda: "opus-mt")
-    app._record("other.exe", "one_shot", [("Bye.", "Tạm biệt.", "text")], lambda: "opus-mt")
-    rows = app._history_list.entries()
-    assert [(e.game, e.translation) for e in rows] == [("game.exe", "Xin chào.")]
-    assert app._history_list.isVisibleTo(page) and not back.isVisibleTo(page)
-    window.hide()
-    app._record("game.exe", "one_shot", [("Again.", "Lại nữa.", "text")], lambda: "opus-mt")
-    assert app._history_list.entries() == rows  # hidden: Live does not pay for a list nobody sees
-    app.show_window()
-    assert [e.translation for e in app._history_list.entries()] == ["Lại nữa.", "Xin chào."]
-    app.edit_terms()  # a page over the list: it catches up when that page closes
-    app._record("game.exe", "one_shot", [("Third.", "Thứ ba.", "text")], lambda: "opus-mt")
-    window.pages()[0].reject()
-    assert app._history_list.entries()[0].translation == "Thứ ba."
-    app.history.clear("game.exe")
-    window.show_page("history")
-    back.click()
-    assert window.current_page() == "home"
 
 
 def test_the_window_size_goes_to_the_apps_settings(qtbot, tmp_path):

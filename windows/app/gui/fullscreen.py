@@ -13,7 +13,7 @@ from app.live.style import sample_image_style
 
 
 class FullscreenOverlay(QWidget):
-    edit_requested = Signal()
+    edit_requested = Signal(object)  # the Segment whose "Sửa" was pressed
 
     def __init__(self, cfg: OverlayCfg, screen_geometry: QRect, dpr: float,
                  capture_bounds: tuple[int, int, int, int] | None = None, covered=(), *, style_image=None):
@@ -116,7 +116,7 @@ class FullscreenOverlay(QWidget):
             self.detail.close()
         index = next(index for index, candidate in enumerate(self.blocks) if candidate is block)
         self.detail = ResultOverlay(self.cfg)
-        self.detail.edit_requested.connect(self.edit_requested.emit)
+        self.detail.edit_requested.connect(lambda segment=self.segments[index]: self.edit_requested.emit(segment))
         self.detail.show_segments([self.segments[index]], show_source=True)
         local = block.fit.bounds.translated(self.screen_geometry.topLeft())
         self.detail.present(local, self.screen_geometry)

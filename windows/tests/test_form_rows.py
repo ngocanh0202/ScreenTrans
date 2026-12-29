@@ -68,13 +68,19 @@ def _models(qtbot, tmp_path):
     return _private_dialog(qtbot, tmp_path, _Tokens("hf_read"))
 
 
-def _correct(qtbot):
-    from test_correct_dialog import SEGS
-    from app.gui.correct_dialog import CorrectDialog
+def _history(qtbot, tmp_path):
+    """With a sentence chosen and a term added: every row of the page is shown."""
+    from app.gui.history_page import HistoryPage
+    from app.history import HistoryStore
 
-    d = CorrectDialog(SEGS)
-    qtbot.addWidget(d)
-    return d
+    store = HistoryStore(tmp_path / "history")
+    store.add("g", "Go with Old Tobin.", "Đi với Old Tobin.", "", "one_shot")
+    page = HistoryPage(store, str.title, lambda game: set())
+    qtbot.addWidget(page)
+    page.resize(948, 720)
+    page.select(store.entries("g")[0])
+    page.terms.add_suggestion(page.terms.suggestions.item(0))
+    return page
 
 
 def _source_picker(qtbot):
@@ -91,12 +97,15 @@ def _subtitles(qtbot):
     return make(qtbot)[0]
 
 
-@pytest.mark.parametrize("window", ["main_window", "settings", "models", "correct", "source_picker", "subtitles"])
+@pytest.mark.parametrize("window", ["main_window", "settings", "models", "history", "source_picker", "subtitles"])
 def test_every_input_box_has_a_row_of_its_own(qtbot, tmp_path, window):
     build = {"main_window": lambda: _main_window(qtbot), "settings": lambda: _settings(qtbot),
-             "models": lambda: _models(qtbot, tmp_path), "correct": lambda: _correct(qtbot),
+             "models": lambda: _models(qtbot, tmp_path), "history": lambda: _history(qtbot, tmp_path),
              "source_picker": lambda: _source_picker(qtbot), "subtitles": lambda: _subtitles(qtbot)}[window]
     top = _show(qtbot, build())
     if window == "main_window":
         top = top.stack  # the menu runs down the side of every page
-    assert _row_mates(top) == []
+    columns = [top.main, top.side] if window == "history" else [top]  # the list stands beside what is chosen in it
+    for column in columns:
+        assert any(_shown(w, column) for w in column.findChildren(QWidget) if isinstance(w, INPUTS))
+        assert _row_mates(column) == []

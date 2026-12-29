@@ -1,8 +1,10 @@
-"""A sentence as selectable words: click one word, shift-click or drag to select a run (glossary terms)."""
+"""A sentence as selectable words: click one word, shift-click or drag to select a run (glossary terms).
+With the keyboard: Left / Right select a word, with Shift they extend the run."""
 from PySide6.QtCore import QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
+from app.gui.theme import COLORS
 from app.text.terms import span, tokens
 
 GAP_X, GAP_Y, PAD_X, PAD_Y = 4, 4, 5, 2
@@ -13,7 +15,6 @@ class WordPicker(QWidget):
 
     def __init__(self, sentence: str, parent=None):
         super().__init__(parent)
-        self.tokens = tokens(sentence)
         self._sel: tuple[int, int] | None = None
         self._anchor: int | None = None
         self._dragging = False
@@ -23,6 +24,16 @@ class WordPicker(QWidget):
         sp = QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         sp.setHeightForWidth(True)
         self.setSizePolicy(sp)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.set_sentence(sentence)
+
+    def set_sentence(self, sentence: str) -> None:
+        self.clear_selection()
+        self.tokens = tokens(sentence)
+        self._laid_for, self._dragging = -1, False
+        self.setAccessibleName(f"Câu gốc: {sentence}")
+        self.updateGeometry()
+        self.update()
 
     # ---- selection ----------------------------------------------------------------------------------------
     def selection(self) -> str:
@@ -48,7 +59,7 @@ class WordPicker(QWidget):
         rects, x, y = [], 0, 0
         h = fm.height() + 2 * PAD_Y
         for tok in self.tokens:
-            w = fm.horizontalAdvance(tok) + 2 * PAD_X
+            w = min(fm.horizontalAdvance(tok) + 2 * PAD_X, width)
             if x > 0 and x + w > width:
                 x, y = 0, y + h + GAP_Y
             rects.append(QRect(x, y, w, h))
@@ -106,6 +117,18 @@ class WordPicker(QWidget):
     def mouseReleaseEvent(self, event):
         self._dragging = False
 
+    def keyPressEvent(self, event):
+        step = {Qt.Key_Left: -1, Qt.Key_Right: 1}.get(event.key())
+        if step is None or not self.tokens:
+            super().keyPressEvent(event)
+            return
+        last = len(self.tokens) - 1
+        at = self._sel[1] + step if self._sel is not None else (0 if step > 0 else last)
+        at = max(0, min(last, at))
+        if self._anchor is None or not event.modifiers() & Qt.ShiftModifier:
+            self._anchor = at
+        self._select(self._anchor, at)
+
     def paintEvent(self, event):
         self._ensure_layout()
         p = QPainter(self)
@@ -113,8 +136,10 @@ class WordPicker(QWidget):
         lo, hi = (min(self._sel), max(self._sel)) if self._sel else (-1, -2)
         for i, (tok, r) in enumerate(zip(self.tokens, self._rects)):
             chosen = lo <= i <= hi
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(37, 99, 235) if chosen else QColor(0, 0, 0, 18))
-            p.drawRoundedRect(r, 4, 4)
-            p.setPen(QColor(255, 255, 255) if chosen else self.palette().text().color())
-            p.drawText(r, Qt.AlignCenter, tok)
+            if self.isEnabled():  # else it is only a text to read
+                at = self._sel[1] if self._sel else 0
+                p.setPen(QColor(COLORS["text_primary"]) if self.hasFocus() and i == at else Qt.NoPen)
+                p.setBrush(QColor(COLORS["primary" if chosen else "bg_surface_elevated"]))
+                p.drawRoundedRect(r.adjusted(0, 0, -1, -1), 4, 4)
+            p.setPen(QColor(COLORS["text_on_primary" if chosen else "text_primary"]))
+            p.drawText(r, Qt.AlignCenter, p.fontMetrics().elidedText(tok, Qt.ElideRight, r.width() - PAD_X))

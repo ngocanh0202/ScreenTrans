@@ -277,7 +277,7 @@ def wrapped_label(name: str = "") -> QLabel:
     return label
 
 
-class _OpenedSelect(QComboBox):
+class OpenedSelect(QComboBox):
     """A select whose choice acts at once: while it is closed the keys open the list instead of choosing the next item."""
 
     def keyPressEvent(self, event) -> None:
@@ -307,7 +307,7 @@ class TranslatorPicker(QWidget):
         self.kinds = Segmented([("offline", "Ngoại tuyến"), ("online", "Trực tuyến")])
         self.kinds.setAccessibleName("Dịch ngoại tuyến hay trực tuyến")
         self.kinds.changed.connect(self._choose_kind)
-        self.combo = _OpenedSelect()
+        self.combo = OpenedSelect()
         self.combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)  # long names never widen
         self.combo.setMinimumContentsLength(12)
         self.combo.setAccessibleName("Bộ dịch")
@@ -462,6 +462,11 @@ def _wrap(text: str, font: QFont, width: int, count: int) -> list[str]:
     return lines
 
 
+def same_sentence(a: Entry, b: Entry) -> bool:
+    """One row of the history store, whatever its translation is now."""
+    return (a.game, a.kind, normalize(a.source)) == (b.game, b.kind, normalize(b.source))
+
+
 class _SentenceDelegate(QStyledItemDelegate):
     """Translation over source, or source | translation in two columns; a tag at the right; a line under each row.
     In columns the texts wrap, and the rows share the height of the list between them."""
@@ -542,8 +547,9 @@ class _SentenceDelegate(QStyledItemDelegate):
 class _SentenceView(QListView):
     chosen = Signal(object)
 
-    def __init__(self, parent=None):
+    def __init__(self, follow: bool = False, parent=None):
         super().__init__(parent)
+        self._follow = follow
         self.clicked.connect(self._choose)
 
     def _choose(self, index) -> None:
@@ -555,7 +561,10 @@ class _SentenceView(QListView):
             if not event.isAutoRepeat():
                 self._choose(self.currentIndex())
         else:
+            before = self.currentIndex().row()
             super().keyPressEvent(event)
+            if self._follow and self.currentIndex().row() != before:
+                self._choose(self.currentIndex())
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -565,13 +574,14 @@ class _SentenceView(QListView):
 class SentenceList(QWidget):
     """Translated sentences (history.Entry), in the given order. `activated` gives the entry the user clicked, or
     chose with Enter / Space. `columns`: source and translation side by side, for a short list that is part of a page:
-    it is as high as its rows and never scrolls itself."""
+    it is as high as its rows and never scrolls itself. `follow`: the arrow keys choose too, for a list with the chosen
+    sentence beside it."""
 
     activated = Signal(object)
 
-    def __init__(self, columns: bool = False, parent=None):
+    def __init__(self, columns: bool = False, follow: bool = False, parent=None):
         super().__init__(parent)
-        self.view = _SentenceView()
+        self.view = _SentenceView(follow)
         self.view.setObjectName("sentences")
         self.view.setAccessibleName("Danh sách câu đã dịch")
         self.view.setFrameShape(QFrame.NoFrame)
@@ -622,8 +632,7 @@ class SentenceList(QWidget):
 
     def select(self, entry: Entry) -> None:
         """Choose the row of this sentence, when it is listed."""
-        key = (entry.game, entry.kind, normalize(entry.source))  # what the history store matches on
-        row = next((r for r, e in enumerate(self._model.rows) if (e.game, e.kind, normalize(e.source)) == key), -1)
+        row = next((r for r, e in enumerate(self._model.rows) if same_sentence(e, entry)), -1)
         if row >= 0:
             self.view.setCurrentIndex(self._model.index(row, 0))
 
@@ -754,6 +763,7 @@ _STYLE = Template("""
     QTableCornerButton::section { background: $bg_surface_elevated; border: 0; }
     QProgressBar { background: $bg_surface; color: $text_primary; border: 0; border-radius: 3px; text-align: center; }
     QProgressBar::chunk { background: $primary; border-radius: 3px; }
+    QMessageBox { background: $bg_page; }
     QWidget#page, QWidget#page QScrollArea, QWidget#page QDialog { background: $bg_page; color: $text_primary; }
 
     QScrollBar:vertical { background: transparent; width: 10px; margin: 2px 2px 2px 0; border: 0; }

@@ -122,16 +122,19 @@ class Pipeline:
         self.game, self.glossary = game, glossary
         self.overrides = {normalize(k): v for k, v in overrides.items()}
 
-    def correct(self, source: str, machine: str, corrected: str) -> None:
-        """The user fixed a translation: use it from now on (before cache and model), and log it."""
-        key = normalize(source)
-        self.overrides.pop(key, None)  # newest last
-        self.overrides[key] = corrected
-        set_examples = getattr(self.translator, "set_examples", None)
-        if set_examples is not None:
-            set_examples(self.examples())
+    def correct(self, source: str, machine: str, corrected: str, game: str | None = None) -> None:
+        """The user fixed a translation: use it from now on (before cache and model), and log it. `game`: the one it
+        belongs to, when that may no longer be the current one; then it is only logged."""
+        game = game or self.game
+        if game == self.game:
+            key = normalize(source)
+            self.overrides.pop(key, None)  # newest last
+            self.overrides[key] = corrected
+            set_examples = getattr(self.translator, "set_examples", None)
+            if set_examples is not None:
+                set_examples(self.examples())
         if self.corrections is not None:
-            self.corrections.log(self.game, self.translator.model_id, source, machine, corrected)
+            self.corrections.log(game, self.translator.model_id, source, machine, corrected)
 
     def run(self, img: Image.Image) -> PipelineResult:
         t0 = time.perf_counter()

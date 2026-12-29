@@ -388,7 +388,7 @@ def test_what_live_showed_last_comes_with_the_picture_it_belongs_to(qtbot, tmp_p
 
 
 def test_a_correction_after_live_shows_in_the_preview(qtbot, tmp_path):
-    from types import SimpleNamespace
+    from app.gui.correct_dialog import Correction
 
     app, backend, source = _selected_monitor_live(qtbot, tmp_path)
     app.show_window()
@@ -400,27 +400,17 @@ def test_a_correction_after_live_shows_in_the_preview(qtbot, tmp_path):
     app.worker.partial.emit(job.id, [[Segment("text", t, f"VI {t}", (0, 0, 1, 1)) for t in ("Run.", "Hide.")]])
     app.stop_live()
     assert _said(app) == ["VI Run. VI Hide."]
-    fix = SimpleNamespace(source="Hide.", machine="VI Hide.", corrected="Trốn đi.")
-    app._apply_corrections(SimpleNamespace(corrections=lambda: [fix], parsed_terms=list), False, "g")
+    app._apply_corrections(app._profile().id, [Correction("Hide.", "VI Hide.", "Trốn đi.")], [])
     assert _said(app) == ["VI Run. Trốn đi."]
     source.shutdown()
 
 
 def test_a_correction_shows_in_the_preview(qtbot, played):
-    from app.main import replace_translation
+    from app.gui.correct_dialog import Correction
 
     _translate(qtbot, played, [replace(TEXT, box=(10, 20, 110, 40))])
 
-    class Dialog:
-        def corrections(self):
-            from types import SimpleNamespace
-            return [SimpleNamespace(source=TEXT.source, machine=TEXT.translation, corrected="Cửa khóa rồi.")]
-
-        def parsed_terms(self):
-            return []
-
-    assert replace_translation(TEXT, {TEXT.source: "x"}).translation == "x"
-    played._apply_corrections(Dialog(), False, "g")
+    played._apply_corrections(played._profile().id, [Correction(TEXT.source, TEXT.translation, "Cửa khóa rồi.")], [])
     assert _said(played) == ["Cửa khóa rồi."]
 
 
