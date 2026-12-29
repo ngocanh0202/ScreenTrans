@@ -18,6 +18,7 @@ from app.live.mask import ignore_mask
 from app.live.sentences import SentenceGate, ocr_key
 from app.live.style import FONT_PER_LINE, BlockStyle, font_px_for, sample_image_style, steady_box, steady_font, style_cell
 from app.live.thumb import diff, gray_thumb
+from app.ocr.deskew import shifted
 from app.profiles import Rel, to_px
 from app.subtitles import find
 from app.text.postprocess import Paragraph
@@ -89,6 +90,7 @@ class LiveController(QObject):
         self._ignore_rel: list[Rel] = []
         self._frame_provider: Callable[[], tuple[int, int, int, int] | None] | None = None
         self._masks: list = []
+        self._origin = (0, 0)       # top-left of the frame that `regions` are in (screen pixels)
         self._reported_paused = False
         self._hold_until = 0       # window dragged: no OCR until it stood still for MOVE_SETTLE_MS
         self._fixed: dict[str, str] = {}  # the user's corrections: a late machine translation never wins
@@ -126,7 +128,7 @@ class LiveController(QObject):
         self._prev = [None] * len(self.regions)
         self._masks = [None] * len(self.regions)
         self._ignore_px: list = []
-        self._rel, self._frame_provider = None, None
+        self._rel, self._frame_provider, self._origin = None, None, (0, 0)
         self._overlays = [self._overlay_factory(r) for r in self.regions]
         self._reported_offscreen = False
         self.running = True
@@ -141,6 +143,7 @@ class LiveController(QObject):
         self._rel, self._frame_provider, self._ignore_rel = list(rel), frame_provider, list(ignore or [])
         self._ignore_px = [to_px(r, frame) for r in self._ignore_rel] if frame else []
         self._reported_paused = False
+        self._origin = tuple(frame[:2]) if frame else (0, 0)
         if frame is None:
             self.regions = []  # recomputed by the first tick that finds the window
 
@@ -155,6 +158,7 @@ class LiveController(QObject):
                 self._notify("Game đã thu nhỏ hoặc đóng — Live tạm dừng.")
             return False
         self._reported_paused = False
+        self._origin = tuple(frame[:2])
         regions = [to_px(r, frame) for r in self._rel]
         if regions != self.regions:  # the window moved / resized: start over at the new place
             self._clear_blocks()
@@ -191,6 +195,7 @@ class LiveController(QObject):
         self._requests.clear()
         self._blocks.clear()
         self._pending = None
+        self._prev = []  # small, but still pictures of the game
         self.last_segments = []
 
     def owns(self, job_id: int) -> bool:
@@ -426,14 +431,18 @@ class LiveController(QObject):
         return [(i, key, k, st.sentences[k]) for k in range(st.done)
                 if k not in st.shown and (i, key, k, st.sentences[k]) not in self._inflight]
 
+    @staticmethod
+    def _text(st: _BlockState) -> str:
+        """What is drawn over a block."""
+        if st.kind in ("name", "subs"):
+            return st.sentences[0] if st.sentences else ""
+        return " ".join(st.shown[k][1] for k in range(st.done) if k in st.shown)
+
     def _draw(self, i: int, key: str) -> None:
         st = self._blocks.get((i, key))
         if st is None:
             return
-        if st.kind in ("name", "subs"):
-            text = st.sentences[0] if st.sentences else ""
-        else:
-            text = " ".join(st.shown[k][1] for k in range(st.done) if k in st.shown)
+        text = self._text(st)
         rendered = (text, st.box, st.kind, st.font_px, st.colors, st.angle, st.pitch)
         if rendered == st.drawn:
             return
@@ -493,6 +502,23 @@ class LiveController(QObject):
             for k in range(st.done):
                 if st.kind == "text" and k in st.shown:
                     out.append(Segment("text", st.shown[k][0], st.shown[k][1], st.box))
+        return out
+
+    def preview_segments(self) -> list:
+        """The blocks drawn now, one segment each, in the coordinates of the captured frame."""
+        from app.pipeline import Segment
+
+        out = []
+        for (i, _), st in self._blocks.items():
+            text = self._text(st)
+            if not text:
+                continue
+            x, y = self.regions[i][0] - self._origin[0], self.regions[i][1] - self._origin[1]
+            name = st.kind == "name"
+            source = text if name else " ".join(st.shown[k][0] for k in range(st.done) if k in st.shown)
+            out.append(Segment("name" if name else "text", source, None if name else text,
+                               shifted(st.box, st.angle, x, y), st.angle,
+                               st.font_px / FONT_PER_LINE if st.font_px else 0.0, st.pitch))
         return out
 
     def apply_correction(self, source: str, corrected: str) -> None:

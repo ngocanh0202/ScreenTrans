@@ -3,6 +3,7 @@ import itertools
 from dataclasses import replace
 
 import pytest
+from PIL import Image
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt
 from PySide6.QtGui import QIcon, QWheelEvent
 from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QPushButton, QScrollArea
@@ -11,6 +12,7 @@ from app.gui import theme
 from app.gui.main_window import MainWindow, MainWindowState
 from app.gui.widgets import BADGE_TEXT_WIDTH, plain_tooltip
 from app.history import Entry
+from app.screen_session import NormalizedRegion
 from app.translate.catalog import CatalogItem
 from app.translate.providers import TranslatorStatus
 from test_app import SEGS, _app, _committed_source, _selected_monitor_live, FakeCaptureBackend
@@ -63,6 +65,11 @@ def _in_sight(home, widget):
     return widget.isVisible() and home.viewport().rect().contains(place)
 
 
+def _button(home, name):
+    """A button of the page, or one of those that lie over the picture."""
+    return getattr(home, name, None) or getattr(home.preview, name)
+
+
 def _steps(home):
     return [step.text.text() for step in home.guide.steps]
 
@@ -111,7 +118,7 @@ def test_without_a_source_choosing_one_is_the_main_action(qtbot):
     home = _window(qtbot, START).home
     assert home.game_label.text() == "Chọn cửa sổ game để bắt đầu"
     assert home.start_button.isVisibleTo(home) and home.start_button.property("role") == "primary"
-    for useless in (home.translate_button, home.live_button, home.source_button, home.select_region_button):
+    for useless in (home.translate_button, home.live_button, home.source_button, home.preview):
         assert not useless.isVisibleTo(home)
     with qtbot.waitSignal(home.select_source):
         home.start_button.click()
@@ -195,12 +202,12 @@ def test_the_badge_says_offline_online_or_offline_for_now(qtbot):
             (TranslatorStatus("offline", "opus-mt-en-vi"), "Ngoại tuyến", ""),
             (TranslatorStatus("online", "Gemini"), "Trực tuyến · Gemini", ""),
             (replace(FALLBACK, reason="quá thời gian"), "Tạm dùng ngoại tuyến",
-             "Đang dùng opus-mt-en-vi. Gemini: quá thời gian. "
-             "App vẫn thử gửi chữ tới Gemini ở câu sau; lỗi thì dịch trên máy.")):
+             "Đang dùng opus-mt-en-vi. Gemini: quá thời gian.")):
         window.render(replace(READY, translator_status=status))
         assert (badge.label.text(), badge.note.text(), badge.note.isHidden()) == (label, note, not note)
         assert label in badge.accessibleName() and note in badge.accessibleName()
-        assert window.home.translator_picker.line.text() == status.line  # the same truth in both places
+        assert window.home.translator_picker.line.text() == status.line  # the same truth in both places,
+        assert status.line not in badge.note.text()  # and each of its sentences only once
         seen.append(badge.icon.pixmap().toImage())
     assert seen[0] != seen[1] and seen[1] != seen[2] and seen[0] != seen[2]  # not told by the words alone
 
@@ -241,11 +248,11 @@ def test_in_use_shows_under_each_choice(qtbot):
 
 @pytest.mark.parametrize(("button", "signal"), [
     ("translate_button", "translate_selected"), ("live_button", "toggle_live"), ("source_button", "select_source"),
-    ("select_region_button", "select_live_region")])
+    ("region_button", "select_live_region")])
 def test_buttons_ask_through_the_window(qtbot, button, signal):
     window = _window(qtbot)
     with qtbot.waitSignal(getattr(window, signal)):
-        getattr(window.home, button).click()
+        _button(window.home, button).click()
 
 
 def test_quick_controls_emit_values(qtbot):
@@ -444,6 +451,46 @@ def test_where_the_text_goes_is_in_sight_without_scrolling(qtbot, size):
             assert _in_sight(home, widget), widget
 
 
+# ---- the picture of the source ------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("size", [(900, 600), (1040, 600), (1120, 720), (1900, 1000)])
+@pytest.mark.parametrize("picture", [(1920, 1080), (1000, 1000), (600, 1300)])
+def test_the_picture_leaves_the_main_buttons_in_sight(qtbot, size, picture):
+    window = _window(qtbot, size=size)
+    home = window.home
+    home.preview.set_frame(Image.new("RGB", picture, "white"))
+    for state in (READY, replace(READY, translator_status=FALLBACK, translator_kind="online", loading=(40, 100)),
+                  replace(READY, source_state="lost", source_reason="Nguồn đã đóng.", tone="problem"), READY):
+        window.render(state)
+        QApplication.processEvents()
+        assert _in_sight(home, home.preview) and home.preview.height() >= 120
+        assert _in_sight(home, home.translate_button) and _in_sight(home, home.live_button)
+        area = home.preview.image_rect()
+        assert home.preview.rect().contains(area)
+        assert abs(area.width() * picture[1] / picture[0] - area.height()) <= 2
+        assert home.preview.mapTo(home.main, QPoint()).y() < home.translate_button.mapTo(home.main, QPoint()).y()
+
+
+def test_the_page_follows_the_shape_of_the_picture(qtbot):
+    preview = _window(qtbot, size=(1120, 720)).home.preview
+    for picture, height in (((1600, 900), 9 / 16), ((1600, 500), 5 / 16), ((1600, 900), 9 / 16)):
+        preview.set_frame(Image.new("RGB", picture, "white"))
+        QApplication.processEvents()
+        assert abs(preview.height() - preview.width() * height) <= 1 and preview.image_rect().width() == preview.width()
+
+
+def test_the_state_reaches_the_picture(qtbot):
+    region = NormalizedRegion(0.1, 0.2, 0.9, 0.8)
+    window = _window(qtbot, replace(READY, regions=(region,)), (1120, 720))
+    preview = window.home.preview
+    assert preview.isVisible() and preview.regions() == [region]
+    window.render(replace(READY, source_state="lost", source_reason="Nguồn đã đóng."))
+    assert preview.note.text() == "Nguồn đã đóng." and preview.source_button.isVisible()
+    with qtbot.waitSignal(window.select_source):
+        preview.source_button.click()
+    window.render(START)
+    assert not preview.isVisible()
+
+
 def _tab_walk(qtbot, window):
     first = window.nav.buttons["settings"]
     window.activateWindow()
@@ -469,10 +516,9 @@ def test_tab_reaches_every_control_in_the_order_of_the_page(qtbot, state, size):
     home, seen = window.home, _tab_walk(qtbot, window)
     source = state is not START
     picker = [home.translator_picker.kinds.buttons["offline"], home.translator_picker.combo]
-    main = [home.retry_button, home.translate_button, home.live_button] if source else [home.start_button]
+    main = [home.retry_button, home.preview.region_button, home.translate_button, home.live_button] if source else [home.start_button]
     recent = [home.recent_list.view] if source else []
-    place = [home.source_button, home.scope_choice.buttons["region"], home.select_region_button] if source else [
-        home.scope_choice.buttons["region"]]
+    place = [*([home.source_button] if source else []), home.scope_choice.buttons["region"]]
     rest = [home.one_shot_ocr_combo, home.live_ocr_combo, home.style_combo, home.scale_stepper.down,
             home.scale_stepper.up]
     wide = size[0] >= 1040
@@ -504,7 +550,9 @@ def test_wheel_scrolls_the_page_and_changes_nothing(qtbot):
     before = home.one_shot_ocr_combo.currentIndex()
     _wheel_down(home.one_shot_ocr_combo)
     assert home.one_shot_ocr_combo.currentIndex() == before and home.verticalScrollBar().value() > 0
-    assert not _wheel_down(home.recent_list.view.viewport()).isAccepted()  # left to the page (a real one goes there)
+    view = home.recent_list.view
+    qtbot.waitUntil(lambda: view.verticalScrollBar().maximum() == 0)  # Qt lays the rows out a moment later
+    assert not _wheel_down(view.viewport()).isAccepted()  # left to the page (a real one goes there)
 
 
 def test_wheel_over_combo_popup_reaches_the_popup(qtbot):
@@ -534,12 +582,12 @@ def _content_margins(button):
     return xs[0] - edge, (w - edge) - xs[-1]
 
 
-@pytest.mark.parametrize("name", ["translate_button", "live_button", "source_button", "select_region_button",
+@pytest.mark.parametrize("name", ["translate_button", "live_button", "source_button", "region_button",
                                   "start_button", "retry_button"])
 def test_icon_and_label_are_centered_in_buttons(qtbot, name):
     """The user's rule: an icon button or a text button shows its icon + text together in the middle."""
     state = START if name == "start_button" else replace(READY, can_retry=True)
-    button = getattr(_window(qtbot, state, (1120, 720)).home, name)
+    button = _button(_window(qtbot, state, (1120, 720)).home, name)
     assert not button.icon().isNull()
     left, right = _content_margins(button)
     assert abs(left - right) <= 8 * button.devicePixelRatioF(), (name, left, right)
@@ -686,12 +734,13 @@ def test_a_failed_translation_looks_like_an_error(qtbot, played, live):
         played.toggle_live()
     job = _one_shot(qtbot, played)
     _loaded(played)
-    assert _status(played) == ("Đang dịch…", "")
+    live_too = "Live đang chạy · " if live else ""  # what a press says never hides that Live goes on
+    assert _status(played) == (live_too + "Đang dịch…", "")
     played.worker.job_failed.emit(job, "boom")
-    assert _status(played) == ("Lỗi dịch: boom", "problem")
+    assert _status(played) == (live_too + "Lỗi dịch: boom", "problem")
     played.worker.job_done.emit(_one_shot(qtbot, played), [])
     _loaded(played)
-    assert _status(played) == ("Không tìm thấy chữ trong phần nguồn đã chọn.", "")
+    assert _status(played) == (live_too + NOTHING_FOUND, "")
 
 
 @pytest.mark.parametrize("source, tone", [("paused", "problem"), ("expired", "problem"), ("waiting", "")])
@@ -748,14 +797,30 @@ def test_the_button_to_try_again_always_stands_beside_its_error(qtbot, played):
     played.worker.job_failed.emit(job.id, "mạng lỗi")
     played.worker.job_done.emit(_one_shot(qtbot, played), [])  # it still runs: nothing was found
     assert played.window.home.retry_button.isVisible()
-    assert _status(played) == ("Lỗi: mạng lỗi", "problem")
+    assert _status(played) == ("Lỗi: mạng lỗi · " + NOTHING_FOUND, "problem")
     played._prepare_jobs.clear()
     played.worker.progress.emit(1_000_000, 2_000_000)  # a download inside a translation, and its end
     played.worker.progress.emit(2_000_000, 2_000_000)
     assert played.window.home.retry_button.isVisible()
+    assert _status(played) == ("Lỗi: mạng lỗi · " + NOTHING_FOUND, "problem")
+
+
+def test_a_load_error_does_not_hide_a_lost_source(qtbot, played):
+    job = next(j for j in played.worker.jobs if j.mode == "prepare")
+    played.worker.job_failed.emit(job.id, "mạng lỗi")
     assert _status(played) == ("Lỗi: mạng lỗi", "problem")
+    played.selected_capture._receive("expired", None)
+    assert _status(played) == ("Lỗi: mạng lỗi · Nguồn đã đóng hoặc mất kết nối. Hãy chọn lại nguồn.", "problem")
 
 
+def test_a_broken_pipeline_is_named_once(qtbot, played):
+    played.worker.failed.emit("pipeline boom")
+    played._read_selected_once()
+    qtbot.waitUntil(lambda: played._capture_message == "Lỗi dịch: pipeline boom")
+    assert _status(played) == ("Lỗi: pipeline boom", "problem")
+
+
+NOTHING_FOUND = "Không tìm thấy chữ trong phần nguồn đã chọn."
 STOPPED = "Đã dừng lần dịch vì bộ dịch vừa đổi."
 
 
@@ -800,6 +865,40 @@ def test_only_a_one_shot_that_was_really_stopped_is_reported(qtbot, played, tmp_
     played.restart_worker()  # "Thử lại": what the old worker was doing is over
     played.select_translator("gemini", "")
     assert status.text() != STOPPED
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_another_translator_drops_what_the_old_one_said(qtbot, played, tmp_path, live):
+    _with_key(played, tmp_path)
+    _loaded(played)
+    if live:
+        played.toggle_live()
+        _loaded(played)
+    played.worker.job_failed.emit(_one_shot(qtbot, played), "boom")
+    played.select_translator("local", "")  # the same one: its error stands
+    assert "Lỗi dịch: boom" in _status(played)[0]
+    played.select_translator("gemini", "")
+    _loaded(played)
+    assert _status(played) == (("Live đang chạy", "live") if live else ("Sẵn sàng", ""))
+
+
+def test_another_translator_drops_an_old_load_error_and_is_loaded(qtbot, played, tmp_path):
+    _with_key(played, tmp_path)
+    job = next(j for j in played.worker.jobs if j.mode == "prepare")
+    played.worker.job_failed.emit(job.id, "mạng lỗi")
+    played.select_translator("gemini", "")
+    assert _status(played) == ("Sẵn sàng", "") and not played.window.home.retry_button.isVisible()
+    new = [j for j in played.worker.jobs if j.mode == "prepare" and j.id > job.id]
+    assert len(new) == 1  # whether this one loads, and the OCR with it, is found out now
+    played.worker.job_failed.emit(new[0].id, "OCR hỏng")
+    assert _status(played) == ("Lỗi: OCR hỏng", "problem") and played.window.home.retry_button.isVisible()
+
+
+def test_another_translator_does_not_mend_a_broken_pipeline(qtbot, played, tmp_path):
+    _with_key(played, tmp_path)
+    played.worker.failed.emit("pipeline boom")
+    played.select_translator("gemini", "")
+    assert _status(played) == ("Lỗi: pipeline boom", "problem") and played.window.home.retry_button.isVisible()
 
 
 def test_the_stylesheet_keeps_the_brand_palette(qtbot):

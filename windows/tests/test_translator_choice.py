@@ -106,7 +106,7 @@ def test_picker_lists_one_kind_and_says_where_the_text_goes(picker):
     ("đã tới giới hạn hôm nay", "Hiện chưa gửi: đã tới giới hạn hôm nay."),
     ("không kết nối được", "App vẫn thử gửi chữ tới Gemini ở câu sau; lỗi thì dịch trên máy."),
 ])
-def test_picker_line_and_badge_say_the_same_about_sending(picker, qtbot, reason, line):
+def test_picker_says_whether_text_is_sent_and_the_badge_what_stands_in(picker, qtbot, reason, line):
     from app.gui.widgets import TranslatorBadge
 
     status = TranslatorStatus("online", "Gemini", DEFAULT, reason)
@@ -114,7 +114,8 @@ def test_picker_line_and_badge_say_the_same_about_sending(picker, qtbot, reason,
     badge = TranslatorBadge()
     qtbot.addWidget(badge)
     badge.show_status(status)
-    assert picker.line.text() == line and badge.note.text().endswith(line)
+    assert picker.line.text() == line and line not in badge.note.text()  # said once on the page
+    assert line in badge.accessibleName()  # which may be heard alone
     assert badge.label.text() == "Tạm dùng ngoại tuyến" and DEFAULT in badge.note.text()
 
 
@@ -291,7 +292,7 @@ def test_status_says_what_really_translates(app, tmp_path):
     badge = app.window.home.translator_badge
     assert badge.label.text() == "Tạm dùng ngoại tuyến"
     tries = "App vẫn thử gửi chữ tới Gemini ở câu sau; lỗi thì dịch trên máy."
-    assert badge.note.text() == f"Đang dùng {DEFAULT}. Gemini: không kết nối được. {tries}"
+    assert badge.note.text() == f"Đang dùng {DEFAULT}. Gemini: không kết nối được."
     assert app.window.home.translator_picker.line.text() == tries
     worker.used.emit("live", "Windows OCR", "")  # Live read the screen: says nothing about the translator
     assert app.translator_status().fallback == DEFAULT
@@ -358,7 +359,8 @@ def test_the_daily_limit_is_told_before_anything_ran_and_ends_with_the_day(app, 
     Usage(tmp_path).add(limit)
     app.refresh_window()
     line = "Hiện chưa gửi: đã tới giới hạn hôm nay."
-    assert app.window.home.translator_picker.line.text() == line and app.window.home.translator_badge.note.text().endswith(line)
+    assert app.window.home.translator_picker.line.text() == line
+    assert app.window.home.translator_badge.note.text() == f"Đang dùng {DEFAULT} thay cho Gemini."
     app.worker.fallback.emit("live", "Gemini", DEFAULT, "đã tới giới hạn hôm nay")
     (tmp_path / "usage.json").write_text(json.dumps({"date": "2000-01-01", "chars": limit}), encoding="utf-8")
     app.refresh_window()  # a new day: the next sentence is sent

@@ -699,7 +699,7 @@ def test_a_download_outside_prepare_ends_the_loading_bar(qtbot, tmp_path):
     worker.progress.emit(300_000_000, 300_000_000)
     assert not app.window.home.loading_bar.isVisible()
     app._capture_status("Không có bản dịch.")
-    assert app.window.home.status_label.text() == "Không có bản dịch."
+    assert app.window.home.status_label.text() == "Live đang chạy · Không có bản dịch."
     app.stop_live()
     source.shutdown()
 
@@ -1711,7 +1711,7 @@ def test_window_region_scope_without_a_region_asks_for_one(qtbot, tmp_path):
 def test_window_select_region_button_and_edit_last(qtbot, tmp_path):
     app, _, _, selector, _, _ = _live_app(qtbot, tmp_path, game())
     app.show_window()
-    app.window.home.select_region_button.click()
+    app.window.home.preview.region_button.click()
     qtbot.waitUntil(lambda: selector.begun == 1)
     assert app.window.isVisible()
     app.edit_last()

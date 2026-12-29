@@ -63,6 +63,12 @@ def from_words(rects: list[tuple[float, float, float, float]]) -> tuple[float, f
     return angle, l, t, r - l, b - t
 
 
+def shifted(box: tuple[float, float, float, float], angle: float, dx: float, dy: float) -> tuple:
+    """A tilted-frame box of a crop, in the tilted frame of the picture it was cut from at (dx, dy)."""
+    x, y = rotate_point(dx, dy, angle)
+    return box[0] + x, box[1] + y, box[2] + x, box[3] + y
+
+
 def bounds(box: tuple[float, float, float, float], angle: float) -> tuple[float, float, float, float]:
     """Screen bounding box (l, t, r, b) of a tilted-frame box (l, t, r, b), e.g. to crop the image."""
     if not angle:

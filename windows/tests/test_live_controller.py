@@ -1,8 +1,10 @@
 """Live 4b: translations drawn over each text block, sentence by sentence while the text types."""
+import pytest
 from PIL import Image
 
 from app.live.controller import LiveController
 from app.live.machine import LiveParams
+from app.ocr.deskew import bounds
 from app.pipeline import Segment
 from app.text.postprocess import Paragraph, split_sentences
 
@@ -282,6 +284,28 @@ def test_shown_segments_and_apply_correction():
     assert [(s.source, s.translation) for s in c.shown_segments()] == [("Hello.", "VI Hello."), ("Bye.", "VI Bye.")]
     c.apply_correction("Hello.", "Chào.")
     assert list(overlays[0].blocks.values()) == ["Chào. VI Bye."]
+
+
+def test_preview_segments_are_the_drawn_blocks_at_their_place_in_the_frame():
+    win = Window((100, 200, 400, 80))
+    c, jobs, *_ = make_rel([BLACK], win, [(0.25, 0.5, 0.5, 0.5)])
+    c.tick(0)
+    name = Paragraph("name", "Mira", ["Mira"], 0, 0, 60, 10, line_height=10)
+    tilted = Paragraph("text", "Go now.", ["Go now."], 5, 12, 150, 30, line_height=18, angle=10.0, line_pitch=20)
+    c.on_ocr_done(ocr_jobs(jobs)[-1].id, [[name, para("Hello. Bye.", top=40), tilted]])
+    assert [s.kind for s in c.preview_segments()] == ["name"]  # nothing is translated yet
+    translate(c, translate_jobs(jobs)[-1])
+    by_source = {s.source: s for s in c.preview_segments()}
+    assert set(by_source) == {"Mira", "Hello. Bye.", "Go now."}
+    assert by_source["Mira"].box == (100, 40, 160, 50)
+    text = by_source["Hello. Bye."]
+    assert (text.translation, text.box) == ("VI Hello. VI Bye.", (100, 80, 400, 100))
+    turned = by_source["Go now."]
+    assert (turned.angle, turned.line_height, turned.line_pitch) == (10.0, 18, 20)
+    drawn, moved = bounds((5, 12, 150, 30), 10.0), bounds(turned.box, 10.0)
+    assert moved == pytest.approx((drawn[0] + 100, drawn[1] + 40, drawn[2] + 100, drawn[3] + 40))
+    c.stop()
+    assert c.preview_segments() == []
 
 
 

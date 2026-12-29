@@ -46,6 +46,7 @@ from app.gui.settings_dialog import (
 )
 from app.gui.foreground import current_game, game_window, window_at as window_at_point
 from app.history import Entry, HistoryStore
+from app.ocr.deskew import shifted
 from app.pipeline import sentence_segments
 from app.profiles import DEFAULT_ID, Profile, ProfileStore, _rel, to_rel
 from app.process_lifecycle import HelperProcesses, remaining_ms
@@ -73,6 +74,7 @@ CAPTURE_DELAY_MS = 80  # let the selector shade disappear from the screen before
 QUIT_WAIT_MS = 3000
 LOADING = "Đang tải model…"
 TRANSLATING = "Đang dịch…"
+LIVE_RUNS = "Live đang chạy"
 ONE_SHOT_STOPPED = "Đã dừng lần dịch vì bộ dịch vừa đổi."
 
 
@@ -308,7 +310,8 @@ class TrayApp(QObject):
 
         options = [(e.name, e.label + ("" if engines.available(e.name) else " — chưa cài"), engines.available(e.name))
                    for e in engines.WINDOWS]
-        self.window = MainWindow(app_icon(), options, data_dir=self._data_dir())
+        self.window = MainWindow(app_icon(), options, data_dir=self._data_dir(),
+                                 overlay=self.config.overlay)
         self.window.select_source.connect(self._choose_source)
         self.window.translate_selected.connect(lambda: self._run_from_window(self._translate_selected))
         self.window.translator_chosen.connect(self.select_translator)
@@ -321,6 +324,11 @@ class TrayApp(QObject):
         self.window.style_changed.connect(self.set_style)
         self.window.ocr_changed.connect(self.select_ocr)
         self.window.page_requested.connect(self._on_page_requested)
+        self._previewed = ""  # the source whose picture the home page has
+        self._live_previewed: list | None = None  # Live's translations it was given last
+        self._preview_timer = QTimer(self, interval=self.PREVIEW_EVERY_MS)
+        self._preview_timer.timeout.connect(self._refresh_preview)
+        self.window.home.in_sight.connect(self._on_home_in_sight)
         self._build_history()
         self._recent_id = ""  # the game whose sentences the home page shows
         self._recent_timer = QTimer(self, singleShot=True, interval=self.RECENT_AFTER_MS)
@@ -335,6 +343,49 @@ class TrayApp(QObject):
         # another app in front (the game clicked): the window goes to the "T" button instead of staying behind it
         QApplication.instance().applicationStateChanged.connect(self._on_application_state)
         self.refresh_window()
+
+    # ---- the picture of the source on the home page ---------------------------------------------------
+    PREVIEW_EVERY_MS = 500
+
+    def _on_home_in_sight(self, in_sight: bool) -> None:
+        if in_sight:
+            self._refresh_preview()
+            self._preview_timer.start()
+        else:
+            self._preview_timer.stop()
+
+    def _refresh_preview(self) -> None:
+        """Hand on what the capture and Live have anyway: nothing is captured or read for the preview."""
+        capture = self.selected_capture
+        if capture is not None and capture.frame is not None:
+            self.window.home.preview.set_frame(capture.frame.image)
+        self._preview_live()
+
+    def _preview_live(self) -> None:
+        """Live's translations, once they change: until then a one-shot made meanwhile is the newest. While the source
+        cannot be read Live clears its blocks; the last picture keeps them."""
+        if not self._selected_live or self.live is None or not self.live.running \
+                or self.selected_capture.status not in READABLE:
+            return
+        shown = self.live.preview_segments()
+        if shown != self._live_previewed:
+            self._live_previewed = shown
+            self.window.home.preview.set_segments(shown)
+
+    def _preview_one_shot(self, segments: list, frame) -> None:
+        self._refresh_preview()  # the picture (this window may be hidden), and what Live had shown before
+        dx, dy = self._fullscreen_origin[0] - frame.bounds[0], self._fullscreen_origin[1] - frame.bounds[1]
+        self.window.home.preview.set_segments([replace(s, box=shifted(s.box, s.angle, dx, dy)) for s in segments])
+
+    def _forget_preview(self) -> None:
+        """Another source or region was chosen: the old translations go, with another source its picture too."""
+        source = self.selected_capture.source
+        preview = self.window.home.preview
+        if source is None or source.source_id != self._previewed:
+            self._previewed = source.source_id if source is not None else ""
+            preview.set_frame(None)
+        preview.set_segments([])
+        self._live_previewed = None
 
     # ---- "Vừa dịch" on the home page ------------------------------------------------------------------
     RECENT_AFTER_MS = 200  # sentences that come close together are one refresh
@@ -440,19 +491,24 @@ class TrayApp(QObject):
             self._floating_button.hide()
 
     def _status_line(self, busy: bool, live_running: bool) -> tuple[str, str]:
-        """(text, tone) of the home page's status: the first of these that has something to say."""
+        """(text, tone) of the home page's status: everything that is true now, the most important first."""
         if busy:
             return self.status_action.text(), ""
-        if self._load_error is not None:  # "Thử lại" stands beside it
-            return self._ready_status(), "problem"
-        if self._capture_message:
-            return self._capture_message, "problem" if self._capture_failed else ""
         source, source_failed = self._source_message()
-        if source:
-            return source, "problem" if source_failed else ""
-        if live_running and self.status_action.text() == loading.READY:
-            return "Live đang chạy", "live"
-        return self.status_action.text(), ""
+        said = []  # (text, whether it is a problem)
+        if self._capture_message:
+            said.append((self._capture_message, self._capture_failed))
+        elif source:
+            said.append((source, source_failed))
+        if self._load_error is not None:  # "Thử lại" stands beside it. A press that failed for it says nothing new
+            said = [(self._ready_status(), True), *(part for part in said if self._load_error not in part[0])]
+        elif live_running and not source and self.status_action.text() == loading.READY:
+            if not said:
+                return LIVE_RUNS, "live"
+            said.insert(0, (LIVE_RUNS, False))
+        if not said:
+            return self.status_action.text(), ""
+        return " · ".join(text for text, _ in said), "problem" if any(failed for _, failed in said) else ""
 
     def _window_state(self) -> MainWindowState:
         live_running = self._selected_live or (self.live is not None and self.live.running)
@@ -475,7 +531,8 @@ class TrayApp(QObject):
             region_hotkey=display_combo(hk.translate_region), fullscreen_hotkey=display_combo(hk.translate_fullscreen),
             live_hotkey=display_combo(hk.toggle_live),
             capture_kind=source.kind if source else "", capture_label=source.label if source else "",
-            source_state=source_state,
+            source_state=source_state, source_reason=self._source_reason(),
+            regions=tuple(selected.regions) if source is not None and selected.scope == "region" else (),
             needs_region=source is not None and selected.scope == "region" and not selected.regions,
             recent=recent, recent_game=recent_game,
             translators=tuple(rows), translator=choice, translator_kind=choice_kind, translator_targets=targets,
@@ -676,12 +733,16 @@ class TrayApp(QObject):
         if p.id in (self._window_profile().id, self._worker_game):
             self._translator_fallback = None
             self._worker_game = None
+            self._capture_message = ""  # what a press with the old translator said
             stopped = bool(self._one_shots)
             self._close_overlays()
             if self._selected_live or (self.live is not None and self.live.running):
                 self._restart_live()
             else:
                 self._send_set_game(p)
+            if self._load_error != self.error:  # a prepare that failed; whether it does with this one is found out now
+                self._end_loading()
+                self._prepare_selected_source()
             if stopped:
                 self._capture_status(ONE_SHOT_STOPPED)
         self.refresh_window()
@@ -1394,8 +1455,10 @@ class TrayApp(QObject):
     def _selected_source_changed(self) -> None:
         self._close_overlays()
         self._capture_message = ""
+        self._forget_preview()
         if self._selected_live:
             self._start_selected_live()
+        self._refresh_preview()
         # Load now, before the first Live / Dịch press. Decided once the commit is over: a Live press with no
         # source yet turns Live on in the commit's done callback, right after this signal, and must load only Live.
         QTimer.singleShot(0, self._prepare_selected_source)
@@ -1408,6 +1471,7 @@ class TrayApp(QObject):
     def _selected_geometry_changed(self) -> None:
         source = self.selected_capture
         self._close_overlays()
+        self._live_previewed = None  # another size drops the translations from the preview
         if self._selected_live and (self.live is None or not self.live.running
                                     or self._live_key != self._selected_live_key()):
             self._start_selected_live()
@@ -1424,6 +1488,14 @@ class TrayApp(QObject):
             "waiting": "Đang đợi ảnh mới từ nguồn…",
             "blocked": "Live tạm dừng vì Windows chưa loại được lớp phủ khỏi ảnh chụp. Hãy thử lại hoặc chọn cửa sổ.",
         }.get(source.status, ""), source.status != "waiting"
+
+    def _source_reason(self) -> str:
+        """The same for the picture, which stands under the status line: short, without what to do."""
+        source = self.selected_capture
+        if source is None or source.source is None:
+            return ""
+        return {"expired": "Nguồn đã đóng.", "paused": "Chưa đọc được nguồn.",
+                "blocked": "Đang tạm dừng chụp."}.get(source.status, "")
 
     @staticmethod
     def _clean_selected_capture(source) -> bool:
@@ -1491,6 +1563,7 @@ class TrayApp(QObject):
 
     def _finish_selected(self, segments) -> None:
         self._selected_ticket = None
+        self._preview_one_shot(segments, self.selected_capture.frame)
         if not segments:
             self._close_overlays()
             self._capture_status("Không tìm thấy chữ trong phần nguồn đã chọn.")
@@ -2265,6 +2338,7 @@ class TrayApp(QObject):
         return self._data_dir() / "glossary" / "games" / f"{game_id}.json"
 
     def stop_live(self) -> None:
+        self._preview_live()  # its last translations: the window may have been hidden all the time
         self._selected_live = False
         if self.live is not None:
             self.live.stop()
@@ -2377,6 +2451,8 @@ class TrayApp(QObject):
         if live_on:
             for src, text in fixed.items():
                 self.live.apply_correction(src, text)
+        preview = self.window.home.preview
+        preview.set_segments([replace_translation(s, fixed) for s in preview.segments()])
         if fixed and self._last_segments:
             self._last_segments = [replace_translation(s, fixed) for s in self._last_segments]
             if self.region_overlay is not None and self.region_overlay.isVisible():

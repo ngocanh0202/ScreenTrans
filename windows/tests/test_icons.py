@@ -161,7 +161,7 @@ def test_main_window_buttons_all_have_icons(qtbot):
     window.render(STATE)
     home = window.home
     for button in (home.start_button, home.translate_button, home.live_button, home.retry_button, home.source_button,
-                   home.select_region_button, home.scale_stepper.up, home.scale_stepper.down, *window.nav.buttons.values()):
+                   home.preview.region_button, home.scale_stepper.up, home.scale_stepper.down, *window.nav.buttons.values()):
         assert not button.icon().isNull(), button.text()
 
 

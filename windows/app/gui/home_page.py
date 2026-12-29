@@ -4,12 +4,15 @@ It only shows the MainWindowState it is given and asks through its signals; Tray
 """
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from math import ceil
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QComboBox, QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton,
                                QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
+from app.config import Overlay as OverlayCfg
+from app.gui.capture_preview import CapturePreview
 from app.gui.icons import outline_icon, tinted_icon
 from app.gui.overlay import FONT
 from app.gui.settings_dialog import OVERLAY_STYLES, SCALES
@@ -18,11 +21,15 @@ from app.gui.widgets import (NAV_WIDTH, ElidedLabel, Segmented, SentenceList, St
                              plain_tooltip, wrapped_label)
 from app.gui.widgets import field as form_row
 from app.history import Entry
+from app.screen_session import NormalizedRegion
 from app.translate.providers import TranslatorStatus
 
 RECENT = 5             # sentences under "Vừa dịch"
 SIDE_WIDTH = 280
 SIDE_FROM = 1040       # the window's width from which the quick settings stand beside the page
+PREVIEW_SHAPE = 9 / 16   # height / width until there is a picture
+PREVIEW_LOWEST = 120
+RECENT_IN_SIGHT = 120    # what the picture leaves below the main actions: the title and the newest sentences
 STEP_SIZE = 26
 STEP_HEIGHTS = (50, 84)  # like a row of the sentences that take their place
 STEPS = ("Chọn cửa sổ game.", "Chọn vùng có lời thoại, hoặc dịch toàn bộ.",
@@ -41,6 +48,8 @@ class MainWindowState:
     capture_label: str = ""  # the source's name
     capture_kind: str = ""   # "window" | "monitor"
     source_state: str = ""   # "": none chosen; "live": its pictures arrive; "waiting": none right now; "lost": closed
+    source_reason: str = ""  # why it cannot be read now; "" while it can
+    regions: tuple[NormalizedRegion, ...] = ()  # what is read of it; () = all of it
     tone: str = ""  # how `status` looks: "" | "live" | "problem" (an error, or a source that cannot be read)
     needs_region: bool = False  # a region is to be translated, and none is chosen yet
     style: str = "match"
@@ -120,8 +129,11 @@ class HomePage(QScrollArea):
     ocr_changed = Signal(str, str)        # mode ("one_shot" | "live"), engine
     style_changed = Signal(str)
     scale_changed = Signal(float)
+    in_sight = Signal(bool)               # this page is shown in a visible window, or no longer
 
-    def __init__(self, ocr_options: list[tuple[str, str, bool]], parent=None):
+    main: QWidget | None = None  # QScrollArea filters events from its first line on, before the parts are there
+
+    def __init__(self, ocr_options: list[tuple[str, str, bool]], overlay: OverlayCfg | None = None, parent=None):
         super().__init__(parent)
         self.setFont(QFont(FONT, 10))
         self.setWidgetResizable(True)
@@ -129,6 +141,9 @@ class HomePage(QScrollArea):
         self.setFocusPolicy(Qt.NoFocus)  # only what can be used is a Tab stop
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # everything shrinks to the window width
         self._beside: bool | None = None
+        self.preview = CapturePreview(overlay or OverlayCfg())
+        self.preview.choose_region.connect(self.select_live_region)
+        self.preview.choose_source.connect(self.select_source)
         self.translator_picker = TranslatorPicker()
         for asked in (self.translator_picker.chosen, self.translator_picker.setup_requested):
             asked.connect(self.translator_chosen)  # the app opens the place where a translator is set up itself
@@ -143,11 +158,12 @@ class HomePage(QScrollArea):
         self._columns.addWidget(self.side)
         self.setWidget(content)
         self._arrange(True)
+        self.main.installEventFilter(self)
         for part in content.findChildren(QWidget):  # under a stylesheet a widget that is styled again (_restyle) or
             part.setFont(self.font())               # moves (_arrange) loses a font it only inherited
 
     def _build_main(self) -> QWidget:
-        """Header, main actions, recent sentences. The picture of the source will stand above `self.actions`."""
+        """Header, picture of the source, main actions, recent sentences."""
         page = QWidget()
         box = self._main_box = QVBoxLayout(page)
         box.setContentsMargins(SPACE["xl"], SPACE["l"], SPACE["xl"], SPACE["l"])
@@ -190,6 +206,7 @@ class HomePage(QScrollArea):
         start.addWidget(self.start_button)
         box.addWidget(self.start)
 
+        box.addWidget(self.preview)
         self.actions = QWidget()
         self.translate_button = self._action("Dịch một lần", "translate", self.translate_selected.emit, primary=True)
         self.live_button = self._action("Bật Live", "live", self.toggle_live.emit)
@@ -210,7 +227,7 @@ class HomePage(QScrollArea):
         self.recent_list.view.setAccessibleName("Câu vừa dịch")
         self.recent_list.activated.connect(self.open_entry)
         self.guide = _Guide()
-        recent = QVBoxLayout()
+        recent = self._recent_box = QVBoxLayout()
         recent.setSpacing(SPACE["s"])
         recent.addWidget(self.recent_title)
         recent.addWidget(self.recent_note)
@@ -234,15 +251,12 @@ class HomePage(QScrollArea):
         self.source_button.clicked.connect(self.select_source.emit)
         self.scope_choice = Segmented([("region", "Vùng"), ("screen", "Toàn bộ")])
         self.scope_choice.changed.connect(self.live_scope_changed)
-        self.select_region_button = QPushButton("Chọn vùng dịch…")
-        self.select_region_button.setIcon(outline_icon("region"))
-        self.select_region_button.clicked.connect(self.select_live_region.emit)
         self.place = QWidget()
         place = QVBoxLayout(self.place)
         place.setContentsMargins(0, 0, 0, 0)
         place.setSpacing(SPACE["m"])
         place.addWidget(self.source_button)
-        place.addWidget(form_row("Phạm vi dịch", self.scope_choice, self.select_region_button))
+        place.addWidget(form_row("Phạm vi dịch", self.scope_choice))
         box.addWidget(self.place)
 
         # ---- one row per mode: what the user chose, and right under it what really reads the screen
@@ -326,13 +340,44 @@ class HomePage(QScrollArea):
 
         # a frame that hands its focus to one of its parts (Segmented, SentenceList) is named itself: Qt moves its parts
         picker = [self.translator_picker.kinds, self.translator_picker.combo]
-        place = [self.source_button, self.scope_choice, self.select_region_button]
-        order = [self.retry_button, self.start_button, self.translate_button, self.live_button,
+        place = [self.source_button, self.scope_choice]
+        order = [self.retry_button, self.start_button, self.preview.region_button, self.preview.source_button,
+                 self.translate_button, self.live_button,
                  *([] if beside else picker), self.recent_list, *place, *(picker if beside else []),
                  self.one_shot_ocr_combo, self.live_ocr_combo, self.style_combo, self.scale_stepper.down,
                  self.scale_stepper.up]
         for before, after in zip(order, order[1:]):
             QWidget.setTabOrder(before, after)
+
+    # ---- the picture of the source -------------------------------------------------------------------------------
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.in_sight.emit(True)
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self.in_sight.emit(False)
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self.main and event.type() in (QEvent.LayoutRequest, QEvent.Resize):
+            self._fit_preview()
+        return super().eventFilter(watched, event)
+
+    def _fit_preview(self) -> None:
+        """As high as the picture is at this width, but never so high that what follows it leaves the window."""
+        if self.preview.isHidden():
+            return
+        box, edges = self._main_box, self._main_box.contentsMargins()
+        width = self.main.width() - edges.left() - edges.right()
+        used = edges.top() + (RECENT_IN_SIGHT if self._beside else 0)
+        for item in (box.itemAt(index) for index in range(box.count())):
+            if item.layout() is self._recent_box or item.widget() is self.preview or item.isEmpty():
+                continue
+            used += box.spacing() + (item.heightForWidth(width) if item.hasHeightForWidth() else item.sizeHint().height())
+        picture = self.preview.picture()
+        shape = picture.height / picture.width if picture is not None else PREVIEW_SHAPE
+        room = self.viewport().height() - used - box.spacing()
+        self.preview.setFixedHeight(max(PREVIEW_LOWEST, min(ceil(width * shape), room)))
 
     # ---- showing the state ---------------------------------------------------------------------------------------
     def render(self, state: MainWindowState) -> None:
@@ -342,6 +387,7 @@ class HomePage(QScrollArea):
         try:
             self._show_header(state)
             self._show_actions(state)
+            self._show_source(state)
             self._show_settings(state)
             self.guide.show_done(bool(state.source_state), bool(state.source_state) and not state.needs_region, False)
             self.show_recent(state.recent, state.recent_game, bool(state.source_state))
@@ -374,6 +420,11 @@ class HomePage(QScrollArea):
             self.loading_bar.setValue(min(max(done, 0), total) if total > 0 else 0)
         self.loading_bar.setVisible(not idle)
 
+    def _show_source(self, state: MainWindowState) -> None:
+        self.preview.set_state(state.source_state, state.source_reason)
+        self.preview.set_regions(state.regions)
+        self.preview.setVisible(bool(state.source_state))
+
     def _show_actions(self, state: MainWindowState) -> None:
         self.start.setVisible(not state.source_state)
         self.actions.setVisible(bool(state.source_state))
@@ -389,8 +440,7 @@ class HomePage(QScrollArea):
     def _show_settings(self, state: MainWindowState) -> None:
         self.translator_picker.render(state.translators, state.translator, state.translator_kind,
                                       state.translator_targets, state.translator_status)
-        for button in (self.source_button, self.select_region_button):
-            button.setVisible(bool(state.source_state))
+        self.source_button.setVisible(bool(state.source_state))
         whole = {"window": "Toàn cửa sổ", "monitor": "Toàn màn hình"}.get(state.capture_kind, "Toàn bộ")
         self.scope_choice.buttons["screen"].setText(whole)
         self.scope_choice.set_value("screen" if state.live_scope == "screen" else "region")

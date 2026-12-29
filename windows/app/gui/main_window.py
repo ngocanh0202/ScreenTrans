@@ -12,6 +12,7 @@ from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QFrame, QHBoxLayout, QLineEdit, QMainWindow,
                                QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
+from app.config import Overlay as OverlayCfg
 from app.gui.home_page import HomePage, MainWindowState
 from app.gui.icons import outline_icon
 from app.gui.overlay import FONT
@@ -48,7 +49,7 @@ class MainWindow(QMainWindow):
     page_requested = Signal(str)      # a menu entry (theme.NAV id) was chosen: fill its page, or open it
 
     def __init__(self, icon: QIcon, ocr_options: list[tuple[str, str, bool]], parent=None,
-                 data_dir: Path | None = None):
+                 data_dir: Path | None = None, overlay: OverlayCfg | None = None):
         super().__init__(parent)
         self._visible = False
         self.setWindowTitle("ScreenTrans")
@@ -74,7 +75,7 @@ class MainWindow(QMainWindow):
         columns.addWidget(self.nav)
         columns.addWidget(self.stack, 1)
         self.setCentralWidget(frame)
-        self.home = HomePage(ocr_options)
+        self.home = HomePage(ocr_options, overlay)
         for name in HOME_SIGNALS:
             getattr(self.home, name).connect(getattr(self, name))
         self.set_page("home", self.home)
@@ -83,8 +84,11 @@ class MainWindow(QMainWindow):
         QApplication.instance().installEventFilter(self)
 
     def eventFilter(self, watched, event):
-        """Wheel over a value control scrolls its page instead of silently changing the setting."""
+        """Wheel over a value control scrolls its page instead of silently changing the setting. Lists, menus and
+        tooltips are windows of their own: like this one they stay out of what is captured."""
         kind = event.type()
+        if kind == QEvent.Show and isinstance(watched, QWidget) and watched.isWindow():
+            exclude_from_capture(int(watched.winId()))
         if kind != QEvent.KeyPress and kind != QEvent.Wheel:  # every event of the app comes through here
             return False
         if (kind == QEvent.KeyPress and event.key() in (Qt.Key_Return, Qt.Key_Enter)

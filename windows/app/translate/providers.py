@@ -53,13 +53,17 @@ class TranslatorStatus:
         return f"App vẫn thử gửi chữ tới {self.name} ở câu sau; lỗi thì dịch trên máy."
 
     @property
-    def note(self) -> str:
+    def cause(self) -> str:
+        """What stands in, and why: the part of `note` that `line` does not say."""
         if not self.fallback:
             return ""
         if self.stopped:
-            return f"Đang dùng {self.fallback} thay cho {self.name}. {self.line}"
-        note = f"Đang dùng {self.fallback}. {self.name}: {self.reason}."
-        return note if self.kind == "offline" else f"{note} {self.line}"
+            return f"Đang dùng {self.fallback} thay cho {self.name}."
+        return f"Đang dùng {self.fallback}. {self.name}: {self.reason}."
+
+    @property
+    def note(self) -> str:
+        return f"{self.cause} {self.line}" if self.fallback and self.kind == "online" else self.cause
 
 
 def construct(provider: str, data_dir: Path, helpers):

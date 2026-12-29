@@ -387,7 +387,8 @@ class _BadgeText(ElidedLabel):
 
 class TranslatorBadge(QFrame):
     """What translates right now, next to the game's name: "Ngoại tuyến", "Trực tuyến · Gemini", or "Tạm dùng ngoại
-    tuyến". `note` (the model that stands in, and why) is a line of its own: the page places it under the name."""
+    tuyến". `note` (the model that stands in, and why) is a line of its own: the page places it under the name. Where
+    the text goes is said by TranslatorPicker, on the same page."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -404,8 +405,8 @@ class TranslatorBadge(QFrame):
     def show_status(self, status: TranslatorStatus) -> None:
         _icon(self.icon, *_sending_icon(status))
         self.label.setText(status.label)
-        self.note.setText(status.note)
-        self.note.setVisible(bool(status.note))
+        self.note.setText(status.cause)
+        self.note.setVisible(bool(status.cause))
         self.setAccessibleName(" ".join(filter(None, ("Bộ dịch:", status.label + ".", status.note))))
 
 
@@ -681,6 +682,7 @@ _STYLE = Template("""
     QLabel#step { color: $text_secondary; border: 1px solid $border; border-radius: 13px; font-weight: 600; }
     QLabel#muted { color: $text_secondary; font-size: ${caption}px; }
     QLabel#warning { color: $warning; font-size: ${caption}px; }
+    QLabel#previewNote { background: $bg_page; font-weight: 600; border-radius: ${control}px; padding: ${s}px; }
     QLabel#field { color: $text_primary; }
     QLabel#value { font-weight: 700; }
     QLabel#section { font-size: ${section}px; font-weight: 700; }
