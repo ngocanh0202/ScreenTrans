@@ -2,9 +2,10 @@
 
 import json
 from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, Request
 
 from app.translate.base import ProviderError
+from app.translate.remote import ask_before_sending, asking_opener
 
 
 URL = "https://translation.googleapis.com/language/translate/v2"
@@ -17,7 +18,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def _post(request: Request, timeout: float) -> dict:
-    with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
+    with asking_opener(NoRedirect()).open(request, timeout=timeout) as response:
         return json.load(response)
 
 
@@ -68,7 +69,8 @@ class GoogleTranslate:
         self.before_request()
         request = Request(URL, data=data, headers={"Content-Type": "application/json", "X-Goog-Api-Key": self._key})
         try:
-            response = self._request(request, self.timeout_s)
+            with ask_before_sending(self.before_request):
+                response = self._request(request, self.timeout_s)
             translations = [item["translatedText"] for item in response["data"]["translations"]]
             if len(translations) != len(batch) or any(not isinstance(s, str) for s in translations):
                 raise ValueError("invalid response")

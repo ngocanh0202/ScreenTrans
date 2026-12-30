@@ -13,7 +13,7 @@ from app.translate.base import Translator, Withdrawn
 from app.translate.context_store import ContextStore
 from app.translate.llm_prompt import CONTEXT_MAX, build_messages, parse_reply
 from app.translate.providers import DAILY_LIMIT, WRONG_KEY
-from app.translate.remote import Client, RemoteError
+from app.translate.remote import Client, RemoteError, ask_before_sending
 from app.usage import Usage
 
 RETRY_AFTER_S = 30.0
@@ -113,7 +113,8 @@ class LlmTranslator:
             if prepare is not None:
                 prepare(timeout_s)
             wanted()  # time has passed: the user may have changed the translator
-            return self.client.complete(system, user, timeout_s)
+            with ask_before_sending(wanted):  # and once more when it is connected
+                return self.client.complete(system, user, timeout_s)
 
         future = self._pool.submit(send)
         try:

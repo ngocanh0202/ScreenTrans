@@ -4,14 +4,17 @@ Every client turns (system, user) into the model's reply text; errors become Rem
 message that never contains the key or the request.
 """
 import base64
+import contextlib
 import http.client
 import json
 import socket
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Callable, Literal, Protocol
 
+from app.translate.base import Withdrawn
 from app.translate.llm_prompt import REPLY_SCHEMA
 
 Kind = Literal["auth", "quota", "timeout", "network", "server", "bad_reply"]
@@ -25,6 +28,54 @@ SUGGESTED_MODELS = {
 }
 DEFAULT_MODELS = {"gemini": "gemini-3.8-flash", "openai": "gpt-5-mini", "claude": "claude-opus-5-5", "kaggle": "server"}
 MAX_TOKENS = 4096
+
+
+# Connecting can take seconds. What is asked once it is done and before the first byte goes out, per thread:
+_asked = threading.local()
+
+
+@contextlib.contextmanager
+def ask_before_sending(wanted: Callable[[], None]):
+    """Every request of this thread asks `wanted` again when it is connected; it may raise Withdrawn, and then nothing
+    is sent."""
+    _asked.wanted = wanted
+    try:
+        yield
+    finally:
+        _asked.wanted = None
+
+
+def _ask(*_) -> None:
+    wanted = getattr(_asked, "wanted", None)
+    if wanted is not None:
+        wanted()
+
+
+class _HttpConnection(http.client.HTTPConnection):
+    def connect(self) -> None:
+        super().connect()
+        _ask()
+
+
+class _HttpsConnection(http.client.HTTPSConnection):
+    def connect(self) -> None:
+        super().connect()
+        _ask()
+
+
+class _HttpHandler(urllib.request.HTTPHandler):
+    def do_open(self, http_class, req, **kwargs):
+        return super().do_open(_HttpConnection, req, **kwargs)
+
+
+class _HttpsHandler(urllib.request.HTTPSHandler):
+    def do_open(self, http_class, req, **kwargs):
+        return super().do_open(_HttpsConnection, req, **kwargs)
+
+
+def asking_opener(*handlers) -> urllib.request.OpenerDirector:
+    """urllib's usual opener (proxies, certificates, redirects), whose connections ask before they send."""
+    return urllib.request.build_opener(_HttpHandler, _HttpsHandler, *handlers)
 
 
 class RemoteError(Exception):
@@ -69,7 +120,7 @@ class _HttpClient:
 
     def __init__(self, key: str, model: str, opener: Callable | None):
         self.key, self.model = key, model
-        self._open = opener or urllib.request.urlopen
+        self._open = opener or asking_opener().open
 
     def _post(self, url: str, headers: dict, body: dict, timeout_s: float) -> dict:
         req = urllib.request.Request(url, data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
@@ -179,6 +230,8 @@ class KaggleClient(_HttpClient):
             try:
                 data = json.loads(self._open(req, timeout=timeout_s).read())
                 self.chat_model = data["data"][0]["id"]
+            except Withdrawn:
+                raise
             except Exception:
                 raise RemoteError("bad_reply", self.name, "không đọc được danh sách model của server") from None
         return self.chat_model
@@ -219,8 +272,15 @@ class ClaudeClient:
 
         self.model = model
         self._anthropic = anthropic
-        kwargs = {"http_client": http_client} if http_client is not None else {}
-        self._client = anthropic.Anthropic(api_key=key, max_retries=0, **kwargs)  # our own fallback handles failures
+        http_client = http_client or anthropic.DefaultHttpxClient()
+        http_client.event_hooks["request"].append(self._ask_when_connected)
+        # max_retries: our own fallback handles failures
+        self._client = anthropic.Anthropic(api_key=key, max_retries=0, http_client=http_client)
+
+    @staticmethod
+    def _ask_when_connected(request) -> None:
+        """The SDK's transport tells its steps: the headers are the first thing sent, new connection or kept one."""
+        request.extensions["trace"] = lambda step, info: _ask() if step.endswith("send_request_headers.started") else None
 
     def complete(self, system: str, user: str, timeout_s: float, schema: dict | None = None,
                  max_tokens: int | None = None, images: list[bytes] = ()) -> str:
@@ -242,7 +302,9 @@ class ClaudeClient:
             raise RemoteError("quota", self.name) from None
         except a.APITimeoutError:
             raise RemoteError("timeout", self.name) from None
-        except a.APIConnectionError:
+        except a.APIConnectionError as e:
+            if isinstance(e.__cause__, Withdrawn):  # the SDK takes whatever stops a request for a failed connection
+                raise e.__cause__ from None
             raise RemoteError("network", self.name) from None
         except a.APIStatusError as e:
             raise RemoteError(_kind_for_status(e.status_code), self.name, f"HTTP {e.status_code}") from None
