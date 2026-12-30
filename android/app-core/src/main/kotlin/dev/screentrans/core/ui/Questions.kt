@@ -8,7 +8,7 @@ data class Question(val title: String, val text: String, val yes: String, val no
 object Questions {
     /** [game]: its name, null for all. */
     fun clearHistory(game: String?) = Question("Xóa lịch sử của ${game ?: "mọi game"}?",
-        "Không lấy lại được.\n\nThuật ngữ, câu bạn đã sửa, ngữ cảnh của bộ dịch trực tuyến và dữ liệu dịch " +
+        "Không lấy lại được. Các bản dịch app nhớ để dùng lại, của mọi game, cũng bị xóa.\n\nThuật ngữ, câu bạn đã sửa, ngữ cảnh của bộ dịch trực tuyến và dữ liệu dịch " +
             "(translations.jsonl, corrections.jsonl) vẫn còn.", "Xóa")
 
     /** [users]: the games that chose it; [isDefault]: it also stands in for others; [listed]: it can be downloaded again;

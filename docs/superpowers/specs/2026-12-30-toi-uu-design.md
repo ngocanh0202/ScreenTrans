@@ -29,7 +29,7 @@ Máy đo: Core Ultra 5 225H, 14 nhân; Hy-MT3-1.8B Q4_K_M, llama.cpp b12359, 4 l
 
 - Đọc trả lời của `llama-server` theo từng phần (`stream`). Sau mỗi phần, hỏi xem câu này còn ai chờ không; không thì đóng kết nối,
   `llama-server` tự dừng. Model vẫn ở trong bộ nhớ.
-- Windows: Live đổi chữ, thoát app. Android: bấm dịch lại, đổi bộ dịch.
+- Windows: thoát app, bấm dịch lại, đổi bộ dịch; Live đã có chữ mới chờ dịch mà không câu nào của lượt cũ còn trên màn hình. Android: bấm dịch lại, đổi bộ dịch.
 - Trả lời đứt giữa chừng (không có dấu kết thúc) hoặc bị cắt vì quá dài là lỗi, không bao giờ là bản dịch. Áp dụng cho cả Windows.
 
 ## Nhớ bản dịch qua lần mở app (Android)

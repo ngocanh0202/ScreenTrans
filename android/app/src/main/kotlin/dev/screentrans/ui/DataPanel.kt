@@ -23,6 +23,8 @@ data class DataState(
     val backupMessage: String,
     /** Each data file with its size in bytes, -1: not recorded yet. */
     val files: List<Pair<String, Long>>,
+    /** Translations are kept for the next start: there may be some without any history. */
+    val remembered: Boolean = false,
 )
 
 /** "Dữ liệu": what the app keeps on this phone: the history, the data for training a model, and the backup of all of it. */
@@ -85,7 +87,8 @@ class DataPanel(context: Context, private val actions: Actions, onClose: (() -> 
         for (view in listOf(history, pairs)) view.enable(!now.restoring)
         val any = now.games.isNotEmpty()
         none.visibility = if (any) GONE else VISIBLE
-        for (view in listOf(gameRow, clearOne, clearAll)) view.visibility = if (any) VISIBLE else GONE
+        for (view in listOf(gameRow, clearOne)) view.visibility = if (any) VISIBLE else GONE
+        clearAll.visibility = if (any || now.remembered) VISIBLE else GONE
         game.show(now.games, now.game)
         for (view in listOf(game, clearOne, clearAll, again, backup, restore)) view.enable(!now.busy)
         historyMessage.say(now.historyMessage, if (now.undeleted) ScreenTheme.errorText else ScreenTheme.text)

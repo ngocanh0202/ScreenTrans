@@ -356,7 +356,17 @@ class LiveController(QObject):
             groups[i].append(Paragraph("text", src, [src], *st.box))
         self._submit(Job(tr_id, "live_translate", None, (0, 0), paragraphs=groups,
                          payload={"speaker": self._speaker_for(request[0])},
-                         live_active=lambda: self.running and self._requests.get(tr_id) is request))
+                         live_active=lambda: self.running and self._requests.get(tr_id) is request,
+                         on_screen=lambda: self._still_wanted(tr_id, request)))
+
+    def _still_wanted(self, tr_id: int, request: list) -> bool:
+        """Any thread. No: another job waits and none of these sentences is on the screen. A block that is still there
+        counts, also when it was read a little differently: else a flickering read would never be translated."""
+        if max(list(self._requests), default=tr_id) <= tr_id:
+            return True
+        texts = {src for *_, src in request}
+        return any((i, key) in self._blocks for i, key, *_ in request) \
+            or any(texts.intersection(st.sentences) for st in list(self._blocks.values()))
 
     def _speaker_for(self, item: tuple) -> str | None:
         """The name line of the dialogue box: the nearest name block above the first text block of the request

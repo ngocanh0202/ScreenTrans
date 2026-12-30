@@ -874,6 +874,36 @@ def test_full_source_batches_overlay_positions_and_skips_the_covered_text(qtbot,
     capture.shutdown()
 
 
+def test_sentences_that_are_shown_stay_when_the_next_one_fails(qtbot, tmp_path):
+    from dataclasses import replace
+
+    backend = FakeCaptureBackend()
+    app, factory, _, _, _ = _app(qtbot, tmp_path=tmp_path, capture_backend=backend)
+    capture, worker = app.selected_capture, factory.workers[0]
+    worker.ready.emit()
+    candidate = backend.sources[0]
+    selected = replace(candidate, source_id=backend.open(candidate.source_id))
+    capture._commit(selected, *backend.read(selected.source_id), "whole", None)
+
+    def press(n):
+        app._translate_selected()
+        qtbot.waitUntil(lambda: sum(job.mode == "fullscreen" for job in worker.all_jobs) == n)
+        return [job for job in worker.all_jobs if job.mode == "fullscreen"][-1]
+
+    job = press(1)
+    mail = Segment("text", "Mail. Gone.", "Thư. …", (12, 14, 48, 28), sentences=(("Mail.", "Thư."),))
+    worker.so_far.emit(job.id, [mail])
+    worker.job_failed.emit(job.id, "hỏng")
+    overlay, = app._selected_overlays.values()
+    assert overlay.isVisible() and not overlay.translating and overlay.segments == [mail]
+    assert app._capture_message == "Lỗi dịch: hỏng" and app._capture_failed
+    assert [(e.source, e.translation) for g in app.history.games() for e in app.history.entries(g)] == [("Mail.", "Thư.")]
+    job = press(2)  # nothing of the last press is left for one that fails at once
+    worker.job_failed.emit(job.id, "hỏng")
+    assert not app._selected_overlays
+    capture.shutdown()
+
+
 def test_home_switches_between_offline_and_online(qtbot, tmp_path, monkeypatch):
     from app.gui.settings_dialog import load_settings
     from app.secrets import KeyStore

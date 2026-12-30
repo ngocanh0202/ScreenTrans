@@ -279,6 +279,24 @@ def test_hy_mt_gives_up_a_sentence_nobody_waits_for(qtbot, run_worker, monkeypat
         assert ("job_failed", 2, "superseded") in rec.events
 
 
+@pytest.mark.parametrize("provider, given_up", [("hy-mt3", True), ("local", False)])
+def test_live_text_that_is_gone_is_given_up_by_hy_mt_only(qtbot, run_worker, monkeypatch, tmp_path, provider, given_up):
+    from app.text.postprocess import Paragraph
+
+    shown = [True]
+
+    def translate(text):
+        shown[0] = False  # the text changes while the first sentence is translated
+        return "VI " + text
+
+    w, rec = _hy_mt_game(qtbot, run_worker, monkeypatch, tmp_path, FakeTranslator(translate), provider)
+    texts = [Paragraph("text", s, [s], 0, 0, 100, 20) for s in ("First.", "Second.")]
+    w.submit(Job(2, "live_translate", None, (0, 0), paragraphs=[texts], live_active=lambda: True,
+                 on_screen=lambda: shown[0]))
+    qtbot.waitUntil(lambda: ("job_failed", 2, "superseded") in rec.events or any(e[1] == 2 for e in rec.of("done")))
+    assert (("job_failed", 2, "superseded") in rec.events) == given_up
+
+
 def test_live_jobs_never_supersede_user_jobs(qtbot, run_worker):
     allow_translation = Event()
 

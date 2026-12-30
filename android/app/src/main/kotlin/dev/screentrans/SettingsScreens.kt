@@ -553,6 +553,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private var historyGames: List<Pair<String, String>> = emptyList()
     private var historyGame = ""
     private var dataFiles: List<Pair<String, Long>> = emptyList()
+    private var remembered = false  // translations are kept, maybe without any history
 
     private fun dataPage(): View {
         val panel = DataPanel(context, dataActions, onClose)
@@ -581,7 +582,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private fun renderData() {
         val state = AppBackup.runner(context).state.value
         dataPanel?.render(DataState(prefs.saveHistory, prefs.savePairs, historyGames, historyGame, historyMessage, undeleted,
-            busy = clearing || state.running, restoring = state.restoring, backupMessage = dataMessage ?: state.message.orEmpty(), files = dataFiles))
+            busy = clearing || state.running, restoring = state.restoring, backupMessage = dataMessage ?: state.message.orEmpty(), files = dataFiles, remembered = remembered))
     }
 
     private fun loadData() {
@@ -593,9 +594,11 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
                     name to File(context.filesDir, name).let { if (it.isFile) it.length() else -1L }
                 }, host.gameId())
             }
+            val kept = withContext(Dispatchers.IO) { AppEngine.remembered(context).exists() }
             if (dataPanel !== panel) return@launch
             historyGames = named
             dataFiles = files
+            remembered = kept
             if (games.none { it == historyGame }) historyGame = now.takeIf { it in games } ?: games.firstOrNull().orEmpty()
             if (pending && !undeleted && !clearing) notDeleted("đã xóa")
             renderData()
@@ -624,7 +627,10 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             dataPanel?.let { askFirst(it, Questions.clearHistory(game?.second)) { deleteHistory(game) } }
         }
 
-        override fun deleteAgain() = deleting({ AppHistory.store(context).run { flush(); !clearPending() } }, "đã xóa", "Đã xóa xong.")
+        override fun deleteAgain() = deleting({
+            val forgotten = TranslationCache.forget(AppEngine.remembered(context))
+            AppHistory.store(context).run { flush(); !clearPending() } && forgotten
+        }, "đã xóa", "Đã xóa xong.")
 
         override fun savePairs(on: Boolean) {
             if (restoring) return renderData()

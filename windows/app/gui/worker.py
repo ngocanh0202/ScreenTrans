@@ -34,6 +34,7 @@ class Job:
                                      # prepare: {"mode": "live" | "one_shot"}
     desktop: bool = False
     live_active: Callable[[], bool] | None = None
+    on_screen: Callable[[], bool] | None = None  # live_translate, any thread: False = its text gave way to other text
 
 
 CONTROL = ("correct", "set_game", "prepare")  # never superseded, run before anything else
@@ -186,13 +187,21 @@ class TranslationWorker(QObject):
             else:
                 self._chosen.pop(game, None)
 
+    @staticmethod
+    def _live_wanted(job: Job, provider: str | None) -> bool:
+        """Hy-MT takes seconds for a sentence: it also leaves text that is no longer on the screen."""
+        if job.live_active is not None and not job.live_active():
+            return False
+        return provider not in HY_MT or job.on_screen is None or job.on_screen()
+
     def _check_wanted(self, job: Job, game: dict) -> None:
         """Any thread, before each request of an online translator, and while Hy-MT works on a sentence: Withdrawn once
-        the user stopped Live or chose another translator for the game. Hy-MT: also when a newer one-shot waits."""
+        the user stopped Live or chose another translator for the game. Hy-MT: also when a newer one-shot waits or
+        the text of Live is gone."""
         with self._lock:
             chosen = self._chosen.get(game.get("game"))
             newer = self._pending is not None and job.live_active is None and game.get("provider") in HY_MT
-        if newer or self._closed.is_set() or chosen != _choice(game) or (job.live_active and not job.live_active()):
+        if newer or self._closed.is_set() or chosen != _choice(game) or not self._live_wanted(job, game.get("provider")):
             raise Withdrawn
 
     def shutdown(self) -> None:
@@ -588,7 +597,7 @@ class TranslationWorker(QObject):
                 last, reported = [[] for _ in groups], False
                 translations = iter(self._pipeline.iter_sentences(flat, speaker=(job.payload or {}).get("speaker")))
                 while True:
-                    if provider in HY_MT and (self._closed.is_set() or (job.live_active and not job.live_active())):
+                    if provider in HY_MT and (self._closed.is_set() or not self._live_wanted(job, provider)):
                         self.job_failed.emit(job.id, SUPERSEDED)
                         return
                     segs = next(translations, None)

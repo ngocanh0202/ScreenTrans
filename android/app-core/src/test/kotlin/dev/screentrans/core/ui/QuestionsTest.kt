@@ -15,6 +15,7 @@ class QuestionsTest {
         assertEquals("Xóa lịch sử của mọi game?", Questions.clearHistory(null).title)
         for (stays in listOf("Thuật ngữ", "câu bạn đã sửa", "translations.jsonl", "corrections.jsonl")) assertTrue(stays in one.text, stays)
         assertTrue("Không lấy lại được" in one.text)
+        assertTrue("bản dịch app nhớ để dùng lại, của mọi game, cũng bị xóa" in one.text)
     }
 
     @Test

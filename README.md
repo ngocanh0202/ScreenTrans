@@ -73,6 +73,7 @@ Dữ liệu Windows ở `%LOCALAPPDATA%\ScreenTrans` (khay hoặc Cài đặt �
 - **Lịch sử chỉ nằm trên máy của bạn** và không được gửi đi đâu. Mục này bật sẵn, giữ 1.000 câu gần nhất mỗi game.
 - **Tắt:** Cài đặt → **Dữ liệu** → **Lưu lịch sử**. Khi tắt, câu mới chỉ giữ tới lúc thoát app. Lịch sử cũ còn đến khi bạn xóa.
 - **Xóa:** Cài đặt → **Dữ liệu**, theo từng game hoặc tất cả. App hỏi lại trước khi xóa.
+- Android nhớ thêm 5.000 bản dịch để dùng lại ở lần mở sau, chỉ trên máy và không có trong bản sao lưu nào. Tắt **Lưu lịch sử** thì app không ghi thêm; xóa Lịch sử, dù của một game, thì xóa hết các bản dịch này.
 - Xóa Lịch sử **không** xóa các chỗ khác còn giữ chữ trong game: câu bạn đã sửa, thuật ngữ, ngữ cảnh của bộ dịch trực tuyến, bộ nhớ đệm bản dịch (Windows) và dữ liệu dịch `translations.jsonl`, `corrections.jsonl`.
 - **Ghi dữ liệu dịch** (`translations.jsonl`, `corrections.jsonl`) là công tắc riêng, cũng ở Cài đặt → **Dữ liệu**: Windows bật sẵn, Android tắt sẵn. App không tự gửi các file này đi đâu. Trên Android, bản sao lưu tự động của hệ thống có thể chứa chúng.
 - **Android:** Lịch sử không nằm trong bản sao lưu đám mây và bản chuyển máy tự động của Android. Câu bạn đã sửa, thuật ngữ, ghi chú game, ngữ cảnh của bộ dịch trực tuyến và dữ liệu dịch thì có thể nằm trong các bản đó. Bản bạn tự tạo bằng **Sao lưu dữ liệu…** thì có Lịch sử, nên hãy cất file đó ở chỗ an toàn.

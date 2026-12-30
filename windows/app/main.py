@@ -165,6 +165,7 @@ class TrayApp(QObject):
         self._live_key: tuple[str, int, int] | None = None
         self._selected_one_shot = None
         self._selected_ticket = None
+        self._selected_so_far: list = []  # what a slow translator has shown of that job
         self._selected_overlays = {}
         self._capture_message = ""
         self._capture_failed = False  # the message is an error
@@ -1309,6 +1310,7 @@ class TrayApp(QObject):
             return
         segments = self._corrected(self._one_shots.get(job_id), segments)
         if self._selected_accepts(job_id):
+            self._selected_so_far = segments
             self._show_selected(segments)
         elif job_id == self._region_job and isinstance(self.region_overlay, ResultOverlay):
             self.region_overlay.show_segments(segments, self.config.overlay.show_source)
@@ -1409,7 +1411,12 @@ class TrayApp(QObject):
         self._end_download()
         job = self._one_shots.pop(job_id, None)
         if self._selected_accepts(job_id):
-            self._close_overlays()
+            if self._selected_so_far and why != SUPERSEDED:  # what is ready stays on screen
+                ready = self._selected_so_far
+                self._finish_selected(ready)
+                self._record_one_shot(job, ready)
+            else:
+                self._close_overlays()
             if why == SUPERSEDED:
                 self._capture_status("")
             else:
@@ -1460,6 +1467,7 @@ class TrayApp(QObject):
         if self._capture_message == TRANSLATING:
             self._capture_message = ""
         self._selected_one_shot = self._selected_ticket = None
+        self._selected_so_far = []
         self._selected_style_image = None
         for overlay in self._selected_overlays.values():
             overlay.close()
@@ -1632,6 +1640,7 @@ class TrayApp(QObject):
 
     def _finish_selected(self, segments) -> None:
         self._selected_ticket = None
+        self._selected_so_far = []
         self._preview_one_shot(segments, self.selected_capture.frame)
         if not segments:
             self._close_overlays()

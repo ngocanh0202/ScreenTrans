@@ -4,7 +4,7 @@
 
 - **Dịch vùng bằng Hy-MT hiện từng câu ngay khi dịch xong (Windows + Android)**, không chờ cả vùng. Câu chưa xong hiện "…".
 - **Hy-MT bỏ dở câu không còn ai chờ (Windows + Android)**: khi chữ trong Live trên Windows đã đổi, hoặc khi bạn bấm dịch lại, câu mới được dịch ngay.
-- **Android nhớ bản dịch qua các lần mở app** (5.000 bản gần nhất, chỉ nằm trên máy, không có trong bản sao lưu): câu đã gặp hiện lại ngay. Khi tắt Lịch sử, app không ghi thêm; khi xóa Lịch sử, app xóa cả các bản dịch này.
+- **Android nhớ bản dịch qua các lần mở app** (tối đa 5.000 bản, chỉ nằm trên máy, không có trong bản sao lưu): câu đã gặp hiện lại ngay. Khi tắt Lịch sử, app không ghi thêm; khi xóa Lịch sử, dù của một game, app xóa hết các bản dịch này.
 
 ## v0.10.0
 

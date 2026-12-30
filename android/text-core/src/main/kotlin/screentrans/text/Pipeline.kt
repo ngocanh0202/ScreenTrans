@@ -73,7 +73,7 @@ class TranslationCache(private val maxItems: Int, private val file: File? = null
                 if (pair?.size == 2) map[pair[0] ?: return@forEachLine] = pair[1] ?: return@forEachLine
             }
             if (lines <= 2 * maxItems) return
-            val part = File(file.path + ".part")
+            val part = partOf(file)
             part.writeText(map.entries.joinToString("") { line(it.key, it.value) })
             Files.move(part.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
         } catch (e: IOException) {
@@ -88,7 +88,12 @@ class TranslationCache(private val maxItems: Int, private val file: File? = null
         private val LOCK = Any()  // what is deleted must not come back with a write that was under way
 
         /** Any thread: what is saved goes; false when it is still there. */
-        fun forget(file: File): Boolean = synchronized(LOCK) { !file.exists() || file.delete() }
+        fun forget(file: File): Boolean = synchronized(LOCK) {
+            listOf(partOf(file), file).map { !it.exists() || it.delete() }.all { it }
+        }
+
+        /** The shorter file while it is written; it stays when the app is killed then. */
+        private fun partOf(file: File) = File(file.path + ".part")
     }
 }
 

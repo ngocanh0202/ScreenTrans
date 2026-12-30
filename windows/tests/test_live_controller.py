@@ -981,3 +981,25 @@ def test_a_subtitle_passage_is_reported_whole_and_once_while_it_scrolls():
     c.subtitles = Index(SubtitleFile("", "", "", [Entry("x y z w", "không"), Entry("Nobody walked along the quiet harbour today.", "Hôm nay bến cảng vắng.")]))
     read(para("Nobody walked along the quiet harbour today."))
     assert told[2:] == [("Nobody walked along the quiet harbour today.", "Hôm nay bến cảng vắng.", "subtitle")]
+
+
+def test_a_job_whose_text_is_gone_is_off_screen_once_another_waits():
+    c, jobs, _, _ = make([BLACK, WHITE] * 40)
+    c.tick(0)
+    c.on_ocr_done(ocr_jobs(jobs)[-1].id, [[para("The old bridge is closed. Take the ferry.")]])
+    old = translate_jobs(jobs)[-1]
+    assert old.on_screen()
+    drive(c, 100, 1200)
+    c.on_ocr_done(ocr_jobs(jobs)[-1].id, [[para("The old bridge is closed. Take the ferry. We leave at dawn. Then")]])
+    drive(c, 1300, 2400)
+    second = translate_jobs(jobs)[-1]
+    assert second.id != old.id and old.on_screen()  # its box only grew
+    translate(c, second)
+    c.on_ocr_done(ocr_jobs(jobs)[-1].id, [[]])
+    assert old.on_screen()  # gone, but nothing else to do: it may come back
+    drive(c, 2500, 3600)
+    c.on_ocr_done(ocr_jobs(jobs)[-1].id, [[para("My sister sells apples here. Then")]])
+    new = translate_jobs(jobs)[-1]
+    assert new.id != old.id and new.on_screen() and not old.on_screen()
+    c.on_job_failed(old.id, "superseded")
+    assert translate_jobs(jobs)[-1] is new  # nothing to ask again

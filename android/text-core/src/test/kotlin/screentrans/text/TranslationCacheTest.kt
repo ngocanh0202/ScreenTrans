@@ -67,6 +67,9 @@ class TranslationCacheTest {
         assertTrue(TranslationCache.forget(file))
         assertFalse(file.exists())
         assertTrue(TranslationCache.forget(file))  // nothing there
+        val part = File(file.path + ".part").apply { writeText("text of a start that was killed") }
+        assertTrue(TranslationCache.forget(file))
+        assertFalse(part.exists())
         cache.put("m", "Two", "Hai")
         val again = TranslationCache(10, file)
         assertEquals(null to "Hai", again.get("m", "One") to again.get("m", "Two"))
