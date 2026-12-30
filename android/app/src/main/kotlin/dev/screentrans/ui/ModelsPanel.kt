@@ -93,10 +93,11 @@ class ModelsPanel(
 
     override fun typed(): Any? = if (unsaved()) Typed(repoField.text.toString(), tokenField.text.toString()) else null
 
-    override fun typeAgain(before: Any) {
-        if (before !is Typed) return
+    override fun typeAgain(before: Any): Boolean {
+        if (before !is Typed) return true
         repoField.setText(before.repo)
         tokenField.setText(before.token)
+        return true
     }
 
     /** [saved]: a private-list token is stored (shown as such, never its value). */

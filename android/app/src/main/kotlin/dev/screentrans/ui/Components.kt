@@ -57,8 +57,11 @@ interface KeepsTyped : TypedPage {
     /** Null: nothing worth keeping. It must hold no view. */
     fun typed(): Any?
 
-    /** [before]: what [typed] of the page this one replaces gave. */
-    fun typeAgain(before: Any)
+    /** [before]: what [typed] of the page this one replaces gave. False: it cannot be shown now, keep it. */
+    fun typeAgain(before: Any): Boolean
+
+    /** The game [typed] is about; "": it is about no game. */
+    val typedFor: String get() = ""
 }
 
 internal fun Context.space(name: String): Int = dp(Tokens.SPACE.getValue(name))

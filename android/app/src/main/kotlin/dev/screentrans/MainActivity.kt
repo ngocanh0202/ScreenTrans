@@ -202,7 +202,11 @@ class MainActivity : Activity() {
     /** The page of a tab, made anew each time the tab is chosen: what it shows may have changed meanwhile. */
     private fun tabPage(tab: String): View = when (tab) {
         "history" -> buildHistory()
-        "terms" -> screens.termsPage(onReadAgain = { selectTab(tab) })
+        "terms" -> screens.termsPage(onReadAgain = {
+            val typed = (tabView as? KeepsTyped)?.typed()
+            selectTab(tab)
+            typed?.let { (tabView as? KeepsTyped)?.typeAgain(it) }
+        })
         "settings" -> screens.groupList()
         else -> home
     }

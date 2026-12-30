@@ -46,12 +46,19 @@ class KeyVault(context: Context) : KeyProvider {
     /** Is a key saved that can be read? Decrypts each saved one only once. */
     fun has(engine: String): Boolean = presence.has(engine, prefs.getString(engine, null)) { key(engine).isNotEmpty() }
 
-    /** Waits for the disk: not on the UI thread. False: the key is still there, now and after a restart. */
-    fun delete(engine: String): Boolean {
-        val stored = prefs.getString(engine, null) ?: return true
-        if (prefs.edit().remove(engine).commit()) return true
-        prefs.edit().putString(engine, stored).apply()  // gone from memory only: show what is true
-        return false
+    /**
+     * At once no request finds the key any more. What it returns waits for the disk: call it, not on the UI thread. False:
+     * the key is still there, now and after a restart.
+     */
+    fun delete(engine: String): () -> Boolean {
+        val stored = prefs.getString(engine, null) ?: return { true }
+        prefs.edit().remove(engine).apply()
+        return {
+            prefs.edit().commit().also {  // writes what so far is in memory only
+                // gone from memory only: show what is true, but never over a key saved meanwhile
+                if (!it && !prefs.contains(engine)) prefs.edit().putString(engine, stored).apply()
+            }
+        }
     }
 
     /** False when it could not be saved (Keystore unavailable), or there is nothing to save. */

@@ -31,7 +31,9 @@ class Backup internal constructor(
     private val prefsEntry = "shared_prefs/${sharedPrefsFile.name}"
     private val dirs = listOf("profiles", "glossary", "llm", "history")
     private val files = listOf("translations.jsonl", "corrections.jsonl")
-    private val staged = File(filesDir, "restore")  // left out of Android's own backup: res/xml/backup_rules.xml
+    private val restoring = File(filesDir, "restore")  // left out of Android's own backup: res/xml/backup_rules.xml
+    private val staged = File(restoring, "files")
+    private val moving = File(restoring, "moving")  // there from before the first file is replaced until the restore is over
 
     fun writeZip(out: OutputStream) {
         ZipOutputStream(out).use { zip ->
@@ -84,6 +86,7 @@ class Backup internal constructor(
             cleanUp()
             try {
                 for ((name, bytes) in restored) disk.write(File(staged, name).apply { parentFile.mkdirs() }, bytes)
+                disk.write(moving.apply { parentFile.mkdirs() }, ByteArray(0))
             } catch (e: Exception) {
                 throw BackupError("Chưa khôi phục gì: bộ nhớ máy không ghi được. Dữ liệu hiện tại còn nguyên.")
             }
@@ -91,16 +94,23 @@ class Backup internal constructor(
                 for (name in restored.keys) disk.move(File(staged, name), File(filesDir, name).apply { parentFile.mkdirs() })
                 prefs?.let(applyPrefs)
             } catch (e: Exception) {
-                throw BackupError("Khôi phục chưa xong: một phần dữ liệu có thể đã bị thay bằng bản trong file. Hãy khôi phục lại từ file đó.")
+                throw BackupError(PARTLY)
             }
         } finally {
             cleanUp()
         }
     }
 
+    /** Was a restore killed when it may have replaced a part of the files ([PARTLY])? Until [cleanUp]; not while one runs. */
+    fun interrupted(): Boolean = moving.exists()
+
     /** Remove what a restore that was killed left behind. Not while one runs. */
     fun cleanUp() {
-        staged.deleteRecursively()
+        restoring.deleteRecursively()
+    }
+
+    internal companion object {
+        const val PARTLY = "Khôi phục chưa xong: một phần dữ liệu có thể đã bị thay bằng bản trong file. Hãy khôi phục lại từ file đó."
     }
 
     /** Relative unix paths only: no absolute paths, drive letters, backslashes or ".." segments. */

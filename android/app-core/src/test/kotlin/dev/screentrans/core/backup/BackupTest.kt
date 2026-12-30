@@ -165,4 +165,40 @@ class BackupTest {
         backup.restore(zipOf(mapOf("profiles/game.json" to "{}")))
         assertEquals("{}", File(filesDir, "profiles/game.json").readText())
     }
+
+    @Test
+    fun `a restore killed while the files are put in place is known at the next start, and no other one`() {
+        val (_, zip) = current()
+        val phone = File(tmp, "killed")  // the files as they are when the app is killed
+        val seen = mutableListOf<Boolean>()
+        val watched = object : RestoreDisk() {
+            override fun write(file: File, data: ByteArray) {
+                super.write(file, data)
+                if (seen.isEmpty()) seen += Backup(filesDir, prefs) {}.interrupted()
+            }
+            override fun move(from: File, to: File) {
+                if (seen.size < 2) seen += Backup(filesDir, prefs) {}.interrupted()  // before the first one, too
+                super.move(from, to)
+                if (!phone.exists()) filesDir.copyRecursively(phone)
+            }
+        }
+        val b = Backup(filesDir, prefs, watched) { applied = it }
+        b.restore(zip)
+        assertEquals(listOf(false, true), seen)
+        assertFalse(b.interrupted())  // it ended
+        val next = Backup(phone, prefs) {}
+        assertTrue(next.interrupted())
+        next.cleanUp()
+        assertFalse(next.interrupted() || File(phone, "restore").exists())
+    }
+
+    @Test
+    fun `a restore that failed has told it itself`() {
+        val stops = object : RestoreDisk() {
+            override fun move(from: File, to: File) = throw IOException("x")
+        }
+        val b = Backup(filesDir, prefs, stops) {}
+        assertFailsWith<BackupError> { b.restore(current().second) }
+        assertFalse(b.interrupted())
+    }
 }

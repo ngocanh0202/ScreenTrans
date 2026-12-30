@@ -46,7 +46,7 @@ class BackupRunner(
     private val saving: () -> Boolean,
     /** Is a key of an online translator saved on this phone? A backup has none. */
     private val hasKeys: () -> Boolean,
-    /** The final message, once per operation; called in [scope]. */
+    /** The final message, once per operation, also of a restore the process before this one did not finish; called in [scope]. */
     private val finished: (String) -> Unit = {},
     /** True before a restore replaces the first file, false once it is over, however it ended; called in [scope]. */
     private val replacing: (Boolean) -> Unit = {},
@@ -137,10 +137,14 @@ class BackupRunner(
         }
     }
 
-    /** Delete what a killed app left behind. */
+    /** Delete what a killed app left behind; a restore that was killed halfway is told first, once. */
     fun cleanUp() {
         scope.launch {
             tempInUse.withLock {
+                if (withContext(io) { backup.interrupted() }) {
+                    _state.compareAndSet(State(), State(message = Backup.PARTLY))  // the data page shows it, too
+                    finished(Backup.PARTLY)
+                }
                 withContext(io) {
                     temp.delete()
                     backup.cleanUp()

@@ -6,6 +6,7 @@ import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
 import dev.screentrans.R
+import dev.screentrans.core.profile.mergeTerms
 import dev.screentrans.core.ui.hasUnfinishedTerm
 import screentrans.text.TermEdit
 
@@ -20,8 +21,8 @@ class TermsPanel(
     private var gameName: String,
     /** Null: the file is there but cannot be read now; nothing can be typed, so nothing of it is lost. */
     rows: List<TermEdit.Row>?,
-    /** False: they could not be saved. */
-    private val onSave: (game: String, List<TermEdit.Row>) -> Boolean,
+    /** Saves the rows, read as "before" when the page was filled; returns all the game has now, null: they could not be saved. */
+    private val onSave: (game: String, before: List<TermEdit.Row>, rows: List<TermEdit.Row>) -> List<TermEdit.Row>?,
     onReadAgain: () -> Unit,
     onClose: (() -> Unit)?,
 ) : SettingsPage(context, "Thuật ngữ", onClose), KeepsTyped {
@@ -29,6 +30,7 @@ class TermsPanel(
     private class RowViews(val view: View, val source: EditText, val target: EditText, val caseSensitive: Boolean)
 
     private val readable = rows != null
+    private var waiting: Typed? = null  // typed before the file could not be read: "Đọc lại" shows it
     private var saved = TermEdit.clean(rows.orEmpty())
     private val rowViews = mutableListOf<RowViews>()
     private val about = note("")
@@ -102,27 +104,38 @@ class TermsPanel(
             message.say("Có dòng chưa có “Từ gốc”. Điền thêm hoặc xóa dòng đó rồi lưu lại.", ScreenTheme.error)
             return
         }
-        val rows = TermEdit.clean(typed)
-        if (onSave(game, rows)) {
-            saved = rows
-            fill(rows)
+        val now = onSave(game, saved, TermEdit.clean(typed))
+        if (now != null) {
+            saved = now
+            fill(now)
             message.say("Đã lưu. Áp dụng từ câu tiếp theo.", ScreenTheme.successText)
         } else message.say("Không lưu được. Các dòng vẫn còn ở đây, hãy thử lại.", ScreenTheme.error)
     }
 
-    override fun unsaved(): Boolean = readable && (TermEdit.clean(current()) != saved || hasUnfinishedTerm(current()))
+    override fun unsaved(): Boolean =
+        if (readable) TermEdit.clean(current()) != saved || hasUnfinishedTerm(current()) else waiting != null
 
     private fun current(): List<TermEdit.Row> =
         rowViews.map { TermEdit.Row(it.source.text.toString(), it.target.text.toString(), it.caseSensitive) }
 
-    override fun typed(): Any? = if (unsaved()) Typed(game, gameName, saved, current()) else null
+    override val typedFor: String get() = game
 
-    override fun typeAgain(before: Any) {
-        if (before !is Typed || !readable) return
+    override fun typed(): Any? = waiting ?: if (unsaved()) Typed(game, gameName, saved, current()) else null
+
+    /** The file may have been changed since: of what was typed only the user's own changes count. */
+    override fun typeAgain(before: Any): Boolean {
+        if (before !is Typed) return true
+        if (!readable) {
+            waiting = before
+            return false
+        }
+        if (before.game == game) return true.also { fill(mergeTerms(before.saved, before.rows, saved)) }
+        // the screen was turned while another game came: the terms stay with theirs, and saving reads its file again
         game = before.game
         gameName = before.name
         saved = before.saved
         about.text = "Game: $gameName"
         fill(before.rows)
+        return true
     }
 }

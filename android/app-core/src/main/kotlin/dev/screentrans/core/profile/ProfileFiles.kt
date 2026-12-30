@@ -49,7 +49,7 @@ class ProfileFiles(
     /** Read, change and save it as one step; a game without a profile gets one called [name]. */
     fun change(id: String, name: String, how: (Profile) -> Profile) = synchronized(lock) {
         val now = read(id) ?: Profile(id, name)
-        refuseWhileReplacing()
+        mayWrite(id)
         replaceFile(profile(id), how(now).serialize().toByteArray())
     }
 
@@ -73,14 +73,21 @@ class ProfileFiles(
             addProperty("case_sensitive", true)
         })
         saved.add("entries", entries)
-        refuseWhileReplacing()
+        mayWrite(id)
         replaceFile(f, GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(saved).toByteArray())
     }
 
-    /** All terms of the game are [rows] now (already cleaned). */
-    fun saveTerms(id: String, rows: List<TermEdit.Row>) = synchronized(lock) {
-        refuseWhileReplacing()
-        replaceFile(glossary(id), TermEdit.dump(rows).toByteArray())
+    /**
+     * The game's terms are [rows] now, with what was changed elsewhere since the page read [before] (see [mergeTerms]).
+     * Returns what is saved. A file that is gone or broken has nothing to add.
+     */
+    fun saveTerms(id: String, before: List<TermEdit.Row>, rows: List<TermEdit.Row>): List<TermEdit.Row> = synchronized(lock) {
+        val f = glossary(id)
+        val now = usable(f, TermEdit::parse)
+        TermEdit.clean(if (now == null) rows else mergeTerms(before, rows, now)).also {
+            mayWrite(id)
+            replaceFile(f, TermEdit.dump(it).toByteArray())
+        }
     }
 
     /** What [parse] makes of the file; null: there is none, or it was broken and is moved aside. */
@@ -92,6 +99,12 @@ class ProfileFiles(
         Files.move(f.toPath(), kept.toPath())
         setAside(kept)
         return null
+    }
+
+    /** A page that does not know its game yet has the id "": nothing belongs to that. */
+    private fun mayWrite(id: String) {
+        if (id.isBlank()) throw IOException("no game")
+        refuseWhileReplacing()
     }
 
     private fun refuseWhileReplacing() {

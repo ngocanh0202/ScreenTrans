@@ -404,4 +404,46 @@ class BackupRunnerTest {
         advanceUntilIdle()
         assertTrue(messages.last().startsWith("Đã khôi phục"))
     }
+
+    /** The app was killed while a restore moved its files. */
+    private fun TestScope.killed() {
+        profile()
+        val doc = Document().also { runner().backup(it) }
+        advanceUntilIdle()
+        val left = File(tmp, "left")
+        val watched = object : RestoreDisk() {
+            override fun move(from: File, to: File) {
+                File(files, "restore").copyRecursively(left, overwrite = true)
+                super.move(from, to)
+            }
+        }
+        Backup(files, prefs, watched) {}.restore(ByteArrayInputStream(doc.data))
+        left.copyRecursively(File(files, "restore"))
+        messages.clear()
+    }
+
+    @Test
+    fun `a restore killed halfway is told at the next start, once`() = runTest {
+        killed()
+        val r = runner()
+        r.cleanUp()
+        advanceUntilIdle()
+        assertTrue("một phần dữ liệu" in messages.single(), messages.single())
+        assertEquals(messages.single(), r.state.value.message)  // the data page shows it, too
+        assertFalse(r.state.value.running)
+        r.cleanUp()  // the screen is opened again
+        runner().cleanUp()  // and the app
+        advanceUntilIdle()
+        assertEquals(1, messages.size)
+        assertPrivate()
+    }
+
+    @Test
+    fun `what a killed app left before the first move is not told`() = runTest {
+        File(files, "restore/files/profiles/a.json").apply { parentFile.mkdirs(); writeText("{}") }
+        runner().cleanUp()
+        advanceUntilIdle()
+        assertEquals(emptyList(), messages)
+        assertFalse(File(files, "restore").exists())
+    }
 }

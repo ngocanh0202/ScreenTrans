@@ -17,6 +17,7 @@ import dev.screentrans.R
 import dev.screentrans.core.Layout
 import dev.screentrans.core.model.PickerState
 import dev.screentrans.core.profile.Profile
+import dev.screentrans.core.profile.notesChanged
 import dev.screentrans.core.ui.Tokens
 
 // The groups of the settings (Tokens.SETTINGS_GROUPS), each a page of its own: the same names, controls and words as
@@ -197,16 +198,28 @@ class TranslatorPage(
     override fun show(now: GameView) {
         showName(now.values.game)
         if (!unsaved() && (now.id != game || now.notes != savedNotes)) follow(now.id, now.values.game, now.notes)
+        else if (now.id == game) meet(savedNotes, now.notes)
+    }
+
+    /** The notes are [now], they were [before] when the user began to type: what is typed stays. */
+    private fun meet(before: String, now: String) {
+        savedNotes = now
+        if (notesChanged(before, notes.text.toString(), now)) message.say("Ghi chú đã đổi ở nơi khác. Lưu sẽ thay bản đó.")
     }
 
     override fun unsaved(): Boolean = notes.text.toString().trim() != savedNotes.trim()
 
+    override val typedFor: String get() = game
+
     override fun typed(): Any? = if (unsaved()) Typed(game, gameName, savedNotes, notes.text.toString()) else null
 
-    override fun typeAgain(before: Any) {
-        if (before !is Typed) return
-        follow(before.game, before.name, before.saved)
+    override fun typeAgain(before: Any): Boolean {
+        if (before !is Typed) return true
+        val now = savedNotes
+        if (before.game != game) follow(before.game, before.name, before.saved)  // the screen was turned while another game came
         notes.setText(before.notes)
+        if (before.game == game) meet(before.saved, now)
+        return true
     }
 }
 
@@ -322,7 +335,10 @@ class OcrPage(context: Context, onChoose: (anchor: View, mode: String, game: Str
     init {
         add(game, "xs")
         add(note("Bộ OCR là riêng từng game; mỗi chế độ có bộ của mình."), "xs")
-        for (m in modes) add(context.field(m.label, m.button, m.used), "l")
+        for (m in modes) {
+            m.button.enable(false)  // until it is known for which game
+            add(context.field(m.label, m.button, m.used), "l")
+        }
         section("Chữ khó đọc")
         add(scale)
     }
@@ -338,6 +354,7 @@ class OcrPage(context: Context, onChoose: (anchor: View, mode: String, game: Str
             if (m.button.text.toString() != chosen) m.button.text = chosen
             m.button.contentDescription = "${m.label}. Đang chọn $chosen"
             m.used.text = inUse
+            m.button.enable(now.id.isNotEmpty())
         }
     }
 }

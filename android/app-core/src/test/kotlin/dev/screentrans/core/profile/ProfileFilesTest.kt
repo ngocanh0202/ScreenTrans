@@ -136,7 +136,7 @@ class ProfileFilesTest {
     @Test
     fun `nothing is removed before the new file takes its place`() {
         terms.mkdirs()  // a move in two steps removes an empty folder first, one in a single step refuses
-        assertThrows<IOException> { files.saveTerms("other.game", listOf(TermEdit.Row("Gate", null))) }
+        assertThrows<IOException> { files.saveTerms("other.game", emptyList(), listOf(TermEdit.Row("Gate", null))) }
         assertTrue(terms.isDirectory)
         assertEquals(listOf(terms.name), terms.parentFile.list()!!.toList())  // no temporary file
     }
@@ -146,5 +146,46 @@ class ProfileFilesTest {
         assertEquals(File(tmp, "glossary"), files.glossary("../../evil").parentFile)
         assertNull(files.read("../../evil"))
         assertEquals(File(tmp, "glossary/_default.json"), files.glossary(Profile.DEFAULT_ID))
+    }
+
+    @Test
+    fun `terms added elsewhere since the page read them survive its save`() {
+        val gate = TermEdit.Row("Gate", null)
+        val bell = TermEdit.Row("bell", "chuông")
+        assertEquals(listOf(gate), files.saveTerms("other.game", emptyList(), listOf(gate)))
+        files.addTerms("other.game", listOf("Harbour" to "Bến"))
+        val held = listOf(gate, bell, TermEdit.Row("Harbour", "Bến"))
+        assertEquals(held, files.saveTerms("other.game", listOf(gate), listOf(gate, bell)))
+        assertEquals(held, files.terms("other.game"))
+    }
+
+    @Test
+    fun `terms whose file is gone or broken are saved whole`() {
+        val gate = TermEdit.Row("Gate", null)
+        val bell = TermEdit.Row("bell", "chuông")
+        files.saveTerms("other.game", listOf(gate), listOf(gate, bell))
+        assertEquals(listOf(gate, bell), files.terms("other.game"))
+        put(terms, "{half")
+        files.saveTerms("other.game", listOf(gate), listOf(gate, bell))
+        assertEquals(listOf(gate, bell), files.terms("other.game"))
+        assertEquals(1, said.size)  // the broken one is kept
+    }
+
+    @Test
+    fun `terms that cannot be read now are not saved over`() {
+        put(terms, """{"entries": []}""")
+        locked = terms
+        assertThrows<IOException> { files.saveTerms("other.game", emptyList(), listOf(TermEdit.Row("Gate", null))) }
+        assertEquals("""{"entries": []}""", terms.readText())
+    }
+
+    @Test
+    fun `nothing is written for a game without an id`() {
+        for (id in listOf("", " ")) {
+            assertThrows<IOException> { files.change(id, "x") { it.copy(scope = "screen") } }
+            assertThrows<IOException> { files.addTerms(id, listOf("Gate" to null)) }
+            assertThrows<IOException> { files.saveTerms(id, emptyList(), listOf(TermEdit.Row("Gate", null))) }
+        }
+        assertEquals(emptyList(), tmp.walk().filter { it.isFile }.toList())
     }
 }

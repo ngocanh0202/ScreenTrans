@@ -187,7 +187,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private fun present(panel: View, page: String) {
         if (host.floating) {
             keepTyped()
-            drafts.back(page)?.let { (panel as KeepsTyped).typeAgain(it) }
+            (panel as? KeepsTyped)?.let { drafts.back(page, it.typedFor, it::typeAgain) }
         }
         host.present(panel, focusable = page in TYPED_PAGES, page = page)
         if (host.floating) typing = (panel as? KeepsTyped)?.let { page to it }
@@ -195,7 +195,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
 
     /** The page over the game closes, but not because the user is done with it. */
     fun keepTyped() {
-        typing?.let { (page, panel) -> drafts.leave(page, panel.typed()) }
+        typing?.let { (page, panel) -> drafts.leave(page, panel.typedFor, panel.typed()) }
         typing = null
     }
 
@@ -816,7 +816,8 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
 
     /** [done]: the key is gone, also after a restart; false: it is still there. Told also when the screen closes meanwhile. */
     private fun deleteSecret(name: String, done: (Boolean) -> Unit) {
-        scope.launch { withContext(NonCancellable) { done(withContext(Dispatchers.IO) { keyVault.delete(name) }) } }
+        val gone = keyVault.delete(name)  // now: no request may find it while its deletion waits for the disk
+        scope.launch { withContext(NonCancellable) { done(withContext(Dispatchers.IO) { gone() }) } }
     }
 
     private fun llmValues(engine: String) = LlmValues(engine, savedKeys = NAMES.keys.filter { keyVault.has(it) }.toSet(),
@@ -845,14 +846,14 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         } catch (e: IOException) {
             null
         }
-        return TermsPanel(context, p.id, repo.nameOf(p), rows, onSave = { game, edited ->
+        return TermsPanel(context, p.id, repo.nameOf(p), rows, onSave = { game, before, edited ->
             try {
-                repo.files.saveTerms(game, edited)
-                host.changed(SettingsChange.GAME)  // reload the game's glossaries in the engine
-                if (host.floating) saved()
-                true
+                repo.files.saveTerms(game, before, edited).also {
+                    host.changed(SettingsChange.GAME)  // reload the game's glossaries in the engine
+                    if (host.floating) saved()
+                }
             } catch (e: IOException) {
-                false
+                null
             }
         }, onReadAgain = onReadAgain, onClose = onClose)
     }

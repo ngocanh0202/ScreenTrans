@@ -167,12 +167,13 @@ class LlmPanel(
 
     override fun typed(): Any? = if (unsaved()) Typed(engine, drafts + (engine to draft()), limit.text.toString()) else null
 
-    override fun typeAgain(before: Any) {
-        if (before !is Typed) return
+    override fun typeAgain(before: Any): Boolean {
+        if (before !is Typed) return true
         drafts.clear()
         drafts += before.drafts
         engine = before.engine
         limit.setText(before.limit)
         fill(drafts[engine])
+        return true
     }
 }
