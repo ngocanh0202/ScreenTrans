@@ -62,11 +62,27 @@ class ProfileLogicTest {
         }
     }
 
-    /** "a.game" opened, "-a.game" left, "a.game/Shop": another activity of it. */
-    private fun front(vararg moves: String) = Front().after(moves.map {
-        val at = it.removePrefix("-")
-        FrontMove(at.substringBefore("/"), at.substringAfter("/", "Main"), came = !it.startsWith("-"))
-    }, ::kind)
+    /** "a.game" opened, "-a.game" paused, "!a.game" stopped, "a.game/Shop": another activity of it; "+30": seconds pass, else one. */
+    private fun moves(vararg told: String): List<FrontMove> {
+        var now = 1_000_000L
+        return told.mapNotNull {
+            if (it.startsWith("+")) {
+                now += it.drop(1).toLong() * 1000
+                return@mapNotNull null
+            }
+            now += 1000
+            val event = when {
+                it == "restart" -> FrontEvent.RESTARTED
+                it.startsWith("-") -> FrontEvent.PAUSED
+                it.startsWith("!") -> FrontEvent.STOPPED
+                else -> FrontEvent.CAME
+            }
+            val at = it.trimStart('-', '!')
+            FrontMove(at.substringBefore("/"), at.substringAfter("/", "Main"), event, now)
+        }
+    }
+
+    private fun front(vararg told: String) = Front().after(moves(*told), ::kind)
 
     private fun away(vararg moves: String) = front(*moves).noGame(::kind)
 
@@ -101,9 +117,30 @@ class ProfileLogicTest {
     fun `events are told in parts, some of them twice`() {
         val gone = front("a.game", "-a.game", "launcher")
         assertTrue(gone.after(emptyList(), ::kind).noGame(::kind))
-        val last = listOf(FrontMove("a.game", "Main", came = false), FrontMove("launcher", "Main", came = true))
-        assertTrue(gone.after(last, ::kind).noGame(::kind))
-        assertFalse(gone.after(listOf(FrontMove("a.game", "Main", came = true)), ::kind).noGame(::kind))
+        assertTrue(gone.after(moves("a.game", "-a.game", "launcher").drop(1), ::kind).noGame(::kind))
+        assertFalse(gone.after(moves("a.game"), ::kind).noGame(::kind))
+    }
+
+    @Test
+    fun `a game that crashed or ended itself was never paused, and is gone`() {
+        assertTrue(away("a.game", "!a.game", "launcher"))
+        assertTrue(away("a.game", "launcher", "!a.game"))
+        assertTrue(away("a.game", "-a.game", "a.game", "+60", "!a.game", "launcher"))  // paused once, long before
+        assertFalse(away("a.game", "a.game/Shop", "!a.game", "settings"))
+    }
+
+    @Test
+    fun `a late stop of an activity that was paused says nothing about a new one of the same class`() {
+        assertFalse(away("a.game", "-a.game", "a.game", "!a.game", "settings"))
+        assertFalse(away("a.game", "-a.game", "a.game", "+9", "!a.game", "settings"))
+        val all = moves("a.game", "-a.game", "a.game", "+9", "!a.game", "settings")
+        assertFalse(Front().after(all.take(3), ::kind).after(all.drop(3), ::kind).noGame(::kind))  // the pause was told before
+    }
+
+    @Test
+    fun `what was open when the phone went off is not open any more`() {
+        assertTrue(away("a.game", "restart", "launcher"))
+        assertFalse(away("a.game", "-a.game", "restart", "b.game", "settings"))
     }
 
     @Test

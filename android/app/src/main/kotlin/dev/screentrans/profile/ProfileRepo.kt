@@ -13,6 +13,7 @@ import android.widget.Toast
 import dev.screentrans.CaptureService
 import dev.screentrans.core.profile.AppKind
 import dev.screentrans.core.profile.Front
+import dev.screentrans.core.profile.FrontEvent
 import dev.screentrans.core.profile.FrontMove
 import dev.screentrans.core.profile.Profile
 import dev.screentrans.core.profile.ProfileFiles
@@ -137,8 +138,8 @@ class GameDetector(private val context: Context) {
     private var askedAt = 0L
 
     /**
-     * See [Front.noGame]; without Usage Access: no. Not for the main thread. Only the first call reads hours
-     * of events, so it can be asked again and again.
+     * See [Front.noGame]; without Usage Access: no. Not for the main thread. Only the first call of a session reads
+     * days of events (a game may have been left the evening before), so it can be asked again and again.
      */
     @Synchronized
     fun noGameInFront(): Boolean {
@@ -146,17 +147,21 @@ class GameDetector(private val context: Context) {
         val usm = context.getSystemService(UsageStatsManager::class.java) ?: return false
         val now = System.currentTimeMillis()
         // some seconds twice: an event may be written late
-        val events = usm.queryEvents(if (askedAt == 0L) now - HOURS_MS else askedAt - 5_000, now)
+        val events = usm.queryEvents(if (askedAt == 0L) now - DAYS_MS else askedAt - 5_000, now)
         askedAt = now
         val e = UsageEvents.Event()
         val moves = ArrayList<FrontMove>()
         while (events.hasNextEvent()) {
             events.getNextEvent(e)
             val app = e.packageName ?: continue
-            // "stopped" always follows "paused", late: a new activity of the same class may be in front by then
-            if (e.eventType == UsageEvents.Event.ACTIVITY_RESUMED || e.eventType == UsageEvents.Event.ACTIVITY_PAUSED) {
-                moves += FrontMove(app, e.className.orEmpty(), came = e.eventType == UsageEvents.Event.ACTIVITY_RESUMED)
+            val told = when (e.eventType) {
+                UsageEvents.Event.ACTIVITY_RESUMED -> FrontEvent.CAME
+                UsageEvents.Event.ACTIVITY_PAUSED -> FrontEvent.PAUSED
+                UsageEvents.Event.ACTIVITY_STOPPED -> FrontEvent.STOPPED
+                UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP -> FrontEvent.RESTARTED
+                else -> continue
             }
+            moves += FrontMove(app, e.className.orEmpty(), told, e.timeStamp)
         }
         front = front.after(moves, ::kind)
         return front.noGame(::kind)
@@ -165,6 +170,7 @@ class GameDetector(private val context: Context) {
     /** For the home page and the capture alike: they must not know different things. */
     private companion object {
         const val HOURS_MS = 6 * 3_600_000L
+        const val DAYS_MS = 3 * 24 * 3_600_000L
         const val SETTINGS = "com.android.settings"
         val kinds = ConcurrentHashMap<String, AppKind>()
         @Volatile var lastKnown: String? = null

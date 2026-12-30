@@ -7,21 +7,51 @@ import kotlin.math.floor
 /** An app in front: ours; the home screen or Android's settings; without an entry in the app list (dialogs); any other. */
 enum class AppKind { OWN, NO_GAME, HELPER, GAME }
 
-/** An [activity] of [app] came to the front, or left it. */
-data class FrontMove(val app: String, val activity: String, val came: Boolean)
+enum class FrontEvent {
+    CAME, PAUSED,
+    /** Follows PAUSED late; alone when the app crashed or ended itself. */
+    STOPPED,
+    /** The phone shut down or started: nothing that was open before still is. */
+    RESTARTED,
+}
+
+/** What Android told of an [activity] of [app], and when. */
+data class FrontMove(val app: String, val activity: String, val event: FrontEvent, val atMs: Long)
 
 /**
  * What the user sees, as far as Android has told: with split screen, a pop-up window or a second display several apps are
  * in front at once, and touching another one of them tells nothing.
  */
-class Front private constructor(private val open: Set<Pair<String, String>>, private val gameKnown: Boolean) {
-    constructor() : this(emptySet(), false)
+class Front private constructor(
+    private val open: Set<Pair<String, String>>,
+    /** When each activity was paused last: the moves given later may not hold it any more. */
+    private val pausedAt: Map<Pair<String, String>, Long>,
+    private val gameKnown: Boolean,
+) {
+    constructor() : this(emptySet(), emptyMap(), false)
+
+    private companion object {
+        const val LATE_STOP_MS = 15_000L
+    }
 
     /** After [moves], oldest first; the last ones may be told again. */
     fun after(moves: List<FrontMove>, kind: (String) -> AppKind): Front {
         val now = open.toMutableSet()
-        for ((app, activity, came) in moves) if (came) now += app to activity else now -= app to activity
-        return Front(now, gameKnown || moves.any { kind(it.app) == AppKind.GAME })
+        val paused = pausedAt.toMutableMap()
+        for ((app, activity, event, atMs) in moves) {
+            val it = app to activity
+            when (event) {
+                FrontEvent.CAME -> now += it
+                FrontEvent.PAUSED -> {
+                    now -= it
+                    paused[it] = atMs
+                }
+                // the late one of an activity that was paused: a new one of the same class may be in front by now
+                FrontEvent.STOPPED -> if (atMs - (paused[it] ?: Long.MIN_VALUE / 2) > LATE_STOP_MS) now -= it
+                FrontEvent.RESTARTED -> now.clear()
+            }
+        }
+        return Front(now, paused, gameKnown || moves.any { kind(it.app) == AppKind.GAME })
     }
 
     /**
