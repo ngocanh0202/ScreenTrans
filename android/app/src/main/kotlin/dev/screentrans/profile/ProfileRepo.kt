@@ -156,7 +156,7 @@ class GameDetector(private val context: Context) {
         val usm = context.getSystemService(UsageStatsManager::class.java) ?: return null
         val now = System.currentTimeMillis()
         // The last app resumed in the past hours is still in front (playing for a long time sends no event).
-        val events = usm.queryEvents(now - 6 * 3_600_000L, now)
+        val events = usm.queryEvents(now - HOURS_MS, now)
         val e = UsageEvents.Event()
         val resumed = ArrayList<String>()
         while (events.hasNextEvent()) {
@@ -168,8 +168,36 @@ class GameDetector(private val context: Context) {
         return ProfileLogic.gameInFront(lastKnown, ::kind)
     }
 
+    private var away = false
+    private var askedAt = 0L
+
+    /**
+     * See [ProfileLogic.noGameInFront]; without Usage Access: no. Not for the main thread. Only the first call reads hours
+     * of events, so it can be asked again and again.
+     */
+    @Synchronized
+    fun noGameInFront(): Boolean {
+        if (!hasAccess()) return false
+        val usm = context.getSystemService(UsageStatsManager::class.java) ?: return false
+        val now = System.currentTimeMillis()
+        // some seconds twice: an event may be written late, and the newest one decides anyway
+        val events = usm.queryEvents(if (askedAt == 0L) now - HOURS_MS else askedAt - 5_000, now)
+        askedAt = now
+        val e = UsageEvents.Event()
+        val moves = ArrayList<Pair<String, Boolean>>()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(e)
+            val app = e.packageName ?: continue
+            if (e.eventType == UsageEvents.Event.ACTIVITY_RESUMED) moves += app to true
+            if (e.eventType == UsageEvents.Event.ACTIVITY_PAUSED) moves += app to false
+        }
+        away = ProfileLogic.noGameInFront(away, moves, ::kind)
+        return away
+    }
+
     /** For the home page and the capture alike: they must not know different things. */
     private companion object {
+        const val HOURS_MS = 6 * 3_600_000L
         const val SETTINGS = "com.android.settings"
         val kinds = ConcurrentHashMap<String, AppKind>()
         @Volatile var lastKnown: String? = null

@@ -38,7 +38,7 @@ import dev.screentrans.core.profile.ProfileLogic
 import dev.screentrans.live.LiveController
 import dev.screentrans.profile.GameDetector
 import dev.screentrans.profile.ProfileRepo
-import dev.screentrans.profile.askForUsageAccess
+import dev.screentrans.core.ui.GameChoice
 import dev.screentrans.core.ui.PanelAction
 import dev.screentrans.core.ui.PanelEffect
 import dev.screentrans.core.ui.PanelState
@@ -76,6 +76,7 @@ import java.util.concurrent.Executors
  * Lives on the main thread; OCR + translation run on the engine's single thread.
  */
 private const val KEEP_CAPTURE_MS = 2_000L
+private const val FRONT_MS = 500L  // between two looks at which app is in front
 private const val PANEL_W_DP = 248
 private const val BLOCKED = "Game này chặn chụp màn hình (FLAG_SECURE), không dịch được."
 
@@ -291,13 +292,47 @@ class Controller(
                 prefs.translateMode = TranslateMode.ONCE.key
                 stopLive()
                 val id = gameId(game)
-                if (profile(id).scope == "screen") translateFullScreen(id) else translateRegion(id)
+                scope.launch {
+                    if (noGameInFront()) toast("Mở game rồi bấm nút nổi ScreenTrans để dịch.")
+                    else if (profile(id).scope == "screen") translateFullScreen(id) else translateRegion(id)
+                }
             }
             DashboardAction.START_LIVE -> {
                 prefs.translateMode = TranslateMode.LIVE.key
                 startLive(gameId(game))
             }
             DashboardAction.STOP_LIVE -> stopLive()
+        }
+    }
+
+    private fun toast(text: String) = android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
+
+    /** The page just made room: the app under it may say a moment later that it is in front. */
+    private suspend fun noGameInFront(): Boolean {
+        repeat(2) {
+            if (it > 0) delay(FRONT_MS)
+            if (!withContext(Dispatchers.IO) { detector.noGameInFront() }) return false
+        }
+        return true
+    }
+
+    private var watchingFront: kotlinx.coroutines.Job? = null
+
+    /**
+     * Live keeps its game wherever the user goes, so it waits while the home screen or Android's settings are in front:
+     * their text is not that game's. Asked twice a second, apart from Live's frames.
+     */
+    private fun watchFront() {
+        watchingFront?.cancel()
+        if (!detector.hasAccess()) return
+        watchingFront = scope.launch {
+            var asked = 0
+            while (live.running) {
+                val away = withContext(Dispatchers.IO) { detector.noGameInFront() }
+                live.setAway(away)
+                if (away && ++asked == 2) toast("Live chờ tới khi bạn mở game.") else if (!away) asked = 2
+                delay(FRONT_MS)
+            }
         }
     }
 
@@ -334,6 +369,7 @@ class Controller(
         loadingJob?.cancel()
         closeLoadingCard()
         live.stop()
+        watchingFront?.cancel()
         bubble.live = false
         onLiveChanged(false)
     }
@@ -438,12 +474,17 @@ class Controller(
     /** Time has passed since the job was asked for: the engine may be at another game, or the settings may be others. */
     private fun useGameOf(id: String) = useGame(profile(id))
 
+    /** The same list as behind the game's name on the home page. */
     private fun showGameMenu() {
-        val items = mutableListOf<Pair<String, () -> Unit>>()
-        items += "Tự nhận game" to { prefs.manualGame = "" }
-        if (!detector.hasAccess()) items += "Cho phép tự nhận game…" to { askForUsageAccess(context) }
-        for (p in repo.all()) items += (p.name.ifEmpty { p.id }) to { prefs.manualGame = p.id }
-        val panel = MenuPanel(context, items, onClose = ::closeMenu)
+        val from = menu
+        scope.launch {
+            val choices = withContext(Dispatchers.IO) { screens.gameList() }
+            if (menu === from) showGameMenu(choices)
+        }
+    }
+
+    private fun showGameMenu(choices: List<GameChoice>) {
+        val panel = MenuPanel(context, choices.map { it.label to { screens.chooseGame(it) } }, onClose = ::closeMenu)
         val bp = bubble.params ?: return
         val lp = overlays.params(WRAP_CONTENT, WRAP_CONTENT).apply {
             x = if (bp.x < capturer.width / 2) bp.x + context.dp(52) else (bp.x - context.dp(220)).coerceAtLeast(0)
@@ -595,6 +636,7 @@ class Controller(
             live.start(listOf(intArrayOf(0, 0, capturer.width, capturer.height)), "screen", ignorePx, params, p.style,
                 prefs.textScale, prefs.longText != "shrink", prefs.dim, subtitles.index(p.id), p.id, beforeTranslate, onSentence,
                 onShown)
+            watchFront()
             bubble.live = true
             onLiveChanged(true)
             return
@@ -609,6 +651,7 @@ class Controller(
         }
         live.start(px, "region", ignorePx, params, p.style, prefs.textScale, prefs.longText != "shrink", prefs.dim,
             subtitles.index(p.id), p.id, beforeTranslate, onSentence, onShown)
+        watchFront()
         bubble.live = true
         onLiveChanged(true)
     }

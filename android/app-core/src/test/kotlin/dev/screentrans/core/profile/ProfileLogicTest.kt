@@ -61,6 +61,22 @@ class ProfileLogicTest {
     }
 
     @Test
+    fun `no game is in front from the moment the home screen comes until it goes or a game comes`() {
+        fun away(vararg events: Pair<String, Boolean>, before: Boolean = false) =
+            ProfileLogic.noGameInFront(before, events.toList(), ::kind)
+        val opened = true
+        val left = false
+        assertEquals(true, away("a.game" to opened, "a.game" to left, "launcher" to opened))
+        assertEquals(true, away("launcher" to opened, "launcher" to left, "settings" to opened))
+        assertEquals(false, away("launcher" to opened, "launcher" to left, "a.game" to opened))
+        assertEquals(false, away("launcher" to opened, "launcher" to left))  // the game behind it need not say anything
+        assertEquals(true, away("a.game" to opened, "launcher" to opened, "a.game" to left))
+        assertEquals(true, away("launcher" to opened, "systemui" to opened, "dev.screentrans" to left))
+        assertEquals(true, away(before = true))  // nothing happened since
+        assertEquals(false, away())
+    }
+
+    @Test
     fun `dialogs of the system and our own page leave the game in front`() {
         val phone = Phone("launcher", "a.game", "dev.screentrans", "systemui", "dev.screentrans")
         assertEquals("a.game", phone.page)

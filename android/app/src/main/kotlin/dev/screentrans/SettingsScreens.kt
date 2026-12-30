@@ -171,10 +171,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     /** The game's name was tapped: let the app find the game itself, allow it to, or name one that has a profile. */
     fun showGameChoices(anchor: View) {
         scope.launch {
-            val choices = withContext(Dispatchers.IO) {
-                gameChoices(prefs.manualGame, detector.hasAccess(),
-                    repo.all().filterNot { detector.neverGame(it.id) }.map { it.id to repo.nameOf(it) })
-            }
+            val choices = withContext(Dispatchers.IO) { gameList() }
             if (!anchor.isAttachedToWindow) return@launch
             PopupMenu(context, anchor).apply {
                 for (choice in choices) {
@@ -185,7 +182,11 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         }
     }
 
-    private fun chooseGame(choice: GameChoice) {
+    /** Reads every profile: not for the main thread. */
+    fun gameList(): List<GameChoice> = gameChoices(prefs.manualGame, detector.hasAccess(),
+        repo.all().filterNot { detector.neverGame(it.id) }.map { it.id to repo.nameOf(it) })
+
+    fun chooseGame(choice: GameChoice) {
         if (choice.action == GameAction.GRANT) {
             askForUsageAccess(context)
             return

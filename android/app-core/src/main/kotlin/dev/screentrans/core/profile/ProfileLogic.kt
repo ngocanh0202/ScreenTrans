@@ -20,6 +20,16 @@ object ProfileLogic {
     fun gameInFront(app: String?, kind: (String) -> AppKind): String? = app?.takeIf { kind(it) == AppKind.GAME }
 
     /**
+     * Is the home screen or Android's settings what the user sees? [events]: (app, true: it came to the front, false: it
+     * left), oldest first; [before]: the answer without them. In doubt "no": then nothing is held back.
+     */
+    fun noGameInFront(before: Boolean, events: List<Pair<String, Boolean>>, kind: (String) -> AppKind): Boolean {
+        val (app, came) = events.lastOrNull { (app, came) -> kind(app) == AppKind.NO_GAME || came && kind(app) == AppKind.GAME }
+            ?: return before
+        return came && kind(app) == AppKind.NO_GAME
+    }
+
+    /**
      * The game a capture session works for: the one the home page [asked] for, because its badge said where that game's
      * text goes; else the one Live runs for; else the one picked by hand, the game in [front], the default profile.
      */

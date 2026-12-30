@@ -115,6 +115,23 @@ class LiveSession(
         private set
     private var ownSeen = 0      // how often our own screen was seen open: a read begun before may show it
 
+    /**
+     * True: another app than a game is in front. What is shown goes, and nothing is read, translated or told until a game
+     * is back, whose screen is then read at once.
+     */
+    @Volatile
+    var away = false  // read by the engine before each request, too
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value) {
+                clearBlocks()
+                reads.clear()  // what still arrives was read or translated for the screen that is gone
+                requests.clear()
+                ocrJob = -1
+            } else pending = true
+        }
+
     private fun ownOpen(): Boolean {
         if (!ownScreen()) return false
         ownSeen++
@@ -144,7 +161,7 @@ class LiveSession(
 
     fun onFrame(nowMs: Int, diff: Float) {
         lastNow = nowMs
-        if (!running) return
+        if (!running || away) return
         when (machine.onFrame(nowMs, diff)) {
             LiveAction.OCR -> {
                 pending = machine.final || pending == true

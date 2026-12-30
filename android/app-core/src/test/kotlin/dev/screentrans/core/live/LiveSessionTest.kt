@@ -588,6 +588,33 @@ class LiveSessionTest {
         val sources get() = told.map { it.first }
     }
 
+    @Test
+    fun `while no game is in front nothing is read, translated or told`() = with(Reporting()) {
+        settle()
+        read(para("Hello there."))
+        translateLast()
+        read(para("The old mill."))  // still being translated when the home screen comes
+        val asked = h.translate.size
+        val reads = h.ocr.size
+        s.debugExpectOcr(700, true)
+        s.away = true
+        assertTrue(s.shownSegments().isEmpty())
+        assertTrue(h.blocks.isEmpty())
+        s.onOcrDone(700, listOf(listOf(para("Clock and weather."))))
+        translateLast()
+        for (t in 1..20) s.onFrame(1000 + t * 300, if (t % 2 == 0) 40f else 0f)
+        assertEquals(asked, h.translate.size)
+        assertEquals(reads, h.ocr.size)
+        assertEquals(listOf("Hello there."), sources)
+
+        s.away = false  // the game is back: what it shows is read at once
+        s.onFrame(9000, 0f)
+        assertEquals(reads + 1, h.ocr.size)
+        s.onOcrDone(h.ocr.last().first, listOf(listOf(para("The old mill."))), 9000)
+        translateLast()
+        assertEquals(listOf("Hello there.", "The old mill."), sources)
+    }
+
     private fun name(text: String) = Paragraph(Kind.NAME, text, listOf(text), 0f, 0f, 300f, 20f)
 
     @Test

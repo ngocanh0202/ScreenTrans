@@ -117,6 +117,18 @@ class LiveController(
         session?.subtitles = index
     }
 
+    /** No game is in front (see [LiveSession.away]). */
+    fun setAway(away: Boolean) {
+        val s = session ?: return
+        if (s.away == away) return
+        log(if (away) "no game in front: waiting" else "a game is in front")
+        s.away = away
+        if (!away) {
+            resetReference()
+            s.overlayChanged()
+        }
+    }
+
     fun applyCorrection(source: String, corrected: String) {
         session?.applyCorrection(source, corrected)
     }
@@ -174,7 +186,7 @@ class LiveController(
                     "\"Một ứng dụng\" → game khi Android hỏi quyền ghi màn hình.")
             }
             while (isActive && s.running) {
-                if (!capturing && !paused) tick(s)
+                if (!capturing && !paused && !s.away) tick(s)
                 delay(s.nextDelayMs().toLong())
             }
         }
@@ -303,7 +315,7 @@ class LiveController(
             } else {
                 capturer.capture()
             }
-            if (session !== s) return@launch
+            if (session !== s || s.away) return@launch
             if (frame == null) {
                 s.onJobFailed(id)
                 return@launch
@@ -320,7 +332,7 @@ class LiveController(
         beforeTranslate()
         val s = session
         engine.submit(EngineJob<Bitmap>(id, fullScreen = false, image = null, liveParagraphs = paragraphs, liveSpeaker = speaker,
-            game = game, wanted = { s?.running == true }))  // stopped: what waits is not sent
+            game = game, wanted = { s?.running == true && !s.away }))  // stopped or no game: what waits is not sent
         return id
     }
 
