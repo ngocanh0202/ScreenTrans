@@ -61,7 +61,7 @@ def _neighbour(buttons: Iterable[QPushButton], button: QPushButton, step: int) -
 
 class NavRail(QFrame):
     """The side menu. `selected` tells which entry was chosen; the highlight moves only with set_current(), because
-    the page in front may refuse to close. Tab and the arrow keys move the focus, Enter / Space choose."""
+    the page in front may ask something first. Tab and the arrow keys move the focus, Enter / Space choose."""
 
     selected = Signal(str)
 
@@ -679,6 +679,77 @@ class EmptyState(QWidget):
         self.button.setVisible(bool(action))
 
 
+class SaveRow(QWidget):
+    """Under what is typed: "Lưu", "Bỏ thay đổi", and what came of it."""
+
+    def __init__(self, save: Callable[[], object], discard: Callable[[], None]):
+        super().__init__()
+        self.save_button, self.discard_button = QPushButton("Lưu"), QPushButton("Bỏ thay đổi")
+        self.note = wrapped_label("muted")
+        self.save_button.setProperty("role", "primary")
+        self.save_button.setIcon(outline_icon("check", on_primary=True))
+        self.save_button.clicked.connect(lambda: save())
+        self.discard_button.setIcon(outline_icon("close"))
+        self.discard_button.clicked.connect(lambda: discard())
+        buttons = QHBoxLayout()
+        buttons.setSpacing(SPACE["s"])
+        for button in (self.save_button, self.discard_button):
+            button.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            buttons.addWidget(button, 1)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(SPACE["s"])
+        box.addLayout(buttons)
+        box.addWidget(self.note)
+        self.tell("")
+
+    def set_unsaved(self, unsaved: bool) -> None:
+        for button in (self.save_button, self.discard_button):
+            button.setEnabled(unsaved)
+        if unsaved:
+            self.tell("")
+
+    def tell(self, text: str) -> None:
+        self.note.setText(text)
+        self.note.setVisible(bool(text))
+
+
+def page_form(title: str, width: int | None = None) -> tuple[QWidget, QVBoxLayout]:
+    """The content of a page (for a PageArea) and the column its rows go in: the title, then rows, up to this wide."""
+    content, form = QWidget(), QWidget()
+    content.setObjectName("content")
+    if width is not None:
+        form.setMaximumWidth(width)
+    across = QHBoxLayout(content)
+    across.setContentsMargins(SPACE["xl"], SPACE["l"], SPACE["xl"], SPACE["l"])
+    across.addWidget(form, 100)
+    across.addStretch(1)
+    box = QVBoxLayout(form)
+    box.setContentsMargins(0, 0, 0, 0)
+    box.setSpacing(SPACE["m"])
+    box.addWidget(heading(title, "title"))
+    return content, box
+
+
+def heading(text: str, kind: str = "section") -> QLabel:
+    label = QLabel(text)
+    label.setObjectName(kind)
+    return label
+
+
+def note(text: str = "", kind: str = "muted") -> QLabel:
+    """A line of help or of what happened."""
+    label = wrapped_label(kind)
+    label.setText(text)
+    return label
+
+
+def name_game(line: QLabel, game: str) -> None:
+    """Says on a page of whose settings, terms or subtitles it is."""
+    line.setText(f"Riêng của game: {game}")
+    line.setToolTip(plain_tooltip(game))
+
+
 class PageArea(QScrollArea):
     """What a page of the window scrolls in. Its bar always has its place and is drawn only when there is something to
     scroll: heights that follow the width (a picture, wrapped text) and a bar that comes and goes with the height would
@@ -697,14 +768,22 @@ class PageArea(QScrollArea):
         if content is not None:
             self.setWidget(content)
 
+    def focusNextPrevChild(self, forward: bool) -> bool:
+        """Tab, or a control that had the focus and is disabled or hidden now (often by its own click): the page then
+        stays where it is instead of going on to the next control, and to wherever that is."""
+        held = self.focusWidget()
+        if held is not None and held is not self and (not held.isEnabled() or held.isHidden()):
+            self.setFocus(Qt.OtherFocusReason)
+            return True
+        return super().focusNextPrevChild(forward)
+
 
 # The typeface is a rule of its own: under a stylesheet a widget that joins the window later, moves or is styled again
 # loses a font it only inherits.
 _STYLE = Template("""
     QWidget { font-family: "$font"; font-size: ${points}pt; }
     QMainWindow, QScrollArea, QWidget#content { background: $bg_page; color: $text_primary; }
-    QFrame#card { background: transparent; border: 0; border-top: 1px solid $border; }
-    QFrame#card[row="true"] { border-top: 0; border-bottom: 1px solid $border; }
+    QFrame#card { background: transparent; border: 0; border-bottom: 1px solid $border; }
     QLabel { color: $text_primary; background: transparent; }
     QLabel#title { font-size: ${title}px; font-weight: 700; }
     QLabel#status { font-size: ${body}px; color: $text_secondary; }
@@ -743,10 +822,6 @@ _STYLE = Template("""
     QPushButton[tile="true"] { background: transparent; border-color: transparent; padding: 0; }
     QPushButton[tile="true"]:hover { background: $bg_surface; border-color: $border; }
     QPushButton[tile="true"]:focus { border-color: $primary; }
-    QPushButton#back { background: transparent; color: $text_primary; border-color: transparent; font-weight: 600;
-                       padding: 6px 4px; }
-    QPushButton#back:hover { background: $bg_surface; }
-    QPushButton#back:focus { border-color: $primary; }
 
     QFrame#nav, QFrame#groups { background: $bg_page; border: 0; border-right: 1px solid $border; }
     QPushButton[nav="true"] { background: transparent; color: $text_secondary; border: 1px solid transparent;
@@ -774,8 +849,8 @@ _STYLE = Template("""
                                           selection-background-color: $primary; selection-color: $text_on_primary; }
     QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus { border-color: $primary; }
     QLineEdit:disabled, QPlainTextEdit:disabled, QSpinBox:disabled, QComboBox:disabled { color: $text_secondary; }
-    QCheckBox, QRadioButton { color: $text_primary; border: 1px solid transparent; border-radius: ${control}px; padding: 2px; }
-    QCheckBox:focus, QRadioButton:focus { border-color: $text_secondary; }
+    QCheckBox { color: $text_primary; border: 1px solid transparent; border-radius: ${control}px; padding: 2px; }
+    QCheckBox:focus { border-color: $text_secondary; }
     QCheckBox { spacing: ${s}px; }
     QCheckBox::indicator { width: 16px; height: 16px; background: $bg_surface; border: 1px solid $text_secondary;
                            border-radius: 4px; }
@@ -784,14 +859,18 @@ _STYLE = Template("""
     QListView#sentences { background: transparent; border: 0; outline: 0; }
     QTableWidget, QListWidget { background: $bg_surface; color: $text_primary; alternate-background-color: $bg_page;
                                 gridline-color: $border; border: 1px solid $border; border-radius: ${control}px;
-                                selection-background-color: $primary; selection-color: $text_on_primary; }
+                                selection-background-color: $bg_glow; selection-color: $text_primary; outline: 0; }
+    QListWidget::item { padding: 6px; }
+    QListWidget::item:hover, QTableWidget::item:hover { background: $bg_surface_elevated; }
+    QListWidget::item:selected { background: $bg_glow; color: $text_primary; }
+    QTableWidget::item:selected { background: transparent; color: $text_primary; }  /* the row itself is lit */
+    QTableWidget QLineEdit { border-radius: 0; padding: 0 3px; }
+    QLabel#sourcePreview { background: $bg_surface; border: 1px solid $border; border-radius: ${control}px; }
     QTableWidget:focus, QListWidget:focus { border-color: $primary; }
-    QHeaderView::section { background: $bg_surface_elevated; color: $text_primary; border: 0; padding: 5px; }
-    QTableCornerButton::section { background: $bg_surface_elevated; border: 0; }
+    QHeaderView::section { background: $bg_surface_elevated; color: $text_primary; border: 0; padding: 5px 2px; }
     QProgressBar { background: $bg_surface; color: $text_primary; border: 0; border-radius: 3px; text-align: center; }
     QProgressBar::chunk { background: $primary; border-radius: 3px; }
-    QMessageBox { background: $bg_page; }
-    QWidget#page, QWidget#page QScrollArea, QWidget#page QDialog { background: $bg_page; color: $text_primary; }
+    QDialog { background: $bg_page; }
 
     QScrollBar:vertical { background: transparent; width: 10px; margin: 2px 2px 2px 0; border: 0; }
     QScrollBar::handle:vertical { background: $border; border-radius: 3px; min-height: 32px; margin: 0 2px; }

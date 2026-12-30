@@ -1,7 +1,10 @@
-"""Settings → Quản lý model (Windows)."""
-from PySide6.QtCore import Qt
+"""The model page (Windows)."""
+import threading
 
-from app.gui.models_dialog import ModelsDialog
+from PySide6.QtCore import QPoint
+from PySide6.QtWidgets import QLabel, QMessageBox
+
+from app.gui.models_dialog import ModelsPage
 from app.models import ModelDownloadError
 
 MANIFEST = [
@@ -20,132 +23,188 @@ def _installed(tmp_path, model_id, version):
 SOURCE = {"choices": ("local", "opus-mt-en-vi"), "has_source": True}
 
 
-def _dialog(qtbot, tmp_path, used, fetch=lambda url: MANIFEST, download=None, pick=None, inputs=None, **kw):
+def _page(qtbot, tmp_path, used=None, fetch=lambda url: MANIFEST, download=None, inputs=None, **kw):
+    """The page as it is after its menu entry was chosen."""
     def fake_download(model_id, url, data_dir, progress=None):
         progress(5, 10)
         _installed(tmp_path, model_id, next(m["version"] for m in MANIFEST if m["id"] == model_id))
 
-    d = ModelsDialog(tmp_path, "https://hf/manifest.json", "opus-mt-en-vi", lambda *choice: used.append(choice),
-                     fetch=fetch, download=download or fake_download, pick_folder=pick, background=False,
-                     catalog_inputs=lambda: dict(inputs if inputs is not None else SOURCE), **kw)
-    qtbot.addWidget(d)
-    return d
+    page = ModelsPage(tmp_path, "https://hf/manifest.json", "opus-mt-en-vi",
+                      lambda *choice: used.append(choice) if used is not None else None, fetch=fetch,
+                      download=download or fake_download, background=False,
+                      catalog_inputs=lambda: dict(inputs if inputs is not None else SOURCE), **kw)
+    qtbot.addWidget(page)
+    page.resize(728, 600)
+    page.show()
+    qtbot.waitExposed(page)
+    page.refresh()
+    qtbot.wait(20)  # laid out
+    return page
 
 
-def _lines(d):
-    """(text, status) of each list row; headings have status None."""
-    from app.gui.model_choices import STATUS_ROLE
-
-    return [(d.list.item(i).text(), d.list.item(i).data(STATUS_ROLE)) for i in range(d.list.count())]
+def _lines(page):
+    return [(row.name.text(), row.status.text()) for row in page.rows.values()]
 
 
-def test_rows_show_status_and_the_active_model(qtbot, tmp_path):
+def _answer(page, text):
+    """The open question of the page: its text, after the button was pressed."""
+    box = next(b for b in page.findChildren(QMessageBox) if b.isVisible())
+    said = box.text()
+    next(b for b in box.buttons() if b.text() == text).click()
+    return said
+
+
+OPUS, OTHER = ("local", "opus-mt-en-vi"), ("local", "screentrans-en-vi")
+
+
+def test_every_translator_is_a_row_under_offline_or_online_with_its_own_use_button(qtbot, tmp_path):
     _installed(tmp_path, "opus-mt-en-vi", "1")
-    d = _dialog(qtbot, tmp_path, [])
-    assert [(r.id, r.status, r.active) for r in d.rows] == [("opus-mt-en-vi", "installed", True),
-                                                            ("screentrans-en-vi", "missing", False)]
-    assert ("opus-mt (nhanh)", "Đã tải · Đang dùng") in _lines(d)
-    assert ("ScreenTrans", "Chưa tải · 80 MB") in _lines(d)
-    d.select("local", "opus-mt-en-vi")
-    assert not d.delete_button.isEnabled()  # the app's default model stays
-    assert not d.use_button.isEnabled()  # already used
+    page = _page(qtbot, tmp_path, inputs=_everything(("claude", "claude-haiku-5-5")))
+    assert _lines(page) == [("opus-mt (nhanh)", "Đã tải"),
+                            ("ScreenTrans", "Chưa tải · 80 MB"),
+                            ("Tencent Hy-MT2-1.8B", "Chưa tải · 1,13 GB"),
+                            ("Firefox Translations", "Đã tải"),
+                            ("Gemini", "Chưa có khóa API"),
+                            ("Claude", "Đã có khóa · Đang dùng")]
+    headings = {w.text(): w.mapTo(page, QPoint(0, 0)).y() for w in page.findChildren(QLabel)
+                if w.objectName() == "section"}
+    tops = [row.mapTo(page, QPoint(0, 0)).y() for row in page.rows.values()]
+    assert all(row.height() >= row.sizeHint().height() for row in page.rows.values())  # none is squeezed
+    assert headings["Ngoại tuyến"] < tops[0] < tops[3] < headings["Trực tuyến"] < tops[4]
+    for row in page.rows.values():
+        assert row.use_button.isVisible() and row.use_button.accessibleName().endswith(f"ùng: {row.name.text()}")
+    in_use = page.rows[("claude", "")].use_button
+    assert in_use.text() == "Đang dùng" and not in_use.isEnabled()
 
 
 def test_a_missing_model_is_downloaded_first_and_used_only_when_asked(qtbot, tmp_path):
     _installed(tmp_path, "opus-mt-en-vi", "1")
-    used = []
-    d = _dialog(qtbot, tmp_path, used)
-    d.select("local", "screentrans-en-vi")
-    assert not d.use_button.isEnabled()  # not on this computer yet
-    d.get_button.click()
-    qtbot.waitUntil(lambda: d.rows[1].status == "installed", timeout=3000)
-    assert used == [] and d.use_button.isEnabled()
-    d.use_button.click()
-    assert used == [("local", "screentrans-en-vi")]
+    used, told = [], []
+    page = _page(qtbot, tmp_path, used, on_change=told.append)
+    row = page.rows[OTHER]
+    assert not row.use_button.isEnabled()  # not on this computer yet
+    row.get_button.click()
+    qtbot.waitUntil(lambda: row.status.text() == "Đã tải", timeout=3000)
+    assert used == [] and row.use_button.isEnabled() and not row.get_button.isVisible()
+    assert told == ["Đã tải ScreenTrans."]
+    row.use_button.click()
+    assert used == [OTHER]
+
+
+def test_a_download_shows_how_far_it_is_and_the_page_can_be_left_meanwhile(qtbot, tmp_path):
+    gate, half = threading.Event(), threading.Event()
+
+    def slow(model_id, url, data_dir, progress=None):
+        progress(5, 10)
+        half.set()
+        gate.wait(5)
+        _installed(tmp_path, model_id, "2")
+
+    page = _page(qtbot, tmp_path, download=slow)
+    row = page.rows[OTHER]
+    row.get_button.click()
+    qtbot.waitUntil(lambda: row.progress.value() == 50, timeout=3000)
+    assert row.progress.isVisible() and "50" in row.status.text()
+    assert not page.rows[OPUS].get_button.isEnabled()  # one at a time
+    page.hide()
+    gate.set()
+    qtbot.waitUntil(lambda: page.downloading() is None, timeout=3000)
+    page.show()
+    assert page.rows[OTHER] is row and row.status.text() == "Đã tải" and not row.progress.isVisible()
 
 
 def test_the_default_model_can_be_used_before_it_is_downloaded(qtbot, tmp_path):
     used = []
-    d = _dialog(qtbot, tmp_path, used, inputs=_everything(("claude", "")))
-    d.select("local", "opus-mt-en-vi")
-    d.use_button.click()  # the app downloads it when it is needed
-    assert used == [("local", "opus-mt-en-vi")]
+    page = _page(qtbot, tmp_path, used, inputs=_everything(("claude", "")))
+    page.rows[OPUS].use_button.click()  # the app downloads it when it is needed
+    assert used == [OPUS]
 
 
-def test_a_row_asked_for_before_the_lists_are_read_is_selected_when_it_comes(qtbot, tmp_path):
+def test_a_row_asked_for_before_the_lists_are_read_is_reached_when_it_comes(qtbot, tmp_path):
     _installed(tmp_path, "opus-mt-en-vi", "1")
     lists = [[], MANIFEST]
-    d = _dialog(qtbot, tmp_path, [], fetch=lambda url: lists.pop(0))
-    d.select("local", "screentrans-en-vi")
-    d.refresh()
-    assert d.selected_item().model == "screentrans-en-vi"
-    d.select("local", "opus-mt-en-vi")
-    d.update_catalog()
-    assert d.selected_item().model == "opus-mt-en-vi"  # what the user selects afterwards stays
+    page = _page(qtbot, tmp_path, fetch=lambda url: lists.pop(0))
+    page.activateWindow()
+    page.select(*OTHER)
+    assert OTHER not in page.rows
+    page.refresh()
+    row = page.rows[OTHER]
+    qtbot.waitUntil(lambda: page.window().focusWidget() is row.get_button)
+    page.select("claude", "claude-haiku-5-5")  # unknown here: nothing happens
+    page.select(*OPUS)
+    qtbot.wait(20)
+    assert page.rows[OPUS].first_button() is None  # in use already: only shown
 
 
-def test_delete_and_offline(qtbot, tmp_path):
+def test_deleting_asks_and_names_the_games_that_use_the_model(qtbot, tmp_path):
     _installed(tmp_path, "opus-mt-en-vi", "1")
     _installed(tmp_path, "screentrans-en-vi", "2")
+    told = []
+    page = _page(qtbot, tmp_path, games_using=lambda model_id: ["Lantern Road"], on_change=told.append)
+    assert not page.rows[OPUS].delete_button.isVisible()  # the app's default model stays
+    page.rows[OTHER].delete_button.click()
+    assert "Lantern Road" in _answer(page, "Không xóa") and page.rows[OTHER].status.text() == "Đã tải"
+    page.rows[OTHER].delete_button.click()
+    _answer(page, "Xóa")
+    assert page.rows[OTHER].status.text().startswith("Chưa tải") and told == [""]  # still published
 
-    def offline(url):
-        raise ModelDownloadError("no network")
 
-    d = _dialog(qtbot, tmp_path, [], fetch=offline)
-    assert "Không đọc được" in d.note.text() and [r.id for r in d.rows] == ["opus-mt-en-vi", "screentrans-en-vi"]
-    d.select("local", "screentrans-en-vi")
-    d.delete_selected()
-    assert [r.id for r in d.rows] == ["opus-mt-en-vi"]
+def test_a_model_that_cannot_be_deleted_is_told(qtbot, tmp_path, monkeypatch):
+    _installed(tmp_path, "screentrans-en-vi", "2")
+    page = _page(qtbot, tmp_path)
+    monkeypatch.setattr("app.models.delete_model", lambda data_dir, model_id: None)  # in use: Windows keeps the files
+    page.rows[OTHER].delete_button.click()
+    _answer(page, "Xóa")
+    assert "Chưa xóa được" in page.rows[OTHER].status.text()
 
 
-def test_a_failed_download_is_reported(qtbot, tmp_path):
+def test_offline_the_models_on_this_computer_are_shown(qtbot, tmp_path):
+    _installed(tmp_path, "opus-mt-en-vi", "1")
+    _installed(tmp_path, "screentrans-en-vi", "2")
+    online = []
+
+    def fetch(url):
+        if not online:
+            raise ModelDownloadError("no network")
+        return MANIFEST
+
+    page = _page(qtbot, tmp_path, fetch=fetch)
+    assert "Không đọc được danh sách model" in page.list_note.text() and page.again_button.isVisible()
+    assert [model for _, model in page.rows] == ["opus-mt-en-vi", "screentrans-en-vi"]
+    online.append(1)
+    page.again_button.click()
+    assert not page.again_button.isVisible() and page.rows[OTHER].name.text() == "ScreenTrans"
+
+
+def test_a_failed_download_is_reported_in_its_row(qtbot, tmp_path):
     def broken(model_id, url, data_dir, progress=None):
         raise ModelDownloadError("SHA-256 mismatch")
 
-    d = _dialog(qtbot, tmp_path, [], download=broken)
-    d.select("local", "screentrans-en-vi")
-    d.download_selected()
-    qtbot.waitUntil(lambda: "SHA-256" in d.note.text(), timeout=3000)
-    assert d.get_button.isEnabled()
+    told = []
+    page = _page(qtbot, tmp_path, download=broken, on_change=told.append)
+    row = page.rows[OTHER]
+    row.get_button.click()
+    qtbot.waitUntil(lambda: "SHA-256" in row.status.text(), timeout=3000)
+    assert row.get_button.isEnabled() and "SHA-256" in told[0]
 
 
 def test_add_a_model_from_a_folder(qtbot, tmp_path):
     src = tmp_path / "src" / "my fine-tune"
     src.mkdir(parents=True)
     (src / "model.bin").write_bytes(b"w")
-    data = tmp_path / "data"
-    used = []
-    d = ModelsDialog(data, "u", "opus-mt-en-vi", lambda *choice: used.append(choice), fetch=lambda url: [],
-                     pick_folder=lambda: str(src))
-    qtbot.addWidget(d)
-    d.import_folder()
-    assert [r.id for r in d.rows] == ["my-fine-tune"] and (data / "models" / "my-fine-tune" / "local" / "model.bin").is_file()
-
-
-def test_the_window_does_not_close_while_downloading(qtbot, tmp_path):
-    import threading
-
-    gate = threading.Event()
-
-    def slow(model_id, url, data_dir, progress=None):
-        gate.wait(5)
-        raise ModelDownloadError("stopped")
-
-    d = _dialog(qtbot, tmp_path, [], download=slow)
-    d.show()
-    d.select("local", "screentrans-en-vi")
-    d.download_selected()
-    d.accept()
-    assert d.isVisible() and "chờ tải xong" in d.note.text()
-    gate.set()
-    qtbot.waitUntil(lambda: d._busy is None, timeout=3000)
-    d.accept()
-    assert not d.isVisible()
+    folders = [str(src), str(tmp_path), ""]
+    page = _page(qtbot, tmp_path / "data", fetch=lambda url: [], pick_folder=lambda: folders.pop(0))
+    page.import_button.click()
+    assert ("local", "my-fine-tune") in page.rows and "my-fine-tune" in page.import_note.text()
+    assert (tmp_path / "data" / "models" / "my-fine-tune" / "local" / "model.bin").is_file()
+    page.import_button.click()
+    assert "model.bin" in page.import_note.text()  # what a folder needs
+    page.import_button.click()  # cancelled
 
 
 # ---- private model list ---------------------------------------------------------------------------------------
 PRIVATE_URL = "https://huggingface.co/me/screentrans-models-private/resolve/main/manifest.json"
-PRIVATE = [{"id": "screentrans-reverse1999-v2-3", "version": "20261125-0454", "label": "Reverse1999 v2.3 (riêng tư)",
+PRIVATE = [{"id": "screentrans-lantern-v2-3", "version": "20261125-0454", "label": "Lantern v2.3 (riêng tư)",
             "files": [{"size": 75_000_000}]}]
 
 
@@ -160,8 +219,8 @@ class _Tokens:
         self.values[name] = value
 
 
-def _private_dialog(qtbot, tmp_path, tokens, private=PRIVATE, private_error=None, downloads=None, fetches=None,
-                    background=False, gate=None):
+def _private_page(qtbot, tmp_path, tokens, private=PRIVATE, private_error=None, downloads=None, fetches=None,
+                  background=False, gate=None, save_repo=None):
     def fetch(url, token=None):
         (fetches if fetches is not None else []).append((url, token))
         if gate is not None:
@@ -179,82 +238,116 @@ def _private_dialog(qtbot, tmp_path, tokens, private=PRIVATE, private_error=None
         _installed(tmp_path, model_id, "1")
 
     _installed(tmp_path, "opus-mt-en-vi", "1")
-    d = ModelsDialog(tmp_path, "https://hf/manifest.json", "opus-mt-en-vi", lambda *choice: None, fetch=fetch,
-                     download=download,
-                     token_store=tokens, private_repo="me/screentrans-models-private", background=background)
-    qtbot.addWidget(d)
-    return d
+    page = ModelsPage(tmp_path, "https://hf/manifest.json", "opus-mt-en-vi", lambda *choice: None, fetch=fetch,
+                      download=download, token_store=tokens, private_repo="me/screentrans-models-private",
+                      background=background, save_repo=save_repo)
+    qtbot.addWidget(page)
+    page.resize(728, 600)
+    page.show()
+    page.refresh()
+    qtbot.wait(20)  # laid out
+    return page
+
+
+SECRET = ("local", "screentrans-lantern-v2-3")
 
 
 def test_private_rows_marked_and_downloaded_with_token(qtbot, tmp_path):
     downloads = []
-    d = _private_dialog(qtbot, tmp_path, _Tokens("hf_read"), downloads=downloads)
-    row = d.row_of("local", "screentrans-reverse1999-v2-3")
-    assert d.list.item(row).text() == "Reverse1999 v2.3 (riêng tư)"
-    assert not d.list.item(row).icon().isNull()  # private rows carry a lock icon, not an emoji
-    d.select("local", "screentrans-reverse1999-v2-3")
-    d.download_selected()
-    qtbot.waitUntil(lambda: bool(downloads), timeout=3000)
-    assert downloads == [("screentrans-reverse1999-v2-3", PRIVATE_URL, "hf_read")]
-    qtbot.waitUntil(lambda: d._busy is None, timeout=3000)
-    d.select("local", "screentrans-en-vi")
-    d.download_selected()  # a public model: never the token
-    qtbot.waitUntil(lambda: len(downloads) == 2, timeout=3000)
+    page = _private_page(qtbot, tmp_path, _Tokens("hf_read"), downloads=downloads)
+    row = page.rows[SECRET]
+    assert row.name.text() == "Lantern v2.3 (riêng tư)" and row.lock.isVisible() and not page.rows[OPUS].lock.isVisible()
+    row.get_button.click()
+    qtbot.waitUntil(lambda: page.downloading() is None and bool(downloads), timeout=3000)
+    assert downloads == [("screentrans-lantern-v2-3", PRIVATE_URL, "hf_read")]
+    page.rows[OTHER].get_button.click()  # a public model: never the token
+    qtbot.waitUntil(lambda: page.downloading() is None and len(downloads) == 2, timeout=3000)
     assert downloads[1] == ("screentrans-en-vi", "https://hf/manifest.json", None)
 
 
 def test_private_list_error_keeps_public(qtbot, tmp_path):
-    d = _private_dialog(qtbot, tmp_path, _Tokens("hf_read"),
-                        private_error=ModelDownloadError("HTTP Error 401 for hf_read"))
-    assert [r.id for r in d.rows][:2] == ["opus-mt-en-vi", "screentrans-en-vi"]
-    assert "Không đọc được danh sách riêng tư" in d.note.text() and "hf_read" not in d.note.text()
+    page = _private_page(qtbot, tmp_path, _Tokens("hf_read"), private_error=ModelDownloadError("HTTP Error 401 for hf_read"))
+    assert list(page.rows)[:2] == [OPUS, OTHER]
+    assert "Không đọc được danh sách riêng tư" in page.list_note.text() and "hf_read" not in page.list_note.text()
 
 
 def test_public_wins_on_same_id(qtbot, tmp_path):
     clash = [{"id": "screentrans-en-vi", "version": "9", "label": "Fake", "files": [{"size": 1}]}]
-    d = _private_dialog(qtbot, tmp_path, _Tokens("hf_read"), private=clash)
-    row = next(r for r in d.rows if r.id == "screentrans-en-vi")
-    assert row.label == "ScreenTrans" and row.latest == "2"
+    page = _private_page(qtbot, tmp_path, _Tokens("hf_read"), private=clash)
+    assert _lines(page)[1] == ("ScreenTrans", "Chưa tải · 80 MB")
 
 
 def test_token_saved_encrypted_and_never_shown(qtbot, tmp_path):
+    tokens, repos = _Tokens(""), []
+    page = _private_page(qtbot, tmp_path, tokens, save_repo=lambda repo: repos.append(repo) or True)
+    assert page.token_edit.echoMode() == page.token_edit.EchoMode.Password and page.token_edit.text() == ""
+    assert not page.unsaved() and not page.save_row.save_button.isEnabled()
+    page.token_edit.setText("  hf_new\n")
+    assert page.unsaved()
+    page.save_row.save_button.click()
+    assert tokens.values["hf"] == "hf_new" and page.token_edit.text() == "" and not page.unsaved()
+    assert "đã lưu" in page.token_edit.placeholderText().lower() and repos == []
+    assert SECRET in page.rows  # the private list appears at once
+    page.token_delete.click()
+    _answer(page, "Xóa token")
+    assert tokens.values["hf"] == "" and SECRET not in page.rows
+    page.repo_edit.setText("me/other")
+    page.save_row.save_button.click()
+    assert repos == ["me/other"] and not page.unsaved()
+
+
+def test_a_token_that_cannot_be_saved_stays_and_is_told(qtbot, tmp_path):
     tokens = _Tokens("")
-    d = _private_dialog(qtbot, tmp_path, tokens)
-    assert d.token_edit.echoMode() == d.token_edit.EchoMode.Password and d.token_edit.text() == ""
-    d.token_edit.setText("  hf_new\n")
-    d.token_save.click()
-    assert tokens.values["hf"] == "hf_new" and d.token_edit.text() == ""
-    assert "đã lưu" in d.token_edit.placeholderText()
-    assert "screentrans-reverse1999-v2-3" in d._private_ids  # the private list appears at once
-    d.token_delete.click()
-    assert tokens.values["hf"] == "" and "screentrans-reverse1999-v2-3" not in d._private_ids
+    page = _private_page(qtbot, tmp_path, tokens, save_repo=lambda repo: False)
+
+    def refuse(name, value):
+        raise PermissionError("held")
+
+    tokens.set = refuse
+    page.token_edit.setText("hf_new")
+    page.save_row.save_button.click()
+    assert page.token_edit.text() == "hf_new" and "Không lưu được" in page.save_row.note.text()
+    page.token_edit.clear()
+    page.repo_edit.setText("me/other")
+    assert page.save() is False and page.unsaved() and page.repo_edit.text() == "me/other"
+
+
+def test_quitting_asks_about_a_typed_token(qtbot, tmp_path):
+    tokens, gone = _Tokens(""), []
+    page = _private_page(qtbot, tmp_path, tokens)
+    page.token_edit.setText("hf_new")
+    page.leave_for(lambda: gone.append(1))
+    assert gone == [] and "hf_new" not in _answer(page, "Ở lại")
+    page.leave_for(lambda: gone.append(1))
+    _answer(page, "Lưu")
+    assert gone == [1] and tokens.values["hf"] == "hf_new"
 
 
 def test_no_token_no_private_request(qtbot, tmp_path):
     fetches = []
-    _private_dialog(qtbot, tmp_path, _Tokens(""), fetches=fetches)
+    _private_page(qtbot, tmp_path, _Tokens(""), fetches=fetches)
     assert [u for u, _ in fetches] == ["https://hf/manifest.json"]
 
 
 def test_lists_load_in_the_background(qtbot, tmp_path):
     """Reading the lists never freezes the window (2 x 30 s timeouts when offline)."""
-    import threading
-
     gate = threading.Event()
-    d = _private_dialog(qtbot, tmp_path, _Tokens("hf_read"), background=True, gate=gate)
-    assert "Đang đọc" in d.note.text()  # the constructor returned while the lists are still loading
+    page = _private_page(qtbot, tmp_path, _Tokens("hf_read"), background=True, gate=gate)
+    assert "Đang đọc" in page.list_note.text()  # refresh() returned while the lists are still loading
+    assert OPUS in page.rows  # what is on this computer meanwhile
     gate.set()
-    qtbot.waitUntil(lambda: "screentrans-reverse1999-v2-3" in d._private_ids, timeout=5000)
+    qtbot.waitUntil(lambda: SECRET in page.rows, timeout=5000)
 
 
 def test_download_uses_the_repo_the_list_came_from(qtbot, tmp_path):
     downloads = []
-    d = _private_dialog(qtbot, tmp_path, _Tokens("hf_read"), downloads=downloads)
-    d.repo_edit.setText("someone/else")  # edited, not saved
-    d.select("local", "screentrans-reverse1999-v2-3")
-    d.download_selected()
-    qtbot.waitUntil(lambda: bool(downloads), timeout=3000)
+    page = _private_page(qtbot, tmp_path, _Tokens("hf_read"), downloads=downloads)
+    page.repo_edit.setText("someone/else")  # edited, not saved
+    page.rows[SECRET].get_button.click()
+    qtbot.waitUntil(lambda: bool(downloads) and page.downloading() is None, timeout=3000)
     assert downloads[0][1] == PRIVATE_URL
+    page.refresh()  # nor is the list read from it before it is saved
+    assert SECRET in page.rows
 
 
 # ---- one list: Marian models, Hy-MT / Firefox and the cloud translators ------------------------------------------
@@ -268,57 +361,39 @@ def _everything(choices=SOURCE["choices"], has_source=True):
             "downloading": {}, "failed": set(), "choices": choices, "has_source": has_source}
 
 
-def test_lists_offline_then_online_with_status(qtbot, tmp_path):
-    _installed(tmp_path, "opus-mt-en-vi", "1")
-    d = _dialog(qtbot, tmp_path, [], inputs=_everything(("claude", "claude-haiku-5-5")))
-    assert _lines(d) == [("Ngoại tuyến", None),
-                         ("opus-mt (nhanh)", "Đã tải"),
-                         ("ScreenTrans", "Chưa tải · 80 MB"),
-                         ("Tencent Hy-MT2-1.8B", "Chưa tải · 1,13 GB"),
-                         ("Firefox Translations", "Đã tải"),
-                         ("Trực tuyến", None),
-                         ("Gemini", "Chưa có khóa API"),
-                         ("Claude", "Đã có khóa · Đang dùng")]
-    heading = d.list.item(0)
-    assert not heading.flags() & Qt.ItemIsSelectable
-
-
-def test_hy_mt_is_a_row_not_a_card(qtbot, tmp_path):
+def test_other_downloads_and_the_keys_belong_to_the_app(qtbot, tmp_path):
     downloads, configured = [], []
-    d = _dialog(qtbot, tmp_path, [], inputs=_everything(), on_download=lambda *a: downloads.append(a),
-                on_configure=configured.append)
-    assert not hasattr(d, "hy_mt_download")
-    d.select("hy-mt", "")
-    assert d.get_button.isEnabled() and not d.configure_button.isVisible()
-    d.get_button.click()
+    page = _page(qtbot, tmp_path, inputs=_everything(), on_download=lambda *a: downloads.append(a),
+                 on_configure=configured.append)
+    hy_mt, gemini = page.rows[("hy-mt", "")], page.rows[("gemini", "")]
+    assert not hy_mt.configure_button.isVisible()
+    hy_mt.get_button.click()
     assert downloads == [("hy-mt", "")]
-    d.select("gemini", "")
-    assert not d.get_button.isEnabled() and not d.delete_button.isEnabled()
-    d.configure_button.click()
+    assert not gemini.get_button.isVisible() and not gemini.delete_button.isVisible()
+    gemini.configure_button.click()
     assert configured == ["gemini"]
 
 
-def test_use_button_disabled_without_source(qtbot, tmp_path):
+def test_nothing_can_be_used_without_a_source(qtbot, tmp_path):
     _installed(tmp_path, "opus-mt-en-vi", "1")
-    d = _dialog(qtbot, tmp_path, [], inputs=_everything(choices=None, has_source=False))
-    for provider, model in (("local", "screentrans-en-vi"), ("hy-mt", ""), ("claude", "")):
-        d.select(provider, model)
-        assert not d.use_button.isEnabled()
-    assert "Chọn nguồn chụp" in d.note.text()
+    page = _page(qtbot, tmp_path, inputs=_everything(choices=None, has_source=False))
+    assert not any(row.use_button.isEnabled() for row in page.rows.values())
+    assert "Chọn nguồn chụp" in page.game_line.text()
 
 
-def test_delete_used_by_another_game_asks(qtbot, tmp_path):
-    _installed(tmp_path, "opus-mt-en-vi", "1")
-    _installed(tmp_path, "screentrans-en-vi", "2")
-    asked, answer = [], [False]
-    d = _dialog(qtbot, tmp_path, [], games_using=lambda model_id: ["Reverse: 1999"],
-                confirm=lambda text: asked.append(text) or answer[0])
-    d.select("local", "screentrans-en-vi")
-    d.delete_selected()
-    def status():
-        return next(r.status for r in d.rows if r.id == "screentrans-en-vi")
+def test_the_page_names_the_game_it_chooses_for(qtbot, tmp_path):
+    page = _page(qtbot, tmp_path, inputs={**_everything(), "game": "Lantern Road"})
+    assert "Lantern Road" in page.game_line.text()
 
-    assert "Reverse: 1999" in asked[0] and status() == "installed"  # kept: the user said no
-    answer[0] = True
-    d.delete_selected()
-    assert status() == "missing"  # still published: it can be downloaded again
+
+def test_a_hidden_page_waits_until_it_is_shown(qtbot, tmp_path):
+    inputs = _everything()
+    page = _page(qtbot, tmp_path, inputs=inputs)
+    page.hide()
+    inputs["choices"] = ("claude", "")
+    asked = []
+    page._inputs = lambda: asked.append(1) or dict(inputs)
+    page.update_catalog()
+    assert asked == []
+    page.show()
+    assert page.rows[("claude", "")].use_button.text() == "Đang dùng"

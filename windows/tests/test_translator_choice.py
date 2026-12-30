@@ -270,15 +270,13 @@ def test_a_broken_last_translator_is_ignored(app, tmp_path, broken):
 
 
 def test_a_translator_that_is_not_downloaded_opens_the_model_page(app, monkeypatch):
-    from app.gui.models_dialog import ModelsDialog
     from app.translate import assets
 
     monkeypatch.setattr(assets, "hy_mt_ready", lambda data_dir: False)
-    app._models_factory = lambda *a, **kw: ModelsDialog(*a, **kw, fetch=lambda url, **_: [], background=False)
     before = _choice(app)
     app.select_translator("hy-mt", "")
-    page = app.window.pages()[-1]
-    assert isinstance(page, ModelsDialog) and page.selected_item().provider == "hy-mt"
+    page = app._models_page
+    assert page.isVisible() and page._target == ("hy-mt", "")  # its row
     assert _choice(app) == before and not app._downloads  # neither chosen nor downloaded without being asked
 
 
@@ -465,17 +463,15 @@ def test_fallback_model_is_the_last_on_device_choice_when_it_is_ready(app, tmp_p
 
 
 def test_tray_home_models_and_settings_show_the_same_choice(app, tmp_path):
-    from app.gui.models_dialog import ModelsDialog
-
     app.selected_capture.source = FakeCaptureBackend().sources[0]
     listed = [{"id": DEFAULT, "version": "1", "files": []}]
-    app._models_factory = lambda *a, **kw: ModelsDialog(*a, **kw, fetch=lambda url, **_: listed, background=False)
+    app._models_page.fetch = lambda url, **_: listed
     _key(tmp_path, "claude")
     app.refresh_window()
     app.open_settings()
     settings = app._settings_page
     app.open_models()
-    models = app.window.pages()[-1]
+    models = app._models_page
     choice = ("claude", "claude-haiku-5-5")
     app.model_actions[choice].trigger()
 
@@ -485,8 +481,7 @@ def test_tray_home_models_and_settings_show_the_same_choice(app, tmp_path):
                 [i.provider for i in models.items if i.in_use])
 
     assert shown() == (choice, [choice], choice, ["claude"])
-    models.select("local", DEFAULT)
-    models.use_button.click()
+    models.rows[("local", DEFAULT)].use_button.click()
     local = ("local", DEFAULT)
     assert shown() == (local, [local], local, ["local"])
     app.window.show_page("settings")
@@ -494,7 +489,6 @@ def test_tray_home_models_and_settings_show_the_same_choice(app, tmp_path):
     settings.translator_picker.kinds.buttons["online"].click()
     assert settings.translator_picker.combo.currentData() == choice
     app.open_models()
-    models = app.window.pages()[-1]
     assert shown() == (choice, [choice], choice, ["claude"])
     assert "Quản lý model…" in [action.text() for action in app.models_menu.actions()]
 
@@ -516,16 +510,11 @@ def test_the_open_settings_page_comes_back_with_the_key_when_the_window_was_hidd
 
 
 def test_configure_from_the_model_page_inside_settings_returns_to_the_key(app):
-    from app.gui.models_dialog import ModelsDialog
-
-    app._models_factory = lambda *a, **kw: ModelsDialog(*a, **kw, fetch=lambda url, **_: [], background=False)
     app.open_settings()
     app.open_models()
-    models = app.window.pages()[-1]
-    models.select("claude", "")
-    models.configure_button.click()
+    app._models_page.rows[("claude", "")].configure_button.click()
     page = app._settings_page
-    assert app.window.pages() == [] and page.isVisible() and page.provider.currentData() == "claude"
+    assert page.isVisible() and page.provider.currentData() == "claude"
 
 
 # ---- the worker ---------------------------------------------------------------------------------------------

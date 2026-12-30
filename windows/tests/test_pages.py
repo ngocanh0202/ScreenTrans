@@ -1,23 +1,31 @@
-"""What every page of the window has in common, those of the menu and those opened inside it: they come to rest at every
+"""What every page of the window has in common, those of the menu and the groups of the settings: they come to rest at every
 size, and are drawn in one typeface."""
 import pytest
 from PIL import Image
-from PySide6.QtCore import QEvent, QEventLoop, QObject, QRect
+from PySide6.QtCore import QEvent, QEventLoop, QObject, QRect, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QLabel, QLineEdit,
-                               QListView, QPlainTextEdit, QTableWidget)
+                               QListView, QPlainTextEdit, QPushButton, QTableWidget, QVBoxLayout, QWidget)
 
 from app.gui.main_window import MainWindow
 from app.gui.settings_dialog import SettingsValues
 from app.gui.settings_page import SettingsPage
-from app.gui.terms_dialog import TermsDialog
+from app.gui.terms_dialog import TermsPage
 from app.gui.theme import SETTINGS_GROUPS
+from app.gui.widgets import PageArea
 from test_form_rows import _history, _models, _subtitles
 from test_home_page import OCR_OPTIONS, READY, START
+from test_subtitles_page import FILE
 
 GROUPS = [f"settings {group}" for group, _ in SETTINGS_GROUPS]
-CHILD_PAGES = ["terms", "models", "subtitles"]
-PAGES = ["home", "home start", "history", *GROUPS, *CHILD_PAGES]
+PAGES = ["home", "home start", "history", "terms", "terms empty", "models", "subtitles", "subtitles attached", *GROUPS]
+
+
+def _terms(qtbot, rows):
+    page = TermsPage()
+    qtbot.addWidget(page)
+    page.show_terms("lantern.exe", "Lantern Road", rows)
+    return page
 
 
 def _open(qtbot, tmp_path, name):
@@ -31,16 +39,15 @@ def _open(qtbot, tmp_path, name):
         window.render(START if part else READY)
         if not part:
             page.preview.set_frame(Image.new("RGB", (1600, 900), "white"))
-    elif key in CHILD_PAGES:
-        page = (TermsDialog([("Old Tobin", None, True)]) if key == "terms" else
-                _models(qtbot, tmp_path) if key == "models" else _subtitles(qtbot))
-        window.push_page(page, key, "Trang", lambda _: None)
     else:
-        page = (_history(qtbot, tmp_path) if key == "history" else
-                SettingsPage(SettingsValues(1.0, {"Dịch vùng": "Ctrl+Alt+T"}, style="match"), "Lantern Road"))
+        page = {"history": lambda: _history(qtbot, tmp_path), "models": lambda: _models(qtbot, tmp_path),
+                "terms": lambda: _terms(qtbot, [] if part else [("Old Tobin", None, True)] * 12),
+                "subtitles": lambda: _subtitles(qtbot, FILE if part else None),
+                "settings": lambda: SettingsPage(SettingsValues(1.0, {"Dịch vùng": "Ctrl+Alt+T"}, style="match"),
+                                                 "Lantern Road")}[key]()
         window.set_page(key, page)
         window.show_page(key)
-        if part:
+        if key == "settings":
             page.show_group(part)
     window.resize(900, 600)
     window.show()
@@ -81,6 +88,14 @@ def test_every_page_comes_to_rest_at_every_size(qtbot, tmp_path, name):
 
 
 @pytest.mark.parametrize("name", PAGES)
+def test_nothing_on_a_page_is_cut_off_at_its_right(qtbot, tmp_path, name):
+    window, page = _open(qtbot, tmp_path, name)
+    areas = [a for a in ([page] if isinstance(page, PageArea) else page.findChildren(PageArea)) if a.isVisible()]
+    for area in areas:
+        assert area.widget().width() <= area.viewport().width()
+
+
+@pytest.mark.parametrize("name", PAGES)
 def test_every_page_is_drawn_in_the_typeface_of_the_menu(qtbot, tmp_path, name):
     window, page = _open(qtbot, tmp_path, name)
     menu = window.nav.buttons["home"].font().family()
@@ -90,3 +105,27 @@ def test_every_page_is_drawn_in_the_typeface_of_the_menu(qtbot, tmp_path, name):
     assert {w.font().family() for w in texts} == {menu}
     plain = [w.font() for w in texts if type(w) is QLabel and w.objectName() == "field"]
     assert {font.pointSize() for font in plain} <= {window.font().pointSize()}
+
+
+@pytest.mark.parametrize("ends", ["setEnabled", "setVisible"])
+def test_a_button_that_ends_with_its_own_click_does_not_scroll_the_page(qtbot, ends):
+    """Its focus would go on to the next control, wherever that is, and the page with it."""
+    content = QWidget()
+    box = QVBoxLayout(content)
+    pressed, far = QPushButton("Tải về"), QPushButton("Xa")
+    box.addWidget(pressed)
+    box.addSpacing(2000)
+    box.addWidget(far)
+    area = PageArea(content)
+    qtbot.addWidget(area)
+    area.resize(300, 300)
+    area.show()
+    area.activateWindow()
+    pressed.setFocus()
+    qtbot.waitUntil(pressed.hasFocus)
+    getattr(pressed, ends)(False)
+    assert area.verticalScrollBar().value() == 0 and not far.hasFocus()
+    getattr(pressed, ends)(True)
+    pressed.setFocus()
+    qtbot.keyClick(pressed, Qt.Key_Tab)  # the user goes on: the page follows
+    assert far.hasFocus() and area.verticalScrollBar().value() > 0

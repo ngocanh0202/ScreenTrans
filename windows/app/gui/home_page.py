@@ -77,7 +77,6 @@ class _Step(QFrame):
     def __init__(self, number: int, text: str):
         super().__init__()
         self.setObjectName("card")
-        self.setProperty("row", True)
         self.setMinimumHeight(STEP_HEIGHTS[0])
         self.setMaximumHeight(STEP_HEIGHTS[1])
         self.done = False

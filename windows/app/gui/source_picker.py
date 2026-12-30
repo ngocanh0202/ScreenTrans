@@ -12,7 +12,8 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHBoxLayout
 from app.gui.icons import outline_icon
 from app.gui.overlay import screen_for_physical
 from app.gui.selector import MIN_SIZE
-from app.gui.theme import COLORS
+from app.gui.theme import SPACE
+from app.gui.widgets import EmptyState, field, heading, stylesheet, wrapped_label
 from app.gui.win32 import exclude_from_capture
 from app.screen_session import CaptureSource, NormalizedRegion
 
@@ -54,24 +55,22 @@ class SourcePicker(QDialog):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        _style_dialog(self)
+        self.setStyleSheet(stylesheet())
         self.setWindowTitle("Chọn nguồn chụp")
-        self.resize(780, 450)
+        self.resize(780, 500)
         self.setMinimumSize(590, 360)
-        self.status = QLabel("Đang tìm cửa sổ và màn hình…")
-        self.status.setWordWrap(True)
+        self.status = wrapped_label("muted")
+        self.status.setText("Đang tìm cửa sổ và màn hình…")
         self.sources = QListWidget()
         self.sources.setAccessibleName("Cửa sổ và màn hình có thể chụp")
         self.sources.setTextElideMode(Qt.ElideMiddle)
         self.sources.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.source_filter = QComboBox()
-        self.source_filter.setAccessibleName("Loại nguồn chụp")
         for label, kind in (("Tất cả nguồn", ""), ("Màn hình", "monitor"), ("Cửa sổ", "window")):
             self.source_filter.addItem(label, kind)
         self.source_filter.currentIndexChanged.connect(self._filter_sources)
-        self.preview_title = QLabel("Ảnh xem trước")
-        self.preview_title.setTextFormat(Qt.PlainText)
-        self.preview_title.setWordWrap(True)
+        self.preview_title = wrapped_label()
+        self.preview_title.setText("Ảnh xem trước")
         self.preview_image = QLabel("Chọn một nguồn để xem trước.")
         self.preview_image.setAccessibleName("Ảnh xem trước nguồn chụp")
         self.preview_image.setObjectName("sourcePreview")
@@ -84,7 +83,8 @@ class SourcePicker(QDialog):
         self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self.confirm = self.buttons.button(QDialogButtonBox.Ok)
         self.confirm.setText("Chọn nguồn")
-        self.confirm.setIcon(outline_icon("check"))
+        self.confirm.setProperty("role", "primary")
+        self.confirm.setIcon(outline_icon("check", on_primary=True))
         self.confirm.setEnabled(False)
         self.buttons.button(QDialogButtonBox.Cancel).setText("Hủy")
         self.buttons.button(QDialogButtonBox.Cancel).setIcon(outline_icon("close"))
@@ -96,22 +96,36 @@ class SourcePicker(QDialog):
         self.sources.currentItemChanged.connect(self._selection_changed)
         self.sources.itemActivated.connect(lambda _: self.accept())
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(SPACE["xl"], SPACE["l"], SPACE["xl"], SPACE["l"])
+        layout.setSpacing(SPACE["m"])
+        layout.addWidget(heading("Chọn nguồn chụp", "title"))
         layout.addWidget(self.status)
-        layout.addWidget(self.source_filter)  # the box has its own row; "Làm mới" sits with the dialog's buttons
+        self.nothing = EmptyState("Chưa tìm được nguồn chụp", "Mở game rồi bấm “Làm mới danh sách”.")
+        self.nothing.hide()
+        self._choice = QWidget()
+        choice = QVBoxLayout(self._choice)
+        choice.setContentsMargins(0, 0, 0, 0)
+        choice.setSpacing(SPACE["m"])
+        choice.addWidget(field("Loại nguồn", self.source_filter))
         self.buttons.addButton(refresh, QDialogButtonBox.ResetRole)
         columns = QHBoxLayout()
+        columns.setSpacing(SPACE["l"])
         columns.addWidget(self.sources, 1)
         preview = QVBoxLayout()
         preview.addWidget(self.preview_title)
         preview.addWidget(self.preview_image, 1)
         columns.addLayout(preview, 1)
-        layout.addLayout(columns, 1)
+        choice.addLayout(columns, 1)
+        layout.addWidget(self._choice, 1)
+        layout.addWidget(self.nothing, 1)
         layout.addWidget(self.buttons)
 
     def set_sources(self, sources: list[CaptureSource], error: Exception | None = None) -> None:
         self.sources.clear()
-        self.status.setText(str(error) if error else (
-            "Chọn một màn hình hoặc cửa sổ." if sources else "Chưa tìm được nguồn chụp. Hãy làm mới danh sách."))
+        self.status.setText(str(error) if error else "Chọn một màn hình hoặc cửa sổ." if sources else "")
+        self.status.setVisible(bool(self.status.text()))
+        self._choice.setVisible(bool(sources))
+        self.nothing.setVisible(not sources)
         for source in sources:
             item = QListWidgetItem(source.label if source.kind == "monitor" else f"Cửa sổ · {source.label}")
             item.setData(Qt.UserRole, source)
@@ -220,7 +234,7 @@ class RegionSurface(QWidget):
 class RegionPicker(QDialog):
     def __init__(self, frame, parent=None) -> None:
         super().__init__(parent)
-        _style_dialog(self)
+        self.setStyleSheet(stylesheet())
         self.setWindowTitle("Xác nhận vùng dịch")
         self.setWindowFlags(self.windowFlags() | Qt.FramelessWindowHint)
         self.region = None
@@ -228,8 +242,11 @@ class RegionPicker(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self.confirm = buttons.button(QDialogButtonBox.Ok)
         self.confirm.setText("Dùng vùng này")
+        self.confirm.setProperty("role", "primary")
+        self.confirm.setIcon(outline_icon("check", on_primary=True))
         self.confirm.setEnabled(False)
         buttons.button(QDialogButtonBox.Cancel).setText("Hủy")
+        buttons.button(QDialogButtonBox.Cancel).setIcon(outline_icon("close"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         self.surface.selected.connect(self._selected)
@@ -263,25 +280,6 @@ class RegionPicker(QDialog):
 def _pixmap(image) -> QPixmap:
     image = image.convert("RGB")
     return QPixmap.fromImage(QImage(image.tobytes(), image.width, image.height, image.width * 3, QImage.Format_RGB888))
-
-
-def _style_dialog(dialog: QDialog) -> None:
-    dialog.setStyleSheet(f"""
-        QDialog {{ background: {COLORS['bg_page']}; color: {COLORS['text_primary']}; }}
-        QLabel, QListWidget, QPushButton, QComboBox {{ color: {COLORS['text_primary']}; }}
-        QListWidget, QPushButton {{ background: {COLORS['bg_surface']}; border: 1px solid {COLORS['border']}; }}
-        QComboBox, QComboBox QAbstractItemView {{
-            background: {COLORS['bg_surface_elevated']}; color: {COLORS['text_primary']};
-            border: 1px solid {COLORS['border']}; selection-background-color: {COLORS['primary']};
-            selection-color: {COLORS['text_on_primary']};
-        }}
-        QPushButton, QComboBox {{ border-radius: 6px; padding: 8px; }}
-        QPushButton:focus, QComboBox:focus {{ border-color: {COLORS['primary']}; }}
-        QListWidget::item {{ padding: 8px; }}
-        QListWidget::item:selected, QPushButton:hover {{ background: {COLORS['primary']}; color: {COLORS['text_on_primary']}; }}
-        QLabel#sourcePreview {{ background: {COLORS['bg_surface']}; border: 1px solid {COLORS['border']}; }}
-        QPushButton:disabled {{ color: {COLORS['text_secondary']}; }}
-    """)
 
 
 READABLE = ("ready", "waiting")

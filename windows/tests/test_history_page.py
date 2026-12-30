@@ -819,9 +819,9 @@ def test_a_page_nobody_sees_does_not_read_the_history(qtbot, tmp_path, monkeypat
     app.window.nav.buttons["history"].click()
     read = []  # Home reads its recent sentences, so not the reads of the store
     monkeypatch.setattr(page.list, "set_entries", lambda rows, _real=page.list.set_entries: (read.append(1), _real(rows)))
-    hides = {"home": lambda: app.window.show_page("home"), "hidden": app.window.hide, "covered": app.edit_terms}
+    hides = {"home": lambda: app.window.show_page("home"), "hidden": app.window.hide, "covered": lambda: app.open_page("terms")}
     shows = {"home": lambda: app.window.show_page("history"), "hidden": app.show_window,
-             "covered": lambda: app.window.pages()[0].reject()}
+             "covered": lambda: app.window.show_page("history")}
     for n, way in enumerate(hides):
         hides[way]()
         read.clear()
@@ -1036,12 +1036,9 @@ def test_every_broken_glossary_is_kept(qtbot, tmp_path):
 
 
 @pytest.mark.parametrize("cause", ["cannot be renamed", "cannot be read"])
-def test_the_terms_page_does_not_open_over_a_glossary_in_trouble(qtbot, tmp_path, monkeypatch, cause):
+def test_the_terms_page_is_not_an_empty_one_over_a_glossary_in_trouble(qtbot, tmp_path, monkeypatch, cause):
     """Saving it would replace what the user has."""
     app, *_ = _played(qtbot, tmp_path)
-    said, opened = [], []
-    app.notify = said.append
-    app._terms_factory = lambda rows, name: opened.append(rows)
     path = app._user_glossary("game.exe")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("[1, 2", encoding="utf-8")
@@ -1049,8 +1046,15 @@ def test_the_terms_page_does_not_open_over_a_glossary_in_trouble(qtbot, tmp_path
         held.setattr("os.replace", _refuse)
         if cause == "cannot be read":
             _hold(held, path)
-        app.edit_terms()
-    assert opened == [] and len(said) == 1 and path.read_text(encoding="utf-8") == "[1, 2"
+        app.open_page("terms")
+        page = app._terms_page
+        assert page.unread.isVisible() and not page.save_row.isVisible() and page.rows() == []
+        page.unread.button.click()
+        assert page.unread.isVisible()
+    assert path.read_text(encoding="utf-8") == "[1, 2"
+    path.write_text('{"entries": [{"source": "Mira", "type": "keep"}]}', encoding="utf-8")
+    page.unread.button.click()
+    assert page.rows() == [("Mira", None, True)] and not page.unread.isVisible()
 
 
 # ---- a profile that cannot be read for a moment is not replaced by a default one

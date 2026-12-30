@@ -26,7 +26,7 @@ def test_missing_offline_models_report_preparation(monkeypatch, tmp_path):
     monkeypatch.setattr(assets, "firefox_model", lambda path: None)
     monkeypatch.setattr(assets, "hy_mt_model", lambda path: None)
     for translator in (FirefoxTranslate, HyMtTranslate):
-        with pytest.raises(ProviderError, match="Quản lý model"):
+        with pytest.raises(ProviderError, match="trang Model"):
             translator(tmp_path, HelperProcesses())
 
 

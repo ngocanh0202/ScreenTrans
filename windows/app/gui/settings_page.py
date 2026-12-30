@@ -11,22 +11,22 @@ from dataclasses import replace
 from PIL import Image
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPolygonF
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-                               QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox, QStackedWidget,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QPlainTextEdit, QPushButton, QSpinBox, QStackedWidget,
                                QVBoxLayout, QWidget)
 
 from app.build_info import BUILD_VERSION
 from app.config import Overlay as OverlayCfg
 from app.gui.capture_preview import CapturePreview
 from app.gui.icons import outline_icon, tinted_icon
-from app.gui.leave_guard import LeaveGuard
+from app.gui.leave_guard import LeaveGuard, confirm_delete
 from app.gui.model_guide import ONLINE_GUIDE
 from app.gui.settings_dialog import (KEY_PROVIDERS, LONG_TEXT_MODES, OPACITIES, OVERLAY_STYLES, SCALES, SettingsValues,
                                      nearest)
 from app.gui.theme import COLORS, SETTINGS_GROUPS, SPACE
 from app.gui.translation_layout import font_at
-from app.gui.widgets import (NAV_ICON_SIZE, NavRail, OpenedSelect, PageArea, Stepper, TranslatorPicker, field,
-                             plain_tooltip, wrapped_label)
+from app.gui.widgets import (NAV_ICON_SIZE, NavRail, OpenedSelect, PageArea, SaveRow, Stepper, TranslatorPicker, field,
+                             heading, name_game, note, page_form, wrapped_label)
 from app.pipeline import Segment
 from app.translate.providers import NAMES
 from app.translate.remote import DEFAULT_MODELS, SUGGESTED_MODELS
@@ -123,41 +123,6 @@ class _Select(OpenedSelect):
             self.chosen.emit(self.itemData(row))
 
 
-class _SaveRow(QWidget):
-    """Under what is typed: "Lưu", "Bỏ thay đổi", and what came of it."""
-
-    def __init__(self, save: Callable[[], object], discard: Callable[[], None]):
-        super().__init__()
-        self.save_button, self.discard_button = QPushButton("Lưu"), QPushButton("Bỏ thay đổi")
-        self.note = wrapped_label("muted")
-        self.save_button.setProperty("role", "primary")
-        self.save_button.setIcon(outline_icon("check", on_primary=True))
-        self.save_button.clicked.connect(lambda: save())
-        self.discard_button.setIcon(outline_icon("close"))
-        self.discard_button.clicked.connect(lambda: discard())
-        buttons = QHBoxLayout()
-        buttons.setSpacing(SPACE["s"])
-        for button in (self.save_button, self.discard_button):
-            button.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-            buttons.addWidget(button, 1)
-        box = QVBoxLayout(self)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(SPACE["s"])
-        box.addLayout(buttons)
-        box.addWidget(self.note)
-        self.tell("")
-
-    def set_unsaved(self, unsaved: bool) -> None:
-        for button in (self.save_button, self.discard_button):
-            button.setEnabled(unsaved)
-        if unsaved:
-            self.tell("")
-
-    def tell(self, text: str) -> None:
-        self.note.setText(text)
-        self.note.setVisible(bool(text))
-
-
 class _Unread(QWidget):
     """In place of the game's own settings while they cannot be read: defaults would look like them."""
 
@@ -243,11 +208,11 @@ class SettingsPage(QWidget):
                  "keys": self._build_keys, "hotkeys": self._build_hotkeys, "data": self._build_data,
                  "update": self._build_update}
         for group, label in SETTINGS_GROUPS:
-            page, box = self._group_page(label)
+            content, box = page_form(label, CONTENT_WIDTH)
             build[group](box)
             box.addStretch(1)
-            self._pages[group] = page
-            self.stack.addWidget(page)
+            self._pages[group] = PageArea(content)
+            self.stack.addWidget(self._pages[group])
         columns = QHBoxLayout(self)
         columns.setContentsMargins(0, 0, 0, 0)
         columns.setSpacing(0)
@@ -259,22 +224,6 @@ class SettingsPage(QWidget):
         self._open_group(SETTINGS_GROUPS[0][0])
 
     # ---- the groups --------------------------------------------------------------------------------------------------
-    def _group_page(self, title: str) -> tuple[PageArea, QVBoxLayout]:
-        content, form = QWidget(), QWidget()
-        content.setObjectName("content")
-        form.setMaximumWidth(CONTENT_WIDTH)
-        across = QHBoxLayout(content)
-        across.setContentsMargins(SPACE["xl"], SPACE["l"], SPACE["xl"], SPACE["l"])
-        across.addWidget(form, 100)
-        across.addStretch(1)
-        box = QVBoxLayout(form)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(SPACE["m"])
-        heading = QLabel(title)
-        heading.setObjectName("title")
-        box.addWidget(heading)
-        return PageArea(content), box
-
     def _game_part(self, group: str, box: QVBoxLayout, *widgets: QWidget) -> None:
         """Settings each game has of its own: says of which one they are."""
         line = wrapped_label("muted")
@@ -290,18 +239,6 @@ class SettingsPage(QWidget):
             for notice in self.unread.values():
                 notice.text.setText(notice.AGAIN)
 
-    @staticmethod
-    def _heading(text: str) -> QLabel:
-        label = QLabel(text)
-        label.setObjectName("section")
-        return label
-
-    @staticmethod
-    def _note(text: str) -> QLabel:
-        label = wrapped_label("muted")
-        label.setText(text)
-        return label
-
     def _build_translator(self, box: QVBoxLayout) -> None:
         self.translator_picker = TranslatorPicker()
         for asked in (self.translator_picker.chosen, self.translator_picker.setup_requested):
@@ -312,9 +249,9 @@ class SettingsPage(QWidget):
         self.notes.setPlaceholderText("Bối cảnh, nhân vật và cách xưng hô.\n"
                                       "Ví dụ: Mira: nữ, gọi Tobin là \"bác\". Tobin gọi Mira là \"cháu\".")
         self.notes.textChanged.connect(self._typed)
-        self.save_notes_row = _SaveRow(self.save_notes, self._put_notes)
-        about = self._note("Gửi kèm mỗi lần dịch bằng Gemini, OpenAI, Claude hoặc Custom server.")
-        self._game_part("translator", box, self.translator_picker, self._heading("Ghi chú cho bộ dịch trực tuyến"),
+        self.save_notes_row = SaveRow(self.save_notes, self._put_notes)
+        about = note("Gửi kèm mỗi lần dịch bằng Gemini, OpenAI, Claude hoặc Custom server.")
+        self._game_part("translator", box, self.translator_picker, heading("Ghi chú cho bộ dịch trực tuyến"),
                         field("Ghi chú game cho LLM", self.notes, about), self.save_notes_row)
 
     def _build_display(self, box: QVBoxLayout) -> None:
@@ -329,13 +266,13 @@ class SettingsPage(QWidget):
         sample = QVBoxLayout()
         sample.setSpacing(SPACE["xs"])
         sample.addWidget(self.preview)
-        sample.addWidget(self._note("Xem thử với thiết lập hiện tại."))
+        sample.addWidget(note("Xem thử với thiết lập hiện tại."))
         box.addLayout(sample)
-        for row in (field("Cỡ chữ bản dịch", self.scale, self._note("So với cỡ chữ gốc trong game.")),
+        for row in (field("Cỡ chữ bản dịch", self.scale, note("So với cỡ chữ gốc trong game.")),
                     field("Bản dịch dài", self.long_text,
-                          self._note("Giữ cỡ chữ đã chọn khi còn chỗ, hoặc ưu tiên thu nhỏ để vừa vùng chữ gốc.")),
-                    field("Độ tối nền", self.opacity, self._note("Chỉ dùng cho kiểu Dễ đọc.")), self.floating_button,
-                    self._heading("Riêng từng game")):
+                          note("Giữ cỡ chữ đã chọn khi còn chỗ, hoặc ưu tiên thu nhỏ để vừa vùng chữ gốc.")),
+                    field("Độ tối nền", self.opacity, note("Chỉ dùng cho kiểu Dễ đọc.")), self.floating_button,
+                    heading("Riêng từng game")):
             box.addWidget(row)
         self._game_part("display", box, field("Kiểu bản dịch", self.style_combo))
 
@@ -358,14 +295,14 @@ class SettingsPage(QWidget):
                 # one that is missing cannot be picked (it would silently fall back to Windows OCR)
                 combo.model().item(combo.count() - 1).setEnabled(ok)
             combo.chosen.connect(lambda engine, mode=mode: self.ocr_changed.emit(mode, engine))
-        self.ocr_note = self._note("\n".join(notes))
+        self.ocr_note = note("\n".join(notes))
         self.ocr_scale = _Select(OCR_SCALES)
         self.ocr_scale.chosen.connect(self.ocr_scale_changed.emit)
         self._game_part("ocr", box, field("Bộ OCR, Dịch một lần", self.ocr["one_shot"]),
                         field("Bộ OCR, Live", self.ocr["live"]))
         box.addWidget(self.ocr_note)
-        box.addWidget(self._heading("Cho mọi game"))
-        box.addWidget(field("Độ nhận diện chữ", self.ocr_scale, self._note(
+        box.addWidget(heading("Cho mọi game"))
+        box.addWidget(field("Độ nhận diện chữ", self.ocr_scale, note(
             "Bỏ sót chữ nhỏ? Tăng “Độ nhận diện chữ”. Tự động chỉ đọc lại chữ nhỏ trên Windows OCR; "
             "PP-OCR dùng ×1 ở mức Tự động.")))
 
@@ -390,16 +327,16 @@ class SettingsPage(QWidget):
         self.limit.setSuffix(" ký tự")
         self.limit.setButtonSymbols(QSpinBox.NoButtons)
         self.usage, self.privacy = wrapped_label("muted"), wrapped_label("warning")
-        self.save_keys_row = _SaveRow(self.save_keys, self._refill_keys)
+        self.save_keys_row = SaveRow(self.save_keys, self._refill_keys)
         for changed in (self.key.textChanged, self.url.textChanged, self.model.editTextChanged, self.limit.valueChanged):
             changed.connect(self._typed)
         self._url_row = field("URL Custom server", self.url)
         self._llm_rows = (field("Tên model", self.model), field("Giới hạn mỗi ngày", self.limit, self.usage))
-        for widget in (self._note("Bộ dịch trực tuyến cần khóa của bạn. Lưu khóa xong, chọn “Trực tuyến” ở nhóm Bộ dịch."),
+        for widget in (note("Bộ dịch trực tuyến cần khóa của bạn. Lưu khóa xong, chọn “Trực tuyến” ở nhóm Bộ dịch."),
                        field("Nhà cung cấp", self.provider), field("Khóa API / token", self.key), self.delete_key,
                        self._url_row, *self._llm_rows, self.save_keys_row, self.privacy,
-                       self._heading("So sánh model trực tuyến"),
-                       self._note("Định hướng của nhà cung cấp. Độ trễ thực tế phụ thuộc mạng và API.")):
+                       heading("So sánh model trực tuyến"),
+                       note("Định hướng của nhà cung cấp. Độ trễ thực tế phụ thuộc mạng và API.")):
             box.addWidget(widget)
         self.review, self.test_output = wrapped_label(), wrapped_label()
         self.test_button = QPushButton("Đo tốc độ bằng 3 câu mẫu")
@@ -409,7 +346,7 @@ class SettingsPage(QWidget):
             box.addWidget(widget)
 
     def _build_hotkeys(self, box: QVBoxLayout) -> None:
-        box.addWidget(self._note("Dùng được cả khi game đang ở phía trước. Chỉ để xem, chưa đổi được."))
+        box.addWidget(note("Dùng được cả khi game đang ở phía trước. Chỉ để xem, chưa đổi được."))
         rows = QGridLayout()
         rows.setHorizontalSpacing(SPACE["xl"])
         rows.setVerticalSpacing(SPACE["m"])
@@ -440,11 +377,11 @@ class SettingsPage(QWidget):
         self.folder_button = QPushButton("Mở thư mục dữ liệu")
         self.folder_button.setIcon(outline_icon("folder"))
         self.folder_button.clicked.connect(lambda: self.open_data_dir.emit())
-        for widget in (self.save_history, self._note("Câu đã dịch nằm trên máy này và không gửi đi đâu. Khi tắt, câu mới chỉ "
+        for widget in (self.save_history, note("Câu đã dịch nằm trên máy này và không gửi đi đâu. Khi tắt, câu mới chỉ "
                                                      "giữ đến lúc thoát app; lịch sử cũ còn đến khi bạn xóa."),
-                       self.save_pairs, self._note("Ghi câu gốc và bản dịch vào translations.jsonl trong thư mục dữ liệu."),
-                       self.session_note, self._heading("Xóa lịch sử"), field("Game", self.history_game), self.clear_game, self.clear_all,
-                       self.clear_note, self.clear_again_button, self._note(ONLY_HISTORY), self._heading("Thư mục dữ liệu"), self.folder_button):
+                       self.save_pairs, note("Ghi câu gốc và bản dịch vào translations.jsonl trong thư mục dữ liệu."),
+                       self.session_note, heading("Xóa lịch sử"), field("Game", self.history_game), self.clear_game, self.clear_all,
+                       self.clear_note, self.clear_again_button, note(ONLY_HISTORY), heading("Thư mục dữ liệu"), self.folder_button):
             box.addWidget(widget)
 
     def _build_update(self, box: QVBoxLayout) -> None:
@@ -493,8 +430,7 @@ class SettingsPage(QWidget):
                 notice.text.setText(notice.FIRST)
         self._game = game
         for line in self._game_lines:
-            line.setText(f"Riêng của game: {game}")
-            line.setToolTip(plain_tooltip(game))
+            name_game(line, game)
         for notice in self.unread.values():
             notice.setVisible(not values.game_read)
         for widget in self._of_the_game:
@@ -672,27 +608,8 @@ class SettingsPage(QWidget):
             self.save_keys_row.tell("Đã xóa khóa." if deleted else "Không xóa được khóa. Hãy thử lại.")
 
         name = NAMES[provider]
-        self._confirm("Xóa khóa đã lưu", f"Xóa khóa {name} đã lưu? Game đang chọn {name} sẽ dịch bằng model trên máy.",
+        confirm_delete(self, "Xóa khóa đã lưu", f"Xóa khóa {name} đã lưu? Game đang chọn {name} sẽ dịch bằng model trên máy.",
                       "Xóa khóa", delete)
-
-    def _confirm(self, title: str, text: str, yes: str, go: Callable[[], None]) -> None:
-        box = QMessageBox(QMessageBox.NoIcon, title, text, parent=self)
-        box.setTextFormat(Qt.PlainText)
-        delete = box.addButton(yes, QMessageBox.DestructiveRole)
-        keep = box.addButton("Không xóa", QMessageBox.RejectRole)
-        delete.setIcon(outline_icon("delete"))
-        keep.setIcon(outline_icon("arrow_back"))
-        box.setEscapeButton(keep)
-        box.setDefaultButton(keep)
-
-        def answered() -> None:
-            clicked = box.clickedButton()
-            box.deleteLater()
-            if clicked is delete:
-                go()
-
-        box.finished.connect(answered)
-        box.open()  # never exec(): translations go on behind it
 
     # ---- comparing online models ---------------------------------------------------------------------------------------
     def _review_models(self) -> tuple[str, ...]:
@@ -773,7 +690,7 @@ class SettingsPage(QWidget):
             self.clear_history.emit(game)
             self._show_history()
 
-        self._confirm("Xóa lịch sử", f"Xóa lịch sử của {of}? Không lấy lại được.", "Xóa", clear)
+        confirm_delete(self, "Xóa lịch sử", f"Xóa lịch sử của {of}? Không lấy lại được.", "Xóa", clear)
 
     def _clear_again(self) -> None:
         if self._pending_clears():

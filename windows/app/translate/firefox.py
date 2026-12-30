@@ -18,7 +18,7 @@ class FirefoxTranslate:
         self._model = assets.firefox_model(data_dir)
         self._node, self._script = assets.firefox_worker()
         if self._model is None:
-            raise ProviderError("Hãy tải Firefox Translations trong Quản lý model.")
+            raise ProviderError("Hãy tải Firefox Translations ở trang Model.")
         if self._node is None or not self._node.is_file() or not self._script.is_file():
             raise ProviderError("Thiếu bộ chạy Firefox Translations. Hãy dùng bản Windows đầy đủ.")
         self._helpers = helpers

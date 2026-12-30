@@ -3,7 +3,7 @@ import json
 import pytest
 from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt
 from PySide6.QtGui import QCloseEvent, QIcon, QWheelEvent
-from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QApplication, QLabel
 
 from app.gui import theme
 from app.gui.main_window import MainWindow, MainWindowState
@@ -94,67 +94,6 @@ def test_close_and_minimize_hide_without_destroying(qtbot):
 
 
 
-# ---- one window: dialogs open as pages inside it ----------------------------------------------------------
-def _dialog():
-    d = QDialog()
-    QVBoxLayout(d).addWidget(QLabel("page body"))
-    return d
-
-
-def test_a_page_opens_inside_the_window_and_back_closes_it(qtbot):
-    window = _window(qtbot)
-    window.show()
-    results = []
-    page = _dialog()
-    window.push_page(page, "settings", "⚙  Cài đặt", results.append)
-    assert window.pages() == [page] and not page.isWindow()  # drawn inside, not a window of its own
-    assert window.stack.currentWidget() is not window.home
-    back = next(b for b in window.stack.currentWidget().findChildren(QPushButton) if b.objectName() == "back")
-    back.click()
-    assert results == [0] and window.pages() == []
-    assert window.stack.currentWidget() is window.home and window.isVisible()
-
-
-def test_pages_stack_and_the_same_page_is_never_opened_twice(qtbot):
-    window = _window(qtbot)
-    window.show()
-    done = []
-    settings, again, models = _dialog(), _dialog(), _dialog()
-    window.push_page(settings, "settings", "Cài đặt", lambda r: done.append(("settings", r)))
-    window.push_page(again, "settings", "Cài đặt", lambda r: done.append(("again", r)))
-    assert window.pages() == [settings]
-    window.push_page(models, "models", "Model", lambda r: done.append(("models", r)))
-    assert window.pages() == [settings, models]
-    models.accept()
-    assert done == [("models", 1)] and window.pages() == [settings]
-    assert window.stack.currentWidget().page is settings  # back to the page below
-    settings.accept()
-    assert done == [("models", 1), ("settings", 1)] and window.stack.currentWidget() is window.home
-
-
-def test_a_page_opened_while_hidden_leaves_the_window_visible(qtbot):
-    window = _window(qtbot)
-    assert not window.isVisible()  # e.g. Ctrl+Alt+E while the game is in front
-    page = _dialog()
-    window.push_page(page, "correct", "Sửa bản dịch", lambda r: None)
-    assert window.isVisible()
-    page.reject()
-    assert window.isVisible() and window.stack.currentWidget() is window.home
-
-
-def test_a_wide_page_never_widens_the_window(qtbot, monkeypatch):
-    monkeypatch.setattr(MainWindow, "_available", lambda self: QRect(0, 0, 1920, 1040))
-    window = _window(qtbot)
-    window.show()
-    before = window.size()
-    page = _dialog()
-    page.setMinimumWidth(before.width() + 200)
-    window.push_page(page, "terms", "Thuật ngữ " * 60, lambda r: None)
-    assert window.size() == before  # the page scrolls inside it
-    page.reject()
-    assert window.size() == before
-
-
 # ---- the menu --------------------------------------------------------------------------------------------------
 def _highlighted(window):
     return [i for i, button in window.nav.buttons.items() if button.isChecked()]
@@ -182,50 +121,39 @@ def test_a_menu_entry_with_a_page_shows_it(qtbot):
     assert window.stack.currentWidget() is window.home and _highlighted(window) == ["home"]
 
 
-def test_a_menu_entry_without_a_page_asks_its_owner_to_open_it(qtbot):
+class _Typed(QLabel):
+    """A page with something typed on it that asks before it is left."""
+    ASKS_WHEN_LEFT = True
+
+    def __init__(self):
+        super().__init__("typed")
+        self.typed, self.asked = True, []
+
+    def unsaved(self):
+        return self.typed
+
+    def leave_for(self, go):
+        self.asked.append(go) if self.typed else go()
+
+
+def test_a_page_with_something_typed_is_left_only_after_its_question(qtbot):
     window = _window(qtbot)
-    opened = []
-
-    def open_it(page):
-        dialog = _dialog()
-        opened.append(dialog)
-        window.push_page(dialog, page, page, lambda r: None)
-
-    window.page_requested.connect(lambda page: open_it(page) if page != "home" else None)
-    window.nav.buttons["terms"].click()
-    assert window.pages() == opened and window.current_page() == "terms" and _highlighted(window) == ["terms"]
-    window.nav.buttons["terms"].click()  # already open: what the user typed there is not thrown away
-    assert len(opened) == 1 and window.pages() == opened
-    opened[0].reject()
-    assert window.current_page() == "home" and _highlighted(window) == ["home"]
-
-
-def test_choosing_a_menu_entry_closes_the_open_pages_like_cancel(qtbot):
-    window = _window(qtbot)
-    results = []
-    window.push_page(_dialog(), "settings", "Cài đặt", lambda r: results.append(("settings", r)))
-    window.push_page(_dialog(), "correct", "Sửa bản dịch", lambda r: results.append(("correct", r)))
-    assert _highlighted(window) == ["settings"]  # a page that is no menu entry keeps the highlight below it
-    window.nav.buttons["settings"].click()
-    assert results == [("correct", 0)] and _highlighted(window) == ["settings"]  # back to the open settings page
+    page, done, requested = _Typed(), [], []
+    window.set_page("terms", page)
+    window.show_page("terms")
+    window.page_requested.connect(requested.append)
+    window.nav.buttons["terms"].click()  # already there: nothing to ask
+    assert page.asked == [] and requested == ["terms"]
+    window.show_page("home", lambda: done.append(window.current_page()))
+    assert window.current_page() == "terms" and _highlighted(window) == ["terms"]
+    assert requested == ["terms"] and done == []
+    assert window.isVisible()  # it was asked for from the tray or a hotkey: the question is seen
+    page.asked.pop()()  # answered: leave it
+    assert window.current_page() == "home" and requested == ["terms", "home"] and done == ["home"]
+    page.typed = False
+    window.show_page("terms")
     window.nav.buttons["home"].click()
-    assert results == [("correct", 0), ("settings", 0)] and window.pages() == []
-    assert window.stack.currentWidget() is window.home and _highlighted(window) == ["home"]
-
-
-def test_a_page_that_refuses_to_close_stays_with_its_highlight(qtbot):
-    class Busy(QDialog):  # "Quản lý model" while it downloads
-        def reject(self):
-            pass
-
-    window = _window(qtbot)
-    page = Busy()
-    window.push_page(page, "models", "Model", lambda r: None)
-    asked = []
-    window.page_requested.connect(asked.append)
-    window.nav.buttons["home"].click()
-    assert window.pages() == [page] and asked == []
-    assert window.current_page() == "models" and _highlighted(window) == ["models"]
+    assert window.current_page() == "home" and page.asked == []
 
 
 def test_tab_goes_through_the_menu_and_enter_opens_the_page(qtbot):
@@ -241,16 +169,16 @@ def test_tab_goes_through_the_menu_and_enter_opens_the_page(qtbot):
     assert window.current_page() == "history"
 
 
-def test_escape_closes_the_open_page_also_from_the_menu(qtbot):
+def test_escape_goes_back_to_the_home_page(qtbot):
     window = _window(qtbot)
+    window.set_page("history", QLabel("history"))
     window.show()
-    results = []
-    window.push_page(_dialog(), "terms", "Thuật ngữ", results.append)
-    window.nav.buttons["terms"].setFocus()
-    qtbot.keyClick(window.nav.buttons["terms"], Qt.Key_Escape)
-    assert results == [0] and window.isVisible()
-    qtbot.keyClick(window.nav.buttons["terms"], Qt.Key_Escape)
-    assert window.isVisible() and window.current_page() == "home"
+    window.show_page("history")
+    window.nav.buttons["history"].setFocus()
+    qtbot.keyClick(window.nav.buttons["history"], Qt.Key_Escape)
+    assert window.current_page() == "home" and window.isVisible()
+    qtbot.keyClick(window.nav.buttons["history"], Qt.Key_Escape)
+    assert window.current_page() == "home" and window.isVisible()
 
 
 # ---- the size of the window -------------------------------------------------------------------------------------
@@ -295,7 +223,7 @@ def test_a_maximised_window_keeps_its_state_and_saves_its_normal_size(qtbot, tmp
     window.resize(1000, 650)
     window.showMaximized()
     qtbot.waitUntil(window.isMaximized)
-    window.push_page(_dialog(), "settings", "Cài đặt", lambda r: None)  # used to go through showNormal
+    window.bring_up()  # used to go through showNormal
     assert window.isMaximized()
     window.hide()
     assert window.load_window_size() == QSize(1000, 650)

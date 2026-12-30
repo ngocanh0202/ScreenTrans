@@ -66,9 +66,9 @@ def _settings(qtbot):
 
 
 def _models(qtbot, tmp_path):
-    from test_models_dialog import _private_dialog, _Tokens
+    from test_models_dialog import _private_page, _Tokens
 
-    return _private_dialog(qtbot, tmp_path, _Tokens("hf_read"))
+    return _private_page(qtbot, tmp_path, _Tokens("hf_read"))
 
 
 def _history(qtbot, tmp_path):
@@ -94,10 +94,10 @@ def _source_picker(qtbot):
     return d
 
 
-def _subtitles(qtbot):
+def _subtitles(qtbot, current=None):
     from test_subtitles_page import make
 
-    return make(qtbot)[0]
+    return make(qtbot, current)[0]
 
 
 @pytest.mark.parametrize("window", ["main_window", "settings", "models", "history", "source_picker", "subtitles"])

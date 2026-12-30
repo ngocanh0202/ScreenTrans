@@ -132,8 +132,18 @@ def _app(qtbot, ok=True, tmp_path=None, fg=None, window_at=None, capture_backend
                   monitor_at=lambda x, y: (0, 0, 1920, 1080), cursor=lambda: (500, 500), capture_delay_ms=0,
                   foreground=fg.current, window_of=fg.window, timers=False, window_at=window_at,
                   capture_backend=capture_backend)
+    # no test asks Hugging Face for its lists
+    app._models_page.fetch, app._models_page.background = lambda url, **_: [], False
+    app._subtitles_page.hub = NoHub()
     app.start()
     return app, factory, hotkeys, selector, captures
+
+
+class NoHub:
+    DEFAULT_REPO = "me/subtitles"
+
+    def fetch_index(self, repo):
+        return []
 
 
 SEGS = [Segment("name", "Druvis III", None, (0, 0, 10, 10)),
@@ -818,7 +828,6 @@ def test_full_source_batches_overlay_positions_and_skips_the_covered_text(qtbot,
 
 
 def test_home_switches_between_offline_and_online(qtbot, tmp_path, monkeypatch):
-    from app.gui.models_dialog import ModelsDialog
     from app.gui.settings_dialog import load_settings
     from app.secrets import KeyStore
     from app.translate import assets
@@ -839,20 +848,11 @@ def test_home_switches_between_offline_and_online(qtbot, tmp_path, monkeypatch):
         return [combo.itemData(row) for row in range(combo.count())]
 
     assert ("hy-mt", "") in rows(window.home.translator_picker.combo)  # listed before it is downloaded, with its status
-    app._models_factory = lambda *args, **kwargs: ModelsDialog(*args, **kwargs, fetch=lambda _: [], background=False)
     app.open_models()
-    manager = window.pages()[-1]
-    manager.select("hy-mt", "")  # Hy-MT is a row of the list, with its status
-    assert manager.get_button.isEnabled()
-    manager.get_button.click()
-
-    def hy_mt_status():
-        return next(item.status for item in manager.items if item.provider == "hy-mt")
-
-    qtbot.waitUntil(lambda: hy_mt_status().startswith("Đã tải"))
-    manager.select("hy-mt", "")
-    assert not manager.get_button.isEnabled()
-    manager.accept()
+    row = app._models_page.rows[("hy-mt", "")]  # Hy-MT is a row of the list, with its status
+    row.get_button.click()
+    qtbot.waitUntil(lambda: row.status.text().startswith("Đã tải"))
+    assert not row.get_button.isVisible()
 
     def choose(provider, model):
         combo = window.home.translator_picker.combo
@@ -1144,7 +1144,7 @@ def test_settings_page_saves_the_remote_engine_and_its_key_apart(qtbot, tmp_path
     app.profiles.save(app.profiles.get("game.exe").with_translator("claude"))  # chosen before its key was deleted
     app.open_settings()
     page = app._settings_page
-    page.notes.setPlainText("Vertin: nữ.")
+    page.notes.setPlainText("Mira: nữ.")
     page.save_notes()
     page.show_group("keys")
     page.key.setText("sk-ant-SECRET")
@@ -1158,8 +1158,8 @@ def test_settings_page_saves_the_remote_engine_and_its_key_apart(qtbot, tmp_path
     job = [j for j in factory.workers[-1].all_jobs if j.mode == "set_game"][-1]
     assert job.payload["provider"] == "claude" and "SECRET" not in str(job.payload)
     assert job.payload["llm"] == {"model": "claude-haiku-5-5", "url": "", "daily_limit": 1000, "data_dir": str(tmp_path),
-                                  "notes": "Vertin: nữ."}
-    assert ProfileStore(tmp_path / "profiles").get("game.exe").llm_notes == "Vertin: nữ."
+                                  "notes": "Mira: nữ."}
+    assert ProfileStore(tmp_path / "profiles").get("game.exe").llm_notes == "Mira: nữ."
     app.window.show_page("home")
     app.open_settings()  # shown again: the key is known to be saved, the provider is the game's
     page.show_group("translator"), page.show_group("keys")
@@ -1173,9 +1173,9 @@ def test_m2_a_corrupt_user_glossary_is_kept_aside_not_overwritten(qtbot, tmp_pat
     path = tmp_path / "glossary" / "games" / "game.exe.json"
     path.parent.mkdir(parents=True)
     path.write_text("[1, 2", encoding="utf-8")
-    app._save_terms("game.exe", [("Arcanist", None)])
+    app._save_terms("game.exe", [("Lamplighter", None)])
     assert (path.parent / "game.exe.json.bad").read_text(encoding="utf-8") == "[1, 2"
-    assert json.loads(path.read_text(encoding="utf-8"))["entries"][0]["source"] == "Arcanist"
+    assert json.loads(path.read_text(encoding="utf-8"))["entries"][0]["source"] == "Lamplighter"
 
 
 def test_m3_a_failed_set_game_is_sent_again(qtbot, tmp_path):
@@ -1190,40 +1190,90 @@ def test_m3_a_failed_set_game_is_sent_again(qtbot, tmp_path):
     assert len([j for j in w.all_jobs if j.mode == "set_game"]) == 2
 
 
-def test_terms_window_edits_the_game_glossary_and_reloads_it(qtbot, tmp_path):
-    """Cài đặt → Thuật ngữ: the game's own terms are listed, edited, saved, and the worker reloads them."""
+def test_the_terms_page_edits_the_game_glossary_and_reloads_it(qtbot, tmp_path):
+    """The game's own terms are listed, edited, saved, and the worker reloads them."""
     import json
 
     app, factory, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
     path = tmp_path / "glossary" / "games" / "game.exe.json"
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"entries": [{"source": "Vertin", "type": "keep", "case_sensitive": True},
+    path.write_text(json.dumps({"entries": [{"source": "Mira", "type": "keep", "case_sensitive": True},
                                             {"source": "storm", "type": "map", "target": "Bão", "case_sensitive": False}]}),
                     encoding="utf-8")
     factory.workers[0].ready.emit()
     app._check_foreground()  # the game is in front
     app._send_set_game(app._profile())
-    seen = []
-
-    class FakeTerms:
-        def __init__(self, rows, game_name, **kw):
-            seen.append((rows, game_name))
-
-        def exec(self):
-            return True
-
-        def rows(self):
-            return [("storm", "Cơn bão", False), ("Arcanist", None, True)]
-
-    app._terms_factory = FakeTerms
     jobs_before = len(factory.workers[0].all_jobs)
-    app.edit_terms()
-    assert seen[0][0] == [("Vertin", None, True), ("storm", "Bão", False)]
+    app.open_page("terms")
+    page = app._terms_page
+    assert page.rows() == [("Mira", None, True), ("storm", "Bão", False)] and "Game" in page.game_line.text()
+    page.table.item(1, 1).setText("Cơn bão")
+    page.table.selectRow(0)
+    page.remove_button.click()
+    page.add_row()
+    page.table.item(1, 0).setText("Lamplighter")
+    page.save_row.save_button.click()
     assert json.loads(path.read_text(encoding="utf-8"))["entries"] == [
         {"source": "storm", "type": "map", "target": "Cơn bão", "case_sensitive": False},
-        {"source": "Arcanist", "type": "keep", "case_sensitive": True}]
+        {"source": "Lamplighter", "type": "keep", "case_sensitive": True}]
     reload = factory.workers[0].all_jobs[jobs_before:]
     assert [j.mode for j in reload] == ["set_game"] and str(path) in reload[0].payload["glossaries"]
+
+
+def test_terms_that_cannot_be_written_stay_on_the_page(qtbot, tmp_path, monkeypatch):
+    app, *_ = _live_app(qtbot, tmp_path, game())
+    app._check_foreground()
+    app.open_page("terms")
+    page = app._terms_page
+    page.empty.button.click()
+    page.table.item(0, 0).setText("Mira")
+
+    def refuse(*args):
+        raise PermissionError("held")
+
+    with monkeypatch.context() as held:
+        held.setattr("os.replace", refuse)
+        assert page.save() is False
+    assert page.unsaved() and page.rows() == [("Mira", None, True)] and "Không lưu được" in page.save_row.note.text()
+    assert page.save() and (tmp_path / "glossary" / "games" / "game.exe.json").is_file()
+
+
+def test_terms_that_are_being_typed_are_not_lost_to_another_page_game_or_quitting(qtbot, tmp_path):
+    fg = Foreground()
+    fg.game = game()
+    app, _, hotkeys, _, _ = _app(qtbot, tmp_path=tmp_path, fg=fg)
+    app._check_foreground()
+    app._record("game.exe", "one_shot", [("Hello.", "Xin chào.", "text")], lambda: "opus-mt")
+    app.open_page("terms")
+    page, window = app._terms_page, app.window
+    page.add_row()
+    page.table.item(0, 0).setText("Mira")
+
+    def answer(text):
+        box = page._guard.question
+        next(b for b in box.buttons() if b.text() == text).click()
+
+    app.open_page("terms")  # the same game: nothing happens
+    assert page._guard.question is None and page.unsaved()
+    window.hide()
+    hotkeys.triggered.emit("edit_last")  # wants the history
+    assert window.isVisible() and window.current_page() == "terms"
+    answer("Ở lại")
+    assert window.current_page() == "terms" and page.unsaved()
+    quits = []
+    app._quit_now = lambda: quits.append(1)
+    app.quit()
+    assert quits == []
+    answer("Ở lại")
+    assert page.rows() == [("Mira", None, True)]
+    fg.game = game("other.exe", title="Other")
+    app._check_foreground()
+    app.open_page("terms")  # another game now
+    answer("Lưu")
+    assert (tmp_path / "glossary" / "games" / "game.exe.json").is_file()
+    assert page.game == "other.exe" and page.rows() == []
+    app.quit()
+    assert quits == [1]
 
 
 def test_a_broken_terms_file_is_kept_aside(qtbot, tmp_path):
@@ -1232,51 +1282,29 @@ def test_a_broken_terms_file_is_kept_aside(qtbot, tmp_path):
     path.parent.mkdir(parents=True)
     path.write_text("{oops", encoding="utf-8")
     app._check_foreground()
-
-    class Cancel:
-        def __init__(self, rows, game_name, **kw):
-            assert rows == []
-
-        def exec(self):
-            return False
-
-    app._terms_factory = Cancel
-    app.edit_terms()
+    app.open_page("terms")
     assert (path.parent / "game.exe.json.bad").read_text(encoding="utf-8") == "{oops" and not path.exists()
+    assert app._terms_page.empty.isVisible() and "game.exe.json.bad" in app.last_message
 
 
-def test_terms_dialog_rows_are_cleaned(qtbot):
-    from app.gui.terms_dialog import TermsDialog
-
-    d = TermsDialog([("Vertin", None, True), ("storm", "Bão", False)], "Reverse: 1999")
-    qtbot.addWidget(d)
-    d.add_row()
-    d.table.item(2, 0).setText("  vertin ")
-    d.table.item(2, 1).setText("Vertin")
-    assert d.rows() == [("vertin", "Vertin", True), ("storm", "Bão", False)]
-    d.table.selectRow(1)
-    d.remove_selected()
-    assert d.rows() == [("vertin", "Vertin", True)]
-
-
-def test_manage_models_lists_a_new_model_in_the_tray(qtbot, tmp_path):
+def test_the_model_page_lists_a_new_model_in_the_tray(qtbot, tmp_path):
     app, factory, _, _, _, _ = _live_app(qtbot, tmp_path, game())
-    seen = []
-
-    class FakeModels:
-        def __init__(self, data_dir, url, active, on_use, **kw):
-            seen.append((url, active))
-
-        def exec(self):  # downloaded in the page; the game's choice is made with on_use (see test_app_modes)
-            d = tmp_path / "models" / "screentrans-en-vi" / "2"
-            d.mkdir(parents=True)
-            (d / ".complete").write_text("2", encoding="utf-8")
-
-    app._models_factory = FakeModels
     app.open_models()
-    assert "huggingface.co" in seen[0][0]
-    choice = ("local", "screentrans-en-vi")
-    assert choice in app.model_actions  # listed in the tray once the page closes
+    page, choice = app._models_page, ("local", "screentrans-en-vi")
+    page.fetch = lambda url, **_: [{"id": choice[1], "version": "2", "files": []}]
+    page.refresh()
+
+    def download(model_id, url, data_dir, progress=None):
+        assert "huggingface.co" in url
+        d = tmp_path / "models" / model_id / "2"
+        d.mkdir(parents=True)
+        (d / ".complete").write_text("2", encoding="utf-8")
+
+    page._download = download
+    page.rows[choice].get_button.click()
+    app.window.show_page("home")  # the download goes on
+    qtbot.waitUntil(lambda: choice in app.model_actions and page.downloading() is None)
+    assert app.last_message == "Đã tải screentrans-en-vi."
     app.model_actions[choice].trigger()  # the same single choice as on the home page
     assert app._window_profile().translator() == choice and app.model_actions[choice].isChecked()
     assert "Quản lý model…" in [a.text() for a in app.models_menu.actions()]
@@ -1487,7 +1515,7 @@ def test_unavailable_ocr_falls_back_to_windows(qtbot, tmp_path, monkeypatch):
     app, *_ = _live_app(qtbot, tmp_path, game())
     app._remember_game()
 
-    app.set_ocr("rapid")
+    app.select_ocr("one_shot", "rapid")
 
     assert ProfileStore(tmp_path / "profiles").get("game.exe").ocr == "windows"
     assert app._window_state().one_shot_ocr == "windows"
@@ -1625,19 +1653,18 @@ def test_settings_terms_and_models_open_as_pages_of_the_one_window(qtbot, tmp_pa
     from PySide6.QtWidgets import QApplication, QDialog
 
     app, *_ = _live_app(qtbot, tmp_path, game())
-    app._models_factory = lambda *args, **kw: QDialog()  # no network in tests
     app.show_window()
     app.open_settings()
     app.open_settings()  # clicked again (tray / window): still one settings page
-    assert app.window.pages() == [] and app.window.stack.currentWidget() is app._settings_page
-    app.open_models()  # stacked inside the window
-    app.edit_terms()
-    assert len(app.window.pages()) == 2
+    page = app._settings_page
+    assert app.window.stack.currentWidget() is page
+    page.notes.setPlainText("Mira: nữ")
+    app.open_models()
+    app.open_page("terms")
+    app.open_settings()
+    assert app.window.stack.currentWidget() is page and page.notes.toPlainText() == "Mira: nữ"  # it was only hidden
     shown = [w for w in QApplication.topLevelWidgets() if w.isVisible() and isinstance(w, QDialog)]
     assert shown == []  # no dialog window on top of another
-    for page in reversed(app.window.pages()):
-        page.reject()
-    assert app.window.pages() == [] and app.window.stack.currentWidget() is app._settings_page
 
 
 def test_models_page_gets_the_encrypted_token_store_and_the_private_repo(qtbot, tmp_path):
@@ -1647,21 +1674,14 @@ def test_models_page_gets_the_encrypted_token_store_and_the_private_repo(qtbot, 
 
     (tmp_path / "settings.json").write_text(json.dumps({"private_models_repo": "me/private-models"}), encoding="utf-8")
     app, *_ = _live_app(qtbot, tmp_path, game())
-    got = {}
-
-    class FakeModels:
-        def __init__(self, data_dir, url, active, on_use, **kw):
-            got.update(kw)
-
-        def exec(self):
-            return 0
-
-    app._models_factory = FakeModels
-    app.open_models()
-    assert isinstance(got["token_store"], KeyStore) and got["private_repo"] == "me/private-models"
-    got["save_repo"]("me/other")
-    saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
-    assert saved["private_models_repo"] == "me/other" and "hf" not in json.dumps(saved).replace("me/", "")
+    page = app._models_page
+    assert isinstance(page._tokens, KeyStore) and page.repo_edit.text() == "me/private-models"
+    page.repo_edit.setText("me/other")
+    page.token_edit.setText("hf_secret")
+    assert page.save()
+    saved = (tmp_path / "settings.json").read_text(encoding="utf-8")
+    assert json.loads(saved)["private_models_repo"] == "me/other" and "hf_secret" not in saved
+    assert KeyStore(tmp_path).get("hf") == "hf_secret"
 
 
 def test_saving_settings_keeps_the_private_models_repo(qtbot, tmp_path):
@@ -1928,59 +1948,46 @@ def test_a_broken_subtitle_file_is_ignored(qtbot, tmp_path):
     assert app.live.running and app.live.subtitles is None
 
 
-class FakeSubtitlesPage:
-    """Stands in for SubtitlesPage: keeps its arguments; exec() runs what the test scripted."""
-    last = None
-
-    def __init__(self, game, current, **kw):
-        self.game, self.current, self.kw = game, current, kw
-        FakeSubtitlesPage.last = self
-        self.script = lambda page: None
-
-    def exec(self):
-        FakeSubtitlesPage.script(self)
-        return 0
-
-
 def test_subtitles_attached_on_their_page_reach_the_worker(qtbot, tmp_path):
-    from app.subtitles import Entry, SubtitleFile
+    from app.subtitles import Entry, SubtitleFile, dumps
 
     _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
     app, factory, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())
     app._remember_game()
     hotkeys.triggered.emit("toggle_live")
     f = SubtitleFile("Game", "game.exe", "1.0", [Entry("Hello there, how are you today?", "Chào cậu, hôm nay thế nào?")])
-    FakeSubtitlesPage.script = lambda page: page.kw["on_attach"](f)
-    app._subtitles_factory = FakeSubtitlesPage
-    app.open_subtitles()
-    page = FakeSubtitlesPage.last
-    assert page.current is None and page.kw["can_attach"]
+    (tmp_path / "given.json").write_text(dumps(f), encoding="utf-8")
+    app.open_page("subtitles")
+    page = app._subtitles_page
+    page._pick = lambda: str(tmp_path / "given.json")
+    assert page.empty.isVisible() and page.game == "game.exe"
+    page.empty.button.click()
     assert (tmp_path / "subtitles" / "game.exe.json").is_file()
     assert app.live.subtitles is not None and app.live.subtitles.match("hello there how are you").entry == 0
     sets = [j for j in factory.workers[0].all_jobs if j.mode == "set_game"]
     assert sets[-1].payload["subtitles"] is app.live.subtitles
-    FakeSubtitlesPage.script = lambda page: page.kw["on_remove"]()
-    app.open_subtitles()
-    assert FakeSubtitlesPage.last.current is not None  # the page showed the attached file
+    app.open_page("home")
+    app.open_page("subtitles")
+    assert "1 đoạn" in page.current_label.text()  # the page shows the attached file
+    page._on_remove("game.exe")
     assert not (tmp_path / "subtitles" / "game.exe.json").exists() and app.live.subtitles is None
 
 
 def test_without_a_game_subtitles_go_to_the_game_the_file_names(qtbot, tmp_path):
-    import pytest
-    from app.subtitles import Entry, SubtitleError, SubtitleFile
+    from app.subtitles import Entry, SubtitleFile, dumps
 
     app, *_ = _live_app(qtbot, tmp_path, None)
     entries = [Entry("Hello there, how are you today?", "Chào cậu, hôm nay thế nào?")]
-    FakeSubtitlesPage.script = lambda page: page.kw["on_attach"](SubtitleFile("Story", "story.exe", "1", entries))
-    app._subtitles_factory = FakeSubtitlesPage
-    app.open_subtitles()
-    assert not FakeSubtitlesPage.last.kw["can_attach"]
+    app.open_page("subtitles")
+    page = app._subtitles_page
+    page._pick = lambda: str(tmp_path / "given.json")
+    (tmp_path / "given.json").write_text(dumps(SubtitleFile("Story", "", "1", entries)), encoding="utf-8")
+    page.import_file()
+    assert "game.exe" in page.note.text() and not (tmp_path / "subtitles").exists()
+    (tmp_path / "given.json").write_text(dumps(SubtitleFile("Story", "story.exe", "1", entries)), encoding="utf-8")
+    page.import_file()
     assert (tmp_path / "subtitles" / "story.exe.json").is_file()
     assert not (tmp_path / "subtitles" / "_default.json").exists()
-    FakeSubtitlesPage.script = lambda page: None
-    app.open_subtitles()
-    with pytest.raises(SubtitleError, match="game.exe"):
-        FakeSubtitlesPage.last.kw["on_attach"](SubtitleFile("Story", "", "1", entries))
 
 
 def test_the_window_goes_to_the_floating_button_when_another_app_comes_in_front(qtbot):
@@ -2402,21 +2409,38 @@ def test_quit_writes_the_history(qtbot, tmp_path):
 
 
 # ---- the menu of the main window --------------------------------------------------------------------------------
-def test_the_menu_opens_the_existing_pages(qtbot, tmp_path):
-    from PySide6.QtWidgets import QDialog
-
+def test_every_menu_entry_shows_its_own_page(qtbot, tmp_path):
     app, *_ = _live_app(qtbot, tmp_path, game())
-    app._models_factory = lambda *args, **kw: QDialog()  # no network in tests
-    app._subtitles_factory = lambda *args, **kw: QDialog()
     app.show_window()
     window = app.window
-    for name in ("terms", "subtitles", "models"):
+    pages = {"terms": app._terms_page, "subtitles": app._subtitles_page, "models": app._models_page,
+             "settings": app._settings_page, "history": app._history_page, "home": window.home}
+    for name, page in pages.items():
         window.nav.buttons[name].click()
-        assert len(window.pages()) == 1 and window.current_page() == name  # the page before it was closed
-    window.nav.buttons["settings"].click()
-    assert window.pages() == [] and window.stack.currentWidget() is app._settings_page
-    window.nav.buttons["home"].click()
-    assert window.pages() == [] and window.stack.currentWidget() is window.home
+        assert window.current_page() == name and window.stack.currentWidget() is page and page.isVisible()
+
+
+def test_quitting_asks_about_what_is_typed_on_every_page(qtbot, tmp_path):
+    app, *_ = _live_app(qtbot, tmp_path, game())
+    app.show_window()
+    quits = []
+    app._quit_now = lambda: quits.append(1)
+    app._models_page.token_edit.setText("hf_secret")
+    app._subtitles_page.token_edit.setText("hf_other")
+    app._settings_page.notes.setPlainText("Mira: nữ")
+
+    def answer(page, text):
+        assert page.isVisible() and quits == []
+        next(b for b in page._guard.question.buttons() if b.text() == text).click()
+
+    app.quit()
+    answer(app._settings_page, "Lưu")
+    answer(app._models_page, "Lưu")
+    answer(app._subtitles_page, "Ở lại")
+    assert quits == [] and app._subtitles_page.token_edit.text() == "hf_other"
+    app.quit()
+    answer(app._subtitles_page, "Bỏ thay đổi")
+    assert quits == [1]
 
 
 def test_the_window_size_goes_to_the_apps_settings(qtbot, tmp_path):

@@ -15,7 +15,7 @@ from typing import Callable
 
 from PySide6.QtCore import QObject, QProcess, QRect, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QGuiApplication, QIcon
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from app import factory, loading
 from app.capture import capture_region
@@ -38,8 +38,9 @@ from app.live.machine import LiveParams
 from app.cache import normalize
 from app.gui.correct_dialog import Correction
 from app.gui.history_page import HistoryPage
-from app.gui.models_dialog import ModelsDialog
-from app.gui.terms_dialog import TermsDialog
+from app.gui.models_dialog import ModelsPage
+from app.gui.subtitles_page import SubtitlesPage
+from app.gui.terms_dialog import TermsPage
 from app.gui.update_dialog import UpdateDialog
 from app.gui.settings_dialog import (
     LONG_TEXT_MODES, OPACITIES, OVERLAY_STYLES, SCALES, SettingsValues, load_settings, update_settings,
@@ -224,11 +225,6 @@ class TrayApp(QObject):
         self._off_until_restart: set[str] = set()  # save_history / save_pairs: off, which could not be saved
         self._subtitle_cache: dict = {}  # game id -> ((mtime, size), app.subtitles.Index | None)
         self._settings_profile = self._profile()  # whose settings the settings page shows
-        self._terms_factory = TermsDialog
-        from app.gui.subtitles_page import SubtitlesPage
-
-        self._subtitles_factory = SubtitlesPage
-        self._models_factory = ModelsDialog
         self._update = UpdateState()
         self._update_zip: Path | None = None
         self._manual_checking = False
@@ -285,8 +281,8 @@ class TrayApp(QObject):
         regions.addAction("Thêm vùng bỏ qua", lambda: self._run_from_window(self.add_ignore_region))
         regions.addAction("Xóa vùng Live", self.clear_live_regions)
         menu.addAction(f"Sửa bản dịch gần nhất ({display_combo(hk.edit_last)})", self.edit_last)
-        menu.addAction("Thuật ngữ của game…", self.edit_terms)
-        menu.addAction("Phụ đề dịch sẵn…", lambda: self.open_subtitles())
+        menu.addAction("Thuật ngữ của game…", lambda: self.open_page("terms"))
+        menu.addAction("Phụ đề dịch sẵn…", lambda: self.open_page("subtitles"))
         self.game_action = menu.addAction("Game: —")
         self.game_action.setEnabled(False)
         menu.addSeparator()
@@ -333,6 +329,9 @@ class TrayApp(QObject):
         self._preview_timer.timeout.connect(self._refresh_preview)
         self.window.home.in_sight.connect(self._on_home_in_sight)
         self._build_history()
+        self._build_terms()
+        self._build_subtitles()
+        self._build_models()
         self._build_settings()
         self._recent_id = ""  # the game whose sentences the home page shows
         self._recent_timer = QTimer(self, singleShot=True, interval=self.RECENT_AFTER_MS)
@@ -416,9 +415,8 @@ class TrayApp(QObject):
 
     def _open_entry(self, entry: Entry) -> None:
         """The history of its game, with this sentence chosen."""
-        self.window.show_page("history")
+        self.window.show_page("history", lambda: self._history_page.select(entry))
         self.window.bring_up()
-        self._history_page.select(entry)
 
     def _build_history(self) -> None:
         self._history_page = page = HistoryPage(self.history, lambda game: self._game_profile(game).name,
@@ -448,11 +446,16 @@ class TrayApp(QObject):
         return game
 
     def _on_page_requested(self, page: str) -> None:
-        """A menu entry was chosen: its page is filled, or (until it has one) its dialog opens."""
-        handlers = {"history": self._show_history, "terms": self.edit_terms, "subtitles": self.open_subtitles,
-                    "models": self.open_models, "settings": self._show_settings}
+        """A menu entry was chosen: its page is filled."""
+        handlers = {"history": self._show_history, "terms": self._show_terms, "subtitles": self._show_subtitles,
+                    "models": self._models_page.refresh, "settings": self._show_settings}
         if page in handlers:
             handlers[page]()
+
+    def open_page(self, page: str) -> None:
+        """A menu entry of the window, chosen from outside it."""
+        self.window.show_page(page)
+        self.window.bring_up()
 
     def show_window(self) -> None:
         self.refresh_window()
@@ -773,7 +776,7 @@ class TrayApp(QObject):
             self.worker.stop_sending(game)
 
     def _set_up_translator(self, provider: str, model: str = "", game: str = "") -> None:
-        """Open the place where this translator is made usable: its row in "Quản lý model", or its key."""
+        """Open the place where this translator is made usable: its row on the model page, or its key."""
         if kind(provider) == "offline":
             self.open_models((provider, model))
         else:
@@ -783,9 +786,7 @@ class TrayApp(QObject):
         state = self._window_state()
         self.window.render(state)
         self._fill_model_menu(state.translators, state.translator)
-        for page in self.window.pages():  # a download or a new choice shows there too
-            if isinstance(page, ModelsDialog):
-                page.update_catalog()
+        self._models_page.update_catalog()  # a download or a new choice shows there too
         if self._settings_page.isVisible():  # a hidden one catches up when it is shown
             self._render_settings()
 
@@ -1111,54 +1112,39 @@ class TrayApp(QObject):
         for key, action in self.model_actions.items():
             action.setChecked(key == current)
 
-    def _present(self, dialog, key: str, title: str, on_accept: Callable[[], None] | None = None,
-                 on_close: Callable[[], None] | None = None) -> None:
-        """Show a dialog as a page of the main window (one window, nothing stacked on top); on_accept after Save,
-        on_close after any close. Test doubles (not widgets) behave like the old modal exec()."""
-        def finished(result: int) -> None:
-            if result and on_accept is not None:
-                on_accept()
-            if on_close is not None:
-                on_close()
-
-        if isinstance(dialog, QWidget):
-            self.window.push_page(dialog, key, title, finished)
-        else:
-            finished(dialog.exec())
-
-    def open_models(self, select: tuple[str, str] | None = None) -> None:
-        """Cài đặt → Quản lý model: every translator with its state; download / update / delete, use one for the
-        selected game, configure an online one, or add an exported model from a folder. `select`: the row to show."""
+    def _build_models(self) -> None:
         from app.secrets import KeyStore
 
-        if self.window.child_page("models") is not None:
-            self.window.show_page("models")
-            self.window.bring_up()
-            page = self.window.child_page("models")
-            if select and isinstance(page, ModelsDialog):
-                page.select(*select)
-            return
+        def save_repo(repo: str) -> bool:  # not a secret: settings.json (the token stays in the key store)
+            return self._save_settings(lambda s: s.update(private_models_repo=repo))
 
-        def save_repo(repo: str) -> None:  # not a secret: settings.json (the token stays in the key store)
-            self._save_settings(lambda s: s.update(private_models_repo=repo))
+        def inputs() -> dict:
+            p = self._window_profile()
+            return {**self._catalog_inputs(p), "game": p.name or p.id}
 
-        repo = load_settings(self._data_dir()).get("private_models_repo")
-        dialog = self._models_factory(self._data_dir(), self.config.models.manifest_url,
-                                      self.config.translator.model, self.select_translator,
-                                      token_store=KeyStore(self._data_dir()),
-                                      private_repo=repo if isinstance(repo, str) else "", save_repo=save_repo,
-                                      catalog_inputs=lambda: self._catalog_inputs(self._window_profile()),
-                                      on_download=self._download_provider, on_configure=self._set_up_translator,
-                                      games_using=self._games_using)
-        if select and isinstance(dialog, ModelsDialog):
-            dialog.select(*select)
-
-        def closed() -> None:
-            self._worker_game = None  # a deleted model: the games that used it fall back
+        def changed(said: str) -> None:
+            """Models came or went: the games that use them fall back, or go on with them."""
+            if self._closing:
+                return
+            self._worker_game = None
             self._send_set_game(self._window_profile())
             self.refresh_window()
+            if said and not self._models_page.isVisible():
+                self.notify(said)
 
-        self._present(dialog, "models", "Quản lý model", on_close=closed)
+        repo = load_settings(self._data_dir()).get("private_models_repo")
+        self._models_page = ModelsPage(self._data_dir(), self.config.models.manifest_url, self.config.translator.model,
+                                       self.select_translator, token_store=KeyStore(self._data_dir()),
+                                       private_repo=repo if isinstance(repo, str) else "", save_repo=save_repo,
+                                       catalog_inputs=inputs, on_download=self._download_provider,
+                                       on_configure=self._set_up_translator, games_using=self._games_using,
+                                       on_change=changed)
+        self.window.set_page("models", self._models_page)
+
+    def open_models(self, select: tuple[str, str] | None = None) -> None:
+        """The model page; `select`: the translator whose row to show."""
+        self.window.show_page("models", (lambda: self._models_page.select(*select)) if select else None)
+        self.window.bring_up()
 
     def _current(self) -> bool:
         """Only the active worker may change app state; a retired one (model switch) is ignored."""
@@ -1170,14 +1156,19 @@ class TrayApp(QObject):
             self._ask_before_quitting(self._quit_now)
 
     def _ask_before_quitting(self, go: Callable[[], None]) -> None:
-        """First about what was typed on the settings page, then about the history page."""
-        def ask(key: str, page, then: Callable[[], None]) -> None:
+        """First about what was typed on each page, one after the other."""
+        def ask(pages: list) -> None:
+            if not pages:
+                go()
+                return
+            (key, page), *others = pages
             if page.unsaved():
                 self.window.show_page(key)
                 self.window.bring_up()
-            page.leave_for(then)
+            page.leave_for(lambda: ask(others))
 
-        ask("settings", self._settings_page, lambda: ask("history", self._history_page, go))
+        ask([("terms", self._terms_page), ("settings", self._settings_page), ("models", self._models_page),
+             ("subtitles", self._subtitles_page), ("history", self._history_page)])
 
     def _quit_now(self) -> None:
         if self._closing:
@@ -2094,9 +2085,6 @@ class TrayApp(QObject):
         if callable(setter):
             setter(self.config.ocr.upscale)
 
-    def set_ocr(self, engine: str) -> None:
-        self.select_ocr("one_shot", engine)
-
     def select_ocr(self, mode: str, engine: str, game: str = "") -> None:
         """The OCR engine of a game ("" = the one the window shows) for one mode; the other mode keeps its own."""
         from app.ocr import engines
@@ -2198,7 +2186,7 @@ class TrayApp(QObject):
 
     def _download_provider(self, provider: str, model: str = "") -> None:
         """Download the files of Hy-MT / Firefox on a thread; progress and the end come back as signals
-        (`download_progress`, `download_done`). Marian models are downloaded by the "Quản lý model" page itself."""
+        (`download_progress`, `download_done`). Marian models are downloaded by the model page itself."""
         from app.translate import assets
 
         key = f"{provider}/"
@@ -2314,11 +2302,6 @@ class TrayApp(QObject):
         """The settings with those of this game (None: the one in front, also while Live runs on another).
         `key_provider`: an online translator whose key (or server) the page shows at once, ready to be typed."""
         p, page = p or self._profile(), self._settings_page
-        self.window.show_page("settings")
-        self.window.bring_up()
-        if self.window.pages():  # e.g. a model is being downloaded there
-            return
-
         def go() -> None:
             if not page.notes_unsaved():
                 self._settings_profile = p
@@ -2326,10 +2309,8 @@ class TrayApp(QObject):
             if key_provider:
                 page.show_provider(key_provider)
 
-        if p.id == self._settings_profile.id:
-            go()
-        else:
-            page.leave_game(go)
+        self.window.show_page("settings", lambda: go() if p.id == self._settings_profile.id else page.leave_game(go))
+        self.window.bring_up()
 
     def _apply_settings(self, v: SettingsValues, p: Profile, llm: dict) -> bool:
         """Save what was typed on the settings page: keys, servers, or the notes, those to the profile that filled the
@@ -2466,24 +2447,33 @@ class TrayApp(QObject):
         cache[game_id] = (stamp, index)
         return index
 
-    def open_subtitles(self) -> None:
-        """Phụ đề page for the game the window shows: import / remove its file, download, upload (Hugging Face)."""
+    def _build_subtitles(self) -> None:
         from app.secrets import KeyStore
 
-        p = self._window_profile()
-        can_attach = p.id != DEFAULT_ID  # no game: a file goes to the game its game.exe names
-        index = self._subtitle_index(p.id) if can_attach else None
+        def save_repo(value: str) -> bool:  # not a secret: settings.json (the token stays in the key store)
+            return self._save_settings(lambda s: s.update(subtitles_repo=value))
+
         repo = load_settings(self._data_dir()).get("subtitles_repo")
+        self._subtitles_page = SubtitlesPage(
+            on_attach=lambda game, f: self._attach_subtitles(self._game_profile(game) if game else None, f),
+            on_remove=lambda game: self._remove_subtitles(self._game_profile(game)),
+            repo=repo if isinstance(repo, str) else "", token_store=KeyStore(self._data_dir()), save_repo=save_repo)
+        self.window.set_page("subtitles", self._subtitles_page)
 
-        def save_repo(value: str) -> None:  # not a secret: settings.json (the token stays in the key store)
-            self._save_settings(lambda s: s.update(subtitles_repo=value))
+    def _show_subtitles(self) -> None:
+        """Its menu entry: the subtitles of the current game, and the shared list."""
+        p, page = self._window_profile(), self._subtitles_page
+        game = "" if p.id == DEFAULT_ID else p.id  # no game: a file goes to the game its game.exe names
 
-        page = self._subtitles_factory(p.name or p.id, index.file if index is not None else None,
-                                       can_attach=can_attach, on_attach=lambda f: self._attach_subtitles(p if can_attach else None, f),
-                                       on_remove=lambda: self._remove_subtitles(p),
-                                       repo=repo if isinstance(repo, str) else "",
-                                       token_store=KeyStore(self._data_dir()), save_repo=save_repo)
-        self._present(page, "subtitles", f"Phụ đề dịch sẵn — {p.name or p.id}", on_close=self.refresh_window)
+        def show() -> None:
+            index = self._subtitle_index(game) if game else None
+            page.show_game(game, p.name or p.id, index.file if index is not None else None)
+
+        if game == page.game:
+            show()
+        else:
+            page.leave_game(show)
+        page.refresh_list()
 
     def _attach_subtitles(self, p: Profile | None, f) -> None:
         """Save the file as the game's subtitles; p None (no game chosen): the game the file's game.exe names."""
@@ -2672,13 +2662,26 @@ class TrayApp(QObject):
         elif self.fullscreen_overlay is not None and self.fullscreen_overlay.isVisible():
             self.fullscreen_overlay.set_segments(self._last_segments, self._fullscreen_origin)
 
-    def edit_terms(self) -> None:
-        """Cài đặt → Thuật ngữ: the game's own terms, saved to its glossary file and applied at once."""
+    def _build_terms(self) -> None:
+        def save(game: str, rows: list) -> None:
+            if not self._save_term_rows(game, rows):
+                page.not_saved()
+
+        self._terms_page = page = TermsPage()
+        page.saved.connect(save)
+        page.read_again.connect(self._show_terms)
+        self.window.set_page("terms", page)
+
+    def _show_terms(self) -> None:
+        """Its menu entry: the current game's own terms, unless they are being changed there."""
+        p, page = self._window_profile(), self._terms_page
+        if p.id != page.game or not page.unsaved():
+            page.leave_for(lambda: self._load_terms(p))
+
+    def _load_terms(self, p: Profile) -> None:
         from app.text.term_edit import parse
 
-        live_on = self.live is not None and self.live.running
-        p = self._live_profile() if live_on else self._profile()
-        path = self._user_glossary(p.id)
+        path, name = self._user_glossary(p.id), p.name or p.id
         rows: list = []
         if path.exists():
             try:
@@ -2688,26 +2691,31 @@ class TrayApp(QObject):
                     parsed = None
                 if parsed is None:  # keep the broken file for the user, start a new one
                     self.notify(f"File thuật ngữ hỏng, đã đổi tên thành {set_aside(path).name}.")
-            except OSError as e:  # an empty page would be saved over the user's terms
+            except OSError as e:
                 log.warning("terms: not opened (%s)", type(e).__name__)
-                self.notify("Không mở được file thuật ngữ. Hãy thử lại.")
+                self._terms_page.show_unread(p.id, name)
                 return
             rows = parsed or []
-        dialog = self._terms_factory(rows, p.name or p.id)
-        self._present(dialog, "terms", f"Thuật ngữ — {p.name or p.id}",
-                      lambda: self._save_term_rows(dialog, p, path))
+        self._terms_page.show_terms(p.id, name, rows)
 
-    def _save_term_rows(self, dialog, p: Profile, path: Path) -> None:
+    def _save_term_rows(self, game: str, rows: list) -> bool:
+        """The game's own glossary file, in effect at once. False: it could not be written, the page tells the user."""
         from app.text.term_edit import dump
 
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path = self._user_glossary(game)
         tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(dump(dialog.rows()), ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, path)
-        if self._worker_game == p.id:  # reload the game's glossaries in the worker
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(dump(rows), ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError as e:
+            log.warning("terms: not saved (%s)", type(e).__name__)
+            return False
+        if self._worker_game == game:  # reload the game's glossaries in the worker
             self._worker_game = None
-            self._send_set_game(p)
+            self._send_set_game(self._game_profile(game))
         self.refresh_window()
+        return True
 
     def _known_terms(self, game_id: str) -> set[str]:
         """Terms already in the game's own glossary (not suggested again in the correction window)."""

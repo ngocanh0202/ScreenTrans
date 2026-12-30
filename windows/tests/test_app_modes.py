@@ -125,25 +125,16 @@ def test_models_page_chooses_for_the_game_and_names_the_games_using_a_model(app,
     _pick_source(app)
     from app.secrets import KeyStore
 
-    got = {}
-
-    class FakeModels:
-        def __init__(self, data_dir, url, active, on_use, **kw):
-            got.update(kw, on_use=on_use)
-
-        def exec(self):
-            return 0
-
     KeyStore(tmp_path).set("claude", "sk-1")
-    app._models_factory = FakeModels
     app.open_models()
-    got["on_use"]("claude", "")
+    page = app._models_page
+    page.rows[("claude", "")].use_button.click()
     assert app._window_profile().translator() == ("claude", "")
-    inputs = got["catalog_inputs"]()
-    assert inputs["choices"][0] == "claude" and [o.provider for o in inputs["offline"]] == ["hy-mt", "firefox"]
+    assert page.rows[("claude", "")].use_button.text() == "Đang dùng"
+    assert {("hy-mt", ""), ("firefox", "")} <= set(page.rows)
     p = app._window_profile().with_translator("local", "vinai-en2vi")
     app.profiles.save(p)
-    assert got["games_using"]("vinai-en2vi") == [p.name or p.id]
+    assert page._games_using("vinai-en2vi") == [p.name or p.id]
 
 
 def test_model_page_without_source_names_nothing_in_use(app):
