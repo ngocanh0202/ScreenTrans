@@ -196,6 +196,15 @@ def test_upload_saves_the_token_and_the_repo(qtbot):
     assert "Đã tải lên" in page.upload_note.text() and ("index", "me/subs") in hub.calls  # the list is read again
 
 
+def test_an_upload_tells_that_its_repo_could_not_be_saved(qtbot):
+    page, *_ = make(qtbot, FILE, tokens=Tokens("saved"))
+    page._save_repo = lambda repo: False
+    page.repo_edit.setText("me/subs")
+    page.upload_button.click()
+    assert "Đã tải lên" in page.upload_note.text() and "Không lưu được tên kho" in page.upload_note.text()
+    assert page.unsaved() and page.repo_edit.text() == "me/subs"
+
+
 def test_upload_needs_a_file_and_a_token(qtbot):
     page, *_ = make(qtbot)
     assert not page.upload_button.isEnabled()  # nothing to upload

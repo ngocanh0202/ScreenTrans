@@ -176,6 +176,29 @@ def test_offline_the_models_on_this_computer_are_shown(qtbot, tmp_path):
     assert not page.again_button.isVisible() and page.rows[OTHER].name.text() == "ScreenTrans"
 
 
+def test_a_list_that_cannot_be_read_again_stays_as_it_was(qtbot, tmp_path):
+    offline = set()
+
+    def fetch(url, token=None):
+        if url in offline:
+            raise ModelDownloadError("no network")
+        return PRIVATE if url == PRIVATE_URL else MANIFEST
+
+    page = _private_page(qtbot, tmp_path, _Tokens("hf_read"))
+    page.fetch, shown = fetch, _lines(page)
+    offline |= {PRIVATE_URL, page.manifest_url}
+    page.refresh()
+    assert _lines(page) == shown and page.rows[SECRET].lock.isVisible() and page.again_button.isVisible()
+    assert "lần trước" in page.list_note.text() and "chỉ hiện model đã có trên máy" not in page.list_note.text()
+    offline.remove(page.manifest_url)
+    page.refresh()
+    assert _lines(page) == shown and "riêng tư" in page.list_note.text()
+    page.repo_edit.setText("me/other")  # another repo: the old one's models are not its models
+    offline.add("https://huggingface.co/me/other/resolve/main/manifest.json")
+    page.save()
+    assert SECRET not in page.rows and OTHER in page.rows
+
+
 def test_a_failed_download_is_reported_in_its_row(qtbot, tmp_path):
     def broken(model_id, url, data_dir, progress=None):
         raise ModelDownloadError("SHA-256 mismatch")
@@ -186,6 +209,45 @@ def test_a_failed_download_is_reported_in_its_row(qtbot, tmp_path):
     row.get_button.click()
     qtbot.waitUntil(lambda: "SHA-256" in row.status.text(), timeout=3000)
     assert row.get_button.isEnabled() and "SHA-256" in told[0]
+
+
+def _failed_update(qtbot, tmp_path, used=None, **kw):
+    """Version 1 is on this computer, version 2 is listed, and its download failed."""
+    def broken(model_id, url, data_dir, progress=None):
+        raise ModelDownloadError("no network")
+
+    _installed(tmp_path, "screentrans-en-vi", "1")
+    page = _page(qtbot, tmp_path, used, download=broken, **kw)
+    row = page.rows[OTHER]
+    row.get_button.click()
+    qtbot.waitUntil(lambda: "no network" in row.status.text(), timeout=3000)
+    return page, row
+
+
+def test_a_failed_update_leaves_the_installed_version_usable(qtbot, tmp_path):
+    used = []
+    page, row = _failed_update(qtbot, tmp_path, used)
+    assert row.get_button.isEnabled() and row.get_button.text() == "Cập nhật"
+    row.use_button.click()
+    assert used == [OTHER]
+
+
+def test_a_deleted_model_is_no_longer_a_failed_one(qtbot, tmp_path):
+    page, row = _failed_update(qtbot, tmp_path)
+    row.delete_button.click()
+    _answer(page, "Xóa")
+    assert row.status.text() == "Chưa tải · 80 MB" and row.get_button.text() == "Tải về"
+
+
+def test_a_model_added_from_a_folder_is_no_longer_a_failed_one(qtbot, tmp_path):
+    src, used = tmp_path / "src" / "screentrans-en-vi", []
+    src.mkdir(parents=True)
+    (src / "model.bin").write_bytes(b"w")
+    page, row = _failed_update(qtbot, tmp_path, used, pick_folder=lambda: str(src))
+    page.import_button.click()
+    assert "lỗi" not in row.status.text() and "no network" not in row.status.text()
+    row.use_button.click()
+    assert used == [OTHER]
 
 
 def test_add_a_model_from_a_folder(qtbot, tmp_path):

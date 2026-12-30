@@ -377,11 +377,13 @@ class SettingsPage(QWidget):
         self.folder_button = QPushButton("Mở thư mục dữ liệu")
         self.folder_button.setIcon(outline_icon("folder"))
         self.folder_button.clicked.connect(lambda: self.open_data_dir.emit())
-        for widget in (self.save_history, note("Câu đã dịch nằm trên máy này và không gửi đi đâu. Khi tắt, câu mới chỉ "
-                                                     "giữ đến lúc thoát app; lịch sử cũ còn đến khi bạn xóa."),
-                       self.save_pairs, note("Ghi câu gốc và bản dịch vào translations.jsonl trong thư mục dữ liệu."),
-                       self.session_note, heading("Xóa lịch sử"), field("Game", self.history_game), self.clear_game, self.clear_all,
-                       self.clear_note, self.clear_again_button, note(ONLY_HISTORY), heading("Thư mục dữ liệu"), self.folder_button):
+        about_history = note("Câu đã dịch nằm trên máy này và không gửi đi đâu. Khi tắt, câu mới chỉ giữ đến lúc thoát "
+                             "app; lịch sử cũ còn đến khi bạn xóa.")
+        about_pairs = note("Ghi câu gốc và bản dịch vào translations.jsonl trong thư mục dữ liệu.")
+        for widget in (self.save_history, about_history, self.save_pairs, about_pairs, self.session_note,
+                       heading("Xóa lịch sử"), field("Game", self.history_game), self.clear_game, self.clear_all,
+                       self.clear_note, self.clear_again_button, note(ONLY_HISTORY), heading("Thư mục dữ liệu"),
+                       self.folder_button):
             box.addWidget(widget)
 
     def _build_update(self, box: QVBoxLayout) -> None:
@@ -608,8 +610,8 @@ class SettingsPage(QWidget):
             self.save_keys_row.tell("Đã xóa khóa." if deleted else "Không xóa được khóa. Hãy thử lại.")
 
         name = NAMES[provider]
-        confirm_delete(self, "Xóa khóa đã lưu", f"Xóa khóa {name} đã lưu? Game đang chọn {name} sẽ dịch bằng model trên máy.",
-                      "Xóa khóa", delete)
+        confirm_delete(self, "Xóa khóa đã lưu", f"Xóa khóa {name} đã lưu? Game đang chọn {name} sẽ dịch bằng model "
+                       "trên máy.", "Xóa khóa", delete)
 
     # ---- comparing online models ---------------------------------------------------------------------------------------
     def _review_models(self) -> tuple[str, ...]:
@@ -678,9 +680,9 @@ class SettingsPage(QWidget):
         self.clear_game.setEnabled(combo.count() > 0 and not self._clearing)
         self.clear_all.setEnabled(not self._clearing)
         self.clear_again_button.setVisible(bool(pending))
-        note = "Đang xóa…" if self._clearing else STILL_ON_DISK.format(pending) if pending else done
-        self.clear_note.setText(note)
-        self.clear_note.setVisible(bool(note))
+        said = "Đang xóa…" if self._clearing else STILL_ON_DISK.format(pending) if pending else done
+        self.clear_note.setText(said)
+        self.clear_note.setVisible(bool(said))
 
     def _ask_to_clear(self, game: str | None) -> None:
         of = "mọi game" if game is None else self.history_game.currentText()

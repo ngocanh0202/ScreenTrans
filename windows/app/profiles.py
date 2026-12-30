@@ -196,7 +196,7 @@ class ProfileStore:
         """The saved profile, and whether another may be saved in its place."""
         path = self._path(game_id)
         try:
-            text = path.read_text(encoding="utf-8")
+            text = path.read_text(encoding="utf-8-sig")
         except UnicodeDecodeError:
             text = None  # saved by another editor in another encoding: treat as broken
         except FileNotFoundError:
@@ -221,7 +221,7 @@ class ProfileStore:
         profiles = []
         for path in sorted(self.dir.glob("*.json")) if self.dir.is_dir() else []:
             try:
-                profile = Profile.parse(path.read_text(encoding="utf-8"))
+                profile = Profile.parse(path.read_text(encoding="utf-8-sig"))
             except (OSError, UnicodeDecodeError):
                 profile = None
             if profile is not None:

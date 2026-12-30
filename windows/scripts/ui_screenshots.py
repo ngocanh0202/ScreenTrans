@@ -316,6 +316,9 @@ class _Shots:
 
         page.background, page.fetch = False, offline
         page.refresh()
+        self.shot("models list kept")
+        page._shown = ([], [])  # as it is when no list was ever read
+        page.refresh()
         self.shot("models offline")
 
     def settings(self) -> None:

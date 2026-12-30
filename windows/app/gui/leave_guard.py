@@ -32,7 +32,8 @@ class LeaveGuard:
     def __init__(self, page: QWidget, title: str, text: Callable[[], str], unsaved: Callable[[], bool],
                  save: Callable[[], bool] | None = None, drop: Callable[[], None] = lambda: None,
                  answered: Callable[[], None] = lambda: None):
-        """`save()` tells whether all of it was saved, None: this page cannot save it; `drop()` puts back what is saved; `answered()` comes last."""
+        """`save()` tells whether all of it was saved, None: this page cannot save it; `drop()` puts back what is
+        saved; `answered()` comes last."""
         self._page, self._title, self._text, self._unsaved = page, title, text, unsaved
         self._save, self._drop, self._answered = save, drop, answered
         self.question: QMessageBox | None = None

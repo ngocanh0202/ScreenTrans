@@ -56,7 +56,7 @@ class Glossary:
     def load(cls, *paths: Path) -> "Glossary":
         entries = []
         for p in paths:
-            for raw in json.loads(Path(p).read_text(encoding="utf-8"))["entries"]:
+            for raw in json.loads(Path(p).read_text(encoding="utf-8-sig"))["entries"]:
                 entries.append(Entry(raw["source"], raw["type"], raw.get("target"), raw.get("case_sensitive", True)))
         return cls(entries)
 

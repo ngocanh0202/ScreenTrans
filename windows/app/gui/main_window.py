@@ -202,7 +202,7 @@ class MainWindow(QMainWindow):
         if self._data_dir is None:
             return {}
         try:
-            data = json.loads((Path(self._data_dir) / SETTINGS_FILE).read_text(encoding="utf-8"))
+            data = json.loads((Path(self._data_dir) / SETTINGS_FILE).read_text(encoding="utf-8-sig"))
         except FileNotFoundError:
             return {}
         except (OSError, ValueError):

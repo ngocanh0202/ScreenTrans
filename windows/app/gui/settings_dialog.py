@@ -55,7 +55,7 @@ def nearest(options: list[tuple[float, str]], value: float) -> int:
 
 def load_settings(data_dir: Path) -> dict:
     try:
-        data = json.loads((Path(data_dir) / FILE).read_text(encoding="utf-8"))
+        data = json.loads((Path(data_dir) / FILE).read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -74,7 +74,7 @@ def update_settings(data_dir: Path, change: Callable[[dict], None]) -> None:
     under another name."""
     path = Path(data_dir) / FILE
     try:
-        values = json.loads(path.read_text(encoding="utf-8"))
+        values = json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         values = {}
     except ValueError:

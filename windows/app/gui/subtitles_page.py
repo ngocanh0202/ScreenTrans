@@ -19,6 +19,7 @@ LIST_HEIGHT = 160
 TOKEN_NAME = "hf_write"
 NO_GAME = "Chưa chọn game: phụ đề được gắn cho game ghi trong file (game.exe)."
 NOT_WRITTEN = "Không lưu được phụ đề. Hãy thử lại."
+REPO_NOT_SAVED = "Không lưu được tên kho cho lần sau."
 
 
 def summary(f: SubtitleFile) -> str:
@@ -63,8 +64,8 @@ class SubtitlesPage(PageArea):
         self._repo = repo or hub.DEFAULT_REPO  # as it is saved
         self._about = ("", "")  # title and version as the page last put them in their boxes
         self._loading = self._uploading = False
-        self._guard = LeaveGuard(self, "Chưa chia sẻ", lambda: "Phần Chia sẻ phụ đề có nội dung chưa gửi.", self.unsaved,
-                                 drop=self._discard)
+        self._guard = LeaveGuard(self, "Chưa chia sẻ", lambda: "Phần Chia sẻ phụ đề có nội dung chưa gửi.",
+                                 self.unsaved, drop=self._discard)
         self._pick = pick_file or (lambda: QFileDialog.getOpenFileName(
             self, "File phụ đề", "", "Phụ đề ScreenTrans (*.json);;Tất cả (*)")[0])
         self._bridge = _Bridge(self)
@@ -78,8 +79,8 @@ class SubtitlesPage(PageArea):
         self.import_button = self._button("Nhập từ file…", "folder", self.import_file)
         self.remove_button = self._button("Bỏ phụ đề", "delete", self._ask_to_remove)
         self._attached = self._row(self.import_button, self.remove_button)
-        for widget in (self.game_line, note("Đoạn nào có trong phụ đề được hiện bản dịch sẵn. Chữ khác vẫn dùng bộ dịch."),
-                       self.empty, self.current_label, self._attached, self.note):
+        about_these = note("Đoạn nào có trong phụ đề được hiện bản dịch sẵn. Chữ khác vẫn dùng bộ dịch.")
+        for widget in (self.game_line, about_these, self.empty, self.current_label, self._attached, self.note):
             box.addWidget(widget)
 
         self.listing = QListWidget()
@@ -297,8 +298,12 @@ class SubtitlesPage(PageArea):
                 return
             self.token_edit.clear()
             self._show_token_state()
-        if repo != self._repo and self._save_repo(repo):
-            self._repo = repo
+        not_kept = ""
+        if repo != self._repo:
+            if self._save_repo(repo):
+                self._repo = repo
+            else:
+                not_kept = f"\n{REPO_NOT_SAVED}"
         about = self.title_edit.text(), self.version_edit.text()
         f = SubtitleFile(about[0].strip() or self._current.title, self._current.exe, about[1].strip(),
                          self._current.entries, self._current.generator)
@@ -309,12 +314,12 @@ class SubtitlesPage(PageArea):
         def done(listing, error) -> None:
             self._uploading = False
             if error:
-                self._say(self.upload_note, str(error))
+                self._say(self.upload_note, f"{error}{not_kept}")
                 self._render()
                 return
             if about == (self.title_edit.text(), self.version_edit.text()):
                 self._about = about  # sent: no longer something that would be lost
-            self._say(self.upload_note, f"Đã tải lên: {listing.title} · {listing.version or 'latest'}.")
+            self._say(self.upload_note, f"Đã tải lên: {listing.title} · {listing.version or 'latest'}.{not_kept}")
             self._render()
             self.refresh_list()
 

@@ -1,4 +1,5 @@
 """The terms page: the game's own glossary, what is typed in it, and nothing lost without a question."""
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QAbstractItemView, QLineEdit
 
 from app.gui.terms_dialog import TermsPage
@@ -53,6 +54,15 @@ def test_the_text_of_an_open_cell_counts(qtbot):
     assert page.unsaved() and page.save_row.save_button.isEnabled()
     page.save()
     assert saved[0][1][1] == ("ferryman", "bác lái đò", False)
+
+
+def test_typing_that_is_taken_back_with_esc_is_nothing_to_save(qtbot):
+    page, _ = _page(qtbot)
+    box = _type(page, 1, 1, "bác lái đò")
+    assert page.save_row.save_button.isEnabled()
+    qtbot.keyClick(box, Qt.Key_Escape)
+    assert not page.unsaved()
+    assert not page.save_row.save_button.isEnabled() and not page.save_row.discard_button.isEnabled()
 
 
 def test_a_failed_save_keeps_every_row(qtbot):

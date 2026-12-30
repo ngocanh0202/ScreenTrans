@@ -1178,6 +1178,32 @@ def test_m2_a_corrupt_user_glossary_is_kept_aside_not_overwritten(qtbot, tmp_pat
     assert json.loads(path.read_text(encoding="utf-8"))["entries"][0]["source"] == "Lamplighter"
 
 
+def test_terms_saved_by_notepad_with_a_byte_order_mark_stay_in_effect(qtbot, tmp_path):
+    import json
+
+    from app.glossary import Glossary
+
+    app, *_ = _live_app(qtbot, tmp_path, game())
+    path = tmp_path / "glossary" / "games" / "game.exe.json"
+    path.parent.mkdir(parents=True)
+    text = json.dumps({"entries": [{"source": "Mira", "type": "keep", "case_sensitive": True}]})
+    path.write_text(text, encoding="utf-8-sig")
+    app._check_foreground()
+    app.open_page("terms")
+    assert app._terms_page.rows() == [("Mira", None, True)]
+    assert app._known_terms("game.exe") == {"Mira"}
+    assert Glossary.load(path).protect("Mira waits.") == Glossary.load(_plain(tmp_path, text)).protect("Mira waits.")
+    app._save_terms("game.exe", [("Lamplighter", None)])
+    assert [e["source"] for e in json.loads(path.read_text(encoding="utf-8"))["entries"]] == ["Mira", "Lamplighter"]
+    assert [p.name for p in path.parent.iterdir()] == ["game.exe.json"]  # nothing was set aside
+
+
+def _plain(tmp_path, text):
+    path = tmp_path / "plain.json"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
 def test_m3_a_failed_set_game_is_sent_again(qtbot, tmp_path):
     _saved(tmp_path, regions=[(0.0, 0.0, 0.5, 0.5)])
     app, factory, hotkeys, _, _, _ = _live_app(qtbot, tmp_path, game())

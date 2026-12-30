@@ -167,3 +167,21 @@ def test_migration_waits_for_a_profile_that_cannot_be_read(tmp_path, monkeypatch
         _unreadable(held, path)
         store.migrate_phase4a(tmp_path, screen=(0, 0, 1920, 1080))
     assert store.get("_default").overrides == {"Hello.": "Chào."} and (tmp_path / "live_regions.json").exists()
+
+
+def test_a_byte_order_mark_does_not_break_a_profile(tmp_path):
+    store = ProfileStore(tmp_path)
+    store.save(Profile("a.exe", "Lantern Road"))
+    path = tmp_path / "a.exe.json"
+    path.write_text(path.read_text(encoding="utf-8"), encoding="utf-8-sig")  # as Notepad may save it
+    assert store.get("a.exe").name == "Lantern Road" and [p.name for p in store.all()] == ["Lantern Road"]
+    assert [p.name for p in tmp_path.iterdir()] == ["a.exe.json"]
+
+
+def test_a_byte_order_mark_does_not_break_the_settings(tmp_path):
+    from app.gui.settings_dialog import load_settings, update_settings
+
+    (tmp_path / "settings.json").write_text('{"text_scale": 1.25}', encoding="utf-8-sig")
+    assert load_settings(tmp_path) == {"text_scale": 1.25}
+    update_settings(tmp_path, lambda s: s.update(opacity=0.9))
+    assert load_settings(tmp_path) == {"text_scale": 1.25, "opacity": 0.9}

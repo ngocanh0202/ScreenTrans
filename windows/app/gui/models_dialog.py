@@ -10,7 +10,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar, QPushButton,
+                               QVBoxLayout)
 
 from app import models as store
 from app.gui.icons import outline_icon
@@ -26,6 +27,7 @@ DEFAULT_REPO = "anhbui02/screentrans-models-private"
 READING = "Đang đọc danh sách model…"
 LISTED = "Model mới hơn được tải khi bấm “Cập nhật”, hoặc tự động khi mở app nếu đang dùng model đó."
 PUBLIC_FAILED = "Không đọc được danh sách model trên mạng: chỉ hiện model đã có trên máy."
+PUBLIC_KEPT = "Không đọc được danh sách model trên mạng: đang hiện danh sách đọc lần trước."
 PRIVATE_FAILED = "Không đọc được danh sách riêng tư (token sai, hết hạn hoặc mất mạng)."
 NO_SOURCE = "Chọn nguồn chụp ở Trang chính để dùng một bộ dịch cho game đó."
 SAVED = "Đã lưu."
@@ -36,7 +38,7 @@ NOT_DELETED = "Chưa xóa được hết file, có thể đang được dùng. H
 class _Bridge(QObject):
     progress = Signal(int, int)
     finished = Signal(str, str, str)  # model id, its label, error ("" = ok)
-    lists = Signal(int, object, object, str, str)  # generation, public list, private list, what failed, private repo
+    lists = Signal(int, object, object, str)  # generation, public list, private list (None: not read), private repo
 
 
 class _Row(QFrame):
@@ -76,14 +78,13 @@ class _Row(QFrame):
         for button in (self.get_button, self.delete_button, self.configure_button, self.use_button):
             row.addWidget(button)
 
-    def show_item(self, item: CatalogItem, percent: int | None, trouble: str, private: bool, can_get: bool,
-                  can_use: bool, can_delete: bool) -> None:
+    def show_item(self, item: CatalogItem, percent: int | None, trouble: str, private: bool, update: bool,
+                  can_get: bool, can_use: bool, can_delete: bool) -> None:
         self.lock.setVisible(private)
         self.name.setText(item.label)
         self.status.setText(f"{item.status}: {trouble}" if trouble else item.status)
         self.progress.setVisible(percent is not None)
         self.progress.setValue(percent or 0)
-        update = item.state == "update"
         self.get_button.setVisible(item.state in ("missing", "update", "failed", "downloading"))
         self.get_button.setEnabled(can_get and item.state != "downloading")
         self.get_button.setText("Cập nhật" if update else "Tải về")
@@ -249,7 +250,7 @@ class ModelsPage(PageArea):
         """The app quits: ask first about what was typed."""
         self._guard.leave_for(go)
 
-    # ---- the lists -----------------------------------------------------------------------------------------------------
+    # ---- the lists ---------------------------------------------------------------------------------------------------
     def refresh(self) -> None:
         """Read the public and the private list; what was read before stays meanwhile."""
         self._generation += 1
@@ -271,28 +272,36 @@ class ModelsPage(PageArea):
         else:
             run()
 
-    def _read_lists(self, token: str, repo: str) -> tuple[list[dict], list[dict], str]:
-        manifest, private, failed = [], [], []
+    def _read_lists(self, token: str, repo: str) -> tuple[list[dict] | None, list[dict] | None]:
+        """The public and the private list; None for one that could not be read."""
+        manifest, private = None, None if token else []
         try:
             manifest = self.fetch(self.manifest_url)
         except store.ModelDownloadError:
-            failed.append(PUBLIC_FAILED)
+            pass
         if token:
             try:
                 private = [{**m, "label": m.get("label") or m["id"]}
                            for m in self.fetch(store.private_manifest_url(repo), token=token)]
             except store.ModelDownloadError:  # its message may name the URL: neither that nor the token is shown
-                failed.append(PRIVATE_FAILED)
-        return manifest, private, "\n".join(failed)
+                pass
+        return manifest, private
 
-    def _apply_lists(self, gen: int, manifest: list, private: list, failed: str, repo: str) -> None:
+    def _apply_lists(self, gen: int, manifest: list | None, private: list | None, repo: str) -> None:
         if gen != self._generation:  # a newer refresh is on its way
             return
+        failed, (public_before, private_before) = [], self._shown
+        if manifest is None:  # what was read before still holds
+            manifest = public_before
+            failed.append(PUBLIC_KEPT if manifest else PUBLIC_FAILED)
+        if private is None:
+            private = private_before if repo == self._loaded_repo else []
+            failed.append(PRIVATE_FAILED)
         self._reading, self._loaded_repo = False, repo
         public_ids = {m["id"] for m in manifest}
         private = [m for m in private if m["id"] not in public_ids]  # a public model keeps its id
         self._shown, self._private_ids = (manifest, private), {m["id"] for m in private}
-        self.list_note.setText(failed or LISTED)
+        self.list_note.setText("\n".join(failed) or LISTED)
         self.again_button.setVisible(bool(failed))
         self.update_catalog()
 
@@ -318,10 +327,13 @@ class ModelsPage(PageArea):
         self._place_rows()
         for item in self.items:
             key, model = f"{item.provider}/{item.model}", models.get(item.model) if item.provider == "local" else None
-            # the app's default model counts as ready: it is downloaded by itself when it is needed
-            usable = item.ready or (model is not None and model.id == self.active)
+            # A version on this computer can be used whatever became of the download of a newer one; the app's default
+            # model is downloaded by itself when it is needed.
+            usable = item.ready or (model is not None and (model.id == self.active or model.status != "missing"))
             self.rows[item.provider, item.model].show_item(
-                item, downloading.get(key), self._trouble.get(key, ""), model is not None and model.id in self._private_ids,
+                item, downloading.get(key), self._trouble.get(key, ""),
+                private=model is not None and model.id in self._private_ids,
+                update=model is not None and model.status == "update",
                 can_get=model is None or self._busy is None, can_use=has_source and usable,
                 can_delete=model is not None and model.deletable and model.id not in (self.active, self._busy))
         self.import_button.setEnabled(self._busy is None)
@@ -367,7 +379,7 @@ class ModelsPage(PageArea):
     def _label(self, model_id: str) -> str:
         return next((item.label for item in self.items if (item.provider, item.model) == ("local", model_id)), model_id)
 
-    # ---- what the user does ----------------------------------------------------------------------------------------------
+    # ---- what the user does ------------------------------------------------------------------------------------------
     def downloading(self) -> str | None:
         """The model that is being downloaded here."""
         return self._busy
@@ -381,8 +393,7 @@ class ModelsPage(PageArea):
         if self._busy is not None:
             return
         self._busy, self._percent = model, 0
-        self._failed.discard(f"local/{model}")
-        self._trouble.pop(f"local/{model}", None)
+        self._forget_trouble(model)
         self.update_catalog()
         private, label, bridge, download = model in self._private_ids, self._label(model), self._bridge, self._download
         url = store.private_manifest_url(self._loaded_repo) if private else self.manifest_url
@@ -401,6 +412,10 @@ class ModelsPage(PageArea):
                 pass  # the app was closed meanwhile
 
         threading.Thread(target=run, name="model-download", daemon=True).start()
+
+    def _forget_trouble(self, model_id: str) -> None:
+        self._failed.discard(f"local/{model_id}")
+        self._trouble.pop(f"local/{model_id}", None)
 
     def _on_progress(self, done: int, total: int) -> None:
         percent = int(done * 100 / total) if total else 0
@@ -428,7 +443,7 @@ class ModelsPage(PageArea):
         def delete() -> None:
             store.delete_model(self.data_dir, model_id)
             left = (self.data_dir / "models" / model_id).exists()
-            self._trouble.pop(f"local/{model_id}", None)
+            self._forget_trouble(model_id)
             if left:  # its row may be gone with the file that marked it as complete
                 self._trouble[f"local/{model_id}"] = NOT_DELETED
                 self._tell_import(f"{label}: {NOT_DELETED}" if model_id not in store.installed(self.data_dir) else "")
@@ -454,6 +469,7 @@ class ModelsPage(PageArea):
         except OSError as e:
             self._tell_import(f"Không chép được thư mục model ({type(e).__name__}).")
             return
+        self._forget_trouble(model_id)
         self._tell_import(f"Đã thêm “{model_id}”. Bấm Dùng để dịch bằng model đó.")
         self.update_catalog()
         self._on_change("")

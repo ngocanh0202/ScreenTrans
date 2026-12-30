@@ -2686,7 +2686,7 @@ class TrayApp(QObject):
         if path.exists():
             try:
                 try:
-                    parsed = parse(path.read_text(encoding="utf-8"))
+                    parsed = parse(path.read_text(encoding="utf-8-sig"))
                 except UnicodeDecodeError:
                     parsed = None
                 if parsed is None:  # keep the broken file for the user, start a new one
@@ -2722,7 +2722,7 @@ class TrayApp(QObject):
         import json
 
         try:
-            data = json.loads(self._user_glossary(game_id).read_text(encoding="utf-8"))
+            data = json.loads(self._user_glossary(game_id).read_text(encoding="utf-8-sig"))
             return {e["source"] for e in data.get("entries", []) if isinstance(e, dict) and isinstance(e.get("source"), str)}
         except (OSError, ValueError, AttributeError):
             return set()
@@ -2732,7 +2732,7 @@ class TrayApp(QObject):
 
         path = self._user_glossary(game_id)
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
         except FileNotFoundError:  # any other error is not "no terms yet": they would be overwritten
             data = {"entries": []}
         except ValueError:

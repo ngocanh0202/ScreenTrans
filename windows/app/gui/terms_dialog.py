@@ -76,6 +76,7 @@ class TermsPage(PageArea):
         self._cells = _Cells(self.table)
         self.table.setItemDelegate(self._cells)
         self._cells.typed.connect(self._changed)
+        self._cells.closeEditor.connect(lambda *_: self._changed())  # Esc: what was typed is gone
         self.table.itemChanged.connect(lambda _: self._changed())
         self.table.itemSelectionChanged.connect(self._changed)
         self.add_button, self.remove_button = QPushButton("Thêm"), QPushButton("Xóa dòng đã chọn")
@@ -92,8 +93,8 @@ class TermsPage(PageArea):
         self.empty = EmptyState("Game này chưa có thuật ngữ.", "Thêm tên riêng để giữ nguyên khi dịch.", "Thêm")
         self.empty.button.setIcon(outline_icon("add", on_primary=True))
         self.empty.clicked.connect(self.add_row)
-        self.unread = EmptyState("Chưa đọc được thuật ngữ của game này.", "File đang bị chương trình khác giữ. Hãy thử lại.",
-                                 "Đọc lại")
+        self.unread = EmptyState("Chưa đọc được thuật ngữ của game này.",
+                                 "File đang bị chương trình khác giữ. Hãy thử lại.", "Đọc lại")
         self.unread.button.setIcon(outline_icon("refresh", on_primary=True))
         self.unread.clicked.connect(self.read_again)
         for widget in (self.game_line, self.help):
