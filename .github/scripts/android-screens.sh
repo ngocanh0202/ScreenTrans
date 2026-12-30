@@ -71,6 +71,12 @@ adb shell settings put system user_rotation 1; sleep 3; shot rotation-after
 back; shot rotation-back-1; back; shot rotation-back-2
 adb shell settings put system user_rotation 0
 
+# Back: child page -> its tab -> Trang chính -> out of the app
+start; tap "Cài đặt" back; tap "Hiển thị" back; back; shot back-1-settings; back; shot back-2-home
+adb shell dumpsys activity activities | grep -m1 -E "ResumedActivity" | grep -q "$APP" || { echo "::error::Back left the app too early"; early=1; }
+back
+
 adb logcat -d -v brief AndroidRuntime:E '*:S' > "$OUT/crashes.txt"
 echo "Not found:"; cat "$OUT/missing.txt"
 if grep -q "FATAL EXCEPTION" "$OUT/crashes.txt"; then echo "::error::The app crashed"; cat "$OUT/crashes.txt"; exit 1; fi
+[ -z "${early:-}" ]
