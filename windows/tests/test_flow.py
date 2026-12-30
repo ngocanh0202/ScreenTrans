@@ -11,7 +11,6 @@ from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 from app.cache import TranslationCache
 from app.config import Config
 from app.glossary import Glossary
-from app.gui.fullscreen import FullscreenOverlay
 from app.ocr.base import Line
 from app.pipeline import Pipeline
 from app.screen_session import CaptureSource
@@ -77,12 +76,9 @@ def played(qtbot, tmp_path, monkeypatch):
         app._quit_now()
 
 
-def _results():
-    return [w for w in QApplication.topLevelWidgets() if isinstance(w, FullscreenOverlay) and w.isVisible()]
-
-
-def _shown():
-    return [s.translation for w in _results() for s in w.segments]
+def _shown(app):
+    """What lies over the game: of this app only, other tests may have left theirs open."""
+    return [s.translation for w in app._selected_overlays.values() if w.isVisible() for s in w.segments]
 
 
 def test_from_choosing_a_source_to_hiding_and_coming_back(qtbot, played, tmp_path):
@@ -101,16 +97,14 @@ def test_from_choosing_a_source_to_hiding_and_coming_back(qtbot, played, tmp_pat
 
     # ---- translate once: drag the region over the picture, then the result
     home.translate_button.click()
-    if not _results():
-        qtbot.waitUntil(lambda: capture.dialog is not None or bool(_results()), timeout=5000)
-    if capture.dialog is not None:
-        surface = capture.dialog.surface
-        area = surface._image_rect()
-        qtbot.mousePress(surface, Qt.LeftButton, pos=area.topLeft() + QPoint(2, 2))
-        qtbot.mouseMove(surface, area.center())
-        qtbot.mouseRelease(surface, Qt.LeftButton, pos=area.bottomRight() - QPoint(2, 2))
-        capture.dialog.confirm.click()
-    qtbot.waitUntil(lambda: _shown() == [SAYS[FIRST]], timeout=5000)
+    qtbot.waitUntil(lambda: capture.dialog is not None, timeout=5000)
+    surface = capture.dialog.surface
+    area = surface._image_rect()
+    qtbot.mousePress(surface, Qt.LeftButton, pos=area.topLeft() + QPoint(2, 2))
+    qtbot.mouseMove(surface, area.center())
+    qtbot.mouseRelease(surface, Qt.LeftButton, pos=area.bottomRight() - QPoint(2, 2))
+    capture.dialog.confirm.click()
+    qtbot.waitUntil(lambda: _shown(app) == [SAYS[FIRST]], timeout=5000)
     qtbot.waitUntil(lambda: [e.source for e in app.history.entries("lantern.exe")] == [FIRST])
 
     # ---- Live, with its hotkey: it follows the game
@@ -153,7 +147,7 @@ def test_from_choosing_a_source_to_hiding_and_coming_back(qtbot, played, tmp_pat
     assert not app.live.running
     asked = len(translator.calls)
     hotkeys.triggered.emit("translate_region")
-    qtbot.waitUntil(lambda: _shown() == ["Nhớ cầm đèn theo."], timeout=5000)
+    qtbot.waitUntil(lambda: _shown(app) == ["Nhớ cầm đèn theo."], timeout=5000)
     assert len(translator.calls) == asked
     app.quit()
     assert done == ["quit"] and not window.isVisible() and not button.isVisible()
