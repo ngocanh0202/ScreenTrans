@@ -1,28 +1,13 @@
-"""Lists of translators: group headings, and items with a small status line under their name."""
+"""Lists of translators: items with a small status line under their name."""
 from PySide6.QtCore import QMargins, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication, QComboBox, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
-from app.gui.theme import COLORS
+STATUS_ROLE = Qt.UserRole + 1  # the small line under an item: "Chưa tải · 300 MB", "Đã có khóa · Đang dùng"
 
 
-CONNECTION_HEADING = Qt.UserRole + 1
-STATUS_ROLE = Qt.UserRole + 2  # the small line under an item: "Chưa tải · 300 MB", "Đã có khóa · Đang dùng"
-
-
-class _ConnectionDelegate(QStyledItemDelegate):
+class _StatusDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index) -> None:
-        if index.data(CONNECTION_HEADING):
-            heading = QStyleOptionViewItem(option)
-            self.initStyleOption(heading, index)
-            painter.save()
-            painter.fillRect(heading.rect, QColor(COLORS["bg_surface"]))
-            painter.setFont(heading.font)
-            painter.setPen(QColor(COLORS["text_secondary"]))
-            content = heading.rect.marginsRemoved(QMargins(8, 0, 8, 0))
-            painter.drawText(content, Qt.AlignLeft | Qt.AlignVCenter, heading.text)
-            painter.restore()
-            return
         status = index.data(STATUS_ROLE)
         if not status:
             super().paint(painter, option, index)
@@ -52,19 +37,14 @@ class _ConnectionDelegate(QStyledItemDelegate):
 
     def sizeHint(self, option, index) -> QSize:
         size = super().sizeHint(option, index)
-        if index.data(STATUS_ROLE) and not index.data(CONNECTION_HEADING):
+        if index.data(STATUS_ROLE):
             size.setHeight(option.fontMetrics.height() * 2 + 10)
         return size
 
 
 def _use_delegate(combo: QComboBox) -> None:
-    if not isinstance(combo.itemDelegate(), _ConnectionDelegate):
-        combo.setItemDelegate(_ConnectionDelegate(combo))
-
-
-def use_status_delegate(view) -> None:
-    """Headings and two-line items (STATUS_ROLE) in a list view too."""
-    view.setItemDelegate(_ConnectionDelegate(view))
+    if not isinstance(combo.itemDelegate(), _StatusDelegate):
+        combo.setItemDelegate(_StatusDelegate(combo))
 
 
 def add_status_item(combo: QComboBox, label: str, data, status: str) -> None:

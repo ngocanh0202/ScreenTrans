@@ -1,4 +1,4 @@
-"""One list of translators with their state, for the home selectors and "Quản lý model"
+"""One list of translators with their state, for the selectors and the Model page
 (rules: shared/fixtures/translator_catalog; Kotlin TranslatorCatalog passes the same cases)."""
 from dataclasses import dataclass, replace
 

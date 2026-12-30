@@ -7,17 +7,10 @@ from app.gui.theme import COLORS
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 ICON_NAMES = (
-    "add", "analytics", "arrow_back",
-    "backup", "block", "camera", "capture",
-    "check", "close", "copy", "data",
-    "delete", "download", "edit", "edit_note", "expand_more",
-    "folder", "game", "history", "home", "key", "live",
-    "lock", "model", "notes", "ocr",
-    "play", "power", "refresh", "region",
-    "remove", "restore", "save", "screen",
-    "settings", "share", "speed", "stop",
-    "terms", "tools", "translate", "update",
-    "upload",
+    "add", "arrow_back", "block", "capture", "check", "close", "copy", "data", "delete", "download", "edit",
+    "expand_more", "folder", "game", "history", "home", "key", "live", "lock", "model", "notes", "ocr",
+    "power", "refresh", "region", "remove", "screen", "settings", "speed", "stop", "terms", "translate",
+    "update", "upload",
 )
 
 
