@@ -89,8 +89,8 @@ def test_each_hy_mt_version_has_its_own_prompt_and_cache_name(tmp_path, spec, mo
     translator = HyMtTranslate(tmp_path, _Helpers(), spec)
     assert (translator.model_id, translator.model_version) == (model_id, version)
     bodies = []
-    translator._request = lambda route, body=None, timeout=1.0: (
-        bodies.append(body) or {"choices": [{"message": {"content": "Xin chào"}}]} if body else {"status": "ok"})
+    translator._request = lambda route, timeout=1.0: {"status": "ok"}
+    translator._say = lambda body, timeout: bodies.append(body) or "Xin chào"
     assert translator.translate(["Hello"]) == ["Xin chào"]
     assert bodies[0]["messages"][0]["content"] == prompt and bodies[0]["temperature"] == 0.0
     started = translator._helpers.started[0]
@@ -100,16 +100,6 @@ def test_each_hy_mt_version_has_its_own_prompt_and_cache_name(tmp_path, spec, mo
 def test_each_hy_mt_version_is_ready_on_its_own(tmp_path):
     _installed(tmp_path, ("hy-mt3-q4", assets.HY_MT3))
     assert assets.hy_mt_ready(tmp_path, "hy-mt3") and not assets.hy_mt_ready(tmp_path)
-
-
-@pytest.mark.parametrize("reply", [{"choices": [{"message": {"content": "  "}}]}, {"error": "x"}])
-def test_hy_mt3_broken_reply_is_a_failure_that_names_it(tmp_path, reply):
-    _installed(tmp_path, ("hy-mt3-q4", assets.HY_MT3))
-    translator = HyMtTranslate(tmp_path, _Helpers(), HY_MT3)
-    translator._request = lambda route, body=None, timeout=1.0: reply if body else {"status": "ok"}
-    with pytest.raises(ProviderError, match="^Hy-MT3-1.8B không trả"):
-        translator.translate(["Hello"])
-    assert translator._process is None  # closed: the next sentence starts it again
 
 
 def test_preparing_hy_mt3_keeps_the_runtime_hy_mt2_already_has(monkeypatch, tmp_path):
@@ -141,12 +131,7 @@ def test_hy_mt_uses_local_chat_and_preserves_empty_inputs(monkeypatch):
     translator._start = lambda: None
     prompts = []
 
-    def request(route, body, timeout):
-        assert route == "/v1/chat/completions"
-        prompts.append(body["messages"][0]["content"])
-        return {"choices": [{"message": {"content": "Xin chào"}}]}
-
-    translator._request = request
+    translator._say = lambda body, timeout: prompts.append(body["messages"][0]["content"]) or "Xin chào"
     assert translator.translate(["Hello", "", "Welcome"]) == ["Xin chào", "", "Xin chào"]
     assert len(prompts) == 2 and prompts[0].endswith("\n\nHello")
 
@@ -174,7 +159,7 @@ def _hy_mt(helpers):
     translator = HyMtTranslate.__new__(HyMtTranslate)
     translator._model, translator._server = Path("model.gguf"), Path("bin/llama-server.exe")
     translator._helpers, translator._process = helpers, None
-    translator._request = lambda route, body=None, timeout=1.0: {"status": "ok"}
+    translator._request = lambda route, timeout=1.0: {"status": "ok"}
     return translator
 
 

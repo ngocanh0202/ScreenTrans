@@ -69,6 +69,7 @@ class TranslationWorker(QObject):
     job_failed = Signal(int, str)
     ocr_done = Signal(int, object)   # live_ocr: list[list[Paragraph]] per region
     partial = Signal(int, object)    # live_translate: list[list[Segment]] per region, after each sentence
+    so_far = Signal(int, object)     # one-shot with a slow translator: the segments with a sentence ready, after each one
     notice = Signal(str)             # something the user should know (an OCR engine could not load)
     ocr_used = Signal(int, str)
     provider_used = Signal(int, str)
@@ -186,11 +187,12 @@ class TranslationWorker(QObject):
                 self._chosen.pop(game, None)
 
     def _check_wanted(self, job: Job, game: dict) -> None:
-        """Any thread, before each request of an online translator: Withdrawn once the user stopped Live or chose
-        another translator for the game."""
+        """Any thread, before each request of an online translator, and while Hy-MT works on a sentence: Withdrawn once
+        the user stopped Live or chose another translator for the game. Hy-MT: also when a newer one-shot waits."""
         with self._lock:
             chosen = self._chosen.get(game.get("game"))
-        if self._closed.is_set() or chosen != _choice(game) or (job.live_active and not job.live_active()):
+            newer = self._pending is not None and job.live_active is None and game.get("provider") in HY_MT
+        if newer or self._closed.is_set() or chosen != _choice(game) or (job.live_active and not job.live_active()):
             raise Withdrawn
 
     def shutdown(self) -> None:
@@ -613,7 +615,12 @@ class TranslationWorker(QObject):
                 self._report_used("one_shot", ocr=self._ocr_label(self._pipeline.ocr))
                 self.job_done.emit(job.id, prebuilt)
                 return
-            if job.desktop:
+            if provider in HY_MT and (job.desktop or job.mode == "region"):  # seconds for each sentence
+                for segments in self._pipeline.iter_sentences(paragraphs):
+                    ready = [s for s in segments if s.sentences]
+                    if ready:
+                        self.so_far.emit(job.id, ready)
+            elif job.desktop:
                 for start in range(0, len(paragraphs), 12):
                     segments.extend(self._pipeline.translate_paragraphs(paragraphs[start:start + 12]))
             elif job.mode == "fullscreen":

@@ -1071,6 +1071,7 @@ class TrayApp(QObject):
         if hasattr(worker, "provider_used"):
             worker.helpers = self._helpers
         if hasattr(worker, "used"):
+            worker.so_far.connect(self._on_so_far)
             worker.used.connect(self._on_used)
             worker.fallback.connect(self._on_fallback)
             worker.translator_works.connect(self._on_translator_works)
@@ -1300,6 +1301,18 @@ class TrayApp(QObject):
             segment, = self._corrected(self._one_shots.get(job_id), [segment])
             self.fullscreen_overlay.add_segment(segment, self._fullscreen_origin)
             self._last_segments.append(segment)
+
+    @Slot(int, object)
+    def _on_so_far(self, job_id: int, segments) -> None:
+        """A slow translator: show what is ready, the rest follows."""
+        if not self._current():
+            return
+        segments = self._corrected(self._one_shots.get(job_id), segments)
+        if self._selected_accepts(job_id):
+            self._show_selected(segments)
+        elif job_id == self._region_job and isinstance(self.region_overlay, ResultOverlay):
+            self.region_overlay.show_segments(segments, self.config.overlay.show_source)
+            self._present_region()
 
     @Slot(str)
     def _on_notice(self, message: str) -> None:
@@ -1624,12 +1637,19 @@ class TrayApp(QObject):
             self._close_overlays()
             self._capture_status("Không tìm thấy chữ trong phần nguồn đã chọn.")
             return
+        self._last_segments = list(segments)
+        self._show_selected(segments)
+        self._selected_style_image = None
+        for overlay in self._selected_overlays.values():
+            overlay.finish()
+        self._capture_status("" if self._selected_overlays else "Không có bản dịch ở phần nguồn đang hiển thị.")
+
+    def _show_selected(self, segments) -> None:
+        """Draw them over the source. An overlay that the user closed while the rest was translated stays closed."""
         from app.ocr.deskew import bounds
 
-        self._last_segments = list(segments)
         frame = self.selected_capture.frame
         left, top = self._fullscreen_origin
-        style_image, self._selected_style_image = self._selected_style_image, None
         layouts = {}
         for segment in segments:
             if not segment.translation and segment.kind != "name":
@@ -1642,12 +1662,15 @@ class TrayApp(QObject):
             if screen is not None:
                 layouts.setdefault(screen, []).append(segment)
         for screen, blocks in layouts.items():
-            overlay = self._new_translation_overlay(screen, frame.bounds, frame.covered, style_image=style_image)
+            overlay = self._selected_overlays.get(screen)
+            if overlay is not None:
+                overlay.set_segments(blocks, self._fullscreen_origin)
+                continue
+            overlay = self._new_translation_overlay(screen, frame.bounds, frame.covered,
+                                                    style_image=self._selected_style_image)
             self._selected_overlays[screen] = overlay
             overlay.set_segments(blocks, self._fullscreen_origin)
-            overlay.finish()
             overlay.present()
-        self._capture_status("" if layouts else "Không có bản dịch ở phần nguồn đang hiển thị.")
 
     def _enable_selected_live(self) -> None:
         self._selected_live = True

@@ -36,6 +36,7 @@ class Recorder:
     def attach(self, w: TranslationWorker) -> None:
         w.ready.connect(lambda: self.events.append(("ready",)))
         w.failed.connect(lambda msg: self.events.append(("failed", msg)))
+        w.so_far.connect(lambda i, segs: self.events.append(("so_far", i, [s.translation for s in segs])))
         w.segment.connect(lambda i, seg: self.events.append(("segment", i, seg.source)))
         w.job_done.connect(lambda i, segs: self.events.append(("done", i, segs)))
         w.job_failed.connect(lambda i, why: self.events.append(("job_failed", i, why)))
@@ -212,6 +213,70 @@ def test_hy_mt_live_runs_one_sentence_at_a_time_and_ends_when_live_stops(qtbot, 
                  live_active=lambda: not translated))
     qtbot.waitUntil(lambda: ("job_failed", 2, "superseded") in rec.events)
     assert translated == ["First."]
+
+
+def _hy_mt_game(qtbot, run_worker, monkeypatch, tmp_path, tr, provider="hy-mt3"):
+    from app.translate import providers
+
+    monkeypatch.setattr(providers, "construct", lambda *_: tr)
+    w, rec = run_worker()
+    w.submit(Job(1, "set_game", None, (0, 0), payload={"data_dir": str(tmp_path), "provider": provider}))
+    qtbot.waitUntil(lambda: any(e[1] == 1 for e in rec.of("done")))
+    return w, rec
+
+
+@pytest.mark.parametrize("desktop", [False, True])
+def test_hy_mt_shows_each_sentence_of_a_region_when_it_is_ready(qtbot, run_worker, monkeypatch, tmp_path, desktop):
+    w, rec = _hy_mt_game(qtbot, run_worker, monkeypatch, tmp_path, FakeTranslator(lambda s: "HY " + s))
+    w.submit(Job(2, "fullscreen" if desktop else "region", IMG, (0, 0), desktop=desktop))
+    qtbot.waitUntil(lambda: any(e[1] == 2 for e in rec.of("done")))
+    done = [s.translation for s in rec.of("done")[-1][2] if s.kind == "text"]
+    shown = [[t for t in e[2] if t is not None] for e in rec.of("so_far")]
+    assert len(done) >= 2 and shown == [done[:i] for i in range(1, len(done) + 1)]  # nothing that is still "…" only
+
+
+def test_other_translators_show_a_region_at_once(qtbot, run_worker):
+    w, rec = run_worker()
+    w.submit(Job(1, "region", IMG, (0, 0)))
+    qtbot.waitUntil(lambda: bool(rec.of("done")), timeout=5000)
+    assert not rec.of("so_far")
+
+
+@pytest.mark.parametrize("how", ["again", "other", "closed"])
+def test_hy_mt_gives_up_a_sentence_nobody_waits_for(qtbot, run_worker, monkeypatch, tmp_path, how):
+    from app.translate.base import Withdrawn
+
+    at_work, tr = Event(), FakeTranslator(lambda s: "HY " + s)
+    tr.before_request, tr.close = None, lambda: None
+    plain, given_up = tr.translate, []
+
+    def translate(texts):
+        at_work.set()
+        if given_up:
+            return plain(texts)
+        for _ in range(300):
+            time.sleep(0.01)
+            try:
+                tr.before_request()
+            except Withdrawn:
+                given_up.append(True)
+                raise
+        return plain(texts)
+
+    tr.translate = translate
+    w, rec = _hy_mt_game(qtbot, run_worker, monkeypatch, tmp_path, tr)
+    w.submit(Job(2, "region", IMG, (0, 0)))
+    qtbot.waitUntil(at_work.is_set)
+    if how == "again":
+        w.submit(Job(3, "region", IMG, (0, 0)))
+    elif how == "other":
+        w.submit(Job(3, "set_game", None, (0, 0), payload={"data_dir": str(tmp_path), "provider": "local"}))
+    else:
+        w.shutdown()
+    qtbot.waitUntil(lambda: bool(given_up), timeout=2000)
+    if how != "closed":
+        qtbot.waitUntil(lambda: any(e[1] == 3 for e in rec.of("done")))
+        assert ("job_failed", 2, "superseded") in rec.events
 
 
 def test_live_jobs_never_supersede_user_jobs(qtbot, run_worker):

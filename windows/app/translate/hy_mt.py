@@ -4,6 +4,7 @@ import json
 import os
 import socket
 from dataclasses import dataclass
+from http.client import HTTPException
 from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -45,6 +46,9 @@ def _free_port() -> int:
 class HyMtTranslate:
     spec = HY_MT2
     live = False
+    before_request = None  # callable: raises Withdrawn when nobody waits for the sentence any more
+    TIMEOUT_S = 45.0  # for a sentence; LIVE_TIMEOUT_S in Live
+    LIVE_TIMEOUT_S = 15.0
 
     def __init__(self, data_dir, helpers, spec: HyMtSpec = HY_MT2):
         self.spec = spec
@@ -66,12 +70,36 @@ class HyMtTranslate:
     def model_version(self) -> str:
         return self.spec.model_version
 
-    def _request(self, route: str, body=None, timeout=1.0):
+    def _open(self, route: str, body=None, timeout=1.0):
         payload = json.dumps(body, ensure_ascii=False).encode() if body is not None else None
         request = Request(self._base + route, data=payload,
                           headers={"Content-Type": "application/json", "Authorization": f"Bearer {self._key}"})
-        with self._opener.open(request, timeout=timeout) as response:
+        return self._opener.open(request, timeout=timeout)
+
+    def _request(self, route: str, timeout=1.0):
+        with self._open(route, timeout=timeout) as response:
             return json.load(response)
+
+    def _say(self, body: dict, timeout: float) -> str:
+        """The reply, read piece by piece: when `before_request` raises, the connection closes and llama-server stops
+        working on it. A reply that breaks off or was cut off for its length is a ValueError, no translation."""
+        deadline = monotonic() + timeout
+        said, finish = [], None
+        with self._open("/v1/chat/completions", {**body, "stream": True}, timeout) as response:
+            for line in response:
+                if self.before_request is not None:
+                    self.before_request()
+                if monotonic() > deadline:
+                    raise TimeoutError
+                if not line.startswith(b"data:") or (data := line[5:].strip()) == b"[DONE]":
+                    continue
+                choice = json.loads(data)["choices"][0]
+                said.append(choice["delta"].get("content") or "")
+                finish = choice.get("finish_reason") or finish
+        text = "".join(said).strip()
+        if finish != "stop" or not text:
+            raise ValueError(f"no translation ({finish})")
+        return text
 
     def _start(self) -> None:
         if self._process is not None and self._process.poll() is None:
@@ -115,17 +143,15 @@ class HyMtTranslate:
                     results.append("")
                     continue
                 body = {"messages": [{"role": "user", "content": self.spec.prompt + text}], "temperature": 0.0,
-                        "max_tokens": 768, "stream": False}
-                reply = self._request("/v1/chat/completions", body=body, timeout=15.0 if self.live else 45.0)
-                content = reply["choices"][0]["message"]["content"]
-                if not isinstance(content, str) or not content.strip():
-                    raise ValueError("empty translation")
-                results.append(content.strip())
+                        "max_tokens": 768}
+                results.append(self._say(body, self.LIVE_TIMEOUT_S if self.live else self.TIMEOUT_S))
             return results
         except ProviderError:
             raise
-        except (OSError, HTTPError, KeyError, IndexError, ValueError, RuntimeError):
-            self.close()
+        except (OSError, HTTPException, KeyError, IndexError, TypeError, AttributeError, ValueError, RuntimeError) as error:
+            # it answered, only not with a translation: the model works and stays loaded
+            if not isinstance(error, (HTTPError, KeyError, IndexError, TypeError, AttributeError, ValueError)):
+                self.close()
             raise ProviderError(f"{self.spec.name} không trả bản dịch. Hãy thử vùng nhỏ hơn hoặc chọn bộ dịch khác.") from None
 
     def close(self) -> None:

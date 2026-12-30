@@ -21,6 +21,7 @@ class FakeWorker(QObject):
     notice = Signal(str)
     stage = Signal(str)
     prepared = Signal(str)
+    so_far = Signal(int, object)
     used = Signal(str, str, str)
     fallback = Signal(str, str, str, str)
     translator_works = Signal(str)
@@ -860,8 +861,13 @@ def test_full_source_batches_overlay_positions_and_skips_the_covered_text(qtbot,
     covered = Segment("text", "Archive", "Lưu trữ", (105, 14, 148, 28))
     worker.segment.emit(job.id, mail)
     assert not app._selected_overlays
+    worker.so_far.emit(job.id, [mail])  # Hy-MT: what is ready so far
+    overlay, = app._selected_overlays.values()
+    assert overlay.segments == [mail] and overlay.translating and overlay.isVisible()
+    assert app._capture_message == "Đang dịch…" and not app._last_segments
+    overlay.hide()  # closed by the user: it does not come back
     worker.job_done.emit(job.id, [mail, tasks, covered])
-    overlay = next(iter(app._selected_overlays.values()))
+    assert list(app._selected_overlays.values()) == [overlay] and not overlay.isVisible() and not overlay.translating
     assert overlay.segments == [mail, tasks]
     assert [block.source.x() for block in overlay.blocks] == [32, 90]
     app._close_overlays()
