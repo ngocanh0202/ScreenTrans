@@ -45,7 +45,7 @@ class ResultCard(
         setTextColor(ScreenTheme.text)
         setBackgroundColor(ScreenTheme.elevated)
         setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_copy), null, null, null)
-        compoundDrawablePadding = context.dp(4)
+        compoundDrawablePadding = context.space("s")
         centerIconAndText()
     }
     private val edit = Button(context).apply {
@@ -54,7 +54,7 @@ class ResultCard(
         setTextColor(ScreenTheme.text)
         setBackgroundColor(ScreenTheme.elevated)
         setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_edit), null, null, null)
-        compoundDrawablePadding = context.dp(4)
+        compoundDrawablePadding = context.space("s")
         centerIconAndText()
         visibility = GONE
     }

@@ -1,6 +1,8 @@
 package dev.screentrans.ui
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -9,19 +11,24 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.Switch
 import android.widget.TextView
 import dev.screentrans.R
 import dev.screentrans.core.history.HistoryEntry
+import dev.screentrans.core.ui.Question
 import dev.screentrans.core.ui.SentenceText
 import dev.screentrans.core.ui.Tokens
 
@@ -33,7 +40,6 @@ private val NAV_ICONS = mapOf(
     "terms" to R.drawable.ic_outline_terms,
     "settings" to R.drawable.ic_outline_settings,
 )
-private const val ICON_GAP_DP = 4
 internal const val TOUCH_DP = 48        // the least height of what can be tapped
 private const val NAV_DP = 56
 private const val EMPTY_TEXT_DP = 440  // a line of help stays short enough to read
@@ -41,6 +47,18 @@ private const val EMPTY_TEXT_DP = 440  // a line of help stays short enough to r
 /** A page with text the user typed: leaving it without saving asks first. */
 interface TypedPage {
     fun unsaved(): Boolean
+}
+
+/**
+ * What is typed outlives a turn of the screen, in memory only: a key can be among it, so it never goes into the saved state
+ * of the screen, which Android writes to the disk.
+ */
+interface KeepsTyped : TypedPage {
+    /** Null: nothing worth keeping. It must hold no view. */
+    fun typed(): Any?
+
+    /** [before]: what [typed] of the page this one replaces gave. */
+    fun typeAgain(before: Any)
 }
 
 internal fun Context.space(name: String): Int = dp(Tokens.SPACE.getValue(name))
@@ -55,16 +73,15 @@ internal fun Context.outlineIcon(icon: Int, color: Int): Drawable? = getDrawable
 /** The one orange button of a screen: its main action. */
 internal fun Context.primaryButton(label: String, icon: Int? = null, onClick: () -> Unit): Button =
     dashboardButton(label, ScreenTheme.primary, icon?.let { outlineIcon(it, ScreenTheme.onPrimary) }, onClick)
-        .apply { typeface = Typeface.DEFAULT_BOLD; compoundDrawablePadding = dp(ICON_GAP_DP) }
+        .apply { typeface = Typeface.DEFAULT_BOLD }
 
 internal fun Context.button(label: String, icon: Int? = null, onClick: () -> Unit): Button =
     dashboardButton(label, icon = icon?.let { outlineIcon(it, ScreenTheme.primary) }, action = onClick)
-        .apply { compoundDrawablePadding = dp(ICON_GAP_DP) }
 
 /** Lit while touched; no shape of its own, for rows that lines keep apart. */
 private fun rowBackground() = RippleDrawable(ColorStateList.valueOf(ScreenTheme.glow), null, ColorDrawable(Color.WHITE))
 
-private fun LinearLayout.addLine() {
+internal fun LinearLayout.addLine() {
     addView(View(context).apply { setBackgroundColor(ScreenTheme.border) },
         LinearLayout.LayoutParams(MATCH_PARENT, context.dp(1).coerceAtLeast(1)))
 }
@@ -236,6 +253,117 @@ internal fun Context.field(label: String, control: View, vararg notes: View): Li
     addView(context.textLabel(label).apply { labelFor = control.id })
     addDashboardItem(control, Tokens.SPACE.getValue("xs"))
     for (note in notes) addDashboardItem(note, Tokens.SPACE.getValue("xs"))
+}
+
+/** One of [options] (value to label), on a button that opens the list; [name]: what it chooses, for a screen reader. */
+@SuppressLint("ViewConstructor")
+class ChoiceButton(context: Context, private val name: String, private val onSelect: (String) -> Unit) : LinearLayout(context) {
+    private var options: List<Pair<String, String>> = emptyList()
+    private val button: Button = context.button("") { openList() }
+
+    var value = ""
+        private set
+
+    init {
+        addView(button, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    }
+
+    fun show(options: List<Pair<String, String>>, chosen: String) {
+        this.options = options
+        value = chosen
+        val label = options.firstOrNull { it.first == chosen }?.second.orEmpty()
+        if (button.text.toString() != label) button.text = label
+        button.contentDescription = "$name. Đang chọn $label"
+    }
+
+    override fun setEnabled(enabled: Boolean) {
+        super.setEnabled(enabled)
+        button.enable(enabled)
+    }
+
+    private fun openList() = PopupMenu(context, button).run {
+        for ((option, label) in options) {
+            menu.add(choiceText(label, "", option == value)).setOnMenuItemClickListener { onSelect(option); true }
+        }
+        show()
+    }
+}
+
+internal fun View.enable(on: Boolean) {
+    isEnabled = on
+    alpha = if (on) 1f else 0.4f
+}
+
+/** A switch with its name before it and what it means under it. A tap asks; the state shows with show. */
+@SuppressLint("ViewConstructor")
+class SwitchRow(context: Context, label: String, note: String, onToggle: (Boolean) -> Unit) : LinearLayout(context) {
+    @SuppressLint("UseSwitchCompatOrMaterialCode")  // no library: the platform's own switch, in the theme's colours
+    private val switch = Switch(context).apply {
+        text = label
+        textSize = Tokens.TYPE.getValue("body").toFloat()
+        setTextColor(ScreenTheme.text)
+        minHeight = context.dp(TOUCH_DP)
+        isSaveEnabled = false
+        // not left to the theme: over the game there is none of ours
+        fun tint(on: Int, off: Int) = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(on, off))
+        thumbTintList = tint(ScreenTheme.primary, ScreenTheme.muted)
+        trackTintList = tint(ScreenTheme.primary, ScreenTheme.muted)
+    }
+    private var shown = false
+
+    init {
+        orientation = VERTICAL
+        switch.setOnClickListener {
+            val wanted = switch.isChecked
+            switch.isChecked = shown
+            onToggle(wanted)
+        }
+        addView(switch, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        addView(context.textLabel(note, "caption", ScreenTheme.muted), LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    }
+
+    fun show(on: Boolean) {
+        shown = on
+        switch.isChecked = on
+    }
+}
+
+/** What came of the last action, read out when it changes; no room while it is empty. */
+class MessageLine(context: Context) : TextView(context) {
+    init {
+        textSize = Tokens.TYPE.getValue("caption").toFloat()
+        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+        say("")
+    }
+
+    fun say(message: String, color: Int = ScreenTheme.text) {
+        setTextColor(color)
+        if (text.toString() != message) text = message
+        visibility = if (message.isEmpty()) GONE else VISIBLE
+    }
+}
+
+/**
+ * Asks [question]; its "no" does nothing. The dialog goes with [anchor]'s window, over the game as well as on the app's own
+ * screen.
+ */
+internal fun askFirst(anchor: View, question: Question, onYes: () -> Unit) {
+    if (!anchor.isAttachedToWindow) return
+    val context = anchor.context
+    val dialog = AlertDialog.Builder(if (context is Activity) context else ContextThemeWrapper(context, R.style.ScreenTransTheme))
+        .setTitle(question.title)
+        .setMessage(question.text)
+        .setPositiveButton(question.no, null)
+        .setNegativeButton(question.yes) { _, _ -> onYes() }
+        .create()
+    if (context !is Activity) dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+    val gone = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) = Unit
+        override fun onViewDetachedFromWindow(v: View) = dialog.dismiss()
+    }
+    anchor.addOnAttachStateChangeListener(gone)
+    dialog.setOnDismissListener { anchor.removeOnAttachStateChangeListener(gone) }
+    dialog.show()
 }
 
 /** A translated sentence: the translation, its source under it, "Phụ đề" / "Đã sửa" at the end. */

@@ -253,7 +253,7 @@ class TermPicker(context: Context, private val sources: List<String>, private va
         paintChip(ScreenTheme.elevated)
         if (icon != null) {
             setCompoundDrawablesWithIntrinsicBounds(context.outlineIcon(icon, ScreenTheme.text), null, null, null)
-            compoundDrawablePadding = context.dp(4)
+            compoundDrawablePadding = context.space("s")
         }
     }
 }

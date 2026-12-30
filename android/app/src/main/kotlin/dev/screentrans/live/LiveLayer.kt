@@ -5,13 +5,13 @@ import android.content.Context
 import android.graphics.Canvas
 import dev.screentrans.ui.ScreenTheme
 import android.graphics.Paint
+import android.graphics.Point
 import android.graphics.RectF
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.view.View
 import dev.screentrans.core.Layout
 import dev.screentrans.core.live.BlockStyle
-import dev.screentrans.ui.dp
 import screentrans.text.Kind
 import android.text.Layout as TextLayout
 
@@ -21,7 +21,12 @@ import android.text.Layout as TextLayout
  * Android caps the opacity of click-through overlays at 0.8 whatever we draw.
  */
 @SuppressLint("ViewConstructor")
-class LiveAreaLayer(context: Context) : View(context) {
+class LiveAreaLayer(
+    context: Context,
+    /** Only for the settings' picture: its size, and its pixels for each dp. Null: the screen. */
+    private val picture: Point? = null,
+    private val density: Float = context.resources.displayMetrics.density,
+) : View(context) {
     private class Block(
         val kind: Kind, val text: String, val rect: RectF, val layout: StaticLayout?, val name: TextPaint?, val bg: Paint,
         val angle: Float = 0f,  // tilted text: drawn rotated by angle around the screen origin
@@ -29,9 +34,9 @@ class LiveAreaLayer(context: Context) : View(context) {
     )
 
     private val blocks = LinkedHashMap<String, Block>()
-    private val basePx = context.dp(16).toFloat()
-    private val minPx = context.dp(9).toFloat()
-    private val pad = context.dp(3).toFloat()
+    private val basePx = (16 * density).toInt().toFloat()
+    private val minPx = (9 * density).toInt().toFloat()
+    private val pad = (3 * density).toInt().toFloat()
     private val onScreen = IntArray(2)
 
     /** Translation text size factor (settings "Cỡ chữ"). */
@@ -90,14 +95,15 @@ class LiveAreaLayer(context: Context) : View(context) {
         invalidate()
     }
 
-    private fun realScreenSize(): android.graphics.Point {
+    private fun realScreenSize(): Point {
+        if (picture != null) return picture
         val wm = context.getSystemService(android.view.WindowManager::class.java)
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             val b = wm.currentWindowMetrics.bounds
-            return android.graphics.Point(b.width(), b.height())
+            return Point(b.width(), b.height())
         }
         val m = android.util.DisplayMetrics().also { @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(it) }
-        return android.graphics.Point(m.widthPixels, m.heightPixels)
+        return Point(m.widthPixels, m.heightPixels)
     }
 
     fun remove(key: String) {

@@ -12,6 +12,7 @@ import dev.screentrans.core.history.CorrectionDraft
 import dev.screentrans.core.history.CorrectionSaver
 import dev.screentrans.core.history.HistoryEntry
 import dev.screentrans.core.history.Saved
+import dev.screentrans.core.history.clearHistory
 import dev.screentrans.core.llm.LlmSettings
 import dev.screentrans.core.llm.NAMES
 import dev.screentrans.core.llm.UsageStore
@@ -30,31 +31,54 @@ import dev.screentrans.core.model.TranslatorChoice
 import dev.screentrans.core.model.TranslatorSetup
 import dev.screentrans.core.model.providerName
 import dev.screentrans.core.profile.Profile
-import dev.screentrans.core.ui.GameAction
-import dev.screentrans.core.ui.GameChoice
-import dev.screentrans.core.ui.gameChoices
 import dev.screentrans.core.subtitles.SubtitleError
 import dev.screentrans.core.subtitles.SubtitleFile
 import dev.screentrans.core.subtitles.SubtitleHub
 import dev.screentrans.core.subtitles.SubtitleListing
 import dev.screentrans.core.subtitles.SubtitleStore
+import dev.screentrans.core.ui.GameAction
+import dev.screentrans.core.ui.GameChoice
+import dev.screentrans.core.ui.LlmPrefsLogic
+import dev.screentrans.core.ui.Questions
+import dev.screentrans.core.ui.SettingsNow
+import dev.screentrans.core.ui.Tokens
+import dev.screentrans.core.ui.gameChoices
+import dev.screentrans.core.ui.settingsSummary
 import dev.screentrans.engine.AppEngine
 import dev.screentrans.engine.KeyVault
 import dev.screentrans.profile.GameDetector
 import dev.screentrans.profile.ProfileRepo
 import dev.screentrans.profile.askForUsageAccess
+import dev.screentrans.ui.DataPanel
+import dev.screentrans.ui.DataState
+import dev.screentrans.ui.DisplayActions
+import dev.screentrans.ui.DisplayPage
+import dev.screentrans.ui.GameView
+import dev.screentrans.ui.GroupList
+import dev.screentrans.ui.LlmEdit
 import dev.screentrans.ui.LlmPanel
 import dev.screentrans.ui.LlmValues
 import dev.screentrans.ui.ModelsPanel
 import dev.screentrans.ui.OCR_OPTIONS
+import dev.screentrans.ui.OcrPage
 import dev.screentrans.ui.PanelTile
 import dev.screentrans.ui.Prefs
 import dev.screentrans.ui.SettingsPanel
 import dev.screentrans.ui.SettingsValues
+import dev.screentrans.ui.ShowsSettings
+import dev.screentrans.ui.SubtitlesPanel
 import dev.screentrans.ui.TermsPanel
 import dev.screentrans.ui.TranslatorBadge
+import dev.screentrans.ui.TranslatorPage
 import dev.screentrans.ui.TranslatorPicker
+import dev.screentrans.ui.UpdatePanel
+import dev.screentrans.ui.askFirst
 import dev.screentrans.ui.choiceText
+import java.io.File
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,19 +87,12 @@ import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import screentrans.text.TermEdit
-import java.io.File
-import java.io.IOException
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Collections
-import java.util.Locale
-import java.util.WeakHashMap
 
 /** What a settings change needs from the running app (engine / Live). */
 enum class SettingsChange { STYLE, GAME, OCR, SCOPE, SUBTITLES }
 
 private const val BACKUP_BUSY = "Lần sao lưu hoặc khôi phục trước chưa xong. Hãy đợi rồi thử lại."
-private const val TERMS_UNREAD = "Chưa đọc được file thuật ngữ của game này. Hãy mở lại trang."
+private val DATA_FILES = listOf("translations.jsonl", "corrections.jsonl")
 private const val HF_TOKEN = "hf"  // KeyVault name of the private model list's read-only Hugging Face token
 private const val PRIVATE_FAILED = "Không đọc được danh sách riêng tư (token sai / hết hạn / mất mạng)."
 
@@ -93,6 +110,9 @@ interface SettingsHost {
     /** The game the settings are for. */
     fun gameId(): String
 
+    /** Its pages lie over the game: each has "Đóng", and saving a form closes it. */
+    val floating: Boolean
+
     /** A change was saved: apply it to the running engine / Live. */
     fun changed(change: SettingsChange)
 
@@ -101,11 +121,14 @@ interface SettingsHost {
 }
 
 /**
- * The ⚙ settings and its screens (Khóa API, 📖 Thuật ngữ, 🧠 Model), the same in the floating panel and on the
- * app's start screen: this class saves, the [host] shows the panels and applies the changes.
+ * The settings and their pages, the same over the game and on the app's own screen: this class reads and saves, the [host]
+ * shows the pages and applies the changes.
  */
-class SettingsScreens(private val context: Context, private val scope: CoroutineScope, private val host: SettingsHost) {
+class SettingsScreens(private val context: Context, private val scope: CoroutineScope, private val host: SettingsHost) : DisplayActions {
     companion object {
+        /** The pages with something to type: over the game they need the keyboard. */
+        private val TYPED_PAGES = setOf("translator", "keys", "models")
+
         const val REQ_BACKUP = 3
         const val REQ_RESTORE = 4
         const val REQ_SUBTITLES = 5
@@ -123,11 +146,9 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     // replaced, never changed: [read] looks at them on another thread
     @Volatile private var downloading: Map<String, Int> = emptyMap()  // "local/<id>" → percent (TranslatorCatalog keys)
     @Volatile private var failedDownloads: Set<String> = emptySet()
-    private var deleteArmed: String? = null           // a model other games use: the second "Xóa" deletes it
     private var privateIds: Set<String> = emptySet()
-    private var dataPanel: dev.screentrans.ui.DataPanel? = null
     private val subtitleStore by lazy { SubtitleStore(File(context.filesDir, "subtitles")) }
-    private var subtitlesPanel: dev.screentrans.ui.SubtitlesPanel? = null
+    private var subtitlesPanel: SubtitlesPanel? = null
     private var subtitlesGame = ""  // empty in an Activity made anew (e.g. back from the file picker): the game now
         get() = field.ifEmpty { host.gameId() }
     private var subtitleListings: List<SubtitleListing>? = null  // null: being read
@@ -135,17 +156,51 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private var subtitleListError: String? = null  // apart: it must not replace the result of an import
     private var subtitleBusy = false
 
-    /** Open a page again by the name it was presented with (the Activity was made anew). */
+    /** The settings page "Cài đặt" of the app's own screen: each group with what is set there. */
+    fun groupList(): View = GroupList(context, ::open)
+
+    /** The page of a group, [id] as in Tokens.SETTINGS_GROUPS. */
+    fun group(id: String): View = when (id) {
+        "translator" -> translatorPage()
+        "display" -> followed(DisplayPage(context, this, onClose))
+        "ocr" -> followed(OcrPage(context, ::showOcrChoices, ::setOcrScale, onClose))
+        "keys" -> keysPage()
+        "models" -> modelsPage()
+        "subtitles" -> subtitlesPage()
+        "data" -> dataPage()
+        "update" -> updatePage()
+        else -> throw IllegalArgumentException(id)
+    }
+
+    /** Open a page by its name: a group, or "terms". */
     fun open(page: String) {
-        when (page) {
-            "terms" -> showTerms()
-            "keys" -> showLlm()
-            "models" -> showModels()
-            "subtitles" -> showSubtitles()
-            "data" -> showData()
-            // a download ends with the Activity that started it: its page would wait forever
-            "update" -> if (UpdateCenter.flow.phase in listOf("available", "ready")) showUpdate()
-        }
+        if (page == "terms") showTerms()
+        else if (Tokens.SETTINGS_GROUPS.any { it.first == page }) host.present(group(page), focusable = page in TYPED_PAGES, page = page)
+    }
+
+    private val onClose: (() -> Unit)? = if (host.floating) host::close else null
+
+    /** Follow [view] while it is on the screen, and only then: views that are gone would keep their work going. */
+    private fun <V : View> whileShown(view: V, among: MutableSet<V>): V = view.apply {
+        addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) { among += view }
+            override fun onViewDetachedFromWindow(v: View) { among -= view }
+        })
+    }
+
+    private val following = mutableSetOf<View>()
+
+    /** A page that shows the settings, filled with those of now. */
+    private fun <V : View> followed(page: V): V = page.also {
+        (it as ShowsSettings).show(values())
+        whileShown<View>(it, following)
+    }
+
+    /** Saved: apply it, and show it on the page in front at once. */
+    private fun displayChanged(change: SettingsChange) {
+        host.changed(change)
+        val now = values()
+        following.toList().forEach { (it as ShowsSettings).show(now) }
     }
 
     fun profile(id: String = host.gameId()) = repo.getOrDefault(id, repo.label(id))
@@ -157,18 +212,26 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         ocrScale = prefs.ocrScale, dim = prefs.dim,
     )
 
-    /** What the app's own pages show of a game. */
-    class GameView(val values: SettingsValues, val translator: PickerState,
-                   /** Mode to its chosen OCR and the "Đang dùng: …" line. */
-                   val ocr: Map<String, Pair<String, String>>, val needsRegion: Boolean)
-
-    /** Reads the profile, the keys and the models of the phone: not for the main thread. */
-    fun read(game: String): GameView {
+    /** Reads the profile, the keys and the models of the phone: not for the main thread. [summary]: the groups' lines, too. */
+    fun read(game: String, summary: Boolean = false): GameView {
         val p = profile(game)
-        return GameView(values(p), pickerState(p),
-            listOf(Profile.ONE_SHOT, Profile.LIVE).associateWith { ocrChoice(it, p) to ocrInUse(it, p) },
-            needsRegion = p.scope != "screen" && p.regions.isEmpty())
+        val setup = setup()
+        val picker = pickerState(p, setup)
+        val ocr = listOf(Profile.ONE_SHOT, Profile.LIVE).associateWith { ocrChoice(it, p) to ocrInUse(it, p) }
+        val values = values(p)
+        return GameView(game, values, picker, ocr, needsRegion = p.scope != "screen" && p.regions.isEmpty(), notes = p.llmNotes,
+            summary = if (!summary) emptyMap() else settingsSummary(SettingsNow(
+                translator = picker.status, translatorLabel = picker.currentLabel, readable = values.readable, textScale = values.textScale,
+                ocr = ocr.getValue(Profile.ONE_SHOT).first to ocr.getValue(Profile.LIVE).first,
+                keys = NAMES.filterKeys { it in setup.keys }.values.toList(), models = setup.installed.size,
+                downloading = downloading.values.firstOrNull(),
+                subtitles = subtitleStore.index(game)?.file?.let { SubtitleStore.summary(it) },
+                saveHistory = prefs.saveHistory, savePairs = prefs.savePairs, version = build.version,
+                newVersion = UpdateCenter.flow.info?.version, updatePhase = UpdateCenter.flow.phase, updatePercent = UpdateCenter.flow.percent,
+            )))
     }
+
+    private val build by lazy { UpdateCenter.buildInfo(context) }
 
     fun name(game: String): String = repo.nameOf(profile(game))
 
@@ -260,10 +323,11 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
 
     // ---- the game's one translator (rules: TranslatorSetup) ----------------------------------------
     private val usage by lazy { UsageStore(File(context.filesDir, "llm")) }
-    private val pickers = Collections.newSetFromMap(WeakHashMap<TranslatorPicker, Boolean>())
-    private val badges = Collections.newSetFromMap(WeakHashMap<TranslatorBadge, Boolean>())
+    // those on the screen; see whileShown
+    private val pickers = mutableSetOf<TranslatorPicker>()
+    private val badges = mutableSetOf<TranslatorBadge>()
 
-    /** What this phone has now; only the keys of [providers] are looked up (each is decrypted). */
+    /** What this phone has now; only the keys of [providers] are looked up (each new one is decrypted once). */
     private fun setup(providers: Collection<String> = NAMES.keys): TranslatorSetup {
         val installed = modelStore.installed().keys + AppEngine.MODEL_ID
         return TranslatorSetup(
@@ -289,20 +353,19 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         NAMES.map { (id, name) -> OnlineProvider(id, name, id in setup.keys, needsUrl = id == "kaggle", hasUrl = setup.hasUrl) },
         downloading, failedDownloads, setup.named(p.translator()))
 
-    private fun pickerState(p: Profile = profile()): PickerState {
-        val setup = setup()
+    private fun pickerState(p: Profile = profile(), setup: TranslatorSetup = setup()): PickerState {
         return setup.picker(p.id, catalog(setup, p), p.translator(), CaptureService.inUse.value.translator)
     }
 
-    /** A picker / badge that follows the game's translator for as long as its screen lives. */
+    /** A picker / badge that follows the game's translator while it is on the screen. */
     fun translatorPicker(): TranslatorPicker = newPicker().also { it.render(pickerState()) }
 
     fun translatorBadge(): TranslatorBadge = newBadge().also { it.render(pickerState().status) }
 
     /** The same two, empty until the next [renderTranslator]. */
-    fun newPicker(): TranslatorPicker = TranslatorPicker(context, ::chooseTranslator, onOpen = ::prefetchModels).also { pickers += it }
+    fun newPicker(): TranslatorPicker = whileShown(TranslatorPicker(context, ::chooseTranslator, onOpen = ::prefetchModels), pickers)
 
-    fun newBadge(): TranslatorBadge = TranslatorBadge(context).also { badges += it }
+    fun newBadge(): TranslatorBadge = whileShown(TranslatorBadge(context), badges)
 
     /** Something about the translator changed (a choice, a key, a download, a failure): every picker and badge shows it. */
     fun renderTranslator() {
@@ -320,7 +383,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         when (val choice = setup().choose(p.translator(), provider to model)) {
             TranslatorChoice.Same -> renderTranslator()
             is TranslatorChoice.SetUp ->
-                if (provider in NAMES) showLlm(provider)
+                if (provider in NAMES) showKeys(provider)
                 else showModels(game, "Tải ${if (provider == "local") model else providerName(provider)} về rồi chọn lại để dùng.")
             is TranslatorChoice.Use -> {
                 CaptureService.stopSending(game)  // before anything else: not one more request the old way
@@ -337,185 +400,217 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         renderTranslator()
     }
 
-    fun setReadable(readable: Boolean) {
+    override fun setReadable(readable: Boolean) {
         repo.change(host.gameId()) { it.copy(style = if (readable) "classic" else "match") }
-        host.changed(SettingsChange.STYLE)
+        displayChanged(SettingsChange.STYLE)
     }
 
-    fun stepTextScale(up: Boolean) {
+    override fun stepTextScale(up: Boolean) {
         prefs.textScale = if (up) Layout.nextScale(prefs.textScale) else Layout.prevScale(prefs.textScale)
-        host.changed(SettingsChange.STYLE)
+        displayChanged(SettingsChange.STYLE)
     }
 
-    /** The ⚙ panel: style, text size, long translations, OCR, then [tools] (the host's) and this class's screens. */
-    fun settingsPanel(tools: List<PanelTile>, onClose: (() -> Unit)?): SettingsPanel {
-        lateinit var panel: SettingsPanel
-        panel = SettingsPanel(
-            context, values(),
-            onReadable = { readable ->
-                setReadable(readable)
-                panel.render(values())
-            },
-            onScale = { up ->
-                stepTextScale(up)
-                panel.render(values())
-            },
-            onDim = { up ->
-                prefs.dim = if (up) Layout.nextDim(prefs.dim) else Layout.prevDim(prefs.dim)
-                host.changed(SettingsChange.STYLE)
-                panel.render(values())
-            },
-            onGrowLong = { growLong ->
-                prefs.longText = if (growLong) "grow" else "shrink"
-                host.changed(SettingsChange.STYLE)
-                panel.render(values())
-            },
-            onOcrScale = { scale ->
-                if (prefs.ocrScale != scale) {
-                    prefs.ocrScale = scale
-                    host.changed(SettingsChange.OCR)
-                    panel.render(values())
+    override fun stepDim(up: Boolean) {
+        prefs.dim = if (up) Layout.nextDim(prefs.dim) else Layout.prevDim(prefs.dim)
+        displayChanged(SettingsChange.STYLE)
+    }
+
+    override fun setGrowLong(grow: Boolean) {
+        prefs.longText = if (grow) "grow" else "shrink"
+        displayChanged(SettingsChange.STYLE)
+    }
+
+    private fun setOcrScale(scale: Float) {
+        if (prefs.ocrScale == scale) return
+        prefs.ocrScale = scale
+        displayChanged(SettingsChange.OCR)
+    }
+
+    /** The compact settings over the game; [tools]: the host's. */
+    fun settingsPanel(tools: List<PanelTile>, onClose: () -> Unit): SettingsPanel = followed(SettingsPanel(
+        context, translatorPicker(), this, ::setOcrScale,
+        translatorTools = listOf(
+            PanelTile(R.drawable.ic_outline_key, "Khóa API") { open("keys") },
+            PanelTile(R.drawable.ic_outline_edit_note, "Ghi chú game") { open("translator") },
+            PanelTile(R.drawable.ic_outline_model, "Quản lý model") { open("models") },
+        ),
+        tools = tools + listOf(
+            PanelTile(R.drawable.ic_outline_terms, "Thuật ngữ", ::showTerms),
+            PanelTile(R.drawable.ic_outline_data, "Dữ liệu") { open("data") },
+            PanelTile(R.drawable.ic_outline_update, UpdateCenter.flow.info?.let { "Cập nhật ${it.version}" } ?: "Cập nhật") { open("update") },
+        ),
+        onClose = onClose,
+    ))
+
+    private fun translatorPage(): View {
+        val p = profile()
+        return TranslatorPage(context, p.id, repo.nameOf(p), translatorPicker(), p.llmNotes, onSaveNotes = { game, notes ->
+            repo.change(game) { it.copy(llmNotes = notes) }.also {
+                if (it) {
+                    host.changed(SettingsChange.GAME)
+                    if (host.floating) host.dismiss()
                 }
-            },
-            translator = translatorPicker(),
-            onKeys = { showLlm() },
-            onModels = { showModels() },
-            tools = tools + listOf(
-                PanelTile(R.drawable.ic_outline_terms, "Thuật ngữ", ::showTerms),
-                PanelTile(R.drawable.ic_outline_data, "Dữ liệu", ::showData),
-            ),
-            updateTiles = updateTiles(),
-            onClose = onClose,
-        )
-        settingsPanel = panel
-        return panel
+            }
+        }, onClose = onClose)
     }
 
     // ---- stable release update -----------------------------------------------------------------
-    private var updatePanel: dev.screentrans.ui.UpdatePanel? = null
-
-    /** Single update entry at the bottom of Settings; idle → manual check, otherwise existing update flow. */
-    private fun updateTiles(): List<PanelTile> {
-        val info = UpdateCenter.flow.info
-        val label = if (info != null) "Cập nhật ${info.version}" else "Cập nhật"
-        return listOf(PanelTile(R.drawable.ic_outline_update, label, ::showUpdate))
-    }
-
-    /** Shows the confirmation dialog first; after confirming, presents the download/install panel. */
-    fun showUpdate() {
-        val flow = UpdateCenter.flow
-        if (flow.phase in listOf("available", "ready", "downloading")) {
-            val info = flow.info ?: return
-
-            // If already downloading or ready to install, skip confirmation and go straight to the panel
-            if (flow.phase in listOf("downloading", "ready")) {
-                showInstallPanel()
-                return
+    private fun updatePage(): View {
+        lateinit var page: UpdatePanel
+        page = UpdatePanel(context, build, onCheck = { UpdateCenter.checkNow(context) }, onDownload = { UpdateCenter.download(context) },
+            onInstall = { UpdateCenter.install(context) }, onClose = onClose)
+        var shown: Job? = null
+        page.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                shown = scope.launch { UpdateCenter.changes.collect { page.render(UpdateCenter.flow, UpdateCenter.check) } }
             }
-
-            val dialog = dev.screentrans.ui.UpdateDialog(context, info.version,
-                onConfirm = ::confirmUpdate,
-                onDefer = {
-                    prefs.deferredReleaseVersion = info.version
-                    host.dismiss()
-                },
-                notes = info.notes)
-            host.present(dialog, focusable = false, page = "update")
-            return
-        }
-
-        // idle: the tap is the manual check — run it and ask through the update it finds
-        UpdateCenter.checkNow(context, scope, onUpToDate = {
-            Toast.makeText(context, "Bạn đang dùng phiên bản mới nhất.", Toast.LENGTH_LONG).show()
-            renderUpdate()
-        }) { found ->
-            renderUpdate()
-            val dialog = dev.screentrans.ui.UpdateDialog(context, found.version,
-                onConfirm = ::confirmUpdate,
-                onDefer = {
-                    prefs.deferredReleaseVersion = found.version
-                    host.dismiss()
-                },
-                notes = found.notes)
-            host.present(dialog, focusable = false, page = "update")
-        }
+            override fun onViewDetachedFromWindow(v: View) { shown?.cancel() }
+        })
+        return page.also { it.render(UpdateCenter.flow, UpdateCenter.check) }
     }
 
-    /** "Cập nhật ngay": the progress panel, and the download starts at once (it used to need a second tap). */
+    /** "Cập nhật ngay": the download starts at once, its page shows how far it is. */
     fun confirmUpdate() {
-        showInstallPanel()
-        UpdateCenter.download(context, scope, ::renderUpdate)
+        UpdateCenter.download(context)
+        open("update")
     }
 
-    private var settingsPanel: SettingsPanel? = null
-
-    /** Called from MainActivity after download/install panel actions. */
-    fun renderUpdate() {
-        updatePanel?.render(UpdateCenter.flow)
-        settingsPanel?.renderUpdate(updateTiles())
-    }
-
-    /** Shows the install panel directly (called after user confirms in UpdateDialog). */
-    fun showInstallPanel() {
-        val panel = dev.screentrans.ui.UpdatePanel(context,
-            onDownload = { UpdateCenter.download(context, scope, ::renderUpdate) },
-            onInstall = { UpdateCenter.install(context) },
-            onClose = host::dismiss)
-        updatePanel = panel
-        host.present(panel, focusable = false, page = "update")
-        renderUpdate()
-    }
-
-    // ---- training data (📊 Dữ liệu) -----------------------------------------------------------
-    /** 📊 Dữ liệu: the recording switch (default off) and sharing the two JSONL files by hand. */
-    fun showData() {
-        val panel = dev.screentrans.ui.DataPanel(context,
-            onToggle = {
-                prefs.savePairs = !prefs.savePairs
-                renderData()
-            },
-            onShare = ::shareData,
-            onBackup = ::backupData,
-            onRestore = ::restoreData,
-            onClose = host::dismiss)
-        dataPanel = panel
-        dataMessage = null
-        host.present(panel, focusable = false, page = "data")
-        renderData()
-        dataState?.cancel()
-        val state = AppBackup.runner(context).state
-        val shown = state.value
-        // only a change since now: a message about this page (such as "Đã hủy.") may come before the first value does
-        dataState = scope.launch { state.dropWhile { it == shown }.collect { dataMessage = null; renderData() } }
-    }
-
+    // ---- "Dữ liệu": history, training data, backup ---------------------------------------------------
+    private var dataPanel: DataPanel? = null
     private var dataMessage: String? = null  // null: how the last backup / restore went
     private var dataState: Job? = null
+    private var historyMessage = ""
+    private var undeleted = false            // a deletion has not reached the disk
+    private var clearing = false
+    private var historyGames: List<Pair<String, String>> = emptyList()
+    private var historyGame = ""
+    private var dataFiles: List<Pair<String, Long>> = emptyList()
 
-    private fun renderData() {
-        val files = listOf("translations.jsonl", "corrections.jsonl").map { name ->
-            val f = File(context.filesDir, name)
-            name to if (f.isFile) f.length() else -1L
+    private fun dataPage(): View {
+        val panel = DataPanel(context, dataActions, onClose)
+        dataPanel = panel
+        dataMessage = null
+        historyMessage = ""
+        undeleted = false
+        historyGame = ""
+        renderData()
+        loadData()
+        val state = AppBackup.runner(context).state
+        val shown = state.value
+        dataState?.cancel()
+        // only a change since now: a message about this page (such as "Đã hủy.") may come before the first value does
+        dataState = scope.launch {
+            state.dropWhile { it == shown }.collect {
+                dataMessage = null
+                renderData()
+                if (!it.running) loadData()
+            }
         }
-        dataPanel?.render(prefs.savePairs, files, dataMessage ?: AppBackup.runner(context).state.value.message)
+        return panel
+    }
+
+    /** At once, with what is known: a restore keeps the history busy while its message must show. */
+    private fun renderData() {
+        val state = AppBackup.runner(context).state.value
+        dataPanel?.render(DataState(prefs.saveHistory, prefs.savePairs, historyGames, historyGame, historyMessage, undeleted,
+            busy = clearing || state.running, backupMessage = dataMessage ?: state.message.orEmpty(), files = dataFiles))
+    }
+
+    private fun loadData() {
+        val panel = dataPanel
+        scope.launch {
+            val (games, pending) = withContext(AppHistory.dispatcher) { AppHistory.store(context).let { it.games() to it.clearPending() } }
+            val (named, files, now) = withContext(Dispatchers.IO) {
+                Triple(games.map { it to name(it) }, DATA_FILES.map { name ->
+                    name to File(context.filesDir, name).let { if (it.isFile) it.length() else -1L }
+                }, host.gameId())
+            }
+            if (dataPanel !== panel) return@launch
+            historyGames = named
+            dataFiles = files
+            if (games.none { it == historyGame }) historyGame = now.takeIf { it in games } ?: games.firstOrNull().orEmpty()
+            if (pending && !undeleted && !clearing) notDeleted("đã xóa")
+            renderData()
+        }
+    }
+
+    private fun notDeleted(of: String) {
+        undeleted = true
+        historyMessage = "Lịch sử cũ $of không còn hiện trong app, nhưng chưa xóa được file trên máy. App cũng tự thử lại khi bạn rời app."
+    }
+
+    private val dataActions = object : DataPanel.Actions {
+        override fun saveHistory(on: Boolean) {
+            AppHistory.setSaving(context, on)
+            renderData()
+            host.refresh()
+        }
+
+        override fun chooseGame(id: String) {
+            historyGame = id
+            renderData()
+        }
+
+        override fun clearHistory(game: Pair<String, String>?) {
+            dataPanel?.let { askFirst(it, Questions.clearHistory(game?.second)) { deleteHistory(game) } }
+        }
+
+        override fun deleteAgain() = deleting({ AppHistory.store(context).run { flush(); !clearPending() } }, "đã xóa", "Đã xóa xong.")
+
+        override fun savePairs(on: Boolean) {
+            prefs.savePairs = on
+            renderData()
+            host.refresh()
+        }
+
+        override fun share(name: String) = shareData(name)
+        override fun backup() = backupData()
+
+        override fun restore() {
+            if (canStartBackup()) dataPanel?.let { askFirst(it, Questions.restore, ::restoreData) }
+        }
+    }
+
+    private fun deleteHistory(game: Pair<String, String>?) {
+        val of = "của ${game?.second ?: "mọi game"}"
+        deleting({ clearHistory(AppHistory.store(context), game?.first) }, of, "Đã xóa lịch sử $of.")
+    }
+
+    /** [work] on the history's thread, to its end even when this screen goes; it says whether the disk has nothing left. */
+    private fun deleting(work: () -> Boolean, of: String, done: String) {
+        if (clearing) return
+        clearing = true
+        undeleted = false
+        historyMessage = "Đang xóa…"
+        renderData()
+        scope.launch {
+            val gone = withContext(NonCancellable + AppHistory.dispatcher) {
+                try { work() } catch (e: Exception) { false }  // its message could name a game
+            }
+            clearing = false
+            if (gone) historyMessage = done else notDeleted(of)
+            renderData()
+            loadData()
+            host.refresh()
+        }
     }
 
     // ---- backup/restore (đổi chữ ký release, spec §7) --------------------------------------------
-    // SAF needs an Activity: from the floating panel we point the user to the app's start screen.
+    /** SAF needs an Activity: over the game the user is pointed to the app's own screen. Says why not. */
+    private fun canStartBackup(): Boolean {
+        dataMessage = when {
+            context !is Activity -> "Mở app ScreenTrans từ màn hình chính để sao lưu/khôi phục."
+            AppBackup.runner(context).state.value.running -> BACKUP_BUSY
+            else -> return true
+        }
+        renderData()
+        return false
+    }
+
     private fun backupData() {
-        val activity = context as? Activity
-        if (activity == null) {
-            dataMessage = "Mở app ScreenTrans từ màn hình chính để sao lưu/khôi phục."
-            renderData()
-            return
-        }
-        if (AppBackup.runner(context).state.value.running) {
-            dataMessage = BACKUP_BUSY
-            renderData()
-            return
-        }
+        if (!canStartBackup()) return
         val name = "screentrans-backup-${SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())}.zip"
-        activity.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+        (context as Activity).startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/zip"
             putExtra(Intent.EXTRA_TITLE, name)
@@ -523,44 +618,29 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     }
 
     private fun restoreData() {
-        val activity = context as? Activity
-        if (activity == null) {
-            dataMessage = "Mở app ScreenTrans từ màn hình chính để sao lưu/khôi phục."
-            renderData()
-            return
-        }
-        if (AppBackup.runner(context).state.value.running) {
-            dataMessage = BACKUP_BUSY
-            renderData()
-            return
-        }
-        activity.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        if (!canStartBackup()) return
+        (context as Activity).startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/zip"
         }, REQ_RESTORE)
     }
 
     // ---- phụ đề dịch sẵn (spec 2026-12-22-prebuilt-subtitles): import / remove / download for the game ----------
-    /** This game's subtitles in one line (home card). */
-    fun subtitleSummary(): String = SubtitleStore.summary(subtitleStore.index(host.gameId())?.file)
-
-    fun showSubtitles() {
-        val id = host.gameId()
-        subtitlesGame = id
+    private fun subtitlesPage(): View {
+        val p = profile()
+        subtitlesGame = p.id
         subtitleMessage = null
         subtitleBusy = false
-        val panel = dev.screentrans.ui.SubtitlesPanel(context, repo.label(id), onImport = ::importSubtitles,
-            onRemove = ::removeSubtitles, onRefresh = ::loadSubtitleList, onDownload = ::downloadSubtitles,
-            onClose = { subtitlesPanel = null; host.dismiss() })
+        val panel = SubtitlesPanel(context, repo.nameOf(p), onImport = ::importSubtitles,
+            onRemove = ::removeSubtitles, onRefresh = ::loadSubtitleList, onDownload = ::downloadSubtitles, onClose = onClose)
         subtitlesPanel = panel
-        host.present(panel, focusable = false, page = "subtitles")
         loadSubtitleList()
+        return panel
     }
 
     private fun renderSubtitles() {
         val current = subtitleStore.index(subtitlesGame)?.file?.let { SubtitleStore.summary(it) }
-        val message = listOfNotNull(subtitleMessage, subtitleListError).joinToString("\n").ifEmpty { null }
-        subtitlesPanel?.render(current, subtitleListings, message, subtitleBusy)
+        subtitlesPanel?.render(current, subtitleListings, subtitleMessage, subtitleListError, subtitleBusy)
     }
 
     private fun loadSubtitleList() {
@@ -674,58 +754,56 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    /** "Khóa API": key, model, address and limit of the online translators ([provider] first), notes of the game. */
-    fun showLlm(provider: String? = null) {
-        val p = profile()
-        val first = provider ?: p.translator().first.takeIf { it in NAMES } ?: prefs.lastTranslator[ONLINE]?.first
-        val values = LlmValues(
-            game = repo.label(p.id), engine = first.orEmpty(), savedKeys = NAMES.keys.filter { keyVault.has(it) }.toSet(),
-            models = prefs.llmModels, kaggleUrl = prefs.kaggleUrl, dailyLimit = prefs.dailyLimit, usedToday = usage.used(),
-            notes = p.llmNotes,
-        )
-        var notes = p.llmNotes  // what the file holds, as far as this page knows
-        host.present(LlmPanel(context, values, onSave = { e ->
-            if (e.deleteKey || (e.engine == "kaggle" && e.kaggleUrl != prefs.kaggleUrl)) CaptureService.stopSending(null)
-            if (e.deleteKey) keyVault.set(e.engine, "")
-            var all = true
-            e.key?.let {  // encrypted (Android Keystore), never in prefs or logs
-                all = keyVault.set(e.engine, it)
-                if (!all) Toast.makeText(context, "Không lưu được key (Keystore lỗi).", Toast.LENGTH_LONG).show()
-            }
-            prefs.llmModels = dev.screentrans.core.ui.LlmPrefsLogic.models(prefs.llmModels, e.engine, e.model)
-            if (e.engine == "kaggle") prefs.kaggleUrl = e.kaggleUrl
-            prefs.dailyLimit = e.dailyLimit
-            // the game the panel showed; notes the user did not touch may be defaults, shown while the file could not be read
-            if (e.notes != notes) {
-                if (repo.change(p.id) { it.copy(llmNotes = e.notes) }) notes = e.notes else all = false
-            }
+    /** "Khóa API": key, model, address and limit of the online translators. */
+    fun showKeys(provider: String? = null) = host.present(keysPage(provider), focusable = true, page = "keys")
+
+    private fun keysPage(provider: String? = null): View {
+        val first = provider ?: profile().translator().first.takeIf { it in NAMES } ?: prefs.lastTranslator[ONLINE]?.first
+        return LlmPanel(context, llmValues(first.orEmpty()), onSave = ::saveKeys, onDeleteKey = { engine ->
+            CaptureService.stopSending(null)  // before anything else: not one more request with it
+            keyVault.set(engine, "")
             translatorChanged()
-            if (all) host.dismiss()  // else what is typed stays, to try again
-        }, onClose = host::dismiss), focusable = true, page = "keys")
+            llmValues(engine)
+        }, onClose = onClose)
     }
 
-    /** 📖 Thuật ngữ: the game's own glossary terms; saved to its file and sent to the engine at once. */
-    fun showTerms() = host.present(termsPanel(onSaved = host::dismiss, onClose = host::dismiss), focusable = true, page = "terms")
+    private fun llmValues(engine: String) = LlmValues(engine, savedKeys = NAMES.keys.filter { keyVault.has(it) }.toSet(),
+        models = prefs.llmModels, kaggleUrl = prefs.kaggleUrl, dailyLimit = prefs.dailyLimit, usedToday = usage.used())
 
-    fun termsPanel(onSaved: () -> Unit, onClose: () -> Unit): TermsPanel {
-        val id = host.gameId()
-        fun tell(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+    private fun saveKeys(e: LlmEdit): LlmPanel.SavedKeys {
+        if (e.engine == "kaggle" && e.kaggleUrl != prefs.kaggleUrl) CaptureService.stopSending(null)
+        // encrypted (Android Keystore), never in prefs or logs
+        val saved = e.key?.let { keyVault.set(e.engine, it) } ?: true
+        prefs.llmModels = LlmPrefsLogic.models(prefs.llmModels, e.engine, e.model)
+        if (e.engine == "kaggle") prefs.kaggleUrl = e.kaggleUrl
+        prefs.dailyLimit = e.dailyLimit
+        translatorChanged()
+        if (saved && host.floating) host.dismiss()
+        return LlmPanel.SavedKeys(llmValues(e.engine),
+            if (saved) "" else "Không lưu được khóa (Android Keystore lỗi). Nội dung vẫn còn ở đây, hãy thử lại.")
+    }
+
+    /** "Thuật ngữ" over the game; in the app it is a tab. */
+    private fun showTerms() = host.present(termsPage(onReadAgain = ::showTerms), focusable = true, page = "terms")
+
+    /** The game's own glossary terms; saved to its file and sent to the engine at once. */
+    fun termsPage(onReadAgain: () -> Unit): TermsPanel {
+        val p = profile()
         val rows = try {
-            repo.files.terms(id)
+            repo.files.terms(p.id)
         } catch (e: IOException) {
             null
         }
-        if (rows == null) tell(TERMS_UNREAD)
-        return TermsPanel(context, repo.label(id), rows.orEmpty(), onSave = { edited ->
-            if (rows == null) tell(TERMS_UNREAD)  // what the page shows are not the user's terms
-            else try {
-                repo.files.saveTerms(id, edited)
+        return TermsPanel(context, p.id, repo.nameOf(p), rows, onSave = { game, edited ->
+            try {
+                repo.files.saveTerms(game, edited)
                 host.changed(SettingsChange.GAME)  // reload the game's glossaries in the engine
-                onSaved()
+                if (host.floating) host.dismiss()
+                true
             } catch (e: IOException) {
-                tell("Không lưu được thuật ngữ. Hãy thử lại.")
+                false
             }
-        }, onClose = onClose)
+        }, onReadAgain = onReadAgain, onClose = onClose)
     }
 
     // ---- corrections (the history page, and "Sửa bản dịch" over the game) -------------------------------------------
@@ -797,48 +875,52 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         renderTranslator()
     }
 
-    /** Quản lý model: every translator in one list (spec 2026-12-22 §4), for [game]; the private list's token;
-     * download / use / configure / delete. */
-    fun showModels(game: String = host.gameId(), hint: String = "") {
-        deleteArmed = null
+    /** "Model": every translator in one list (spec 2026-12-22 §4), for [game]; the private list's token; [hint]: why it opened. */
+    private fun showModels(game: String, hint: String) = host.present(modelsPage(game, hint), focusable = true, page = "models")
+
+    private fun modelsPage(game: String = host.gameId(), hint: String = ""): View {
         modelsGame = game
         modelsHint = hint
-        val panel = ModelsPanel(context,
+        val panel = ModelsPanel(context, name(game),
             onDownload = ::downloadModel,
             onUse = { item -> chooseTranslator(game, item.provider, item.model) },
             onDelete = ::deleteModel,
-            onConfigure = ::showLlm,
-            onClose = host::close,
+            onConfigure = ::showKeys,
+            onReadAgain = ::loadModelLists,
             repo = prefs.privateModelsRepo,
             onSaveToken = { repo, token ->
-                if (repo.isNotBlank()) prefs.privateModelsRepo = repo
-                if (token.isNotEmpty() && !keyVault.set(HF_TOKEN, token)) {
-                    renderModels("Không lưu được token (Android Keystore lỗi). Thử lại, hoặc khởi động lại máy.")
-                } else {
-                    loadModelLists()
+                (token.isEmpty() || keyVault.set(HF_TOKEN, token)).also {
+                    if (it) {
+                        if (repo.isNotBlank()) prefs.privateModelsRepo = repo
+                        loadModelLists()
+                    }
                 }
             },
             onDeleteToken = {
                 keyVault.set(HF_TOKEN, "")
                 loadModelLists()
-            })
+            },
+            onClose = onClose)
         modelsPanel = panel
-        host.present(panel, focusable = true, page = "models")  // the token field needs the keyboard
         loadModelLists()
+        return panel
     }
 
-    /** A model other games use is deleted on the second tap; they then use the default model (spec decision 2). */
+    /** Asks first and names the games that chose it; the default model can go too: the bundled one takes its place. */
     private fun deleteModel(r: ModelRow) {
-        val users = repo.all().filter { it.translator() == ("local" to r.id) }
-        if (users.isNotEmpty() && deleteArmed != r.id) {
-            deleteArmed = r.id
-            renderModels("${users.joinToString { repo.label(it.id) }} đang dùng ${r.label}: các game này sẽ dùng model mặc định. " +
-                "Nhấn Xóa lần nữa để xóa.")
-            return
+        val panel = modelsPanel ?: return
+        scope.launch {
+            val users = withContext(Dispatchers.IO) { repo.all().filter { it.translator() == ("local" to r.id) }.map { repo.nameOf(it) } }
+            askFirst(panel, Questions.deleteModel(r.label, users, isDefault = r.active, listed = manifest?.any { it.id == r.id } == true)) {
+                if (modelBusy == null) deleteNow(r)
+            }
         }
-        deleteArmed = null
+    }
+
+    private fun deleteNow(r: ModelRow) {
+        if (r.active) prefs.modelId = AppEngine.MODEL_ID
         modelStore.delete(r.id)
-        host.changed(SettingsChange.GAME)  // a game using it falls back now
+        host.changed(if (r.active) SettingsChange.OCR else SettingsChange.GAME)  // the engine holds the default one: load it anew
         renderModels("Đã xóa ${r.label}.")
         host.refresh()
     }
@@ -856,7 +938,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         if (readingLists) return
         readingLists = true
         scope.launch {
-            val token = keyVault.key(HF_TOKEN).takeIf { it.isNotEmpty() }
+            val token = withContext(Dispatchers.IO) { keyVault.key(HF_TOKEN) }.takeIf { it.isNotEmpty() }
             val repo = prefs.privateModelsRepo.trim()
             val publicList = withContext(Dispatchers.IO) { runCatching { modelStore.manifest() }.getOrNull() }
             val privateList = if (token == null || repo.isEmpty()) emptyList<ManifestModel>() else withContext(Dispatchers.IO) {
@@ -866,7 +948,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             if (merged != null) manifest = merged  // offline: the remembered public rows stay
             privateIds = ids
             val notes = mutableListOf(if (publicList == null) "Không đọc được danh sách model trên mạng: chỉ hiện model trên máy."
-                else "Model tải về nằm trong bộ nhớ của app. Đang tải thì vẫn đóng bảng này được.")
+                else "Model tải về nằm trong bộ nhớ của app. Đang tải thì vẫn rời trang này được.")
             if (privateList == null) notes.add(PRIVATE_FAILED)  // never the token, never the server's text
             readingLists = false
             renderModels(notes.joinToString("\n"))

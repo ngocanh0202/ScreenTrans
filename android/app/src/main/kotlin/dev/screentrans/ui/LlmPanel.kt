@@ -2,192 +2,172 @@ package dev.screentrans.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.drawable.GradientDrawable
 import android.text.InputType
-import android.view.Gravity
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.PopupMenu
-import android.widget.ScrollView
-import android.widget.TextView
+import android.view.View
 import dev.screentrans.R
 import dev.screentrans.core.llm.DEFAULT_MODELS
 import dev.screentrans.core.llm.NAMES
+import dev.screentrans.core.llm.SUGGESTED_MODELS
+import dev.screentrans.core.ui.Questions
 
-/** What "Khóa API" shows: the app-wide settings of the online translators, [engine] first, and the game's notes. */
+/** What "Khóa API" shows: the app-wide settings of the online translators, [engine] first. */
 data class LlmValues(
-    val game: String,
     val engine: String,
     val savedKeys: Set<String>,
     val models: Map<String, String>,
     val kaggleUrl: String,
     val dailyLimit: Int,
     val usedToday: Int,
-    val notes: String,
 )
 
-/** What the user saved: [key] only when typed (null = unchanged), [deleteKey] for the shown engine. */
+/** What the user saved, for [engine]: [key] only when typed (null = unchanged). */
 data class LlmEdit(
     val engine: String,
     val key: String?,
-    val deleteKey: Boolean,
     val model: String,
     val kaggleUrl: String,
     val dailyLimit: Int,
-    val notes: String,
 )
 
 /**
- * "Khóa API": what each online translator [Gemini | OpenAI | Claude | Custom server] needs: key (a saved key is never
- * shown), model name, Custom server URL, daily limit, characters used today, privacy warning, game notes. It never changes
- * which translator the game uses (TranslatorPicker). A focusable overlay (keyboard) that scrolls.
+ * "Khóa API": what each online translator [Gemini | OpenAI | Claude | Custom server] needs: its key (a saved one is never
+ * shown), model name, the address of Custom server, the daily limit. It never changes which translator the game uses
+ * (TranslatorPicker). What is typed for one provider waits while another is shown; "Lưu" saves the one shown.
  */
 @SuppressLint("ViewConstructor")
 class LlmPanel(
     context: Context,
-    private val v: LlmValues,
-    private val onSave: (LlmEdit) -> Unit,
-    private val onClose: () -> Unit,
-) : LinearLayout(context), TypedPage {
+    private var v: LlmValues,
+    /** When not all of it could be saved, everything typed stays. */
+    private val onSave: (LlmEdit) -> SavedKeys,
+    /** The key of the provider goes; the values of now. */
+    private val onDeleteKey: (provider: String) -> LlmValues,
+    onClose: (() -> Unit)?,
+) : SettingsPage(context, "Khóa API", onClose), KeepsTyped {
+    /** What came of "Lưu": the values of now, and [error] when not all of it could be saved. */
+    class SavedKeys(val values: LlmValues, val error: String = "")
+
+    private data class Draft(val key: String, val model: String, val url: String)
+    private class Typed(val engine: String, val drafts: Map<String, Draft>, val limit: String)
+
     private var engine = ""
-    private var deleteKey = false
-    private val provider = context.dashboardButton("", icon = context.getDrawable(R.drawable.ic_outline_key)?.apply { setTint(ScreenTheme.primary) }) { chooseProvider() }
-    private val key = field("Dán key / token vào đây",  // no keyboard suggestions / learning of the key
-        InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
-    private val deleteButton = context.dashboardButton("Xóa khóa", icon = context.getDrawable(R.drawable.ic_outline_delete)?.apply { setTint(ScreenTheme.text) }) { deleteKey = true; key.setText(""); show() }
-    private val model = field("Tên model", InputType.TYPE_CLASS_TEXT)
-    private val modelChips = FlowLayout(context)  // the provider's usual models: tap to fill (any name can be typed)
-    private val url = field("https://….ngrok-free.app", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
-    private val limit = field("Ký tự mỗi ngày", InputType.TYPE_CLASS_NUMBER).apply { setText(v.dailyLimit.toString()) }
-    private val privacy = TextView(context).apply { textSize = 12f; setTextColor(ScreenTheme.warning) }
-    private val notes = field("Bối cảnh, nhân vật, cách xưng hô (vd: Vertin: nữ, gọi Sonetto là \"em\")",
-        InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE).apply { setText(v.notes); minLines = 2 }
-    private data class Draft(val key: String, val deleteKey: Boolean, val model: String, val url: String)
     private val drafts = mutableMapOf<String, Draft>()
-    private var urlRow: android.view.View? = null
+    private val provider = ChoiceButton(context, "Nhà cung cấp") { pick(it) }
+    private val key = context.textBox("").apply { typeNames(secret = true) }
+    private val deleteButton = context.button("Xóa khóa đã lưu", R.drawable.ic_outline_delete) {
+        askFirst(this, Questions.deleteKey(NAMES.getValue(engine))) { deleteKey() }
+    }
+    private val model = context.textBox("Tên model").apply { typeNames() }
+    private val modelChips = FlowLayout(context, context.space("s"))  // the provider's usual models: tap to fill (any name can be typed)
+    private val url = context.textBox("https://….ngrok-free.app").apply {
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+    }
+    private val urlRow = context.field("Địa chỉ Custom server", url)
+    private val limit = context.textBox("Ký tự mỗi ngày").apply { inputType = InputType.TYPE_CLASS_NUMBER }
+    private val used = note("")
+    private val privacy = note("", ScreenTheme.warning)
+    private val message = MessageLine(context)
 
     init {
-        orientation = VERTICAL
-        background = ScreenTheme.panel(context)
-        val pad = context.dp(12)
-        setPadding(pad, pad, pad, pad)
-        val body = LinearLayout(context).apply { orientation = VERTICAL }
-        body.addView(context.dashboardLabel("Khóa API", 22f, bold = true))
-        body.addDashboardItem(context.dashboardLabel(v.game, 13f, ScreenTheme.muted), 4)
-        body.addDashboardCard("Nhà cung cấp").addDashboardItem(provider)
-        val remoteCard = body.addDashboardCard("Cấu hình trực tuyến")
-        fun row(label: String, view: android.view.View): android.view.View {
-            val r = LinearLayout(context).apply {
-                orientation = VERTICAL
-                addView(caption(label))
-                addView(view)
-            }
-            remoteCard.addDashboardItem(r)
-            return r
-        }
-        row("Key / token", LinearLayout(context).apply {
-            orientation = VERTICAL  // the box has its own row, its button goes under it
-            addView(key)
-            addView(deleteButton, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        })
-        row("Tên model", LinearLayout(context).apply {
-            orientation = VERTICAL
-            addView(model)
-            addView(modelChips)
-        })
-        urlRow = row("URL Custom server", url)
-        row("Giới hạn mỗi ngày (đã dùng hôm nay: ${v.usedToday} ký tự)", limit)
-        remoteCard.addDashboardItem(privacy)
-        row("Ghi chú game cho LLM", notes)
-        addView(ScrollView(context).apply { addView(body) }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-        addDashboardItem(context.dashboardRow(
-            context.dashboardButton("Hủy", icon = context.getDrawable(R.drawable.ic_outline_close)?.apply { setTint(ScreenTheme.text) }, action = onClose),
-            context.dashboardButton("Lưu", ScreenTheme.primary,
-                icon = context.getDrawable(R.drawable.ic_outline_check)?.apply { setTint(ScreenTheme.textOn(ScreenTheme.primary)) }) { onSave(edit()) },
-        ))
+        add(note("Bộ dịch trực tuyến cần khóa của bạn. Lưu khóa xong, chọn “Trực tuyến” ở nhóm Bộ dịch."), "xs")
+        add(context.field("Nhà cung cấp", provider), "l")
+        add(context.field("Khóa API / token", key))
+        add(deleteButton, "s")
+        add(context.field("Tên model", model, modelChips))
+        add(urlRow)
+        add(context.field("Giới hạn mỗi ngày", limit, used))
+        add(privacy)
+        add(message, "s")
+        add(context.saveRow(::save) { undo() }, "m")
+        limit.setText(v.dailyLimit.toString())
         pick(v.engine.takeIf { it in NAMES } ?: NAMES.keys.first())
     }
 
-    private fun chooseProvider() {
-        PopupMenu(context, provider).apply {
-            NAMES.forEach { (id, label) ->
-                menu.add(label).setOnMenuItemClickListener { pick(id); true }
-            }
-            show()
-        }
-    }
-
+    /** Show what [id] has, typed or saved. */
     private fun pick(id: String) {
         if (engine == id) return
         if (engine in NAMES) drafts[engine] = draft()
         engine = id
-        val draft = drafts[id]
+        fill(drafts[id])
+    }
+
+    private fun fill(draft: Draft?) {
         key.setText(draft?.key.orEmpty())
-        deleteKey = draft?.deleteKey ?: false
-        model.setText(draft?.model ?: savedModel(id))
-        val suggested = dev.screentrans.core.llm.SUGGESTED_MODELS[id].orEmpty()
-        modelChips.removeAllViews()
-        suggested.forEach { name -> modelChips.addView(suggestion(name) { model.setText(name) }) }
+        model.setText(draft?.model ?: savedModel(engine))
         url.setText(draft?.url ?: v.kaggleUrl)
+        modelChips.removeAllViews()
+        for (name in SUGGESTED_MODELS[engine].orEmpty()) modelChips.addView(suggestion(name))
+        message.say("")
         show()
     }
 
-    private fun draft() = Draft(key.text.toString(), deleteKey, model.text.toString(), url.text.toString())
+    private fun suggestion(name: String): View = context.button(name) { model.setText(name) }.apply { textSize = 12f }
+
+    private fun draft() = Draft(key.text.toString(), model.text.toString(), url.text.toString())
 
     private fun savedModel(id: String): String = v.models[id] ?: DEFAULT_MODELS[id] ?: ""
 
-    override fun unsaved(): Boolean {
-        val typed = drafts + (engine to draft())
-        return limit.text.toString() != v.dailyLimit.toString() || notes.text.toString().trim() != v.notes.trim() ||
-            typed.any { (id, d) ->
-                d.key.isNotBlank() || d.deleteKey || d.model.trim() != savedModel(id).trim() || d.url.trim() != v.kaggleUrl.trim()
-            }
-    }
+    private fun typedIn(id: String, d: Draft) =
+        d.key.isNotBlank() || d.model.trim() != savedModel(id).trim() || (id == "kaggle" && d.url.trim() != v.kaggleUrl.trim())
+
+    private fun limitTyped() = limit.text.toString() != v.dailyLimit.toString()
+
+    override fun unsaved(): Boolean = limitTyped() || (drafts + (engine to draft())).any { (id, d) -> typedIn(id, d) }
 
     private fun show() {
         val name = NAMES.getValue(engine)
-        provider.text = name
-        provider.contentDescription = "Chọn nhà cung cấp. $name"
-        urlRow?.visibility = if (engine == "kaggle") VISIBLE else GONE
-        val saved = engine in v.savedKeys && !deleteKey
-        key.hint = if (saved) "•••• (đã lưu — nhập để thay)" else "Dán key / token vào đây"
-        deleteButton.isEnabled = saved
-        deleteButton.alpha = if (saved) 1f else 0.4f
-        privacy.text = "Khi game dùng $name, chữ trong game được gửi tới $name để dịch (tính phí theo tài khoản của bạn). " +
-            "Lỗi / hết hạn mức → dùng model trên máy."
+        provider.show(NAMES.toList(), engine)
+        urlRow.visibility = if (engine == "kaggle") VISIBLE else GONE
+        val saved = engine in v.savedKeys
+        key.hint = if (saved) "Đã lưu, nhập để thay" else "Dán khóa vào đây"
+        deleteButton.visibility = if (saved) VISIBLE else GONE
+        used.text = "Đã dùng hôm nay: ${"%,d".format(v.usedToday)} ký tự"
+        privacy.text = "Chữ trong game sẽ được gửi tới $name để dịch (tính phí theo tài khoản của bạn). " +
+            "Lỗi hoặc hết hạn mức thì tự dùng model trên máy."
     }
 
-    private fun edit() = LlmEdit(
-        engine = engine,
-        key = key.text.toString().takeIf { it.isNotBlank() },
-        deleteKey = deleteKey,
-        model = model.text.toString().trim(),
-        kaggleUrl = url.text.toString().trim(),
-        dailyLimit = limit.text.toString().toIntOrNull()?.coerceAtLeast(1000) ?: v.dailyLimit,
-        notes = notes.text.toString().trim(),
-    )
-
-    private fun field(hint: String, type: Int) = EditText(context).apply {
-        this.hint = hint
-        setHintTextColor(ScreenTheme.muted)
-        setTextColor(ScreenTheme.text)
-        inputType = type
+    private fun save() {
+        val result = onSave(LlmEdit(
+            engine = engine,
+            key = key.text.toString().takeIf { it.isNotBlank() },
+            model = model.text.toString().trim(),
+            kaggleUrl = url.text.toString().trim(),
+            dailyLimit = limit.text.toString().toIntOrNull()?.coerceAtLeast(1000) ?: v.dailyLimit,
+        ))
+        v = result.values
+        if (result.error.isEmpty()) {
+            drafts.remove(engine)
+            limit.setText(v.dailyLimit.toString())
+            fill(null)
+            val others = drafts.filter { (id, d) -> typedIn(id, d) }.keys.joinToString { NAMES.getValue(it) }
+            message.say(if (others.isEmpty()) "Đã lưu." else "Đã lưu. Chưa lưu: $others.", ScreenTheme.successText)
+        } else {
+            show()
+            message.say(result.error, ScreenTheme.error)
+        }
     }
 
-    private fun suggestion(label: String, action: () -> Unit) = TextView(context).apply {
-        text = label
-        textSize = 12f
-        setTextColor(ScreenTheme.text)
-        gravity = Gravity.CENTER
-        minHeight = context.dp(48)
-        minWidth = context.dp(48)
-        setPadding(context.dp(12), context.dp(4), context.dp(12), context.dp(4))
-        background = GradientDrawable().apply { setColor(ScreenTheme.elevated); cornerRadius = context.dp(6).toFloat() }
-        setOnClickListener { action() }
+    private fun deleteKey() {
+        v = onDeleteKey(engine)
+        show()
+        if (engine in v.savedKeys) message.say("Không xóa được khóa. Hãy thử lại.", ScreenTheme.error)
+        else message.say("Đã xóa khóa.", ScreenTheme.successText)
     }
 
-    private fun caption(t: String) = TextView(context).apply {
-        text = t; textSize = 12f; setTextColor(ScreenTheme.muted); setPadding(0, context.dp(8), 0, context.dp(2))
+    private fun undo() {
+        drafts.clear()
+        limit.setText(v.dailyLimit.toString())
+        fill(null)
     }
 
+    override fun typed(): Any? = if (unsaved()) Typed(engine, drafts + (engine to draft()), limit.text.toString()) else null
+
+    override fun typeAgain(before: Any) {
+        if (before !is Typed) return
+        drafts.clear()
+        drafts += before.drafts
+        engine = before.engine
+        limit.setText(before.limit)
+        fill(drafts[engine])
+    }
 }

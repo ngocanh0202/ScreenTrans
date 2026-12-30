@@ -55,13 +55,17 @@ w, h = struct.unpack("<2I", data[:8])
 print(hashlib.sha256(data[len(data) - w * 4 * (h - h // 10):]).hexdigest())
 '
 }
-# the lower part of the page in $1.png, as $1-down.png
+# scroll until $1 is on the screen: with large text or in landscape much of a page is further down
+reach() {
+  local i; for i in 1 2 3 4 5 6; do [ -n "$(spot "$1")" ] && return; down || return; done
+}
+# the lower part of the page in $1.png, as $1-down.png; $2: the page may be short enough to need none
 lower() {
   local before; before=$(pixels)
   if down; then
     shot "$1-down"
     if [ "$before" = "$(pixels)" ]; then echo "$1: did not scroll" >> "$OUT/missing.txt"; fi
-  else
+  elif [ -z "${2:-}" ]; then
     echo "$1: nothing to scroll" >> "$OUT/missing.txt"
   fi
 }
@@ -72,8 +76,11 @@ tour() {  # $1: prefix of the names
     tap "$tab" "$1" && shot "$1-$tab"
   done
   for group in "Bộ dịch" "Hiển thị" "Nhận diện chữ" "Khóa API" "Model" "Phụ đề" "Dữ liệu" "Cập nhật"; do
-    tap "Cài đặt" "$1"
-    if tap "$group" "$1"; then shot "$1-Cài đặt-$group"; lower "$1-Cài đặt-$group"; back; fi
+    tap "Cài đặt" "$1"; reach "$group"
+    if tap "$group" "$1"; then
+      see "Quay lại" "$1-Cài đặt-$group"
+      shot "$1-Cài đặt-$group"; lower "$1-Cài đặt-$group" short; back
+    fi
   done
   adb shell am force-stop "$APP"
 }
@@ -130,10 +137,6 @@ type_in() { tap "$1" "$3" && adb shell input text "$2" && sleep 2; }
 hide_keyboard() {  # Back closes only the keyboard while it is open
   adb shell dumpsys input_method | grep -q "mInputShown=true" && back
 }
-# scroll until $1 is on the screen: with large text or in landscape the list begins under the fields
-reach() {
-  local i; for i in 1 2 3 4; do [ -n "$(spot "$1")" ] && return; down || return; done
-}
 open_history() {  # of the game with sentences: long_name has made another one the current game
   start; tap "Lịch sử" "$1" && tap "Game. Đang chọn" "$1" && tap "com.example.lantern" "$1"
 }
@@ -159,6 +162,33 @@ tour_history() {  # $1: prefix of the names
   adb shell am force-stop "$APP"
 }
 tour_history phone
+
+# the terms of a game that has none yet: the empty page, a row that is not saved through a rotation, then saved
+start; tap "Thuật ngữ" terms; shot terms-empty; see "Game này chưa có thuật ngữ." terms-empty
+if tap "Thêm" terms; then
+  adb shell input text Lanternkeeper; sleep 2; hide_keyboard; shot terms-typed
+  adb shell settings put system accelerometer_rotation 0
+  adb shell settings put system user_rotation 1; sleep 3; shot terms-turned
+  adb shell settings put system user_rotation 0; sleep 3; shot terms-turned-back
+  see Lanternkeeper terms-turned-back
+  hide_keyboard; reach "Lưu"; tap "Lưu" terms; reach "Đã lưu."; shot terms-saved; see "Đã lưu." terms-saved
+fi
+adb shell am force-stop "$APP"
+
+open_data() { start; tap "Cài đặt" "$1"; reach "Dữ liệu"; tap "Dữ liệu" "$1"; }
+# each question of the data page, answered with no
+tour_questions() {  # $1: prefix of the names
+  open_data "$1-data"; reach "Xóa lịch sử của game này"
+  if tap "Xóa lịch sử của game này" "$1-data"; then
+    shot "$1-data-question"; see "Không lấy lại được." "$1-data-question"; tap_dialog "Không xóa" "$1-data-question"
+  fi
+  reach "Khôi phục từ bản sao lưu"
+  if tap "Khôi phục từ bản sao lưu" "$1-data"; then
+    shot "$1-restore-question"; see "Bị thay bằng bản trong file" "$1-restore-question"; tap_dialog "Hủy" "$1-restore-question"
+  fi
+  adb shell am force-stop "$APP"
+}
+tour_questions phone
 # Back with unsaved text asks; staying keeps the text
 open_sentence "Cây cầu sập rồi." unsaved
 if type_in "Cây cầu sập rồi." "+typed" unsaved; then
@@ -179,23 +209,32 @@ adb shell settings put system font_scale 2.0
 long_name large-text "✓ "
 tour large-text
 tour_history large-text
+tour_questions large-text
 adb shell settings put system font_scale 1.0
 
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 1; sleep 2
 tour landscape
 tour_history landscape
+tour_questions landscape
 # a tab and its child page survive a rotation
 adb shell settings put system user_rotation 0; sleep 1
-start; tap "Cài đặt" rotation; tap "Khóa API" rotation; shot rotation-before
-adb shell settings put system user_rotation 1; sleep 3; shot rotation-after
+start; tap "Cài đặt" rotation; tap "Hiển thị" rotation; shot rotation-before
+adb shell settings put system user_rotation 1; sleep 3; shot rotation-after; see "Kiểu bản dịch" rotation-after
 back; shot rotation-back-1; back; shot rotation-back-2
 adb shell settings put system user_rotation 0
 
 # Back: child page -> its tab -> Trang chính -> out of the app
-start; tap "Cài đặt" back; tap "Khóa API" back; back; shot back-1-settings; back; shot back-2-home
+start; tap "Cài đặt" back; tap "Hiển thị" back; back; shot back-1-settings; back; shot back-2-home
 adb shell dumpsys activity activities | grep -m1 -E "ResumedActivity" | grep -q "$APP" || { echo "::error::Back left the app too early"; early=1; }
 back
+
+# last, because nothing is left afterwards: all of the history is deleted
+open_data deleted; reach "Xóa lịch sử của mọi game"
+if tap "Xóa lịch sử của mọi game" deleted && tap_dialog "Xóa" deleted; then
+  shot deleted; see "Đã xóa lịch sử của mọi game." deleted; see "Chưa có lịch sử" deleted
+fi
+adb shell am force-stop "$APP"
 
 adb logcat -d -v brief AndroidRuntime:E '*:S' > "$OUT/crashes.txt"
 echo "Not found:"; cat "$OUT/missing.txt"

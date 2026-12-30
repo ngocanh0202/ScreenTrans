@@ -50,7 +50,6 @@ import dev.screentrans.core.ui.TranslateMode
 import dev.screentrans.ui.ControlPanel
 import dev.screentrans.ui.PanelTile
 import dev.screentrans.ui.CorrectView
-import dev.screentrans.ui.LlmPanel
 import dev.screentrans.ui.Bubble
 import dev.screentrans.ui.FullScreenLayer
 import dev.screentrans.ui.MenuPanel
@@ -99,6 +98,7 @@ class Controller(
 
     private val bubble = Bubble(context, onTap = ::showMenu, onMoved = { x, y -> prefs.bubbleX = x; prefs.bubbleY = y })
     private var menu: View? = null
+    private var menuPlace: ((View) -> WindowManager.LayoutParams)? = null  // null: the bubble's panel, which stays at the bubble
     private val cards = mutableListOf<ResultCard>()
     private var layer: FullScreenLayer? = null
     private var selector: View? = null
@@ -147,8 +147,9 @@ class Controller(
 
     fun onRotated() {
         if (!capturer.resize()) return  // night mode / font scale: same screen, keep Live and its translations
-        // focusable panels sized for the old orientation would hide their buttons and block the game
-        if (menu is LlmPanel || menu is ControlPanel) closeMenu()
+        // sized for the old orientation it would hide its buttons and block the game; what is typed there stays
+        val place = menuPlace
+        if (place == null) closeMenu() else menu?.let { overlays.update(it, place(it)) }
         correctView?.let { overlays.update(it, correctParams()) }  // what is typed there stays
         keepBubbleOnScreen()
         if (live.running) startLive()  // region pixels changed with the screen size
@@ -235,16 +236,18 @@ class Controller(
     private val screens = SettingsScreens(context, scope, object : SettingsHost {
         override fun present(panel: View, focusable: Boolean, page: String) {
             closeMenu()
-            val w = (capturer.width * 0.9f).toInt()
-            val h = (capturer.height * 0.85f).toInt()
-            overlays.add(panel, overlays.params(w, h, focusable = focusable).apply {
-                x = (capturer.width - w) / 2; y = (capturer.height - h) / 4
-            })
-            menu = panel
-            syncLivePause()
+            showPage(panel) {
+                val w = (capturer.width * 0.9f).toInt()
+                val h = (capturer.height * 0.85f).toInt()
+                overlays.params(w, h, focusable = focusable).apply {
+                    x = (capturer.width - w) / 2; y = (capturer.height - h) / 4
+                }
+            }
         }
 
         override fun dismiss() = closeMenu()
+
+        override val floating = true
 
         override fun gameId(): String = this@Controller.gameId()
 
@@ -347,16 +350,23 @@ class Controller(
             PanelTile(R.drawable.ic_outline_notes, "Nhật ký Live", ::saveLiveLog),
         ), onClose = ::closeMenu)
         // a fixed width: measured "unspecified" the rows were narrow, laid out on screen they stretched past the edge
-        val w = minOf(context.dp(460), (capturer.width * 0.9f).toInt())
-        panel.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
-        // at most 90% of the screen height: the sections scroll, the title and "Đóng" stay on screen
-        val h = minOf(panel.measuredHeight, (capturer.height * 0.9f).toInt())
-        val lp = overlays.params(w, h).apply {
-            x = ((capturer.width - w) / 2).coerceAtLeast(0)
-            y = ((capturer.height - h) / 2).coerceAtLeast(0)
+        showPage(panel) {
+            val w = minOf(context.dp(460), (capturer.width * 0.9f).toInt())
+            it.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+            // at most 90% of the screen height: the sections scroll, "Đóng" stays on screen
+            val h = minOf(it.measuredHeight, (capturer.height * 0.9f).toInt())
+            overlays.params(w, h).apply {
+                x = ((capturer.width - w) / 2).coerceAtLeast(0)
+                y = ((capturer.height - h) / 2).coerceAtLeast(0)
+            }
         }
-        overlays.add(panel, lp)
+    }
+
+    /** [place]: its size and position on the screen as it is held now. */
+    private fun showPage(panel: View, place: (View) -> WindowManager.LayoutParams) {
+        overlays.add(panel, place(panel))
         menu = panel
+        menuPlace = place
         syncLivePause()
     }
 
@@ -378,6 +388,7 @@ class Controller(
     private fun closeMenu() {
         overlays.remove(menu)
         menu = null
+        menuPlace = null
         syncLivePause()
         if (restartLiveOnClose) {
             restartLiveOnClose = false

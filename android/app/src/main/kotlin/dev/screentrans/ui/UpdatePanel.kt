@@ -2,79 +2,65 @@ package dev.screentrans.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
 import dev.screentrans.R
+import dev.screentrans.UpdateCenter
+import dev.screentrans.core.update.BuildInfo
 import dev.screentrans.core.update.UpdateFlow
 
-/** Download the verified APK and open the system installer. */
+/** "Cập nhật": this version, a newer one with its notes, its download, and Android's installer for it. */
 @SuppressLint("ViewConstructor")
 class UpdatePanel(
     context: Context,
-    private val onDownload: () -> Unit,
-    private val onInstall: () -> Unit,
-    private val onClose: () -> Unit,
-) : LinearLayout(context) {
-    private val accent = ScreenTheme.primary
-    private val list = LinearLayout(context).apply { orientation = VERTICAL }
+    build: BuildInfo,
+    onCheck: () -> Unit,
+    onDownload: () -> Unit,
+    onInstall: () -> Unit,
+    onClose: (() -> Unit)?,
+) : SettingsPage(context, "Cập nhật", onClose) {
+    private val canCheck = UpdateCenter.checks(build)
+    private val check = context.button("Kiểm tra cập nhật", R.drawable.ic_outline_refresh, onCheck)
+    private val message = MessageLine(context)
+    private val found = context.textLabel("", "section", bold = true)
+    private val notes = note("")
+    private val download = context.primaryButton("Tải cập nhật", R.drawable.ic_outline_download, onDownload)
+    private val install = context.primaryButton("Cập nhật (mở trình cài đặt)", R.drawable.ic_outline_update, onInstall)
+    private val error = MessageLine(context)
 
     init {
-        orientation = VERTICAL
-        background = ScreenTheme.panel(context)
-        val pad = context.dp(12)
-        setPadding(pad, pad, pad, pad)
-        addView(TextView(context).apply { text = "Cập nhật ScreenTrans"; textSize = 16f; setTextColor(ScreenTheme.text) })
-        addView(TextView(context).apply {
-            text = "Android sẽ hỏi xác nhận trước khi cài bản cập nhật."
-            textSize = 12f; setTextColor(ScreenTheme.muted); setPadding(0, context.dp(6), 0, context.dp(6))
-        })
-        addView(list)
-        addView(Button(context).apply {
-            text = "Đóng"; isAllCaps = false; setTextColor(ScreenTheme.text); setBackgroundColor(Color.TRANSPARENT)
-            setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_close), null, null, null)
-            compoundDrawablePadding = context.dp(4)
-            centerIconAndText()
-            setOnClickListener { onClose() }
-        })
+        add(context.textLabel("Phiên bản ${build.version}"), "s")
+        if (!canCheck) add(note("Bản này không phải bản phát hành nên không tự kiểm tra cập nhật."), "xs")
+        add(check)
+        add(message, "s")
+        add(found, "l")
+        add(notes, "s")
+        add(error, "s")
+        add(download)
+        add(install)
+        add(note("Android sẽ hỏi xác nhận trước khi cài bản cập nhật."), "s")
     }
 
-    fun render(flow: UpdateFlow) {
-        list.removeAllViews()
-        val info = flow.info ?: return
-        list.addView(TextView(context).apply {
-            text = when (flow.phase) {
-                "downloading" -> "Đang tải bản ${info.version}… ${flow.percent}%"
-                "ready" -> "Đã tải xong bản ${info.version}."
-                else -> "Có bản mới ${info.version}"
-            }
-            textSize = 14f; setTextColor(ScreenTheme.text); setPadding(0, context.dp(4), 0, context.dp(4))
+    fun render(flow: UpdateFlow, checking: UpdateCenter.Check) {
+        val info = flow.info
+        check.visibility = if (canCheck && flow.phase in listOf("idle", "available")) VISIBLE else GONE
+        check.enable(checking != UpdateCenter.Check.RUNNING)
+        message.say(when {
+            checking == UpdateCenter.Check.RUNNING -> "Đang kiểm tra…"
+            checking == UpdateCenter.Check.NOTHING && info == null ->
+                "Không thấy bản mới hơn. Nếu máy đang mất mạng, hãy thử lại sau."
+            else -> ""
         })
-        when (flow.phase) {
-            "available" -> list.addView(action("Tải cập nhật", R.drawable.ic_outline_download) { onDownload() })
-            "ready" -> list.addView(action("Cập nhật (mở trình cài đặt)", R.drawable.ic_outline_update) { onInstall() })
+        val text = when {
+            info == null -> ""
+            flow.phase == "downloading" -> "Đang tải bản ${info.version}… ${flow.percent}%"
+            flow.phase == "ready" -> "Đã tải xong bản ${info.version}."
+            else -> "Có bản mới ${info.version}"
         }
-        flow.error?.let {
-            list.addView(TextView(context).apply {
-                text = "Lỗi: $it"; textSize = 12f; setTextColor(ScreenTheme.error)
-            })
+        if (found.text.toString() != text) found.text = text
+        notes.text = info?.notes?.trim().orEmpty()
+        for ((view, shown) in listOf(found to (info != null), notes to !info?.notes.isNullOrBlank(),
+            download to (info != null && flow.phase == "available"), install to flow.canInstall)) {
+            view.visibility = if (shown) VISIBLE else GONE
         }
-    }
-
-    private fun action(label: String, icon: Int? = null, run: () -> Unit) = TextView(context).apply {
-        text = label
-        textSize = 13f
-        setTextColor(ScreenTheme.onPrimary)
-        setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
-        centerIconAndText()
-        if (icon != null) {
-            setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(icon)?.apply { setTint(ScreenTheme.onPrimary) }, null, null, null)
-            compoundDrawablePadding = context.dp(4)
-        }
-        background = GradientDrawable().apply { setColor(accent); cornerRadius = context.dp(7).toFloat() }
-        layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { setMargins(0, context.dp(6), 0, context.dp(4)) }
-        setOnClickListener { run() }
+        error.say(flow.error?.let { "Lỗi: $it" }.orEmpty(), ScreenTheme.error)
     }
 }

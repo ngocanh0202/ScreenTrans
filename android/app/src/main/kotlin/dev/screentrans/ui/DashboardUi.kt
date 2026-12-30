@@ -52,6 +52,7 @@ internal fun Context.dashboardButton(label: String, fill: Int = ScreenTheme.elev
         stateListAnimator = null
         setPadding(context.dp(10), context.dp(6), context.dp(10), context.dp(6))
         if (icon != null) setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
+        compoundDrawablePadding = context.space("s")
         centerIconAndText()
         paintDashboardButton(fill)
         setOnClickListener { action() }
@@ -91,26 +92,6 @@ internal fun Button.paintDashboardButton(fill: Int) {
     val ripple = if (fill == ScreenTheme.primary) ScreenTheme.translucent(ScreenTheme.page, 38) else ScreenTheme.glow
     background = RippleDrawable(ColorStateList.valueOf(ripple), shape, null)
     setTextColor(ScreenTheme.textOn(fill))
-}
-
-internal fun Button.markDashboardChoice(selected: Boolean) {
-    if (isSelected == selected) return
-    isSelected = selected
-    paintDashboardButton(if (selected) ScreenTheme.primary else ScreenTheme.elevated)
-    // The glyph follows the label: dark on the accent fill, accent-coloured again when idle.
-    // mutate() keeps the tint local to this button (drawables share their constant state).
-    val icon = compoundDrawables[0]?.mutate() ?: return
-    icon.setTint(if (selected) ScreenTheme.onPrimary else ScreenTheme.primary)
-    setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
-}
-
-internal fun LinearLayout.addDashboardCard(title: String): LinearLayout = LinearLayout(context).also { card ->
-    card.orientation = LinearLayout.VERTICAL
-    card.background = ScreenTheme.panel(context)
-    val padding = context.dp(12)
-    card.setPadding(padding, padding, padding, padding)
-    card.addView(context.dashboardLabel(title, 15f, bold = true))
-    addDashboardItem(card, 10)
 }
 
 internal fun LinearLayout.addDashboardItem(view: View, gap: Int = 7) {

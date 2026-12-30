@@ -38,15 +38,17 @@ import dev.screentrans.core.ui.historyGame
 import dev.screentrans.core.ui.sameSentence
 import dev.screentrans.profile.GameDetector
 import dev.screentrans.ui.BottomNav
+import dev.screentrans.ui.GroupList
 import dev.screentrans.ui.HistoryEditView
 import dev.screentrans.ui.HistoryView
 import dev.screentrans.ui.HomeView
-import dev.screentrans.ui.PanelTile
+import dev.screentrans.ui.KeepsTyped
 import dev.screentrans.ui.Prefs
 import dev.screentrans.ui.ScreenTheme
-import dev.screentrans.ui.SettingsPanel
+import dev.screentrans.ui.ShowsSettings
 import dev.screentrans.ui.TypedPage
 import dev.screentrans.ui.UpdateDialog
+import dev.screentrans.ui.UpdatePanel
 import dev.screentrans.ui.bottomNav
 import dev.screentrans.ui.button
 import dev.screentrans.ui.dp
@@ -76,6 +78,7 @@ class MainActivity : Activity() {
     /** One at a time, the newest last: what the page shows comes from files and is read off the main thread. */
     private val loads = LatestOnly<Unit>(scope, 0, SystemClock::uptimeMillis) { load() }
     private var watching: Job? = null  // only while the app's screen is shown
+    private var watchingUpdate: Job? = null
     private var actionAfterBackground: Pair<DashboardAction, String>? = null  // with the game the page showed
     private var updateDialog: Dialog? = null
     private var updateAskedVersion: String? = null
@@ -91,6 +94,8 @@ class MainActivity : Activity() {
             override fun close() = leave(listOf(frontPage()), ::goBack)
 
             override fun gameId(): String = homeGame()
+
+            override val floating = false
 
             override fun changed(change: SettingsChange) {
                 CaptureService.settingsChanged(change)
@@ -132,19 +137,22 @@ class MainActivity : Activity() {
         }
         root.requestApplyInsets()
         val shown = savedInstanceState?.getStringArrayList(PAGES).orEmpty()
+        val typedBefore = lastNonConfigurationInstance as? Map<*, *>  // null after a restart: it was only in memory
+        fun typeAgain(name: String, page: View?) = typedBefore?.get(name)?.let { (page as? KeepsTyped)?.typeAgain(it) }
         selectTab(shown.firstOrNull() ?: PageStack.HOME)
+        typeAgain(stack.tab, tabView)
         savedInstanceState?.getBundle(HISTORY)?.let { (tabView as? HistoryView)?.restore(it) }
         for (page in shown.drop(1)) {
             val typed = savedInstanceState?.getBundle(SENTENCE)
-            if (page != SENTENCE) screens.open(page)
+            if (page != SENTENCE) {
+                screens.open(page)
+                typeAgain(page, children[page])
+            }
             else if (typed != null) HistoryEditView.entryOf(typed)?.let { openSentence(it, typed) }
         }
         AppBackup.runner(this).cleanUp()
         screens.prefetchModels()  // the translator list shows the published models too
-        UpdateCenter.maybeCheck(this, scope) {
-            refresh()
-            content.post { maybeAskUpdate() }
-        }
+        UpdateCenter.maybeCheck(this)
     }
 
     private fun buildHome() = HomeView(this, screens.newBadge(), screens.newPicker(), object : HomeView.Actions {
@@ -186,7 +194,6 @@ class MainActivity : Activity() {
             }
         }
         openPage(SENTENCE, view)
-        refresh()
         scope.launch {
             val (common, known) = screens.termHints(entry.game)
             view.show(withContext(Dispatchers.IO) { screens.name(entry.game) }, common, known)
@@ -196,14 +203,8 @@ class MainActivity : Activity() {
     /** The page of a tab, made anew each time the tab is chosen: what it shows may have changed meanwhile. */
     private fun tabPage(tab: String): View = when (tab) {
         "history" -> buildHistory()
-        "terms" -> screens.termsPanel(
-            onSaved = {
-                Toast.makeText(this, "Đã lưu thuật ngữ.", Toast.LENGTH_SHORT).show()
-                selectTab(tab)
-            },
-            onClose = { selectTab(tab) },  // "Hủy": back to the saved terms
-        )
-        "settings" -> screens.settingsPanel(listOf(PanelTile(R.drawable.ic_outline_notes, "Phụ đề", screens::showSubtitles)), onClose = null)
+        "terms" -> screens.termsPage(onReadAgain = { selectTab(tab) })
+        "settings" -> screens.groupList()
         else -> home
     }
 
@@ -218,6 +219,7 @@ class MainActivity : Activity() {
         stack.push(name)
         children[name] = panel
         renderPage()
+        refresh()
     }
 
     /** What the Back button does while stack.canGoBack. */
@@ -297,6 +299,10 @@ class MainActivity : Activity() {
         if (stack.canGoBack) leave(listOf(frontPage()), ::goBack) else super.onBackPressed()
     }
 
+    /** For the Activity that takes the place of this one when the screen is turned; see [KeepsTyped]. */
+    override fun onRetainNonConfigurationInstance(): Any = (children + (stack.tab to tabView))
+        .mapNotNull { (name, page) -> (page as? KeepsTyped)?.typed()?.let { name to it } }.toMap()
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putStringArrayList(PAGES, ArrayList(listOf(stack.tab) + stack.pages))
         (tabView as? HistoryView)?.let { outState.putBundle(HISTORY, it.state()) }
@@ -323,6 +329,12 @@ class MainActivity : Activity() {
             merge(CaptureService.running, CaptureService.liveRunning, CaptureService.inUse, CaptureService.engineState,
                 CaptureService.lastCapture, AppBackup.runner(this@MainActivity).state).collect { refresh() }
         }
+        watchingUpdate = scope.launch {
+            UpdateCenter.changes.collect {
+                if (frontPage() is GroupList) refresh()
+                maybeAskUpdate()
+            }
+        }
     }
 
     override fun onStop() {
@@ -330,6 +342,7 @@ class MainActivity : Activity() {
         OwnScreen.stopped()
         watching?.cancel()
         watching = null
+        watchingUpdate?.cancel()
         home.preview.show(null)  // nobody would tell it that the capture ended; onStart shows the picture again
         actionAfterBackground?.let { (action, game) -> CaptureService.runDashboard(action, game) }
         actionAfterBackground = null
@@ -360,6 +373,7 @@ class MainActivity : Activity() {
         if (flow.phase != "available" || isFinishing || isDestroyed) return
         if (prefs.deferredReleaseVersion == info.version || updateAskedVersion == info.version || updateDialog?.isShowing == true) return
         updateAskedVersion = info.version
+        if (frontPage() is UpdatePanel) return  // it says so itself
         updateDialog = Dialog(this).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)
             setContentView(UpdateDialog(this@MainActivity, info.version,
@@ -411,9 +425,9 @@ class MainActivity : Activity() {
         if (watching == null) return
         if (page is HistoryView) return loadHistory(page)
         if (page is HistoryEditView) return loadSentence(page)
-        if (page !== home && page !is SettingsPanel) return
+        if (page !== home && page !is ShowsSettings) return
         withContext(AppHistory.dispatcher) {}  // what was translated last is in the history, and its game is known
-        val (id, view) = withContext(Dispatchers.IO) { homeGame().let { it to screens.read(it) } }
+        val (id, view) = withContext(Dispatchers.IO) { homeGame().let { it to screens.read(it, summary = page is GroupList) } }
         var next = homeState.copy(game = view.values.game, gameId = id, screenScope = view.values.screenScope,
             needsRegion = view.needsRegion, readable = view.values.readable, dim = view.values.dim,
             textScale = view.values.textScale, ocr = view.ocr)
@@ -433,7 +447,7 @@ class MainActivity : Activity() {
         homeState = next.copy(step = homeState.step, notificationsOk = homeState.notificationsOk, running = homeState.running,
             live = homeState.live, engine = homeState.engine)
         screens.renderTranslator(view.translator)
-        if (page is SettingsPanel) return page.render(view.values)
+        if (page is ShowsSettings) return page.show(view)
         showPicture()
         home.render(homeState)
     }

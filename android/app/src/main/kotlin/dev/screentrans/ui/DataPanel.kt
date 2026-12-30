@@ -2,92 +2,103 @@ package dev.screentrans.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
-import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
 import dev.screentrans.R
+import dev.screentrans.core.subtitles.SubtitleHub
 
-/**
- * "📊 Dữ liệu" (Phase 6): the on-device training-data switch (default off) and the two JSONL files
- * (translations / corrections), shared by hand so the user can fine-tune on PC / Kaggle.
- * [render] gets the switch state and each file's size in bytes (-1: not recorded yet).
- */
+/** What "Dữ liệu" shows. */
+data class DataState(
+    val saveHistory: Boolean,
+    val savePairs: Boolean,
+    /** (id, name) of each game that has a history. */
+    val games: List<Pair<String, String>>,
+    /** Which of them "Xóa lịch sử của game này" means; "": none. */
+    val game: String,
+    /** What came of the last deletion, "" when none; [undeleted]: a file could not be deleted yet. */
+    val historyMessage: String,
+    val undeleted: Boolean,
+    /** The history is being deleted, or a backup or a restore runs: nothing else may start. */
+    val busy: Boolean,
+    val backupMessage: String,
+    /** Each data file with its size in bytes, -1: not recorded yet. */
+    val files: List<Pair<String, Long>>,
+)
+
+/** "Dữ liệu": what the app keeps on this phone: the history, the data for training a model, and the backup of all of it. */
 @SuppressLint("ViewConstructor")
-class DataPanel(
-    context: Context,
-    private val onToggle: () -> Unit,
-    private val onShare: (String) -> Unit,
-    private val onBackup: () -> Unit,
-    private val onRestore: () -> Unit,
-    private val onClose: () -> Unit,
-) : LinearLayout(context) {
-    private val accent = ScreenTheme.primary
-    private val list = LinearLayout(context).apply { orientation = VERTICAL }
+class DataPanel(context: Context, private val actions: Actions, onClose: (() -> Unit)?) : SettingsPage(context, "Dữ liệu", onClose) {
+    interface Actions {
+        fun saveHistory(on: Boolean)
+        fun chooseGame(id: String)
+        /** Null: of all games. Not asked yet. */
+        fun clearHistory(game: Pair<String, String>?)
+        fun deleteAgain()
+        fun savePairs(on: Boolean)
+        fun share(name: String)
+        fun backup()
+        fun restore()
+    }
+
+    private var state: DataState? = null
+    private val history = SwitchRow(context, "Lưu lịch sử", "Câu đã dịch nằm trên máy này và không gửi đi đâu. Khi tắt, câu mới " +
+        "chỉ giữ đến lúc thoát app; lịch sử cũ còn đến khi bạn xóa.") { actions.saveHistory(it) }
+    private val game = ChoiceButton(context, "Game") { actions.chooseGame(it) }
+    private val gameRow = context.field("Game", game)
+    private val clearOne = context.button("Xóa lịch sử của game này", R.drawable.ic_outline_delete) {
+        state?.let { s -> s.games.firstOrNull { it.first == s.game }?.let(actions::clearHistory) }
+    }
+    private val clearAll = context.button("Xóa lịch sử của mọi game", R.drawable.ic_outline_delete) { actions.clearHistory(null) }
+    private val none = note("Chưa có lịch sử")
+    private val historyMessage = MessageLine(context)
+    private val again = context.button("Thử xóa lại", R.drawable.ic_outline_refresh) { actions.deleteAgain() }
+    private val pairs = SwitchRow(context, "Ghi dữ liệu dịch", "Ghi câu gốc, bản dịch và lỗi bạn sửa để cải tiến model. File nằm " +
+        "trên máy này, không gửi đi đâu; bạn tự chia sẻ khi muốn.") { actions.savePairs(it) }
+    private val files = LinearLayout(context).apply { orientation = VERTICAL }
+    private val backup = context.button("Sao lưu dữ liệu…", R.drawable.ic_outline_backup) { actions.backup() }
+    private val restore = context.button("Khôi phục từ bản sao lưu…", R.drawable.ic_outline_restore) { actions.restore() }
+    private val backupMessage = MessageLine(context)
 
     init {
-        orientation = VERTICAL
-        background = ScreenTheme.panel(context)
-        val pad = context.dp(12)
-        setPadding(pad, pad, pad, pad)
-        addView(TextView(context).apply { text = "Dữ liệu cải tiến model"; textSize = 16f; setTextColor(ScreenTheme.text) })
-        addView(TextView(context).apply {
-            text = "Ghi cặp câu gốc – bản dịch và các lỗi bạn sửa để fine-tune model sau. " +
-                "File nằm trong bộ nhớ riêng của app, không gửi đi đâu; bạn tự chia sẻ khi muốn."
-            textSize = 12f; setTextColor(ScreenTheme.muted); setPadding(0, context.dp(6), 0, context.dp(6))
-        })
-        addView(ScrollView(context).apply { addView(list) }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-        addView(Button(context).apply {
-            text = "Đóng"; isAllCaps = false; setTextColor(ScreenTheme.text); setBackgroundColor(Color.TRANSPARENT)
-            setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_close), null, null, null)
-            compoundDrawablePadding = context.dp(4)
-            centerIconAndText()
-            setOnClickListener { onClose() }
-        })
+        add(history)
+        section("Xóa lịch sử")
+        add(none, "xs")
+        add(gameRow)
+        add(clearOne, "s")
+        add(clearAll, "s")
+        add(historyMessage, "s")
+        add(again, "s")
+        section("Dữ liệu dịch")
+        add(pairs, "s")
+        add(files, null)
+        section("Sao lưu")
+        add(note("Gồm thiết lập, thuật ngữ, lịch sử và dữ liệu dịch. Không gồm khóa API, model và phụ đề."), "xs")
+        add(backup, "s")
+        add(restore, "s")
+        add(backupMessage, "s")
     }
 
-    fun render(enabled: Boolean, files: List<Pair<String, Long>>, message: String? = null) {
-        list.removeAllViews()
-        list.addView(action(if (enabled) "Tắt ghi dữ liệu (đang ghi)" else "Bật ghi dữ liệu (mặc định tắt)", true,
-            if (enabled) R.drawable.ic_outline_stop else R.drawable.ic_outline_data) { onToggle() })
-        list.addView(action("Sao lưu dữ liệu…", true, R.drawable.ic_outline_backup) { onBackup() })
-        list.addView(action("Khôi phục từ bản sao lưu…", true, R.drawable.ic_outline_restore) { onRestore() })
-        if (message != null) list.addView(TextView(context).apply {
-            text = message; textSize = 12f; setTextColor(ScreenTheme.muted); setPadding(0, context.dp(4), 0, context.dp(4))
-        })
-        for ((name, size) in files) {
-            list.addView(LinearLayout(context).apply {
-                orientation = VERTICAL
-                background = GradientDrawable().apply { setColor(ScreenTheme.elevated); cornerRadius = context.dp(9).toFloat() }
-                setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
-                addView(TextView(context).apply {
-                    text = name; textSize = 14f; setTextColor(ScreenTheme.text)
-                })
-                addView(TextView(context).apply {
-                    text = if (size < 0) "Chưa có dữ liệu" else "${"%,d".format(size)} bytes"
-                    textSize = 12f; setTextColor(ScreenTheme.muted)
-                })
-                if (size >= 0) addView(action("Chia sẻ $name", true, R.drawable.ic_outline_share) { onShare(name) })
-            }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { setMargins(0, context.dp(4), 0, context.dp(4)) })
-        }
+    fun render(now: DataState) {
+        history.show(now.saveHistory)
+        pairs.show(now.savePairs)
+        val any = now.games.isNotEmpty()
+        none.visibility = if (any) GONE else VISIBLE
+        for (view in listOf(gameRow, clearOne, clearAll)) view.visibility = if (any) VISIBLE else GONE
+        game.show(now.games, now.game)
+        for (view in listOf(game, clearOne, clearAll, again, backup, restore)) view.enable(!now.busy)
+        historyMessage.say(now.historyMessage, if (now.undeleted) ScreenTheme.error else ScreenTheme.text)
+        again.visibility = if (now.undeleted) VISIBLE else GONE
+        backupMessage.say(now.backupMessage)
+        if (now.files != state?.files) showFiles(now.files)
+        state = now
     }
 
-    private fun action(label: String, enabled: Boolean, icon: Int? = null, run: () -> Unit) = TextView(context).apply {
-        text = label
-        textSize = 13f
-        setTextColor(ScreenTheme.onPrimary)
-        setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
-        centerIconAndText()
-        if (icon != null) {
-            setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(icon)?.apply { setTint(ScreenTheme.onPrimary) }, null, null, null)
-            compoundDrawablePadding = context.dp(4)
+    private fun showFiles(all: List<Pair<String, Long>>) {
+        files.removeAllViews()
+        for ((name, size) in all) {
+            files.addDashboardItem(context.textLabel(name), 12)
+            files.addDashboardItem(note(if (size < 0) "Chưa có dữ liệu" else SubtitleHub.sizeText(size)), 0)
+            if (size >= 0) files.addDashboardItem(context.button("Chia sẻ", R.drawable.ic_outline_share) { actions.share(name) }
+                .apply { contentDescription = "Chia sẻ $name" }, 8)
         }
-        background = GradientDrawable().apply { setColor(accent); cornerRadius = context.dp(7).toFloat() }
-        isEnabled = enabled
-        alpha = if (enabled) 1f else 0.4f
-        layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { setMargins(0, context.dp(6), 0, context.dp(4)) }
-        setOnClickListener { if (isEnabled) run() }
     }
 }
