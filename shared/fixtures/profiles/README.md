@@ -18,8 +18,8 @@ Luật đọc (`windows/app/profiles.py` là chuẩn, Kotlin `Profile.parse` pas
 Hồ sơ trong bộ nhớ chỉ có **một** bộ dịch: `(provider, model)`, dùng cho cả Dịch một lần và Live. `model` rỗng nghĩa là
 model mặc định của bộ dịch đó. OCR vẫn có hai trường riêng cho hai chế độ (`one_shot_ocr`, `live_ocr`).
 
-Tên bộ dịch hợp lệ: `local`, `gemini`, `openai`, `claude`, `kaggle` (Custom server), `firefox`, `google`, `hy-mt`.
-**Ngoại tuyến**: `local`, `firefox`, `hy-mt`. **Trực tuyến**: mọi tên còn lại, kể cả `kaggle` dù địa chỉ server nằm trong
+Tên bộ dịch hợp lệ: `local`, `gemini`, `openai`, `claude`, `kaggle` (Custom server), `firefox`, `google`, `hy-mt`, `hy-mt3`.
+**Ngoại tuyến**: `local`, `firefox`, `hy-mt`, `hy-mt3`. **Trực tuyến**: mọi tên còn lại, kể cả `kaggle` dù địa chỉ server nằm trong
 mạng nhà.
 
 Đọc, theo đúng thứ tự:

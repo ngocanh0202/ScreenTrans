@@ -52,7 +52,7 @@ class TranslatorSetupTest {
     @Test
     fun `each side of the switch leads back to its last choice`() {
         val use = assertIs<TranslatorChoice.Use>(setup.choose("local" to "opus-ja", gemini))
-        assertEquals(mapOf(OFFLINE to ("local" to "opus-ja"), ONLINE to gemini), use.last)
+        assertEquals(mapOf(OFFLINE to ("local" to "opus-ja"), ONLINE to gemini, LastTranslators.MARIAN to ("local" to "opus-ja")), use.last)
         val s = setup.copy(last = LastTranslators.parse(LastTranslators.dump(use.last)))
         assertEquals("local" to "opus-ja", picker(s, gemini).targets[OFFLINE])
         assertEquals("gemini" to "gemini-2.5-flash", picker(s, "local" to "opus-ja").targets[ONLINE])
@@ -83,6 +83,31 @@ class TranslatorSetupTest {
         assertEquals("opus-ja", setup.copy(last = mapOf(OFFLINE to ("local" to "opus-ja"))).fallbackModel)
         assertEquals("opus-vi", setup.copy(last = mapOf(OFFLINE to ("local" to "opus-ko"))).fallbackModel)
         assertEquals("opus-vi", setup.copy(last = mapOf(OFFLINE to ("hy-mt" to ""))).fallbackModel)
+    }
+
+    @Test
+    fun `the stand-in survives another offline translator`() {
+        val hyMt = setup.copy(helpers = mapOf("hy-mt3" to ""))
+        val first = assertIs<TranslatorChoice.Use>(hyMt.choose("local" to "opus-ja", "hy-mt3" to ""))
+        assertEquals(mapOf(OFFLINE to ("hy-mt3" to ""), "local" to ("local" to "opus-ja")), first.last)
+        assertEquals("opus-ja", setup.copy(last = first.last).fallbackModel)
+        assertEquals(first.last, LastTranslators.parse(LastTranslators.dump(first.last)))
+        assertEquals(emptyMap(), LastTranslators.parse("""{"local":["gemini",""]}"""))
+        assertEquals(emptyMap(), LastTranslators.parse("""{"local":["hy-mt3",""]}"""))
+    }
+
+    @Test
+    fun `Hy-MT3 is used when the phone has it and says why when not`() {
+        val last = mapOf(OFFLINE to ("local" to "opus-ja"))
+        val hyMt = "hy-mt3" to ""
+        val ready = setup.copy(helpers = mapOf("hy-mt3" to ""), last = last)
+        assertEquals("", ready.unusable(hyMt))
+        assertEquals(ResolvedTranslator("hy-mt3", "opus-ja"), ready.resolve(hyMt))
+        assertEquals(TranslatorStatus(OFFLINE, "Tencent Hy-MT3-1.8B"), ready.status("g", hyMt))
+        val missing = setup.copy(helpers = mapOf("hy-mt3" to NOT_DOWNLOADED), last = last)
+        assertEquals(ResolvedTranslator("local", "opus-ja"), missing.resolve(hyMt))
+        assertEquals(TranslatorStatus(OFFLINE, "Tencent Hy-MT3-1.8B", "opus-ja", NOT_DOWNLOADED), missing.status("g", hyMt))
+        assertEquals(TranslatorChoice.SetUp("hy-mt3", ""), missing.choose("local" to "", hyMt))
     }
 
     @Test

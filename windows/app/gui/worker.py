@@ -11,7 +11,7 @@ from PySide6.QtCore import QObject, QThread, Signal, Slot
 from app.pipeline import Pipeline
 from app.text.postprocess import postprocess, postprocess_screen
 from app.translate.base import ProviderError, Withdrawn
-from app.translate.providers import CANNOT_START, NO_KEY
+from app.translate.providers import CANNOT_START, HY_MT, NO_KEY
 
 SUPERSEDED = "superseded"
 PipelineFactory = Callable[[Callable[[int, int], None]], Pipeline]
@@ -525,6 +525,9 @@ class TranslationWorker(QObject):
         for translator in self._translators.values():
             if hasattr(translator, "unblock"):  # an online LLM the server refused for its key
                 translator.unblock()
+        for key, translator in self._translators.items():
+            if key[0] == "offline" and key[1] in HY_MT and key[1] != game.get("provider"):
+                translator.close()  # its memory back; chosen again, it starts again
         self._game = game
         self._subtitles = game.get("subtitles")  # app.subtitles.Index of the game, or None
         overrides = game.get("overrides", {})
@@ -583,7 +586,7 @@ class TranslationWorker(QObject):
                 last, reported = [[] for _ in groups], False
                 translations = iter(self._pipeline.iter_sentences(flat, speaker=(job.payload or {}).get("speaker")))
                 while True:
-                    if provider == "hy-mt" and (self._closed.is_set() or (job.live_active and not job.live_active())):
+                    if provider in HY_MT and (self._closed.is_set() or (job.live_active and not job.live_active())):
                         self.job_failed.emit(job.id, SUPERSEDED)
                         return
                     segs = next(translations, None)
@@ -624,7 +627,7 @@ class TranslationWorker(QObject):
             return
         except ProviderError as error:
             self._report_shown(job, provider, segments)
-            if provider == "hy-mt" and job.mode == "live_translate" and (not job.live_active or job.live_active()):
+            if provider in HY_MT and job.mode == "live_translate" and (not job.live_active or job.live_active()):
                 self.notice.emit(str(error))
             self.job_failed.emit(job.id, str(error))
             return

@@ -55,8 +55,8 @@ from app.process_lifecycle import HelperProcesses, remaining_ms
 from app.screen_session import CaptureSource, ScreenSession
 from app.wgc_capture import WindowsCaptureBackend
 from app.paths import default_config_path, inside
-from app.translate.providers import (DAILY_LIMIT, NAMES, NO_ADDRESS, NO_KEY, ON_DEVICE, WRONG_KEY, TranslatorStatus,
-                                      kind)
+from app.translate.providers import (DAILY_LIMIT, HY_MT, NAMES, NO_ADDRESS, NO_KEY, ON_DEVICE, WRONG_KEY,
+                                      TranslatorStatus, kind)
 from app.translate.remote import DEFAULT_MODELS as LLM_PROVIDERS
 from app.usage import Usage
 from app.build_info import BUILD_SHA, BUILD_VERSION
@@ -67,7 +67,6 @@ log = logging.getLogger(__name__)
 
 MODELS = ["vinai-en2vi", "opus-mt-en-vi"]
 MODES = ("one_shot", "live")
-HY_MT_BYTES = 1_130_000_000  # model + runtime download, shown before it is fetched
 HOTKEYS = [("translate_region", "translate_region"), ("translate_fullscreen", "translate_fullscreen"),
            ("toggle_live", "toggle_live"), ("edit_last", "edit_last")]
 LIVE_SCOPES = [("screen", "Toàn màn hình"), ("region", "Vùng")]
@@ -568,6 +567,7 @@ class TrayApp(QObject):
                 return NO_ADDRESS
             return "" if KeyStore(data_dir).get(provider) else NO_KEY
         ready = {"hy-mt": lambda: assets.hy_mt_ready(data_dir),
+                 "hy-mt3": lambda: assets.hy_mt_ready(data_dir, "hy-mt3"),
                  "firefox": lambda: assets.firefox_model(data_dir) is not None,
                  "local": lambda: not model or self._model_ready(model)}[provider]()
         return "" if ready else "chưa tải xong"
@@ -582,16 +582,18 @@ class TrayApp(QObject):
     def _fallback_model(self) -> str:
         """The Marian model that works in place of a translator that cannot: the one chosen last, if it is on this
         computer, else the app's default ("")."""
-        provider, model = self._last_translators().get("offline", ("", ""))
+        last = self._last_translators()
+        provider, model = last.get("local") or last.get("offline", ("", ""))
         return model if provider == "local" and model and self._model_ready(model) else ""
 
     def _last_translators(self) -> dict[str, tuple[str, str]]:
-        """kind -> the translator of that kind that was used last (settings.json `last_translator`)."""
+        """kind -> the translator of that kind that was used last (settings.json `last_translator`); "local" -> the
+        last Marian model, also after another offline translator was chosen."""
         saved = load_settings(self._data_dir()).get("last_translator")
         found = {}
         for of_kind, choice in saved.items() if isinstance(saved, dict) else ():
             if (isinstance(choice, list) and len(choice) == 2 and all(isinstance(part, str) for part in choice)
-                    and choice[0] in NAMES and kind(choice[0]) == of_kind):
+                    and choice[0] in NAMES and (kind(choice[0]) == of_kind or of_kind == choice[0] == "local")):
                 found[of_kind] = tuple(choice)
         return found
 
@@ -674,7 +676,8 @@ class TrayApp(QObject):
         data_dir = self._data_dir()
         keys = KeyStore(data_dir)._load()  # one decrypt for every provider
         llm = self._llm_settings()
-        offline = [OfflineProvider("hy-mt", NAMES["hy-mt"], assets.hy_mt_ready(data_dir), HY_MT_BYTES),
+        offline = [*(OfflineProvider(name, NAMES[name], assets.hy_mt_ready(data_dir, name),
+                                     assets.HY_MT_MODELS[name][1].size) for name in HY_MT),
                    OfflineProvider("firefox", NAMES["firefox"], assets.firefox_model(data_dir) is not None, 0)]
         online = [OnlineProvider(e, label, bool(keys.get(e)), e == "kaggle", bool(llm["kaggle_url"]))
                   for e, label in NAMES.items() if e not in ON_DEVICE]
@@ -750,7 +753,8 @@ class TrayApp(QObject):
         if not self._save_profile(p):
             return
         last = {of_kind: list(choice) for of_kind, choice in {
-            **self._last_translators(), kind(old[0]): old, kind(provider): (provider, model)}.items()}
+            **self._last_translators(), kind(old[0]): old, kind(provider): (provider, model),
+            **{"local": choice for choice in (old, (provider, model)) if choice[0] == "local"}}.items()}
         self._save_settings(lambda s: s.update(last_translator=last), tell=False)  # the choice itself is saved
         self._stop_sending(p.id)  # at once, also when the worker has gone on to another game since
         if p.id in (self._window_profile().id, self._worker_game):

@@ -159,7 +159,35 @@ def test_live_translate_emits_partials_grouped_per_region(qtbot, run_worker):
     assert [[s.translation for s in g] for g in final] == [["VI One."], ["VI Two."]]
 
 
-def test_hy_mt_live_runs_one_sentence_at_a_time_and_ends_when_live_stops(qtbot, run_worker, monkeypatch, tmp_path):
+def test_only_the_chosen_hy_mt_stays_loaded(qtbot, run_worker, monkeypatch, tmp_path):
+    from app.translate import providers
+
+    closed = []
+
+    def construct(provider, *_):
+        tr = FakeTranslator(lambda source: f"{provider} {source}")
+        tr.close = lambda: closed.append(provider)
+        return tr
+
+    monkeypatch.setattr(providers, "construct", construct)
+    w, rec = run_worker()
+
+    def play(job, provider):
+        w.submit(Job(job, "set_game", None, (0, 0), payload={"data_dir": str(tmp_path), "provider": provider}))
+        w.submit(Job(job + 1, "region", IMG, (0, 0)))
+        qtbot.waitUntil(lambda: any(e[1] == job + 1 for e in rec.of("done")), timeout=5000)
+
+    play(1, "hy-mt")
+    play(3, "hy-mt")
+    assert closed == []  # the same one: it stays loaded for the next game
+    play(5, "hy-mt3")
+    assert closed == ["hy-mt"]
+    play(7, "local")
+    assert closed[1:] == ["hy-mt3"] or closed[1:] == ["hy-mt", "hy-mt3"]
+
+
+@pytest.mark.parametrize("hy_mt", ["hy-mt", "hy-mt3"])
+def test_hy_mt_live_runs_one_sentence_at_a_time_and_ends_when_live_stops(qtbot, run_worker, monkeypatch, tmp_path, hy_mt):
     from app.text.postprocess import Paragraph
     from app.translate import providers
 
@@ -173,10 +201,10 @@ def test_hy_mt_live_runs_one_sentence_at_a_time_and_ends_when_live_stops(qtbot, 
         return ["VI " + text for text in texts]
 
     tr.translate = translate
-    monkeypatch.setattr(providers, "construct", lambda provider, *_: tr if provider == "hy-mt" else None)
+    monkeypatch.setattr(providers, "construct", lambda provider, *_: tr if provider == hy_mt else None)
     w, rec = run_worker()
     w.submit(Job(1, "set_game", None, (0, 0), payload={"data_dir": str(tmp_path),
-                                                     "provider": "hy-mt"}))
+                                                     "provider": hy_mt}))
     qtbot.waitUntil(lambda: any(e[1] == 1 for e in rec.of("done")))
     first = Paragraph("text", "First.", ["First."], 0, 0, 100, 20)
     second = Paragraph("text", "Second.", ["Second."], 0, 30, 100, 50)

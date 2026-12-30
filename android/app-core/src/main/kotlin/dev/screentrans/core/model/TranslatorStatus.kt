@@ -5,11 +5,12 @@ import dev.screentrans.core.llm.NAMES
 const val OFFLINE = "offline"
 const val ONLINE = "online"
 
-private val ON_DEVICE = setOf("local", "firefox", "hy-mt")
+private val ON_DEVICE = setOf("local", "firefox", "hy-mt", "hy-mt3")
 
-/** What the user reads for each online translator, and for those only Windows has (a profile may name one). */
+/** What the user reads for each translator but the Marian models, those only Windows has too (a profile may name one). */
 private val PROVIDER_NAMES = NAMES +
-    mapOf("firefox" to "Firefox Translations", "google" to "Google Dịch", "hy-mt" to "Tencent Hy-MT2-1.8B")
+    mapOf("firefox" to "Firefox Translations", "google" to "Google Dịch", "hy-mt" to "Tencent Hy-MT2-1.8B",
+        "hy-mt3" to "Tencent Hy-MT3-1.8B")
 
 /** [OFFLINE]: the text stays on this phone; [ONLINE]: it is sent to that provider (or Custom server). */
 fun translatorKind(provider: String): String = if (provider in ON_DEVICE) OFFLINE else ONLINE

@@ -23,7 +23,7 @@ class TranslatorStatusTest {
 
     @Test
     fun `every translator is offline or online`() {
-        assertEquals(setOf("local", "firefox", "hy-mt"),
+        assertEquals(setOf("local", "firefox", "hy-mt", "hy-mt3"),
             dev.screentrans.core.profile.Profile.PROVIDERS.filter { translatorKind(it) == OFFLINE }.toSet())
     }
 

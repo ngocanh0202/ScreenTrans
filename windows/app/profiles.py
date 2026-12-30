@@ -64,7 +64,7 @@ def _positive(v, default, kind=float):
 
 ENGINES = ("local", "gemini", "openai", "claude", "kaggle")
 # every translator a profile may name (shared/fixtures/profiles); a platform without one uses "local"
-PROVIDERS = (*ENGINES, "firefox", "google", "hy-mt")
+PROVIDERS = (*ENGINES, "firefox", "google", "hy-mt", "hy-mt3")
 
 
 def _merged_translator(d: dict) -> tuple[str, str]:

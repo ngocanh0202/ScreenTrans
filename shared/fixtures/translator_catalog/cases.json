@@ -265,5 +265,48 @@
     "Đang tải 5% · Đang dùng"
    ]
   ]
+ },
+ {
+  "name": "both Hy-MT versions, the new one in use",
+  "model_rows": [],
+  "offline": [
+   {
+    "provider": "hy-mt3",
+    "label": "Tencent Hy-MT3-1.8B",
+    "installed": true,
+    "size": 1348432160
+   },
+   {
+    "provider": "hy-mt",
+    "label": "Tencent Hy-MT2-1.8B",
+    "installed": false,
+    "size": 1130000000
+   }
+  ],
+  "online": [],
+  "downloading": {
+   "hy-mt/": 7
+  },
+  "failed": [],
+  "choices": [
+   "hy-mt3",
+   ""
+  ],
+  "expected": [
+   [
+    "hy-mt3",
+    "",
+    "offline",
+    "Tencent Hy-MT3-1.8B",
+    "Đã tải · Đang dùng"
+   ],
+   [
+    "hy-mt",
+    "",
+    "offline",
+    "Tencent Hy-MT2-1.8B",
+    "Đang tải 7%"
+   ]
+  ]
  }
 ]

@@ -874,7 +874,7 @@ def test_home_switches_between_offline_and_online(qtbot, tmp_path, monkeypatch):
     from app.translate import assets
 
     installed = False
-    monkeypatch.setattr(assets, "hy_mt_ready", lambda _: installed)
+    monkeypatch.setattr(assets, "hy_mt_ready", lambda _, provider="hy-mt": provider == "hy-mt" and installed)
     def prepare(provider, _, progress=None):
         nonlocal installed
         assert provider == "hy-mt"

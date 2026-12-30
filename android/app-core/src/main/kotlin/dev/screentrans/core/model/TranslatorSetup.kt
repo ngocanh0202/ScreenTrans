@@ -7,8 +7,13 @@ import dev.screentrans.core.llm.NAMES
 import dev.screentrans.core.llm.SUGGESTED_MODELS
 import dev.screentrans.core.profile.Profile
 
-/** The translator used last of each kind ([OFFLINE] | [ONLINE]); (provider, model). Saved as JSON text in the settings. */
+/**
+ * The translator used last of each kind ([OFFLINE] | [ONLINE]); (provider, model). [MARIAN]: the last Marian model, also
+ * after another offline translator was chosen. Saved as JSON text in the settings.
+ */
 object LastTranslators {
+    const val MARIAN = "local"
+
     /** Broken text, an unknown translator or one of the other kind is left out. */
     fun parse(text: String): Map<String, Pair<String, String>> {
         val root = runCatching { JsonParser.parseString(text) }.getOrNull()?.takeIf { it.isJsonObject } ?: return emptyMap()
@@ -18,7 +23,7 @@ object LastTranslators {
                     ?.map { v -> v.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString } ?: continue
                 val provider = parts.getOrNull(0) ?: continue
                 val model = parts.getOrNull(1) ?: continue
-                if (parts.size == 2 && provider in Profile.PROVIDERS && translatorKind(provider) == kind) put(kind, provider to model)
+                if (parts.size == 2 && provider in Profile.PROVIDERS && (translatorKind(provider) == kind || (kind == MARIAN && provider == MARIAN))) put(kind, provider to model)
             }
         }
     }
@@ -72,6 +77,8 @@ data class TranslatorSetup(
     val last: Map<String, Pair<String, String>> = emptyMap(),
     /** Not one more character may be sent today. */
     val limitReached: Boolean = false,
+    /** Offline translators of this phone other than the Marian models: why each cannot be used now, "" when it can. */
+    val helpers: Map<String, String> = emptyMap(),
 ) {
     /** An online translator's app-wide model; "" when it has no such name (Custom server knows its own). */
     fun cloudModel(provider: String): String =
@@ -86,7 +93,7 @@ data class TranslatorSetup(
         val (provider, model) = choice
         return when {
             provider == "local" -> if (model.isEmpty() || model == defaultModel || model in installed) "" else NOT_DOWNLOADED
-            translatorKind(provider) == OFFLINE -> WINDOWS_ONLY
+            translatorKind(provider) == OFFLINE -> helpers[provider] ?: WINDOWS_ONLY
             provider !in NAMES -> CANNOT_START  // Google Dịch: this app has no client for it, nothing is ever sent
             provider == "kaggle" && !hasUrl -> NO_ADDRESS
             provider !in keys -> NO_KEY
@@ -96,7 +103,7 @@ data class TranslatorSetup(
 
     /** The on-device model that works in place of a translator that cannot: the one chosen last if it is here. */
     val fallbackModel: String
-        get() = last[OFFLINE]?.takeIf { it.first == "local" && it.second in installed }?.second ?: defaultModel
+        get() = (last[LastTranslators.MARIAN] ?: last[OFFLINE])?.takeIf { it.first == "local" && it.second in installed }?.second ?: defaultModel
 
     fun resolve(choice: Pair<String, String>): ResolvedTranslator = when {
         unusable(choice).isNotEmpty() -> ResolvedTranslator("local", fallbackModel)
@@ -148,7 +155,8 @@ data class TranslatorSetup(
             unusable(choice).isNotEmpty() -> TranslatorChoice.SetUp(provider, model)
             named(old) == named(choice) -> TranslatorChoice.Same
             else -> TranslatorChoice.Use(choice.first, choice.second,
-                last + (translatorKind(old.first) to old) + (translatorKind(provider) to choice))
+                last + (translatorKind(old.first) to old) + (translatorKind(provider) to choice) +
+                    listOf(old, choice).filter { it.first == "local" }.map { LastTranslators.MARIAN to it })
         }
     }
 }

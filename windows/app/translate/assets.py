@@ -18,6 +18,7 @@ class Asset:
     url: str
     sha256: str
     compressed: str = ""
+    size: int = 0  # bytes, for those checked against the free disk space
 
 
 MOZILLA = "https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models-v2/"
@@ -31,7 +32,11 @@ FIREFOX = (
 )
 HY_MT = Asset("Hy-MT2-1.8B-Q4_K_M.gguf",
               "https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/main/Hy-MT2-1.8B-Q4_K_M.gguf",
-              "dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699")
+              "dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699", size=1_130_000_000)
+HY_MT3 = Asset("Hy-MT3-1.8B-Q4_K_M.gguf",
+               "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B-Q4_K_M.gguf",
+               "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942", size=1_348_432_160)
+HY_MT_MODELS = {"hy-mt": ("hy-mt2-q4", HY_MT), "hy-mt3": ("hy-mt3-q4", HY_MT3)}  # provider: (folder, model)
 LLAMA = Asset("llama-b12359-bin-win-cpu-x64.zip",
               "https://github.com/ggml-org/llama.cpp/releases/download/b12359/llama-b12359-bin-win-cpu-x64.zip",
               "837c1655e87df3b66989f4be33a792a1399c785bf259038dc75c900096683e69")
@@ -65,9 +70,10 @@ def firefox_model(data_dir: Path) -> Path | None:
     return next((path for path in (packaged, installed) if _prepared(path, FIREFOX)), None)
 
 
-def hy_mt_model(data_dir: Path) -> Path | None:
-    directory = Path(data_dir) / "providers" / "hy-mt2-q4"
-    return directory / HY_MT.name if _prepared(directory, (HY_MT,)) else None
+def hy_mt_model(data_dir: Path, provider: str = "hy-mt") -> Path | None:
+    folder, asset = HY_MT_MODELS[provider]
+    directory = Path(data_dir) / "providers" / folder
+    return directory / asset.name if _prepared(directory, (asset,)) else None
 
 
 def llama_server(data_dir: Path) -> Path | None:
@@ -76,8 +82,19 @@ def llama_server(data_dir: Path) -> Path | None:
                  if path.is_file()), None)
 
 
-def hy_mt_ready(data_dir: Path) -> bool:
-    return hy_mt_model(data_dir) is not None and llama_server(data_dir) is not None
+def hy_mt_ready(data_dir: Path, provider: str = "hy-mt") -> bool:
+    return hy_mt_model(data_dir, provider) is not None and llama_server(data_dir) is not None
+
+
+def need_space(directory: Path, size: int) -> None:
+    """Raise when `size` more bytes do not fit on the disk of `directory` (it may not exist yet)."""
+    from app.translate.catalog import size_text
+
+    while not directory.exists():
+        directory = directory.parent
+    free = shutil.disk_usage(directory).free
+    if free < size:
+        raise OSError(f"Ổ đĩa không đủ chỗ: cần {size_text(size)}, còn {size_text(free)}.")
 
 
 def _download(asset: Asset, directory: Path, progress) -> Path:
@@ -153,10 +170,13 @@ def prepare(provider: str, data_dir: Path, progress=None) -> None:
     if provider == "firefox":
         if firefox_model(data_dir) is None:
             _install_models(data_dir / "providers" / "firefox-3.0", FIREFOX, progress)
-    elif provider == "hy-mt":
+    elif provider in HY_MT_MODELS:
+        folder, model = HY_MT_MODELS[provider]
+        if hy_mt_model(data_dir, provider) is None:
+            need_space(data_dir, 2 * model.size)  # the download, then its verified copy (_publish)
         if llama_server(data_dir) is None:
             install_llama(data_dir / "providers" / "llama-b12359", progress)
-        _install_models(data_dir / "providers" / "hy-mt2-q4", (HY_MT,), progress)
+        _install_models(data_dir / "providers" / folder, (model,), progress)
     else:
         raise ValueError("Bộ dịch này không dùng gói tải về.")
 
@@ -165,7 +185,7 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("firefox", "hy-mt", "bundle"))
+    parser.add_argument("action", choices=("firefox", *HY_MT_MODELS, "bundle"))
     parser.add_argument("directory", type=Path)
     args = parser.parse_args()
     if args.action == "bundle":

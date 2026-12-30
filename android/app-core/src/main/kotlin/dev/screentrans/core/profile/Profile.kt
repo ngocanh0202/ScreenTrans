@@ -82,7 +82,7 @@ data class Profile(
         private val SCOPES = setOf("region", "screen")
         val ENGINES = setOf("local", "gemini", "openai", "claude", "kaggle")
         /** Every translator a profile may name (shared/fixtures/profiles). */
-        val PROVIDERS = ENGINES + setOf("firefox", "google", "hy-mt")
+        val PROVIDERS = ENGINES + setOf("firefox", "google", "hy-mt", "hy-mt3")
         const val ONE_SHOT = "one_shot"
         const val LIVE = "live"
         private val STYLES = setOf("match", "classic")

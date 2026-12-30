@@ -93,7 +93,7 @@ def test_in_use_shows_fallback_reason(app):
 def test_hy_mt_not_ready_is_shown_not_silent(app, monkeypatch):
     from app.translate import assets
 
-    monkeypatch.setattr(assets, "hy_mt_ready", lambda data_dir: False)
+    monkeypatch.setattr(assets, "hy_mt_ready", lambda data_dir, provider="hy-mt": False)
     app.profiles.save(app._window_profile().with_translator("hy-mt"))
     app._worker_game = None
     app._send_set_game(app._window_profile())
@@ -135,6 +135,12 @@ def test_models_page_chooses_for_the_game_and_names_the_games_using_a_model(app,
     p = app._window_profile().with_translator("local", "vinai-en2vi")
     app.profiles.save(p)
     assert page._games_using("vinai-en2vi") == [p.name or p.id]
+
+
+def test_hy_mt3_is_listed_before_hy_mt2_with_its_size(app):
+    rows = [row for row in app._catalog(app._window_profile()) if row.provider.startswith("hy-mt")]
+    assert [(row.provider, row.label, row.status) for row in rows] == [
+        ("hy-mt3", "Tencent Hy-MT3-1.8B", "Chưa tải · 1,35 GB"), ("hy-mt", "Tencent Hy-MT2-1.8B", "Chưa tải · 1,13 GB")]
 
 
 def test_model_page_without_source_names_nothing_in_use(app):

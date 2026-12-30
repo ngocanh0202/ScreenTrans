@@ -27,7 +27,7 @@ DEFAULT = "opus-mt-en-vi"
 
 # ---- the profile --------------------------------------------------------------------------------------------
 def test_every_translator_is_offline_or_online():
-    assert {name for name in NAMES if kind(name) == "offline"} == {"local", "firefox", "hy-mt"}
+    assert {name for name in NAMES if kind(name) == "offline"} == {"local", "firefox", "hy-mt", "hy-mt3"}
     assert kind("kaggle") == "online"  # Custom server: another computer, wherever it stands
 
 
@@ -248,7 +248,8 @@ def test_the_segment_returns_to_the_last_choice_of_each_kind(app, tmp_path, monk
     kinds.buttons["online"].click()
     assert _choice(app) == ("claude", "claude-haiku-5-5")
     assert _settings(tmp_path)["last_translator"] == {"offline": ["local", "vinai-en2vi"],
-                                                      "online": ["claude", "claude-haiku-5-5"]}
+                                                      "online": ["claude", "claude-haiku-5-5"],
+                                                      "local": ["local", "vinai-en2vi"]}
     kinds.buttons["offline"].click()
     _key(tmp_path, "claude", "")  # its key is gone: the first that still has one
     app.refresh_window()
@@ -272,7 +273,7 @@ def test_a_broken_last_translator_is_ignored(app, tmp_path, broken):
 def test_a_translator_that_is_not_downloaded_opens_the_model_page(app, monkeypatch):
     from app.translate import assets
 
-    monkeypatch.setattr(assets, "hy_mt_ready", lambda data_dir: False)
+    monkeypatch.setattr(assets, "hy_mt_ready", lambda data_dir, provider="hy-mt": False)
     before = _choice(app)
     app.select_translator("hy-mt", "")
     page = app._models_page
@@ -460,6 +461,31 @@ def test_fallback_model_is_the_last_on_device_choice_when_it_is_ready(app, tmp_p
     app._worker_game = None
     app._send_set_game(app._window_profile())
     assert _set_games(app)[-1]["local_model"] == ""  # "" = the default model
+
+
+def test_fallback_model_survives_another_offline_translator(app, tmp_path, monkeypatch):
+    from app.translate import assets
+
+    monkeypatch.setattr(app, "_model_ready", lambda model_id: True)
+    monkeypatch.setattr(assets, "hy_mt_ready", lambda data_dir, provider="hy-mt": True)
+    app.select_translator("local", "vinai-en2vi")
+    app.select_translator("hy-mt3", "")
+    assert _choice(app) == ("hy-mt3", "")
+    assert _set_games(app)[-1]["local_model"] == "vinai-en2vi"
+
+
+@pytest.mark.parametrize("saved, model", [
+    ({"offline": ["local", "vinai-en2vi"]}, "vinai-en2vi"),  # settings of an older build
+    ({"offline": ["hy-mt", ""]}, ""),
+    ({"offline": ["local", "vinai-en2vi"], "local": ["gemini", "x"]}, "vinai-en2vi"),
+    ({"offline": ["hy-mt", ""], "local": ["local", "vinai-en2vi"]}, "vinai-en2vi"),
+])
+def test_fallback_model_from_saved_settings(app, tmp_path, monkeypatch, saved, model):
+    from app.gui.settings_dialog import save_settings
+
+    monkeypatch.setattr(app, "_model_ready", lambda model_id: True)
+    save_settings(tmp_path, {"last_translator": saved})
+    assert app._fallback_model() == model
 
 
 def test_tray_home_models_and_settings_show_the_same_choice(app, tmp_path):

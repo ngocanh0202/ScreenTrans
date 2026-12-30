@@ -8,9 +8,10 @@ from app.translate.base import ProviderError
 
 NAMES = {"local": "Model trên máy", "gemini": "Gemini", "openai": "OpenAI", "claude": "Claude",
          "kaggle": "Custom server", "firefox": "Firefox Translations", "google": "Google Dịch",
-         "hy-mt": "Tencent Hy-MT2-1.8B"}
-NEW = {"firefox", "google", "hy-mt"}
-ON_DEVICE = {"local", "firefox", "hy-mt"}
+         "hy-mt3": "Tencent Hy-MT3-1.8B", "hy-mt": "Tencent Hy-MT2-1.8B"}
+NEW = {"firefox", "google", "hy-mt", "hy-mt3"}
+ON_DEVICE = {"local", "firefox", "hy-mt", "hy-mt3"}
+HY_MT = ("hy-mt3", "hy-mt")  # each holds more than 1 GB of memory while it is loaded
 # Reasons of a TranslatorStatus while nothing is sent; with any other one the next sentence is tried again.
 NO_KEY, NO_ADDRESS, WRONG_KEY = "chưa có khóa API", "chưa có địa chỉ server", "sai khóa API"
 DAILY_LIMIT, CANNOT_START = "đã tới giới hạn hôm nay", "không bật được"
@@ -76,8 +77,8 @@ def construct(provider: str, data_dir: Path, helpers):
         from app.translate.firefox import FirefoxTranslate
 
         return FirefoxTranslate(data_dir, helpers)
-    if provider == "hy-mt":
-        from app.translate.hy_mt import HyMtTranslate
+    if provider in HY_MT:
+        from app.translate.hy_mt import HY_MT2, HY_MT3, HyMtTranslate
 
-        return HyMtTranslate(data_dir, helpers)
+        return HyMtTranslate(data_dir, helpers, HY_MT3 if provider == "hy-mt3" else HY_MT2)
     raise ProviderError("Bộ dịch đã chọn không khả dụng. Hãy chọn bộ dịch khác.")

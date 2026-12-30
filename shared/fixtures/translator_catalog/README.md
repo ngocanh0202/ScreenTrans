@@ -72,5 +72,8 @@ bắt đầu sau đó, kể cả phần còn lại của lần dịch đang ch�
 - Bấm `Ngoại tuyến`: tới lựa chọn ngoại tuyến gần nhất nếu dùng được, không thì `["local", ""]`. Bấm `Trực tuyến`: tới lựa
   chọn trực tuyến gần nhất nếu dùng được, không thì mục trực tuyến đầu tiên đã sẵn sàng, không có mục nào thì mở ô nhập khóa
   của lựa chọn gần nhất (chưa từng chọn: mục trực tuyến đầu tiên).
-- Model dịch thay: model `local` chọn gần nhất nếu đã tải, không thì model mặc định.
+- `last_translator` có thêm khóa `"local"`: lựa chọn `local` gần nhất, giữ nguyên khi chuyển sang bộ dịch ngoại tuyến khác (Hy-MT,
+  Firefox). Bản app cũ bỏ qua khóa này.
+- Model dịch thay: lựa chọn ở khóa `"local"` nếu model đó đã tải, không có khóa này thì lấy lựa chọn ngoại tuyến gần nhất nếu là
+  `local` và đã tải, không thì model mặc định.
 - Dòng dưới ô chọn: `line` ở trên.
