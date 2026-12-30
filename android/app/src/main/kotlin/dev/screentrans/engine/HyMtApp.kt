@@ -10,7 +10,7 @@ import java.io.File
 import java.io.IOException
 
 /**
- * Hy-MT3 on this phone (rules: core/model/HyMt.kt). llama.cpp's server is packed as a native library (app/llama.gradle.kts):
+ * Hy-MT3 on this phone (rules: core/model/HyMt.kt). llama.cpp's server is packed as a native library (gradle/llama.gradle.kts):
  * Android runs a program only from there.
  */
 object HyMtApp {

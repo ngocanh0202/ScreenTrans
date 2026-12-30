@@ -1,4 +1,4 @@
-"""The APK must hold every file llama.cpp needs to run Hy-MT3 (android/app/llama.gradle.kts), and not grow by more than 20 MB."""
+"""The APK must hold every file llama.cpp needs to run Hy-MT3 (android/gradle/llama.gradle.kts), and not grow by more than 20 MB."""
 import re
 import sys
 import zipfile

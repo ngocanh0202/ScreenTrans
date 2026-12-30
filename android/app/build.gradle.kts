@@ -3,7 +3,7 @@ plugins {
     kotlin("android")
 }
 
-apply(from = "llama.gradle.kts")  // fetchLlama
+apply(from = rootProject.file("gradle/llama.gradle.kts"))  // fetchLlama; not in this folder: lint crashes on a second script
 
 val ortVersion = "1.32.0" // keep equal to mt-core and models/requirements.txt
 
