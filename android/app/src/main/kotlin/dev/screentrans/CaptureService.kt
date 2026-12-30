@@ -217,12 +217,13 @@ class CaptureService : Service() {
             s.main.post { s.controller?.onSettingsChanged(change) }
         }
 
-        /** The game the session translates now (Live's, or what a one-shot would use); null: no session, or the home screen. */
-        internal fun sessionGameId(): String? = current?.controller?.sessionGameId()
+        /** The game Live runs for, whatever it is; null while it does not run. */
+        internal fun liveGameId(): String? = current?.controller?.liveGameId()
 
-        internal fun runDashboard(action: DashboardAction) {
+        /** [game]: the one the home page shows; the action is for that one. */
+        internal fun runDashboard(action: DashboardAction, game: String) {
             val service = current ?: return
-            service.main.post { service.controller?.runDashboard(action) }
+            service.main.post { service.controller?.runDashboard(action, game) }
         }
 
         fun stop(context: Context) {

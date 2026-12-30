@@ -11,12 +11,14 @@ import android.os.Process
 import android.provider.Settings
 import android.widget.Toast
 import dev.screentrans.CaptureService
+import dev.screentrans.core.profile.AppKind
 import dev.screentrans.core.profile.Profile
 import dev.screentrans.core.profile.ProfileLogic
 import dev.screentrans.ui.Prefs
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /** One JSON file per game in filesDir/profiles (same format as Windows, shared/fixtures/profiles). */
 class ProfileRepo(private val context: Context) {
@@ -117,20 +119,37 @@ internal fun askForUsageAccess(context: Context) {
     }
 }
 
-/** The app in front, from UsageStatsManager (needs Usage Access; without it: null, the user picks by hand). */
+/** The game in front, from UsageStatsManager (needs Usage Access; without it: null, the user picks by hand). */
 class GameDetector(private val context: Context) {
-    @Volatile private var lastKnown: String? = null  // the game keeps being "in front" while it is played
     fun hasAccess(): Boolean {
         val ops = context.getSystemService(AppOpsManager::class.java)
         return ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName) ==
             AppOpsManager.MODE_ALLOWED
     }
 
-    /** Is [id] a home screen? (The manifest's <queries> lets Android 11+ answer.) */
+    /** Is [id] the home screen or Android's settings? They are never a game, also where an old history or profile names them. */
+    fun neverGame(id: String): Boolean = kind(id) == AppKind.NO_GAME
+
+    /**
+     * Asked of the system once for each app (the manifest's <queries> lets Android 11+ answer), but again for one without
+     * an entry in the app list: it may only not be installed yet.
+     */
+    private fun kind(id: String): AppKind = kinds[id] ?: ask(id).also { if (it != AppKind.HELPER) kinds[id] = it }
+
+    private fun ask(id: String): AppKind {
+        val pm = context.packageManager
+        return when {
+            id == context.packageName -> AppKind.OWN
+            id == SETTINGS || id == Intent(Settings.ACTION_SETTINGS).resolveActivity(pm)?.packageName ||
+                hasActivity(id, Intent.CATEGORY_HOME) -> AppKind.NO_GAME
+            hasActivity(id, Intent.CATEGORY_LAUNCHER) -> AppKind.GAME
+            else -> AppKind.HELPER
+        }
+    }
+
     @Suppress("DEPRECATION")  // the flags overload needs API 33; minSdk is 29
-    fun isHome(id: String): Boolean = context.packageManager
-        .queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
-        .any { it.activityInfo?.packageName == id }
+    private fun hasActivity(id: String, category: String) = context.packageManager
+        .queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(category).setPackage(id), 0).isNotEmpty()
 
     fun current(): String? {
         if (!hasAccess()) return null
@@ -139,12 +158,20 @@ class GameDetector(private val context: Context) {
         // The last app resumed in the past hours is still in front (playing for a long time sends no event).
         val events = usm.queryEvents(now - 6 * 3_600_000L, now)
         val e = UsageEvents.Event()
-        var last: String? = null
+        val resumed = ArrayList<String>()
         while (events.hasNextEvent()) {
             events.getNextEvent(e)
-            if (e.eventType == UsageEvents.Event.ACTIVITY_RESUMED && e.packageName != context.packageName) last = e.packageName
+            val app = e.packageName ?: continue
+            if (e.eventType == UsageEvents.Event.ACTIVITY_RESUMED && app != resumed.lastOrNull()) resumed += app
         }
-        if (last != null) lastKnown = last
-        return lastKnown
+        lastKnown = ProfileLogic.appInFront(lastKnown, resumed, ::kind)
+        return ProfileLogic.gameInFront(lastKnown, ::kind)
+    }
+
+    /** For the home page and the capture alike: they must not know different things. */
+    private companion object {
+        const val SETTINGS = "com.android.settings"
+        val kinds = ConcurrentHashMap<String, AppKind>()
+        @Volatile var lastKnown: String? = null
     }
 }

@@ -173,7 +173,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         scope.launch {
             val choices = withContext(Dispatchers.IO) {
                 gameChoices(prefs.manualGame, detector.hasAccess(),
-                    repo.all().filterNot { detector.isHome(it.id) }.map { it.id to repo.nameOf(it) })
+                    repo.all().filterNot { detector.neverGame(it.id) }.map { it.id to repo.nameOf(it) })
             }
             if (!anchor.isAttachedToWindow) return@launch
             PopupMenu(context, anchor).apply {

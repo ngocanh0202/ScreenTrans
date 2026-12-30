@@ -73,7 +73,7 @@ class MainActivity : Activity() {
     /** One at a time, the newest last: what the page shows comes from files and is read off the main thread. */
     private val loads = LatestOnly<Unit>(scope, 0, SystemClock::uptimeMillis) { load() }
     private var watching: Job? = null  // only while the app's screen is shown
-    private var actionAfterBackground: DashboardAction? = null
+    private var actionAfterBackground: Pair<DashboardAction, String>? = null  // with the game the page showed
     private var updateDialog: Dialog? = null
     private var updateAskedVersion: String? = null
 
@@ -148,7 +148,7 @@ class MainActivity : Activity() {
         override fun chooseRegion() = runOnSource(DashboardAction.REGION)
         override fun translateOnce() = runOnSource(DashboardAction.ONCE)
         override fun toggleLive() {
-            if (CaptureService.liveRunning.value) CaptureService.runDashboard(DashboardAction.STOP_LIVE)
+            if (CaptureService.liveRunning.value) CaptureService.runDashboard(DashboardAction.STOP_LIVE, shownGame())
             else runOnSource(DashboardAction.START_LIVE)
         }
         override fun setScreenScope(screen: Boolean) = screens.setScreenScope(screen)
@@ -301,7 +301,7 @@ class MainActivity : Activity() {
         watching?.cancel()
         watching = null
         home.preview.show(null)  // nobody would tell it that the capture ended; onStart shows the picture again
-        actionAfterBackground?.let(CaptureService::runDashboard)
+        actionAfterBackground?.let { (action, game) -> CaptureService.runDashboard(action, game) }
         actionAfterBackground = null
         AppHistory.flushSoon()
     }
@@ -317,7 +317,7 @@ class MainActivity : Activity() {
     private fun runOnSource(action: DashboardAction) {
         if (step() != Step.RUNNING) return
         // Let the target app come to the front before using its frame or showing the region selector.
-        actionAfterBackground = action
+        actionAfterBackground = action to shownGame()
         if (!moveTaskToBack(true)) {
             actionAfterBackground = null
             Toast.makeText(this, "Mở ứng dụng cần dịch và dùng nút nổi ScreenTrans.", Toast.LENGTH_SHORT).show()
@@ -369,28 +369,35 @@ class MainActivity : Activity() {
     private fun showPicture() = home.preview.show(CaptureService.lastCapture.value?.takeIf { it.game == homeState.gameId })
 
     /** The game this page and its settings are about. */
-    private fun homeGame(): String =
-        ProfileLogic.homeGame(CaptureService.sessionGameId(), prefs.manualGame, prefs.lastGame, detector.hasAccess())
+    private fun homeGame(): String = ProfileLogic.homeGame(CaptureService.liveGameId(), prefs.manualGame,
+        front = if (CaptureService.running.value) detector.current() else null, prefs.lastGame, detector.hasAccess())
+
+    /** The game in the page's title and badge: what the user sees when tapping a button. */
+    private fun shownGame(): String = homeState.gameId.ifEmpty(::homeGame)
 
     private suspend fun load() {
         val page = frontPage()
         if (watching == null || (page !== home && page !is SettingsPanel)) return
         withContext(AppHistory.dispatcher) {}  // what was translated last is in the history, and its game is known
         val (id, view) = withContext(Dispatchers.IO) { homeGame().let { it to screens.read(it) } }
+        var next = homeState.copy(game = view.values.game, gameId = id, screenScope = view.values.screenScope,
+            needsRegion = view.needsRegion, readable = view.values.readable, dim = view.values.dim,
+            textScale = view.values.textScale, ocr = view.ocr)
         if (page === home) {
             // while nothing is captured: the last time, whatever game is chosen now
             val running = CaptureService.running.value
             val (from, recent) = withContext(AppHistory.dispatcher) {
                 val history = AppHistory.store(applicationContext)
-                val from = if (running) id else history.games().firstOrNull { !detector.isHome(it) }
+                val from = if (running) id else history.games().firstOrNull { !detector.neverGame(it) }
                 from to from?.let { history.entries(it).take(HomeState.RECENT) }.orEmpty()
             }
             val recentGame = if (from == null) "" else withContext(Dispatchers.IO) { screens.name(from) }
-            homeState = homeState.copy(game = view.values.game, gameId = id, screenScope = view.values.screenScope, needsRegion = view.needsRegion,
-                readable = view.values.readable, dim = view.values.dim, textScale = view.values.textScale, ocr = view.ocr,
-                recent = recent, recentFor = from.takeIf { running }, recentGame = recentGame)
+            next = next.copy(recent = recent, recentFor = from.takeIf { running }, recentGame = recentGame)
         }
         if (watching == null || frontPage() !== page) return
+        // title and badge change together; what the flows said meanwhile stays
+        homeState = next.copy(step = homeState.step, notificationsOk = homeState.notificationsOk, running = homeState.running,
+            live = homeState.live, engine = homeState.engine)
         screens.renderTranslator(view.translator)
         if (page is SettingsPanel) return page.render(view.values)
         showPicture()

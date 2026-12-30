@@ -194,7 +194,7 @@ class Controller(
                 repo.save(p.copy(scope = if (screen) "screen" else "region"))
                 if (effect == PanelEffect.RESTART_LIVE) { closeMenu(); startLive() } else panel.render(panelState())
             },
-            onChooseRegion = { closeMenu(); chooseRegion(null) },
+            onChooseRegion = { closeMenu(); chooseRegion(gameId(), null) },
             onPrimary = { action ->
                 closeMenu()
                 when (action) {
@@ -244,7 +244,7 @@ class Controller(
 
         override fun dismiss() = closeMenu()
 
-        override fun gameId(): String = settingsGameId()
+        override fun gameId(): String = this@Controller.gameId()
 
         override fun changed(change: SettingsChange) = onSettingsChanged(change)
     })
@@ -256,17 +256,17 @@ class Controller(
             SettingsChange.SCOPE -> if (live.running) startLive()
             SettingsChange.SUBTITLES -> {  // imported / downloaded / removed: the engine and Live use them at once
                 told.forget()
-                useGame(profile(settingsGameId()))
+                useGame(profile(gameId()))
                 liveGame?.takeIf { live.running }?.let { live.setSubtitles(subtitles.index(it)) }
             }
             SettingsChange.GAME -> {
                 told.forget()  // send the game (glossary, engine) to the engine again
-                useGame(profile(settingsGameId()))
+                useGame(profile(gameId()))
             }
             SettingsChange.OCR -> {
                 engine.reload()  // switch OCR engine requires a new bundle
                 told.forget()
-                useGame(profile(settingsGameId()))
+                useGame(profile(gameId()))
             }
         }
     }
@@ -280,22 +280,22 @@ class Controller(
         }
     }
 
-    internal fun sessionGameId(): String? = settingsGameId().takeUnless(detector::isHome)
+    internal fun liveGameId(): String? = liveGame?.takeIf { live.running }
 
-    private fun settingsGameId(): String = liveGame?.takeIf { live.running } ?: gameId()
-
-    internal fun runDashboard(action: DashboardAction) {
+    /** A button of the home page, for the [game] it shows. */
+    internal fun runDashboard(action: DashboardAction, game: String) {
         closeMenu()
         when (action) {
-            DashboardAction.REGION -> chooseRegion(null)
+            DashboardAction.REGION -> chooseRegion(gameId(game), null)
             DashboardAction.ONCE -> {
                 prefs.translateMode = TranslateMode.ONCE.key
                 stopLive()
-                if (profile().scope == "screen") translateFullScreen() else translateRegion()
+                val id = gameId(game)
+                if (profile(id).scope == "screen") translateFullScreen(id) else translateRegion(id)
             }
             DashboardAction.START_LIVE -> {
                 prefs.translateMode = TranslateMode.LIVE.key
-                startLive()
+                startLive(gameId(game))
             }
             DashboardAction.STOP_LIVE -> stopLive()
         }
@@ -362,12 +362,12 @@ class Controller(
     }
 
     // ---- region ---------------------------------------------------------------------------------
-    /** Edit the saved regions; [after] runs once regions were saved (none when cancelled / empty). */
-    private fun chooseRegion(after: (() -> Unit)?) {
+    /** Edit the saved regions of [game]; [after] runs once regions were saved (none when cancelled / empty). */
+    private fun chooseRegion(game: String, after: (() -> Unit)?) {
         closeResults()
         val wasLive = live.running
         stopLive()
-        val p = profile()
+        val p = profile(game)
         val view = RegionEditView(context, capturer.width, capturer.height, ProfileLogic.regionsOf(p)) { regions ->
             overlays.remove(selector)
             selector = null
@@ -379,7 +379,7 @@ class Controller(
             }
             when {
                 regions != null && regions.isNotEmpty() && after != null -> after()
-                wasLive -> startLive()
+                wasLive -> startLive(p.id)
             }
         }
         overlays.add(view, overlays.params(MATCH_PARENT, MATCH_PARENT, focusable = true))
@@ -391,14 +391,14 @@ class Controller(
     private fun chooseIgnore() {
         closeResults()
         val wasLive = live.running
+        val p = profile()  // while Live runs: its game
         stopLive()
-        val p = profile()
         val view = RegionEditView(context, capturer.width, capturer.height, ProfileLogic.ignoreOf(p)) { rects ->
             overlays.remove(selector)
             selector = null
             syncLivePause()
             if (rects != null) repo.save(ProfileLogic.withIgnore(profile(p.id), rects))
-            if (wasLive) startLive()
+            if (wasLive) startLive(p.id)
         }
         overlays.add(view, overlays.params(MATCH_PARENT, MATCH_PARENT, focusable = true))
         selector = view
@@ -406,7 +406,9 @@ class Controller(
     }
 
     // ---- games ----------------------------------------------------------------------------------
-    private fun gameId(): String = ProfileLogic.pickGame(detector.current(), prefs.manualGame, context.packageName)
+    /** The game everything here is about, see [ProfileLogic.sessionGame]. */
+    private fun gameId(asked: String? = null): String =
+        ProfileLogic.sessionGame(asked, liveGameId(), prefs.manualGame, detector.current())
 
     private fun profile(id: String = gameId()): Profile = repo.getOrDefault(id, repo.label(id))
 
@@ -454,11 +456,11 @@ class Controller(
     }
 
     /** One capture, one OCR, every saved region translated in one batch, one card per region. */
-    private fun translateRegion() {
-        val p = profile()
+    private fun translateRegion(game: String = gameId()) {
+        val p = profile(game)
         val regions = ProfileLogic.regionsOf(p).filter { it.isUsable(capturer.width, capturer.height) }
         if (regions.isEmpty()) {
-            chooseRegion(::translateRegion)
+            chooseRegion(p.id) { translateRegion(p.id) }
             return
         }
         useGame(p)
@@ -469,7 +471,7 @@ class Controller(
                 val r = rel.toPx(frame.width, frame.height)
                 Frames.clampRect(frame.width, frame.height, r[0], r[1], r[2], r[3])
             }.filter { it[2] - it[0] >= RelRect.MIN_PX && it[3] - it[1] >= RelRect.MIN_PX }
-            if (px.isEmpty()) return@launch chooseRegion(::translateRegion)
+            if (px.isEmpty()) return@launch chooseRegion(p.id) { translateRegion(p.id) }
             regionsPx = px
             regionJob = nextId++
             if (cap.looksBlack) maybeBlocked.add(regionJob)
@@ -519,7 +521,7 @@ class Controller(
 
     /** History thread. */
     private fun rememberGame(game: String) {
-        if (game != prefs.lastGame && !detector.isHome(game)) prefs.lastGame = game
+        if (game != prefs.lastGame && !detector.neverGame(game)) prefs.lastGame = game
     }
 
     // ---- live -----------------------------------------------------------------------------------
@@ -573,10 +575,11 @@ class Controller(
         loadingCard = null
     }
 
-    private fun startLive() {
+    /** Live keeps [game] until it is stopped, also when it starts again with other settings. */
+    private fun startLive(game: String = gameId()) {
         closeResults()
         capturer.resize()
-        val p = profile()
+        val p = profile(game)
         useGame(p)
         showLoadingStages()
         liveGame = p.id
@@ -601,7 +604,7 @@ class Controller(
             Frames.clampRect(capturer.width, capturer.height, r[0], r[1], r[2], r[3])
         }.filter { it[2] - it[0] >= RelRect.MIN_PX && it[3] - it[1] >= RelRect.MIN_PX }
         if (px.isEmpty()) {
-            chooseRegion(::startLive)
+            chooseRegion(p.id) { startLive(p.id) }
             return
         }
         live.start(px, "region", ignorePx, params, p.style, prefs.textScale, prefs.longText != "shrink", prefs.dim,
@@ -633,7 +636,7 @@ class Controller(
         if (segments.isNotEmpty()) openCorrect(segments, liveGame) else openCorrect(lastSegments, lastSegmentsGame)
     }
 
-    /** [game]: the one the sentences belong to; another may be in front when the user saves. */
+    /** [game]: the one the sentences belong to, and the corrections; another may be in front when the user saves. */
     private fun openCorrect(segments: List<Segment>, game: String?) {
         val editable = sentenceSegments(segments)  // both ways in (Sửa bản dịch, the card's button) come through here
         if (editable.none { !it.translation.isNullOrEmpty() }) {
@@ -643,7 +646,7 @@ class Controller(
         closeResults()
         overlays.remove(correctView)
         lateinit var v: CorrectView
-        v = CorrectView(context, editable, commonWords, knownTerms(profile().id), onDone = { fixes, terms ->
+        v = CorrectView(context, editable, commonWords, knownTerms(game ?: gameId()), onDone = { fixes, terms ->
             overlays.remove(v); correctView = null; syncLivePause()
             saveCorrections(fixes, terms, game)
         }, onCancel = { overlays.remove(v); correctView = null; syncLivePause() })
@@ -658,7 +661,7 @@ class Controller(
 
     private fun saveCorrections(fixes: List<Fix>, terms: List<Pair<String, String?>>, game: String?) {
         if (fixes.isEmpty() && terms.isEmpty()) return
-        val id = if (live.running) liveGame ?: gameId() else gameId()
+        val id = game ?: gameId()
         val p = profile(id)
         repo.save(p.copy(overrides = p.overrides + fixes.associate { normalizeText(it.source) to it.corrected }))
         if (terms.isNotEmpty()) repo.addTerms(id, terms)
@@ -668,7 +671,7 @@ class Controller(
             control = EngineControl.Correct(fixes.map { it.source to it.corrected }, terms, id)))
         fixes.forEach { live.applyCorrection(it.source, it.corrected) }
         val fixed = fixes.associate { it.source to it.corrected }
-        history.edited(game ?: id, fixed)
+        history.edited(id, fixed)
         lastSegments = lastSegments.map { replaceTranslation(it, fixed) }
         showCard(null, "Đã lưu ${fixes.size} câu sửa" + if (terms.isEmpty()) "." else " và ${terms.size} thuật ngữ.")
     }
@@ -763,8 +766,8 @@ class Controller(
     }
 
     // ---- full screen ----------------------------------------------------------------------------
-    private fun translateFullScreen() {
-        val profile = profile()
+    private fun translateFullScreen(game: String = gameId()) {
+        val profile = profile(game)
         useGame(profile)
         scope.launch {
             val cap = captureWithoutOverlays() ?: return@launch showCard(null, "Không chụp được màn hình.", true)

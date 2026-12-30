@@ -4,21 +4,36 @@ import dev.screentrans.core.RelRect
 import kotlin.math.ceil
 import kotlin.math.floor
 
+/** An app in front: ours; the home screen or Android's settings; without an entry in the app list (dialogs); any other. */
+enum class AppKind { OWN, NO_GAME, HELPER, GAME }
+
 /** Pure rules around game profiles on Android (JVM-tested; the app only does I/O). */
 object ProfileLogic {
-    /** Manual choice > the app in front > the default profile; our own app is never a game. */
-    fun pickGame(foreground: String?, manual: String?, own: String): String =
-        manual?.takeIf { it.isNotEmpty() }
-            ?: foreground?.takeIf { it.isNotEmpty() && it != own }
-            ?: Profile.DEFAULT_ID
+    /**
+     * The app the user is at: the last of [resumed] (oldest first) that is neither ours nor a dialog of the system, else
+     * the one known [before] (playing for hours resumes nothing).
+     */
+    fun appInFront(before: String?, resumed: List<String>, kind: (String) -> AppKind): String? =
+        resumed.lastOrNull { kind(it) == AppKind.NO_GAME || kind(it) == AppKind.GAME } ?: before
+
+    /** [app] when it is a game. */
+    fun gameInFront(app: String?, kind: (String) -> AppKind): String? = app?.takeIf { kind(it) == AppKind.GAME }
 
     /**
-     * The home page's game: the one the capture [session] translates now, else the one picked by hand, else the one
-     * translated last. The last one counts only while the app [canDetect] games (Usage Access): without that a session
-     * translates with the default profile, see [pickGame].
+     * The game a capture session works for: the one the home page [asked] for, because its badge said where that game's
+     * text goes; else the one Live runs for; else the one picked by hand, the game in [front], the default profile.
      */
-    fun homeGame(session: String?, manual: String?, last: String?, canDetect: Boolean): String =
-        listOf(session, manual, last.takeIf { canDetect }).firstOrNull { !it.isNullOrEmpty() } ?: Profile.DEFAULT_ID
+    fun sessionGame(asked: String?, live: String?, manual: String?, front: String?): String =
+        listOf(asked, live, manual, front).firstOrNull { !it.isNullOrEmpty() } ?: Profile.DEFAULT_ID
+
+    /**
+     * The game the home page shows, and asks for with its buttons: as [sessionGame], but when nothing says which one (the
+     * home screen is in front, or nothing is captured) the one translated last. That one counts only while the app
+     * [canDetect] games (Usage Access): without it the bubble translates with the default profile. [front]: null while
+     * nothing is captured.
+     */
+    fun homeGame(live: String?, manual: String?, front: String?, last: String?, canDetect: Boolean): String =
+        sessionGame(asked = null, live, manual, front?.ifEmpty { null } ?: last.takeIf { canDetect })
 
     /** Phase 3-4a kept the regions and the Live mode in SharedPreferences: they become the default profile. */
     fun migratePrefs(regions: List<RelRect>, liveScope: String): Profile =

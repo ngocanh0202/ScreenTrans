@@ -44,11 +44,21 @@ print((a + c) // 2, d - (d - b) // 8, (a + c) // 2, b + (d - b) // 8)
   [ -n "$at" ] || return 1
   adb shell input swipe $at 300; sleep 1
 }
+# what the screen shows now, without the top tenth: the clock changes by itself
+pixels() {
+  adb exec-out screencap | python3 -c '
+import hashlib, struct, sys
+data = sys.stdin.buffer.read()
+w, h = struct.unpack("<2I", data[:8])
+print(hashlib.sha256(data[len(data) - w * 4 * (h - h // 10):]).hexdigest())
+'
+}
 # the lower part of the page in $1.png, as $1-down.png
 lower() {
+  local before; before=$(pixels)
   if down; then
     shot "$1-down"
-    if cmp -s "$OUT/$1.png" "$OUT/$1-down.png"; then echo "$1: did not scroll" >> "$OUT/missing.txt"; fi
+    if [ "$before" = "$(pixels)" ]; then echo "$1: did not scroll" >> "$OUT/missing.txt"; fi
   else
     echo "$1: nothing to scroll" >> "$OUT/missing.txt"
   fi

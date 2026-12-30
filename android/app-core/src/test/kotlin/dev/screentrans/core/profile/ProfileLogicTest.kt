@@ -4,16 +4,9 @@ import dev.screentrans.core.RelRect
 import org.junit.jupiter.api.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class ProfileLogicTest {
-    @Test
-    fun `manual choice wins, then the foreground app, never our own app`() {
-        assertEquals("b.game", ProfileLogic.pickGame("a.game", "b.game", "dev.screentrans"))
-        assertEquals("a.game", ProfileLogic.pickGame("a.game", null, "dev.screentrans"))
-        assertEquals(Profile.DEFAULT_ID, ProfileLogic.pickGame("dev.screentrans", null, "dev.screentrans"))
-        assertEquals(Profile.DEFAULT_ID, ProfileLogic.pickGame(null, "", "dev.screentrans"))
-    }
-
     @Test
     fun `phase 3-4a prefs become the default profile`() {
         val p = ProfileLogic.migratePrefs(listOf(RelRect(0.1f, 0.7f, 0.9f, 0.95f)), "area")
@@ -41,20 +34,90 @@ class ProfileLogicTest {
         assertContentEquals(BooleanArray(4), all)
     }
 
+    // ---- which game ----------------------------------------------------------------------------------------------
+    private val kinds = mapOf("dev.screentrans" to AppKind.OWN, "launcher" to AppKind.NO_GAME, "settings" to AppKind.NO_GAME,
+        "systemui" to AppKind.HELPER)
+
+    /** The page and what an action does, for one phone; [resumed]: the apps in front one after the other. */
+    private inner class Phone(vararg resumed: String, val live: String? = null, val manual: String? = "", val last: String? = "last.game",
+                              val access: Boolean = true) {
+        val front = if (access) ProfileLogic.gameInFront(ProfileLogic.appInFront(null, resumed.toList(), ::kind), ::kind) else null
+        val page = ProfileLogic.homeGame(live, manual, front, last, access)
+        val pageAction = ProfileLogic.sessionGame(asked = page, live, manual, front)
+        val bubbleAction = ProfileLogic.sessionGame(asked = null, live, manual, front)
+    }
+
+    private fun kind(app: String) = kinds[app] ?: AppKind.GAME
+
     @Test
-    fun `the home page follows the session, then the manual choice, then the last translated game`() {
-        assertEquals("session", ProfileLogic.homeGame("session", "manual", "last", canDetect = true))
-        assertEquals("manual", ProfileLogic.homeGame(null, "manual", "last", canDetect = true))
-        assertEquals("last", ProfileLogic.homeGame("", "", "last", canDetect = true))
-        assertEquals(Profile.DEFAULT_ID, ProfileLogic.homeGame(null, "", "", canDetect = true))
-        assertEquals(Profile.DEFAULT_ID, ProfileLogic.homeGame(null, null, null, canDetect = true))
+    fun `the home screen and Android's settings are no games`() {
+        for (app in listOf("launcher", "settings")) {
+            val phone = Phone("a.game", app, "dev.screentrans")
+            assertNull(phone.front, app)
+            assertEquals("last.game", phone.page, app)
+            assertEquals(phone.page, phone.pageAction, app)
+            assertEquals(Profile.DEFAULT_ID, phone.bubbleAction, app)
+        }
     }
 
     @Test
-    fun `without Usage Access the home page names the game a session would translate`() {
-        for (manual in listOf(null, "", "b.game")) {
-            assertEquals(ProfileLogic.pickGame(null, manual, "dev.screentrans"),
-                ProfileLogic.homeGame(null, manual, "last.game", canDetect = false), "manual: $manual")
+    fun `dialogs of the system and our own page leave the game in front`() {
+        val phone = Phone("launcher", "a.game", "dev.screentrans", "systemui", "dev.screentrans")
+        assertEquals("a.game", phone.page)
+        assertEquals("a.game", phone.pageAction)
+        assertEquals("a.game", phone.bubbleAction)
+    }
+
+    @Test
+    fun `a dialog over the home screen makes no game of anything before it`() {
+        assertNull(Phone("a.game", "launcher", "systemui").front)
+    }
+
+    @Test
+    fun `a game played for hours sends no event, and stays in front`() {
+        assertEquals("a.game", ProfileLogic.appInFront("a.game", emptyList(), ::kind))
+        assertEquals("a.game", ProfileLogic.appInFront("a.game", listOf("systemui", "dev.screentrans"), ::kind))
+        assertEquals("launcher", ProfileLogic.appInFront("a.game", listOf("launcher"), ::kind))
+        assertNull(ProfileLogic.appInFront(null, listOf("systemui"), ::kind))
+    }
+
+    @Test
+    fun `without Usage Access page and actions use the choice made by hand or the default profile`() {
+        for ((manual, expected) in listOf(null to Profile.DEFAULT_ID, "" to Profile.DEFAULT_ID, "b.game" to "b.game")) {
+            val phone = Phone("a.game", manual = manual, access = false)
+            assertEquals(List(3) { expected }, listOf(phone.page, phone.pageAction, phone.bubbleAction), "manual: $manual")
         }
+    }
+
+    @Test
+    fun `while Live runs everything is about its game, whatever that is`() {
+        for (live in listOf("other.game", "launcher")) {
+            val phone = Phone("a.game", live = live, manual = "b.game")
+            assertEquals(List(3) { live }, listOf(phone.page, phone.pageAction, phone.bubbleAction))
+        }
+    }
+
+    @Test
+    fun `an action of the page is for the game the page shows, another app may be in front by then`() {
+        val page = Phone("launcher").page
+        assertEquals("last.game", page)
+        assertEquals(page, ProfileLogic.sessionGame(asked = page, live = null, manual = "", front = "a.game"))
+        assertEquals(page, ProfileLogic.sessionGame(asked = page, live = null, manual = "b.game", front = null))
+    }
+
+    @Test
+    fun `an action of the bubble is for the game in front, and the page names it afterwards`() {
+        val phone = Phone("launcher", "a.game")
+        assertEquals("a.game", phone.bubbleAction)
+        assertEquals(phone.bubbleAction, phone.page)
+        val byHand = Phone("a.game", manual = "b.game")
+        assertEquals("b.game", byHand.bubbleAction)
+        assertEquals(byHand.bubbleAction, byHand.page)
+    }
+
+    @Test
+    fun `nothing captured and nothing chosen`() {
+        assertEquals("last.game", ProfileLogic.homeGame(null, "", front = null, "last.game", canDetect = true))
+        assertEquals(Profile.DEFAULT_ID, ProfileLogic.homeGame(null, null, front = null, null, canDetect = true))
     }
 }
