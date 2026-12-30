@@ -204,7 +204,7 @@ def test_local_translator_loads_the_model_it_is_given(monkeypatch, tmp_path):
     from app.config import Config
 
     asked = []
-    monkeypatch.setattr(factory, "ensure_model", lambda model_id, *a, **k: asked.append(model_id) or tmp_path)
+    monkeypatch.setattr("app.models.ensure_model", lambda model_id, *a, **k: asked.append(model_id) or tmp_path)
     monkeypatch.setattr(factory, "Ct2Translator", lambda *a, **k: FakeTranslator(lambda s: s))
     cfg = Config()
     cfg.paths.data_dir = str(tmp_path)

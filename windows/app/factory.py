@@ -7,7 +7,7 @@ from app.cache import TranslationCache
 from app.config import Config
 from app.datalog import CorrectionLogger, PairLogger
 from app.glossary import COMMON_GLOSSARY, Glossary, ProperNounTracker, load_common_words
-from app.models import ensure_model, hold_newest, release
+from app.models import fetch_to_load, hold_newest, hold_repaired, release
 from app.ocr.windows_ocr import WindowsOcr
 from app.pipeline import Pipeline
 from app.translate.ct2 import Ct2Translator
@@ -26,9 +26,31 @@ def resolve_model_dir(config: Config, model_dir: Path | None,
     data_dir = Path(config.paths.data_dir)
     here = hold_newest(data_dir, model_id)
     if here is None:
-        fetched = ensure_model(model_id, config.models.manifest_url, data_dir, progress=progress)
+        fetched = fetch_to_load(model_id, config.models.manifest_url, data_dir, progress)
         here = hold_newest(data_dir, model_id) or fetched
     return here
+
+
+def _load(config: Config, model_dir: Path | None, progress: Callable[[int, int], None] | None,
+          model_id: str) -> tuple[Ct2Translator, Path]:
+    """The translator and its folder, held until models.release(). A published model that does not load is repaired and
+    tried once more."""
+    def opened(folder: Path) -> Ct2Translator:
+        try:
+            return Ct2Translator(folder, beam_size=config.translator.beam_size,
+                                 intra_threads=config.translator.intra_threads)
+        except Exception:
+            release(folder)
+            raise
+
+    resolved = Path(resolve_model_dir(config, model_dir, progress, model_id))
+    try:
+        return opened(resolved), resolved
+    except Exception as e:
+        if resolved.parent != Path(config.paths.data_dir) / "models" / model_id:  # the user's own folder
+            raise
+        repaired = hold_repaired(resolved, e, config.models.manifest_url, progress)
+    return opened(repaired), repaired
 
 
 def build_pipeline(config: Config, model_dir: Path | None, glossaries: list[Path],
@@ -38,9 +60,7 @@ def build_pipeline(config: Config, model_dir: Path | None, glossaries: list[Path
         translator = LazyCt2(config, model_dir, progress)
         version = translator.model_version
     else:
-        resolved = Path(resolve_model_dir(config, model_dir, progress))
-        translator = Ct2Translator(resolved, beam_size=config.translator.beam_size,
-                                   intra_threads=config.translator.intra_threads)
+        translator, resolved = _load(config, model_dir, progress, config.translator.model)
         version = resolved.name
     glossary = Glossary.load(*glossaries, COMMON_GLOSSARY)  # game glossaries win over the common one
     cache = TranslationCache(config.cache.max_items, data_dir / "cache.sqlite" if config.cache.persist else None)
@@ -73,7 +93,6 @@ class LazyCt2:
         self.model_dir = model_dir if default else None
         self.progress = progress
         self._translator = None
-        self._release = None
         path = (model_dir or config.translator.model_dir) if default else None
         here = newest_version(Path(config.paths.data_dir), self.model_id)
         self.model_version = Path(path).name if path else here or "pending"
@@ -81,13 +100,9 @@ class LazyCt2:
     def warm_up(self) -> None:
         """Download (reporting `progress`) and load the model now; a second call does nothing."""
         if self._translator is None:
-            resolved = resolve_model_dir(self.config, self.model_dir, self.progress, self.model_id)
-            if self._release is not None:
-                self._release()  # of a load that failed
-            self._release = weakref.finalize(self, release, resolved)
-            self._translator = Ct2Translator(resolved, beam_size=self.config.translator.beam_size,
-                                             intra_threads=self.config.translator.intra_threads)
-            self.model_version = Path(resolved).name
+            self._translator, resolved = _load(self.config, self.model_dir, self.progress, self.model_id)
+            weakref.finalize(self, release, resolved)
+            self.model_version = resolved.name
 
     def translate(self, texts: list[str]) -> list[str]:
         self.warm_up()

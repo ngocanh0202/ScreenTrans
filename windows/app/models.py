@@ -132,7 +132,8 @@ def hold_newest(data_dir: Path, model_id: str) -> Path | None:
     lock = _download_lock(root)
     if lock.acquire(blocking=False):  # versions an update had to leave, as they were loaded then
         try:
-            _remove_versions(root, keep=newest, imported=False)
+            if _newest_complete(root) == newest:  # an update may have ended since
+                _remove_versions(root, keep=newest, imported=False, begun=False)
         finally:
             lock.release()
     return newest
@@ -157,10 +158,13 @@ def _is_imported(version: Path) -> bool:
     return version.name == IMPORTED or version.name.startswith(IMPORTED + "-")
 
 
-def _remove_versions(root: Path, keep: Path, imported: bool) -> None:
-    """The other versions (disk space) but those that are loaded; the user's own only when `imported`."""
+def _remove_versions(root: Path, keep: Path, imported: bool, begun: bool = True) -> None:
+    """The other versions (disk space) but those that are loaded; the user's own only when `imported`, and incomplete
+    ones, whose files an interrupted update goes on from, only when `begun`."""
     for old in list(root.iterdir()):
         if not old.is_dir() or old == keep or (_is_imported(old) and not imported):
+            continue
+        if not begun and not _is_complete(old):
             continue
         with _guard:
             if old.absolute() in _loaded:
@@ -192,9 +196,7 @@ def ensure_model(
             if local is not None:  # offline: use what is already on disk
                 return local
             raise
-        entry = next(
-            (m for m in manifest.get("models", []) if m["id"] == model_id and m["platform"] == platform), None
-        )
+        entry = _entry(manifest, model_id, platform)
         if entry is None:
             local = _newest_complete(root)
             if local is not None:  # a model added from a folder (Settings → Model): not published
@@ -206,7 +208,12 @@ def ensure_model(
             raise ModelDownloadError(f"Không ghi được file model ({_why(e)}).") from e
 
 
-def _fetch_version(root: Path, entry: dict, progress: Callable[[int, int], None] | None, token: str | None) -> Path:
+def _entry(manifest: dict, model_id: str, platform: str) -> dict | None:
+    return next((m for m in manifest.get("models", []) if m["id"] == model_id and m["platform"] == platform), None)
+
+
+def _fetch_version(root: Path, entry: dict, progress: Callable[[int, int], None] | None, token: str | None,
+                   imported: bool = True) -> Path:
     model_dir = root / entry["version"]
     missing = [
         f for f in entry["files"]
@@ -224,8 +231,92 @@ def _fetch_version(root: Path, entry: dict, progress: Callable[[int, int], None]
     for f in missing:
         _download(f["url"], model_dir / f["path"], f["sha256"], on_bytes, token)
     (model_dir / COMPLETE).write_text(entry["version"], encoding="utf-8")
-    _remove_versions(root, keep=model_dir, imported=True)
+    _remove_versions(root, keep=model_dir, imported=imported)
     return model_dir
+
+
+def _import_again(model_id: str) -> ModelDownloadError:
+    return ModelDownloadError(f"File của model “{model_id}” (thêm từ thư mục) bị thiếu hoặc hỏng. Hãy thêm lại model "
+                              f"này ở trang Model.")
+
+
+def _not_repaired(model_id: str, cause: Exception) -> ModelDownloadError:
+    """What to tell when `cause` kept the files from coming again: no address and no folder."""
+    if isinstance(cause, ModelNotFound):
+        return ModelDownloadError(f"File của model “{model_id}” bị thiếu hoặc hỏng, và danh sách model công khai không "
+                                  f"có model này. Hãy xóa rồi tải lại ở trang Model.")
+    reason = cause if isinstance(cause, OSError) else cause.__cause__
+    disk = isinstance(reason, OSError) and not isinstance(reason, urllib.error.URLError) and reason.strerror
+    return ModelDownloadError(f"File của model “{model_id}” bị thiếu hoặc hỏng và chưa tải lại được"
+                              f"{f' ({disk})' if disk else ''}. Hãy kiểm tra kết nối mạng rồi thử lại.")
+
+
+def fetch_to_load(model_id: str, manifest_url: str, data_dir: Path,
+                  progress: Callable[[int, int], None] | None = None) -> Path:
+    """ensure_model() for a model to be loaded that has no complete version here. The user's own is not replaced: it is
+    theirs to import again."""
+    root = _model_root(data_dir, model_id)
+    here = [d for d in root.iterdir() if d.is_dir()] if root.is_dir() else []
+    if any(_is_imported(d) and (d / COMPLETE).is_file() for d in here):
+        raise _import_again(model_id)
+    try:
+        return ensure_model(model_id, manifest_url, data_dir, progress=progress)
+    except (ModelDownloadError, ModelNotFound) as e:
+        if not here:  # never on this computer: nothing is damaged
+            raise
+        raise _not_repaired(model_id, e) from e
+
+
+def _of_files(error: Exception) -> bool:
+    """Whether damaged files may be the reason, as far as the error of a failed load tells."""
+    return not isinstance(error, (MemoryError, ImportError)) and "allocate memory" not in str(error)
+
+
+def _is_published(path: Path, f: dict) -> bool:
+    if not path.is_file() or path.stat().st_size != f["size"]:
+        return False
+    with path.open("rb") as content:
+        return hashlib.file_digest(content, "sha256").hexdigest() == f["sha256"]
+
+
+def hold_repaired(version: Path, error: Exception, manifest_url: str,
+                  progress: Callable[[int, int], None] | None = None, platform: str = "windows") -> Path:
+    """`version` could not be loaded (`error`), and is released. Its files are compared with the published ones, SHA-256
+    too, and only the bad ones come again; the published version comes when that is another one. Gives the folder to
+    load, held as by hold_newest(). Raises `error` itself when the files are not the reason, else what the user can
+    do."""
+    root, model_id = version.parent, version.parent.name
+    if _is_imported(version):
+        raise _import_again(model_id) if _of_files(error) else error
+    with _download_lock(root):
+        try:
+            entry = _entry(_fetch_manifest(manifest_url), model_id, platform)
+            if entry is None:
+                raise ModelNotFound(model_id)
+            model_dir = root / entry["version"]
+            bad = [model_dir / f["path"] for f in entry["files"] if not _is_published(model_dir / f["path"], f)]
+        except (ModelDownloadError, ModelNotFound, OSError) as e:  # not known which files are bad
+            if not _of_files(error):
+                raise error
+            raise _not_repaired(model_id, e) from e
+        published = model_dir == version
+        if (published and not bad) or (not published and not _of_files(error)):
+            raise error
+        if bad:
+            with _guard:
+                if model_dir.absolute() in _loaded:
+                    raise ModelDownloadError(f"File của model “{model_id}” bị hỏng nhưng đang được dùng. Hãy đóng "
+                                             f"ScreenTrans rồi mở lại để tải lại model.")
+                (model_dir / COMPLETE).unlink(missing_ok=True)  # first: nothing loads it until it is whole again
+        try:
+            for path in bad:
+                path.unlink(missing_ok=True)
+            fetched = _fetch_version(root, entry, progress, None, imported=False)
+        except (ModelDownloadError, OSError) as e:
+            raise _not_repaired(model_id, e) from e
+        with _guard:
+            _loaded[fetched.absolute()] += 1
+        return fetched
 
 
 def fetch_manifest(manifest_url: str, platform: str = "windows", token: str | None = None) -> list[dict]:
@@ -238,7 +329,7 @@ def installed(data_dir: Path) -> dict[str, list[str]]:
     root = Path(data_dir) / "models"
     out: dict[str, list[str]] = {}
     for d in sorted(root.glob("*/*")) if root.is_dir() else []:
-        if (d / COMPLETE).is_file():
+        if _is_complete(d):
             out.setdefault(d.parent.name, []).append(d.name)
     return out
 
@@ -273,6 +364,11 @@ def import_folder(src: Path, data_dir: Path, model_id: str) -> Path:
     return dest
 
 
+def _is_complete(version: Path) -> bool:
+    """Its files all came once. One that was damaged since is found when loading fails: see hold_repaired()."""
+    return (version / COMPLETE).is_file() and (version / "model.bin").is_file()
+
+
 def _newest_complete(model_root: Path) -> Path | None:
-    done = [d for d in model_root.glob("*") if (d / COMPLETE).is_file() and (d / "model.bin").is_file()]
+    done = [d for d in model_root.glob("*") if _is_complete(d)]
     return max(done, key=lambda d: (d / COMPLETE).stat().st_mtime) if done else None

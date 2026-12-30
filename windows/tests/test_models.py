@@ -400,6 +400,200 @@ def test_a_folder_that_is_no_model_is_told_by_its_name(tmp_path):
         assert "empty" in str(e.value) and str(tmp_path) not in str(e.value)
 
 
+# ---- an installed model whose files are damaged later -----------------------------------------------------------
+NOWHERE = "http://127.0.0.1:1/manifest.json"
+
+
+class _Opened:
+    """Stands in for Ct2Translator: opens a folder only when every file is as it was published."""
+
+    def __init__(self, model_dir, **kwargs):
+        found = {f.relative_to(model_dir).as_posix(): f.read_bytes() for f in model_dir.rglob("*")
+                 if f.is_file() and f.name != ".complete"}
+        if found not in ({**FILES}, {"model.bin": b"two"}):
+            raise RuntimeError(f"Unable to open the model in {model_dir}")
+
+    def translate(self, texts):
+        return texts
+
+
+@pytest.fixture
+def damaged(server, tmp_path, monkeypatch):
+    """An installed model, and the way it is loaded: (its folder, its manifest, load)."""
+    from app import factory
+
+    monkeypatch.setattr(factory, "Ct2Translator", _Opened)
+    url = _publish(*server, FILES)
+    model_dir = ensure_model("tiny", url, tmp_path / "data")
+    _CountingHandler.requests = []
+
+    def load(manifest=url):
+        translator = factory.local_translator(_config(tmp_path, manifest), "tiny", None)
+        translator.warm_up()
+        return translator
+
+    return model_dir, url, load
+
+
+def _whole(model_dir):
+    return all((model_dir / name).read_bytes() == content for name, content in FILES.items())
+
+
+def _plain(error, tmp_path):
+    return "tiny" in str(error) and str(tmp_path) not in str(error) and "http" not in str(error)
+
+
+def test_a_healthy_model_loads_without_a_request(damaged):
+    _, _, load = damaged
+    assert load().translate(["a"]) == ["a"] and _CountingHandler.requests == []
+
+
+@pytest.mark.parametrize("name,left", [
+    ("sub/vocab.json", None), ("model.bin", b"w"), ("model.bin", b"WEIGHTS" * 100), ("model.bin", None)],
+    ids=["missing tokenizer", "cut weights", "same size", "missing weights"])
+def test_a_damaged_file_is_fetched_again_when_loading_fails(damaged, name, left):
+    model_dir, _, load = damaged
+    if left is None:
+        (model_dir / name).unlink()
+    else:
+        (model_dir / name).write_bytes(left)
+    assert load().model_version == "1" and _whole(model_dir)
+    assert _CountingHandler.requests == ["/manifest.json", f"/m/{name}"]  # only that one
+
+
+def test_the_command_line_repairs_it_too(damaged, tmp_path):
+    from app import factory
+
+    model_dir, url, _ = damaged
+    (model_dir / "sub" / "vocab.json").unlink()
+    cfg = _config(tmp_path, url)
+    cfg.translator.model = "tiny"
+    assert factory.build_pipeline(cfg, None, []).model_version == "1" and _whole(model_dir)
+
+
+def test_a_damaged_version_that_is_no_longer_listed_gives_way_to_the_published_one(damaged, server):
+    from app.models import installed
+
+    model_dir, _, load = damaged
+    (model_dir / "model.bin").write_bytes(b"w")
+    url = _publish_version(*server, "2", b"two")
+    assert load(url).model_version == "2"
+    assert installed(model_dir.parents[2]) == {"tiny": ["2"]}
+
+
+@pytest.mark.parametrize("name", ["sub/vocab.json", "model.bin"])
+def test_offline_a_damaged_model_is_told_in_plain_words(damaged, tmp_path, name):
+    model_dir, _, load = damaged
+    (model_dir / name).unlink()
+    with pytest.raises(ModelDownloadError) as e:
+        load(NOWHERE)
+    assert "hỏng" in str(e.value) and "mạng" in str(e.value) and _plain(e.value, tmp_path)
+
+
+def test_a_repair_that_fails_is_told_and_not_tried_for_ever(damaged, server, tmp_path):
+    model_dir, _, load = damaged
+    (model_dir / "model.bin").write_bytes(b"w")
+    url = _publish(*server, FILES)
+    (server[0] / "m" / "model.bin").write_bytes(b"not what the list says")
+    with pytest.raises(ModelDownloadError) as e:
+        load(url)
+    assert "hỏng" in str(e.value) and _plain(e.value, tmp_path)
+    assert _CountingHandler.requests == ["/manifest.json", "/m/model.bin"]
+
+
+def test_a_failure_that_is_not_of_the_files_keeps_its_message(damaged, monkeypatch):
+    from app import factory
+
+    model_dir, _, load = damaged
+    tried = []
+
+    def broken(model_dir, **kwargs):
+        tried.append(1)
+        raise RuntimeError("this CPU is not supported")
+
+    monkeypatch.setattr(factory, "Ct2Translator", broken)
+    with pytest.raises(RuntimeError, match="this CPU"):
+        load()
+    assert tried == [1] and _CountingHandler.requests == ["/manifest.json"]  # compared, nothing downloaded
+
+    def no_memory(model_dir, **kwargs):
+        raise MemoryError("out of memory")
+
+    monkeypatch.setattr(factory, "Ct2Translator", no_memory)
+    with pytest.raises(MemoryError):
+        load(NOWHERE)  # not told as damaged
+    from app.models import _loaded
+
+    assert model_dir.absolute() not in _loaded  # a load that failed holds nothing
+
+
+def test_a_folder_another_translator_has_loaded_is_not_written_to(damaged, tmp_path):
+    model_dir, _, load = damaged
+    first = load()
+    (model_dir / "sub" / "vocab.json").write_bytes(b"{}")
+    with pytest.raises(ModelDownloadError) as e:
+        load()
+    assert "mở lại" in str(e.value) and _plain(e.value, tmp_path)
+    assert (model_dir / "sub" / "vocab.json").read_bytes() == b"{}"
+    del first
+
+
+@pytest.mark.parametrize("name", ["vocab.json", "model.bin"])
+def test_a_damaged_imported_model_is_left_for_the_user_to_import_again(server, tmp_path, monkeypatch, name):
+    from app import factory
+    from app.models import import_folder
+
+    monkeypatch.setattr(factory, "Ct2Translator", _Opened)
+    url = _publish(*server, FILES)  # listed under the same id
+    src = _export(tmp_path)
+    (src / "vocab.json").write_bytes(b"{}")
+    mine = import_folder(src, tmp_path / "data", "tiny")
+    (mine / name).unlink()
+    left = {f.name for f in mine.iterdir()}
+    _CountingHandler.requests = []
+    with pytest.raises(ModelDownloadError) as e:
+        factory.local_translator(_config(tmp_path, url), "tiny", None).warm_up()
+    assert "thêm lại" in str(e.value) and _plain(e.value, tmp_path)
+    assert _CountingHandler.requests == [] and {f.name for f in mine.iterdir()} == left
+    assert [d.name for d in mine.parent.iterdir()] == [mine.name]
+
+
+def test_a_model_without_its_weights_is_not_listed_as_installed(damaged):
+    from app.models import installed
+
+    model_dir, _, _ = damaged
+    (model_dir / "model.bin").unlink()
+    assert installed(model_dir.parents[2]) == {}
+
+
+def test_a_load_does_not_remove_an_update_that_ends_meanwhile(damaged, monkeypatch, server, tmp_path):
+    from app import models
+
+    first, _, _ = damaged
+    url, real, ended = _publish_version(*server, "2", b"two"), models._download_lock, []
+
+    def ends_now(root):  # between the choice of version 1 and the clean-up
+        if not ended:
+            ended.append(1)
+            ensure_model("tiny", url, tmp_path / "data")
+        return real(root)
+
+    monkeypatch.setattr(models, "_download_lock", ends_now)
+    assert _load(tmp_path, url) == first
+    assert ended and models.installed(tmp_path / "data") == {"tiny": ["1", "2"]}
+
+
+def test_a_load_leaves_the_files_of_an_interrupted_update(damaged, tmp_path):
+    first, url, load = damaged
+    begun = first.parent / "2"
+    begun.mkdir()
+    (begun / "model.bin").write_bytes(b"two")  # verified; the rest did not come
+    load()
+    assert (begun / "model.bin").read_bytes() == b"two"
+    ensure_model("tiny", url, tmp_path / "data")
+    assert not begun.exists()
+
+
 # ---- private model list: the token goes to huggingface.co only -------------------------------------------------
 class _Hops:
     """A fake opener: url -> ("redirect", location) | ("ok", body); records (url, Authorization) per request."""

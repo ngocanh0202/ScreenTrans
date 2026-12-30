@@ -1324,6 +1324,7 @@ def test_the_model_page_lists_a_new_model_in_the_tray(qtbot, tmp_path):
         assert "huggingface.co" in url
         d = tmp_path / "models" / model_id / "2"
         d.mkdir(parents=True)
+        (d / "model.bin").write_bytes(b"weights")
         (d / ".complete").write_text("2", encoding="utf-8")
 
     page._download = download
