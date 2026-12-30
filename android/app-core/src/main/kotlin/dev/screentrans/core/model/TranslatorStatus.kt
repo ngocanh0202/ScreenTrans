@@ -28,6 +28,9 @@ const val CANNOT_LOAD = "không nạp được"
 const val WINDOWS_ONLY = "chỉ có trên Windows"
 private val NOT_SENT = setOf(NO_KEY, NO_ADDRESS, WRONG_KEY, DAILY_LIMIT, CANNOT_START)
 
+/** Where the game's text goes: on the phone by the user's own choice; not sent for now; sent, though the last try failed; sent. */
+enum class Sending { ON_DEVICE, STOPPED, TRYING, SENT }
+
 /**
  * What the game chose and what really translates (port of TranslatorStatus in windows/app/translate/providers.py; rules:
  * shared/fixtures/translator_catalog/status.json).
@@ -44,6 +47,15 @@ data class TranslatorStatus(
 ) {
     /** The chosen translator is online, but nothing is sent now. */
     val stopped: Boolean get() = kind == ONLINE && fallback.isNotEmpty() && reason in NOT_SENT
+
+    /** Decides the icon, the same one wherever the app says where the text goes. */
+    val sending: Sending
+        get() = when {
+            kind == OFFLINE -> Sending.ON_DEVICE
+            stopped -> Sending.STOPPED
+            fallback.isNotEmpty() -> Sending.TRYING
+            else -> Sending.SENT
+        }
 
     val label: String
         get() = when {

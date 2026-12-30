@@ -14,6 +14,7 @@ import dev.screentrans.R
 import dev.screentrans.core.model.OFFLINE
 import dev.screentrans.core.model.ONLINE
 import dev.screentrans.core.model.PickerState
+import dev.screentrans.core.model.Sending
 import dev.screentrans.core.model.TranslatorStatus
 
 /** An 18dp icon beside texts that may wrap: what an icon says is always in the text as well. */
@@ -24,7 +25,14 @@ private fun Context.iconRow(icon: ImageView, texts: View) = LinearLayout(this).a
     addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 }
 
-private fun ImageView.show(icon: Int, color: Int) {
+/** The same icon wherever the app says where the text goes. */
+private fun ImageView.show(status: TranslatorStatus) {
+    val (icon, color) = when (status.sending) {
+        Sending.ON_DEVICE -> R.drawable.ic_outline_lock to ScreenTheme.successText
+        Sending.STOPPED -> R.drawable.ic_outline_block to ScreenTheme.muted
+        Sending.TRYING -> R.drawable.ic_outline_upload to ScreenTheme.warning
+        Sending.SENT -> R.drawable.ic_outline_upload to ScreenTheme.primary
+    }
     setImageResource(icon)
     setColorFilter(color)
 }
@@ -69,11 +77,7 @@ class TranslatorPicker(
         kinds.show(s.kind)
         current.text = s.currentLabel
         current.contentDescription = "Chọn model dịch. Đang chọn ${s.currentLabel}"
-        when {
-            s.status.kind == OFFLINE -> icon.show(R.drawable.ic_outline_lock, ScreenTheme.successText)
-            s.status.stopped -> icon.show(R.drawable.ic_outline_block, ScreenTheme.muted)
-            else -> icon.show(R.drawable.ic_outline_upload, ScreenTheme.primary)
-        }
+        icon.show(s.status)
         if (line.text.toString() != s.status.line) line.text = s.status.line
     }
 
@@ -116,11 +120,7 @@ class TranslatorBadge(context: Context) : LinearLayout(context) {
     fun render(s: TranslatorStatus) {
         if (s == status) return
         status = s
-        when {
-            s.fallback.isNotEmpty() -> icon.show(R.drawable.ic_outline_lock, ScreenTheme.warning)
-            s.kind == OFFLINE -> icon.show(R.drawable.ic_outline_lock, ScreenTheme.successText)
-            else -> icon.show(R.drawable.ic_outline_upload, ScreenTheme.primary)
-        }
+        icon.show(s)
         label.text = s.label
         note.text = s.note
         note.visibility = if (s.note.isEmpty()) GONE else VISIBLE

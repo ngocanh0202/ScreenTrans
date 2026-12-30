@@ -23,6 +23,7 @@ class OutlineIconAssetsTest {
             "terms" to "bd939af8f0dfa956e235b69f303ee31ef69ac1f18284f96e5b7eb6e5f1c56c2c",
             "lock" to "3ad7d39432f78bc2c8a03805a5a51ca2773e3e7c259ceea4063c39d81c9ec5fb",
             "home" to "0b27f68c982143a5a11e167ae254020739af3868e58000ebf4838302290224f9",
+            "arrow_down" to "6a2e52aca1c4b0343fffe856c75fa0be08e1074c21bc30ea94b2aecaff320c3c",
             "history" to "206b273d7938eb8cc6bbe853d3e57886b892f94352921afc095e59f7c8f17f5e",
         )
         val parser = DocumentBuilderFactory.newInstance().newDocumentBuilder()

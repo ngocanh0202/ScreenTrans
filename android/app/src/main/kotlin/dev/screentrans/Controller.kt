@@ -26,6 +26,7 @@ import dev.screentrans.core.Layout
 import dev.screentrans.core.OTHER_GAME
 import dev.screentrans.core.RelRect
 import dev.screentrans.core.SUPERSEDED
+import dev.screentrans.core.TRANSLATOR_CHANGED
 import dev.screentrans.core.TranslationEngine
 import dev.screentrans.engine.AppEngine
 import dev.screentrans.core.history.HistoryRecorder
@@ -132,6 +133,7 @@ class Controller(
         repo.migrateOnce(prefs)
         scope.launch { engine.events.collect(::onEvent) }  // collect before the first submit (no replay)
         scope.launch { CaptureService.inUse.collect { screens.renderTranslator() } }
+        scope.launch { engine.state.collect { CaptureService.reportEngine(it) } }
         engine.start()
         val p = overlays.params(context.dp(Bubble.TAB_W_DP), context.dp(Bubble.TAB_H_DP)).apply {
             x = prefs.bubbleX; y = prefs.bubbleY
@@ -279,7 +281,9 @@ class Controller(
         }
     }
 
-    internal fun settingsGameId(): String = liveGame?.takeIf { live.running } ?: gameId()
+    internal fun liveGameId(): String? = liveGame?.takeIf { live.running && !detector.isHome(it) }
+
+    private fun settingsGameId(): String = liveGame?.takeIf { live.running } ?: gameId()
 
     internal fun runDashboard(action: DashboardAction) {
         closeMenu()
@@ -901,6 +905,11 @@ class Controller(
             }
             is EngineEvent.JobFailed -> {
                 when {
+                    e.why == TRANSLATOR_CHANGED && (e.jobId == regionJob || e.jobId == fullJob) -> {
+                        endWithdrawn(e.jobId)
+                        android.widget.Toast.makeText(context, "Đã dừng lần dịch vì bộ dịch vừa đổi.",
+                            android.widget.Toast.LENGTH_LONG).show()
+                    }
                     e.why == SUPERSEDED || e.why == OTHER_GAME -> endWithdrawn(e.jobId)
                     e.jobId == regionJob -> { regionJob = -1; showCard(regionsPx.firstOrNull(), e.why, true) }
                     e.jobId == fullJob -> {

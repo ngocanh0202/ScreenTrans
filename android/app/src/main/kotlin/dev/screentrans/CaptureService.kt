@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import dev.screentrans.core.EngineState
 import dev.screentrans.core.model.TranslatorFailure
 import dev.screentrans.core.model.WRONG_KEY
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,7 +49,8 @@ class CaptureService : Service() {
         val resultCode = intent?.getIntExtra(EXTRA_CODE, 0) ?: 0
         @Suppress("DEPRECATION")
         val data: Intent? = intent?.getParcelableExtra(EXTRA_DATA)
-        if (projection == null && data != null) {
+        if (data != null) {
+            endSession()  // another source was chosen while one is captured
             val mpm = getSystemService(MediaProjectionManager::class.java)
             val p = mpm.getMediaProjection(resultCode, data)
             if (p == null) {
@@ -95,18 +97,24 @@ class CaptureService : Service() {
     }
 
     override fun onDestroy() {
+        endSession()
+        AppHistory.flushSoon()
+        _running.value = false
+        super.onDestroy()
+    }
+
+    /** One captured source, its bubble and its engine; the callback goes first, or stopping would end the service. */
+    private fun endSession() {
         if (current === this) current = null
         controller?.stop()
         controller = null
         _lastCapture.value = null  // after the controller: nothing can set it again
-        AppHistory.flushSoon()
         projection?.unregisterCallback(projectionCallback)
         projection?.stop()
         projection = null
-        _running.value = false
         _liveRunning.value = false
         _inUse.value = InUseState()  // the engine is gone: nothing is in use
-        super.onDestroy()
+        _engineState.value = null
     }
 
     companion object {
@@ -123,6 +131,17 @@ class CaptureService : Service() {
         private val _inUse = MutableStateFlow(InUseState())
         /** What the OCR of each mode's last run really was, and how the game's translator does. */
         val inUse: StateFlow<InUseState> = _inUse
+
+        private val _engineState = MutableStateFlow<EngineState?>(null)
+        /** Loading, ready or failed; null while nothing is captured. */
+        val engineState: StateFlow<EngineState?> = _engineState
+
+        internal fun reportEngine(state: EngineState) {
+            _engineState.value = state
+        }
+
+        /** Load the OCR and the model again after they failed. */
+        fun retryEngine() = settingsChanged(SettingsChange.OCR)
 
         private val _lastCapture = MutableStateFlow<LastCapture?>(null)
         /** The frame translated last in this capture session, with its translations; null when capture is off. */
@@ -190,7 +209,8 @@ class CaptureService : Service() {
             s.main.post { s.controller?.onSettingsChanged(change) }
         }
 
-        internal fun dashboardGameId(): String? = current?.controller?.settingsGameId()
+        /** The game Live translates now; null while it does not run, or runs over the home screen. */
+        internal fun liveGameId(): String? = current?.controller?.liveGameId()
 
         internal fun runDashboard(action: DashboardAction) {
             val service = current ?: return

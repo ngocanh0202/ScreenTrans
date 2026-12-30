@@ -29,10 +29,12 @@ tap() {
   if [ -z "$at" ]; then echo "$2: $1" >> "$OUT/missing.txt"; return 1; fi
   adb shell input tap $at; sleep 2
 }
+# only note that $1 is not on the screen
+see() { [ -n "$(spot "$1")" ] || echo "$2: $1" >> "$OUT/missing.txt"; }
 down() { adb shell input swipe 300 900 300 300 300; sleep 1; }
 
 tour() {  # $1: prefix of the names
-  start; shot "$1-home"; down; shot "$1-home-down"
+  start; shot "$1-home"; down; shot "$1-home-down"; down; shot "$1-home-end"
   for tab in "Lịch sử" "Thuật ngữ" "Cài đặt"; do
     tap "$tab" "$1" && shot "$1-$tab"
   done
@@ -46,7 +48,25 @@ tour() {  # $1: prefix of the names
 adb install -r -g android/app/build/outputs/apk/debug/app-debug.apk
 adb logcat -c
 adb shell wm size 720x1560; adb shell wm density 320   # 360 dp wide
-start; shot first-start
+# the three steps before the first translation, one state after the other
+adb shell appops set $APP SYSTEM_ALERT_WINDOW deny
+start; shot setup-1-overlay
+see "Cho phép hiện trên ứng dụng khác" setup-1-overlay
+adb shell am force-stop "$APP"
+adb shell appops set $APP SYSTEM_ALERT_WINDOW allow
+if [ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 33 ]; then
+  adb shell pm revoke $APP android.permission.POST_NOTIFICATIONS
+  adb shell pm clear-permission-flags $APP android.permission.POST_NOTIFICATIONS user-set user-fixed
+  start; shot setup-2-notifications
+  if tap "Cho phép thông báo" setup-2-notifications && tap "Don" setup-2-notifications; then  # "Don't allow"
+    shot setup-3-refused
+    see "Chọn nguồn chụp…" setup-3-refused
+  fi
+  adb shell am force-stop "$APP"
+  adb shell pm grant $APP android.permission.POST_NOTIFICATIONS
+fi
+start; shot setup-4-source
+see "Chọn nguồn chụp…" setup-4-source
 adb shell am force-stop "$APP"
 
 adb shell "run-as $APP sh -c 'mkdir -p files/history && cat > files/history/com.example.lantern.jsonl'" <<'J'
@@ -55,10 +75,25 @@ adb shell "run-as $APP sh -c 'mkdir -p files/history && cat > files/history/com.
 {"ts": 3, "game": "com.example.lantern", "source": "The ferry sleeps until the bell rings.", "translation": "Con đò ngủ cho tới khi chuông reo.", "engine": "", "mode": "live", "edited": false, "kind": "subtitle"}
 {"ts": 4, "game": "com.example.lantern", "source": "The bridge is out. We will have to take the long forest road around the lake, past the mill and the old watchtower.", "translation": "Cây cầu sập rồi. Ta sẽ phải đi đường rừng dài vòng quanh hồ, qua cối xay và tháp canh cũ.", "engine": "opus-mt-en-vi", "mode": "one_shot", "edited": false, "kind": "text"}
 J
-adb shell appops set $APP SYSTEM_ALERT_WINDOW allow
+start; see "Lần chơi trước, " recent; adb shell am force-stop "$APP"
 tour phone
 
+# a game with a long name, chosen by hand in the list behind the title
+adb shell "run-as $APP sh -c 'mkdir -p files/profiles && cat > files/profiles/com.example.harbours.json'" <<'J'
+{"id": "com.example.harbours", "name": "The Extremely Long Tale of the Lantern Keeper and the Seven Drowned Harbours"}
+J
+long_name() {  # $1: prefix of the names, $2: what stands before the name in the list
+  start
+  if tap "Game: " "$1-games"; then
+    shot "$1-games"
+    if tap "${2:-}The Extremely Long Tale" "$1-games"; then shot "$1-long-name"; down; shot "$1-long-name-down"; fi
+  fi
+  adb shell am force-stop "$APP"
+}
+long_name phone
+
 adb shell settings put system font_scale 2.0
+long_name large-text "✓ "
 tour large-text
 adb shell settings put system font_scale 1.0
 

@@ -1,6 +1,7 @@
 package dev.screentrans.core
 
 import org.junit.jupiter.api.Test
+import org.w3c.dom.Element
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.test.assertEquals
@@ -18,6 +19,16 @@ class AndroidApiTest {
             .flatMap { f -> f.readLines().mapIndexedNotNull { i, line -> if (banned.containsMatchIn(line)) "${f.name}:${i + 1}" else null } }
             .toList()
         assertEquals(emptyList(), hits)
+    }
+
+    @Test
+    fun `Android 11 tells the names of the games, not only their ids`() {
+        // the home page's title is the game's name; an app sees others only when its manifest asks for them
+        val manifest = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(File(System.getProperty("app.dir")).resolve("src/main/AndroidManifest.xml"))
+        val asked = (manifest.getElementsByTagName("queries").item(0) as Element).getElementsByTagName("category")
+        val names = (0 until asked.length).map { asked.item(it).attributes.getNamedItem("android:name").nodeValue }
+        assertEquals(listOf("android.intent.category.HOME", "android.intent.category.LAUNCHER"), names)
     }
 
     @Test

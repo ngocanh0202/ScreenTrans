@@ -15,6 +15,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -31,6 +32,7 @@ private val NAV_ICONS = mapOf(
     "terms" to R.drawable.ic_outline_terms,
     "settings" to R.drawable.ic_outline_settings,
 )
+private const val ICON_GAP_DP = 4
 private const val TOUCH_DP = 48        // the least height of what can be tapped
 private const val NAV_DP = 56
 private const val EMPTY_TEXT_DP = 440  // a line of help stays short enough to read
@@ -52,10 +54,11 @@ internal fun Context.outlineIcon(icon: Int, color: Int): Drawable? = getDrawable
 /** The one orange button of a screen: its main action. */
 internal fun Context.primaryButton(label: String, icon: Int? = null, onClick: () -> Unit): Button =
     dashboardButton(label, ScreenTheme.primary, icon?.let { outlineIcon(it, ScreenTheme.onPrimary) }, onClick)
-        .apply { typeface = Typeface.DEFAULT_BOLD }
+        .apply { typeface = Typeface.DEFAULT_BOLD; compoundDrawablePadding = dp(ICON_GAP_DP) }
 
 internal fun Context.button(label: String, icon: Int? = null, onClick: () -> Unit): Button =
     dashboardButton(label, icon = icon?.let { outlineIcon(it, ScreenTheme.primary) }, action = onClick)
+        .apply { compoundDrawablePadding = dp(ICON_GAP_DP) }
 
 /** Lit while touched; no shape of its own, for rows that lines keep apart. */
 private fun rowBackground() = RippleDrawable(ColorStateList.valueOf(ScreenTheme.glow), null, ColorDrawable(Color.WHITE))
@@ -66,7 +69,7 @@ private fun LinearLayout.addLine() {
 }
 
 /** A layout that is tapped as a whole: a screen reader calls it a button. */
-private fun View.tapsAsButton(action: () -> Unit) {
+internal fun View.tapsAsButton(action: () -> Unit) {
     background = rowBackground()
     setOnClickListener { action() }
     accessibilityDelegate = object : View.AccessibilityDelegate() {
@@ -162,6 +165,43 @@ class Segmented(context: Context, options: List<Pair<String, String>>, onSelect:
             button.setTextColor(if (selected) ScreenTheme.text else ScreenTheme.muted)
             button.typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         }
+    }
+}
+
+/** [giảm] value [tăng] over fixed steps; [name]: what they change, for a screen reader. A tap asks, like [segmented]. */
+internal fun Context.stepper(name: String, onStep: (up: Boolean) -> Unit) = Stepper(this, name, onStep)
+
+@SuppressLint("ViewConstructor")
+class Stepper(context: Context, name: String, onStep: (up: Boolean) -> Unit) : LinearLayout(context) {
+    private val value = context.textLabel("", bold = true).apply {
+        gravity = Gravity.CENTER
+        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+    private val down = step(R.drawable.ic_outline_minus, "Giảm: $name") { onStep(false) }
+    private val up = step(R.drawable.ic_outline_plus, "Tăng: $name") { onStep(true) }
+
+    init {
+        gravity = Gravity.CENTER_VERTICAL
+        background = ScreenTheme.box(context, ScreenTheme.elevated, ScreenTheme.border)
+        val size = context.dp(TOUCH_DP)
+        addView(down, LayoutParams(size, size))
+        addView(value, LayoutParams(0, WRAP_CONTENT, 1f))
+        addView(up, LayoutParams(size, size))
+    }
+
+    fun show(text: String, canDown: Boolean, canUp: Boolean) {
+        if (value.text.toString() != text) value.text = text
+        for ((button, can) in listOf(down to canDown, up to canUp)) {
+            button.isEnabled = can
+            button.alpha = if (can) 1f else 0.4f
+        }
+    }
+
+    private fun step(icon: Int, spoken: String, action: () -> Unit) = ImageButton(context).apply {
+        setImageDrawable(context.outlineIcon(icon, ScreenTheme.text))
+        contentDescription = spoken
+        background = rowBackground()
+        setOnClickListener { action() }
     }
 }
 

@@ -28,6 +28,15 @@ class TranslatorStatusTest {
     }
 
     @Test
+    fun `the icon says where the text goes, also during a fallback`() {
+        assertEquals(Sending.ON_DEVICE, TranslatorStatus(OFFLINE, "opus").sending)
+        assertEquals(Sending.ON_DEVICE, TranslatorStatus(OFFLINE, "big", "opus", NOT_DOWNLOADED).sending)
+        assertEquals(Sending.STOPPED, TranslatorStatus(ONLINE, "Gemini", "opus", NO_KEY).sending)
+        assertEquals(Sending.TRYING, TranslatorStatus(ONLINE, "Gemini", "opus", "không kết nối được").sending)
+        assertEquals(Sending.SENT, TranslatorStatus(ONLINE, "Gemini").sending)
+    }
+
+    @Test
     fun `a screen reader gets the label and its note`() {
         assertEquals("Bộ dịch: Ngoại tuyến.", TranslatorStatus(OFFLINE, "opus").spoken)
         assertEquals("Bộ dịch: Tạm dùng ngoại tuyến. Đang dùng opus thay cho Gemini. Hiện chưa gửi: chưa có khóa API.",

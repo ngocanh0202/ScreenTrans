@@ -18,6 +18,7 @@ import java.io.File
 
 /** Copies assets/model/ to filesDir/model/ when the bundled VERSION differs from the installed one. */
 object ModelInstaller {
+    @Synchronized  // another source: the next engine starts while the one before may still copy
     fun install(context: Context): File {
         val bundled = context.assets.open("model/VERSION").bufferedReader().readText().trim()
         val dir = File(context.filesDir, "model")

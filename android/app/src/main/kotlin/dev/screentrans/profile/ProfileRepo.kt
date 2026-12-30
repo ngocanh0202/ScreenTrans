@@ -92,6 +92,9 @@ class ProfileRepo(private val context: Context) {
     fun logCorrection(game: String, model: String, source: String, machine: String, corrected: String) =
         dataLogger.logCorrection(game, model, source, machine, corrected)
 
+    /** The game's name; one saved while the phone did not tell it is only the id. */
+    fun nameOf(p: Profile): String = if (p.id == Profile.DEFAULT_ID || p.name.isEmpty() || p.name == p.id) label(p.id) else p.name
+
     fun label(id: String): String = if (id == Profile.DEFAULT_ID) "Mặc định" else runCatching {
         val pm = context.packageManager
         @Suppress("DEPRECATION")  // the flags overload needs API 33; minSdk is 29

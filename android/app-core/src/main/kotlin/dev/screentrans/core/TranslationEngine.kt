@@ -26,6 +26,8 @@ import screentrans.text.SentenceTranslator
 
 /** A newer job took its place, or the user took its text back before all of it was sent. */
 const val SUPERSEDED = "superseded"
+/** A one-shot that stopped because the game's translator, or the right to send to it, changed meanwhile. */
+const val TRANSLATOR_CHANGED = "translator changed"
 /** The job is for a game that is not the engine's any more: its text never meets another game's translator. */
 const val OTHER_GAME = "other game"
 
@@ -276,6 +278,13 @@ class TranslationEngine<I>(
         return !closed && !holdSending() && !now.revoked && !next.revoked && now.sendsLike(next) && job.wanted()
     }
 
+    /** The user chose or took away something about the translator of this very game. */
+    private fun translatorTaken(): Boolean {
+        val now = current ?: return false
+        val next = newest ?: now
+        return !closed && !holdSending() && now.game == next.game && (now.revoked || next.revoked || !now.sendsLike(next))
+    }
+
     /**
      * Release the bundle on the engine dispatcher (after any running job). Uses its own scope: the
      * caller usually cancels [scope] right after, which would drop a launch made there.
@@ -514,7 +523,8 @@ class TranslationEngine<I>(
             if (segments.isNotEmpty() && ocrLabel != null) _events.tryEmit(EngineEvent.Used(ONE_SHOT, ocrLabel))
             _events.tryEmit(EngineEvent.Done(job.id, segments, translatedBy(b)))
         } catch (e: Withdrawn) {
-            _events.tryEmit(EngineEvent.JobFailed(job.id, SUPERSEDED))
+            _events.tryEmit(EngineEvent.JobFailed(job.id,
+                if (mode == ONE_SHOT && translatorTaken()) TRANSLATOR_CHANGED else SUPERSEDED))
         } catch (e: Throwable) {
             _events.tryEmit(EngineEvent.JobFailed(job.id, e.message ?: e.javaClass.simpleName))
         }

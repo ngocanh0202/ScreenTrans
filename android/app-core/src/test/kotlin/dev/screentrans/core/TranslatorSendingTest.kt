@@ -117,7 +117,9 @@ class TranslatorSendingTest {
         }
         run.idle()
         assertEquals(1, server.asked.size)
-        assertEquals(listOf(2 to SUPERSEDED), run.failed)
+        // the user is told only when the translator is the reason
+        val why = if (how in setOf("another game", "closed")) SUPERSEDED else TRANSLATOR_CHANGED
+        assertEquals(listOf(2 to why), run.failed)
     }
 
     @ParameterizedTest
@@ -206,6 +208,19 @@ class TranslatorSendingTest {
     fun `a choice made while the screen is read sends nothing`() = sending { run ->
         run.game(1)
         onRead = { run.game(3, "local") }
+        run.engine.submit(EngineJob(2, false, "img"))
+        run.idle()
+        assertEquals(emptyList(), server.asked)
+        assertEquals(listOf(2 to TRANSLATOR_CHANGED), run.failed)
+    }
+
+    @Test
+    fun `a one-shot held back by a restored backup is not blamed on the translator`() = sending { run ->
+        run.game(1)
+        onRead = {
+            held = true
+            run.engine.stopSending()
+        }
         run.engine.submit(EngineJob(2, false, "img"))
         run.idle()
         assertEquals(emptyList(), server.asked)

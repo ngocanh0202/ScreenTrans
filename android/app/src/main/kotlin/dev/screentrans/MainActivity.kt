@@ -12,6 +12,7 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -19,62 +20,47 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.Window
 import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import dev.screentrans.core.LatestOnly
 import dev.screentrans.core.Step
+import dev.screentrans.core.history.HistoryEntry
 import dev.screentrans.core.nextStep
-import dev.screentrans.core.profile.Profile
 import dev.screentrans.core.profile.ProfileLogic
+import dev.screentrans.core.ui.HomeState
 import dev.screentrans.core.ui.PageStack
 import dev.screentrans.core.ui.Tokens
+import dev.screentrans.profile.GameDetector
 import dev.screentrans.ui.BottomNav
+import dev.screentrans.ui.HomeView
+import dev.screentrans.ui.PanelTile
 import dev.screentrans.ui.Prefs
 import dev.screentrans.ui.ScreenTheme
 import dev.screentrans.ui.SettingsPanel
 import dev.screentrans.ui.TypedPage
 import dev.screentrans.ui.UpdateDialog
-import dev.screentrans.ui.addDashboardCard
-import dev.screentrans.ui.addDashboardItem
 import dev.screentrans.ui.bottomNav
 import dev.screentrans.ui.button
-import dev.screentrans.ui.dashboardButton
-import dev.screentrans.ui.dashboardLabel
-import dev.screentrans.ui.dashboardRow
 import dev.screentrans.ui.dp
 import dev.screentrans.ui.emptyState
-import dev.screentrans.ui.markDashboardChoice
-import dev.screentrans.ui.outlineIcon
-import dev.screentrans.ui.paintDashboardButton
 import dev.screentrans.ui.space
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : Activity() {
     private lateinit var content: FrameLayout
     private lateinit var nav: BottomNav
-    private lateinit var home: View
-    private lateinit var status: TextView
-    private lateinit var sourceHint: TextView
-    private lateinit var sourceButton: Button
-    private lateinit var regionScope: Button
-    private lateinit var screenScope: Button
-    private lateinit var chooseRegion: Button
-    private lateinit var oneShot: Button
-    private lateinit var live: Button
-    private lateinit var subtitlesLabel: TextView
-    private lateinit var translatorGame: TextView
-    // per mode (Profile.ONE_SHOT / LIVE): the OCR buttons and the "Đang dùng: …" line under each
-    private val ocrButtons = HashMap<String, Button>()
-    private val ocrInUse = HashMap<String, TextView>()
+    private lateinit var home: HomeView
     private val stack = PageStack()
     private lateinit var tabView: View                      // the page of stack.tab
     private val children = HashMap<String, View>()          // the pages of stack.pages, by name
@@ -82,6 +68,11 @@ class MainActivity : Activity() {
     private var leaveDialog: Dialog? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val prefs by lazy { Prefs(this) }
+    private val detector by lazy { GameDetector(this) }
+    private var homeState = HomeState()
+    /** One at a time, the newest last: what the page shows comes from files and is read off the main thread. */
+    private val loads = LatestOnly<Unit>(scope, 0, SystemClock::uptimeMillis) { load() }
+    private var watching: Job? = null  // only while the app's screen is shown
     private var actionAfterBackground: DashboardAction? = null
     private var updateDialog: Dialog? = null
     private var updateAskedVersion: String? = null
@@ -96,8 +87,7 @@ class MainActivity : Activity() {
 
             override fun close() = leave(listOf(frontPage()), ::goBack)
 
-            override fun gameId(): String = CaptureService.dashboardGameId()
-                ?: ProfileLogic.pickGame(null, prefs.manualGame, packageName)
+            override fun gameId(): String = ProfileLogic.homeGame(CaptureService.liveGameId(), prefs.manualGame, prefs.lastGame)
 
             override fun changed(change: SettingsChange) {
                 CaptureService.settingsChanged(change)
@@ -142,9 +132,6 @@ class MainActivity : Activity() {
         selectTab(shown.firstOrNull() ?: PageStack.HOME)
         shown.drop(1).forEach(screens::open)
         AppBackup.runner(this).cleanUp()
-        scope.launch { CaptureService.running.collect { refresh() } }
-        scope.launch { CaptureService.liveRunning.collect { refresh() } }
-        scope.launch { CaptureService.inUse.collect { refresh() } }
         screens.prefetchModels()  // the translator list shows the published models too
         UpdateCenter.maybeCheck(this, scope) {
             refresh()
@@ -152,71 +139,24 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun buildHome(): View {
-        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL }
-        header.addView(dashboardLabel("ScreenTrans", 26f, bold = true))
-        header.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 0, 1f) })
-        header.addView(dashboardLabel(UpdateCenter.buildInfo(this@MainActivity).version, 12f, ScreenTheme.muted))
-        body.addView(header)
-        status = dashboardLabel("", 14f, bold = true)
-        body.addDashboardItem(status, 4)
-        body.addDashboardItem(screens.translatorBadge(), 6)
-
-        body.addDashboardCard("Nguồn chụp và phạm vi").apply {
-            sourceHint = dashboardLabel("", 13f, ScreenTheme.muted)
-            sourceButton = dashboardButton("", icon = outlineIcon(R.drawable.ic_outline_camera, ScreenTheme.primary)) {
-                if (CaptureService.running.value) CaptureService.stop(this@MainActivity) else requestSource()
-            }
-            regionScope = dashboardButton("Dịch vùng", icon = outlineIcon(R.drawable.ic_outline_region, ScreenTheme.primary)) { screens.setScreenScope(false) }
-            screenScope = dashboardButton("Toàn màn hình", icon = outlineIcon(R.drawable.ic_outline_screen, ScreenTheme.primary)) { screens.setScreenScope(true) }
-            chooseRegion = dashboardButton("Chọn vùng dịch…", icon = outlineIcon(R.drawable.ic_outline_crop, ScreenTheme.primary)) { runOnSource(DashboardAction.REGION) }
-            addDashboardItem(sourceHint)
-            addDashboardItem(sourceButton)
-            addDashboardItem(dashboardRow(regionScope, screenScope))
-            addDashboardItem(chooseRegion)
+    private fun buildHome() = HomeView(this, screens.newBadge(), screens.newPicker(), object : HomeView.Actions {
+        override fun chooseGame(anchor: View) = screens.showGameChoices(anchor)
+        override fun stopCapture() = CaptureService.stop(this@MainActivity)
+        override fun retry() = CaptureService.retryEngine()
+        override fun nextStep() = requestSource()
+        override fun changeSource() = askForSource()
+        override fun chooseRegion() = runOnSource(DashboardAction.REGION)
+        override fun translateOnce() = runOnSource(DashboardAction.ONCE)
+        override fun toggleLive() {
+            if (CaptureService.liveRunning.value) CaptureService.runDashboard(DashboardAction.STOP_LIVE)
+            else runOnSource(DashboardAction.START_LIVE)
         }
-
-        body.addDashboardCard("Dịch màn hình").apply {
-            oneShot = dashboardButton("Dịch một lần", ScreenTheme.primary, icon = outlineIcon(R.drawable.ic_outline_translate, ScreenTheme.textOn(ScreenTheme.primary))) { runOnSource(DashboardAction.ONCE) }
-            live = dashboardButton("Bật Live", icon = outlineIcon(R.drawable.ic_outline_live, ScreenTheme.primary)) {
-                if (CaptureService.liveRunning.value) CaptureService.runDashboard(DashboardAction.STOP_LIVE)
-                else runOnSource(DashboardAction.START_LIVE)
-            }
-            addDashboardItem(oneShot)
-            addDashboardItem(live)
-        }
-
-        body.addDashboardCard("Bộ dịch").apply {
-            translatorGame = dashboardLabel("", 13f, ScreenTheme.muted).also { addDashboardItem(it, 2) }
-            addDashboardItem(screens.translatorPicker())
-        }
-
-        body.addDashboardCard("Nhận diện chữ (OCR)").apply {
-            addDashboardItem(dashboardLabel("Bỏ sót chữ nhỏ? Tăng “Độ nhận diện chữ” trong Cài đặt.", 12f, ScreenTheme.muted), 2)
-            for ((mode, title) in MODES) {
-                addDashboardItem(dashboardLabel(title, 13f))
-                val button = dashboardButton("", icon = outlineIcon(R.drawable.ic_outline_ocr, ScreenTheme.primary)) {
-                    screens.showOcrChoices(ocrButtons.getValue(mode), mode)
-                }
-                ocrButtons[mode] = button
-                addDashboardItem(button, 3)
-                ocrInUse[mode] = dashboardLabel("", 12f, ScreenTheme.muted).also { addDashboardItem(it, 2) }
-            }
-        }
-
-        body.addDashboardCard("Phụ đề dịch sẵn").apply {
-            addDashboardItem(dashboardLabel("Đoạn có trong file phụ đề của game hiện bản dịch sẵn, không gọi bộ dịch.", 12f, ScreenTheme.muted), 2)
-            subtitlesLabel = dashboardLabel("", 13f).also { addDashboardItem(it, 2) }
-            addDashboardItem(dashboardButton("Phụ đề…", icon = outlineIcon(R.drawable.ic_outline_notes, ScreenTheme.primary),
-                action = screens::showSubtitles))
-        }
-
-        body.addDashboardCard("Công cụ").apply {
-            addDashboardItem(dashboardButton("Dữ liệu", icon = outlineIcon(R.drawable.ic_outline_data, ScreenTheme.primary), action = screens::showData))
-        }
-        return scrolling(body)
-    }
+        override fun setScreenScope(screen: Boolean) = screens.setScreenScope(screen)
+        override fun openEntry(entry: HistoryEntry) = selectTab("history")
+        override fun chooseOcr(anchor: View, mode: String) = screens.showOcrChoices(anchor, mode)
+        override fun setReadable(readable: Boolean) = screens.setReadable(readable)
+        override fun stepTextScale(up: Boolean) = screens.stepTextScale(up)
+    })
 
     private fun scrolling(page: View) = ScrollView(this).apply {
         isFillViewport = true
@@ -235,7 +175,7 @@ class MainActivity : Activity() {
             },
             onClose = { selectTab(tab) },  // "Hủy": back to the saved terms
         )
-        "settings" -> screens.settingsPanel(emptyList(), onClose = null)
+        "settings" -> screens.settingsPanel(listOf(PanelTile(R.drawable.ic_outline_notes, "Phụ đề", screens::showSubtitles)), onClose = null)
         else -> home
     }
 
@@ -349,11 +289,17 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         OwnScreen.started()
+        watching = scope.launch {
+            merge(CaptureService.running, CaptureService.liveRunning, CaptureService.inUse, CaptureService.engineState,
+                CaptureService.lastCapture).collect { refresh() }
+        }
     }
 
     override fun onStop() {
         super.onStop()
         OwnScreen.stopped()
+        watching?.cancel()
+        watching = null
         actionAfterBackground?.let(CaptureService::runDashboard)
         actionAfterBackground = null
         AppHistory.flushSoon()
@@ -398,62 +344,49 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun notificationsAllowed() = Build.VERSION.SDK_INT < 33 ||
+        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
     private fun step() = nextStep(
         Settings.canDrawOverlays(this),
-        Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
+        notificationsAllowed(),
         CaptureService.running.value,
         notificationsAsked = prefs.getBoolean("notifications_asked", false),
     )
 
+    /** Show what is known at once, and read the rest again. Nothing while the app's screen is not shown. */
     private fun refresh() {
-        val step = step()
-        val running = CaptureService.running.value
-        val ready = step == Step.RUNNING
-        val translatingLive = CaptureService.liveRunning.value
-        val values = screens.values()
-        status.text = when {
-            running && !ready -> "Cần quyền hiển thị nút nổi"
-            translatingLive -> "Live đang chạy"
-            running -> "Sẵn sàng dịch"
-            else -> "Chưa chọn nguồn chụp"
-        }
-        sourceHint.text = when (step) {
-            Step.OVERLAY -> "Cấp quyền hiển thị nút nổi để chọn nguồn và xem bản dịch."
-            Step.NOTIFICATIONS -> "Cho phép thông báo để dừng phiên chụp từ thanh thông báo."
-            Step.CAPTURE -> "Android cho chọn một ứng dụng hoặc toàn bộ màn hình."
-            Step.RUNNING -> "Nguồn chụp đang được chia sẻ."
-        }
-        sourceButton.text = if (running) "Dừng chia sẻ" else when (step) {
-            Step.OVERLAY -> "Cho phép hiển thị trên ứng dụng khác"
-            Step.NOTIFICATIONS -> "Cho phép thông báo"
-            Step.CAPTURE -> "Chọn nguồn chụp…"
-            Step.RUNNING -> "Dừng chia sẻ"
-        }
-        subtitlesLabel.text = screens.subtitleSummary()
-        regionScope.markDashboardChoice(!values.screenScope)
-        screenScope.markDashboardChoice(values.screenScope)
-        chooseRegion.isEnabled = ready
-        oneShot.isEnabled = ready
-        live.isEnabled = ready
-        listOf(chooseRegion, oneShot, live).forEach { it.alpha = if (it.isEnabled) 1f else 0.5f }
-        live.text = if (translatingLive) "Dừng Live" else "Bật Live"
-        live.paintDashboardButton(if (translatingLive) ScreenTheme.success else ScreenTheme.elevated)
-        live.setCompoundDrawablesWithIntrinsicBounds(
-            outlineIcon(
-                if (translatingLive) R.drawable.ic_outline_stop else R.drawable.ic_outline_live,
-                if (translatingLive) ScreenTheme.text else ScreenTheme.primary,
-            ), null, null, null,
-        )
-        for ((mode, title) in MODES) {
-            ocrButtons.getValue(mode).apply {
-                text = screens.ocrChoice(mode)
-                contentDescription = "Chọn bộ nhận diện chữ cho $title. $text"
+        if (watching == null) return
+        homeState = homeState.copy(step = step(), notificationsOk = notificationsAllowed(), running = CaptureService.running.value,
+            live = CaptureService.liveRunning.value, engine = CaptureService.engineState.value)
+        if (frontPage() === home) home.render(homeState)
+        loads.offer(Unit)
+    }
+
+    private suspend fun load() {
+        val page = frontPage()
+        if (watching == null || (page !== home && page !is SettingsPanel)) return
+        withContext(AppHistory.dispatcher) {}  // what was translated last is in the history, and its game is known
+        val id = ProfileLogic.homeGame(CaptureService.liveGameId(), prefs.manualGame, prefs.lastGame)
+        val view = withContext(Dispatchers.IO) { screens.read(id) }
+        if (page === home) {
+            // while nothing is captured: the last time, whatever game is chosen now
+            val running = CaptureService.running.value
+            val (from, recent) = withContext(AppHistory.dispatcher) {
+                val history = AppHistory.store(applicationContext)
+                val from = if (running) id else history.games().firstOrNull { !detector.isHome(it) }
+                from to from?.let { history.entries(it).take(HomeState.RECENT) }.orEmpty()
             }
-            ocrInUse.getValue(mode).text = screens.ocrInUse(mode)
+            val recentGame = if (from == null) "" else withContext(Dispatchers.IO) { screens.name(from) }
+            homeState = homeState.copy(game = view.values.game, screenScope = view.values.screenScope, needsRegion = view.needsRegion,
+                readable = view.values.readable, dim = view.values.dim, textScale = view.values.textScale, ocr = view.ocr,
+                recent = recent, recentGame = recentGame)
         }
-        translatorGame.text = values.game
-        screens.renderTranslator()
-        (frontPage() as? SettingsPanel)?.render(values)
+        if (watching == null || frontPage() !== page) return
+        screens.renderTranslator(view.translator)
+        if (page is SettingsPanel) return page.render(view.values)
+        home.preview.show(CaptureService.lastCapture.value?.takeIf { it.game == id })
+        home.render(homeState)
     }
 
     private fun requestSource() {
@@ -465,13 +398,16 @@ class MainActivity : Activity() {
                 prefs.edit().putBoolean("notifications_asked", true).apply()
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
             }
-            Step.CAPTURE -> {
-                val manager = getSystemService(MediaProjectionManager::class.java)
-                @Suppress("DEPRECATION")
-                startActivityForResult(manager.createScreenCaptureIntent(), REQ_CAPTURE)
-            }
+            Step.CAPTURE -> askForSource()
             Step.RUNNING -> Unit
         }
+    }
+
+    /** Android's own question. While a source is captured its answer takes the place of that one; "no" changes nothing. */
+    private fun askForSource() {
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        @Suppress("DEPRECATION")
+        startActivityForResult(manager.createScreenCaptureIntent(), REQ_CAPTURE)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -495,6 +431,5 @@ class MainActivity : Activity() {
         const val REQ_NOTIFY = 1
         const val REQ_CAPTURE = 2
         const val PAGES = "screen_pages"  // the tab, then the child pages
-        val MODES = listOf(Profile.ONE_SHOT to "Dịch một lần", Profile.LIVE to "Live")
     }
 }

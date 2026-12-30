@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.View
 import android.widget.PopupMenu
 import android.widget.Toast
@@ -26,6 +27,9 @@ import dev.screentrans.core.model.TranslatorChoice
 import dev.screentrans.core.model.TranslatorSetup
 import dev.screentrans.core.model.providerName
 import dev.screentrans.core.profile.Profile
+import dev.screentrans.core.ui.GameAction
+import dev.screentrans.core.ui.GameChoice
+import dev.screentrans.core.ui.gameChoices
 import dev.screentrans.core.subtitles.SubtitleError
 import dev.screentrans.core.subtitles.SubtitleFile
 import dev.screentrans.core.subtitles.SubtitleHub
@@ -33,6 +37,7 @@ import dev.screentrans.core.subtitles.SubtitleListing
 import dev.screentrans.core.subtitles.SubtitleStore
 import dev.screentrans.engine.AppEngine
 import dev.screentrans.engine.KeyVault
+import dev.screentrans.profile.GameDetector
 import dev.screentrans.profile.ProfileRepo
 import dev.screentrans.ui.LlmPanel
 import dev.screentrans.ui.LlmValues
@@ -106,10 +111,11 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private var modelsPanel: ModelsPanel? = null
     private var modelsGame = ""       // the game the Model page was opened for
         get() = field.ifEmpty { host.gameId() }
-    private var manifest: List<ManifestModel>? = null
+    @Volatile private var manifest: List<ManifestModel>? = null
     private var modelBusy: String? = null
-    private val downloading = HashMap<String, Int>()  // "local/<id>" → percent (TranslatorCatalog keys)
-    private val failedDownloads = HashSet<String>()
+    // replaced, never changed: [read] looks at them on another thread
+    @Volatile private var downloading: Map<String, Int> = emptyMap()  // "local/<id>" → percent (TranslatorCatalog keys)
+    @Volatile private var failedDownloads: Set<String> = emptySet()
     private var deleteArmed: String? = null           // a model other games use: the second "Xóa" deletes it
     private var privateIds: Set<String> = emptySet()
     private var dataPanel: dev.screentrans.ui.DataPanel? = null
@@ -137,13 +143,58 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
 
     fun profile(id: String = host.gameId()) = repo.getOrDefault(id, repo.label(id))
 
-    fun values() = profile().let { p ->
-        SettingsValues(
-            readable = p.style == "classic", textScale = prefs.textScale,
-            growLong = prefs.longText != "shrink", game = repo.label(p.id),
-            screenScope = p.scope == "screen",
-            ocrScale = prefs.ocrScale, dim = prefs.dim,
-        )
+    fun values(p: Profile = profile()) = SettingsValues(
+        readable = p.style == "classic", textScale = prefs.textScale,
+        growLong = prefs.longText != "shrink", game = repo.nameOf(p),
+        screenScope = p.scope == "screen",
+        ocrScale = prefs.ocrScale, dim = prefs.dim,
+    )
+
+    /** What the app's own pages show of a game. */
+    class GameView(val values: SettingsValues, val translator: PickerState,
+                   /** Mode to its chosen OCR and the "Đang dùng: …" line. */
+                   val ocr: Map<String, Pair<String, String>>, val needsRegion: Boolean)
+
+    /** Reads the profile, the keys and the models of the phone: not for the main thread. */
+    fun read(game: String): GameView {
+        val p = profile(game)
+        return GameView(values(p), pickerState(p),
+            listOf(Profile.ONE_SHOT, Profile.LIVE).associateWith { ocrChoice(it, p) to ocrInUse(it, p) },
+            needsRegion = p.scope != "screen" && p.regions.isEmpty())
+    }
+
+    fun name(game: String): String = repo.nameOf(profile(game))
+
+    // ---- which game (the home page's title) --------------------------------------------------------
+    private val detector by lazy { GameDetector(context) }
+
+    /** The game's name was tapped: let the app find the game itself, allow it to, or name one that has a profile. */
+    fun showGameChoices(anchor: View) {
+        scope.launch {
+            val choices = withContext(Dispatchers.IO) {
+                gameChoices(prefs.manualGame, detector.hasAccess(),
+                    repo.all().filterNot { detector.isHome(it.id) }.map { it.id to repo.nameOf(it) })
+            }
+            if (!anchor.isAttachedToWindow) return@launch
+            PopupMenu(context, anchor).apply {
+                for (choice in choices) {
+                    menu.add(choiceText(choice.label, "", choice.current)).setOnMenuItemClickListener { chooseGame(choice); true }
+                }
+                show()
+            }
+        }
+    }
+
+    private fun chooseGame(choice: GameChoice) {
+        if (choice.action == GameAction.GRANT) {
+            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            return
+        }
+        prefs.manualGame = choice.game
+        if (CaptureService.liveRunning.value) {
+            Toast.makeText(context, "Live giữ game đang dịch. Lựa chọn này dùng khi Live dừng.", Toast.LENGTH_LONG).show()
+        }
+        host.changed(SettingsChange.GAME)
     }
 
     fun setScreenScope(screen: Boolean) {
@@ -168,10 +219,10 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private fun ocrLabel(key: String): String =
         if (key == "paddle" || key == "mlkit") OCR_OPTIONS.getValue(key) else "Tự động (${OCR_OPTIONS[prefs.ocrEngine] ?: prefs.ocrEngine})"
 
-    fun ocrChoice(mode: String): String = ocrLabel(profile().ocrFor(mode))
+    private fun ocrChoice(mode: String, p: Profile): String = ocrLabel(p.ocrFor(mode))
 
-    fun ocrInUse(mode: String): String {
-        val chosen = if (ocrName(profile().ocrFor(mode)) == "paddle") AppEngine.PADDLE else AppEngine.ML_KIT
+    private fun ocrInUse(mode: String, p: Profile): String {
+        val chosen = if (ocrName(p.ocrFor(mode)) == "paddle") AppEngine.PADDLE else AppEngine.ML_KIT
         val state = CaptureService.inUse.value
         val used = state.ocr[mode] ?: return InUse.line(ocrDisplay(chosen), null)
         return InUse.line(ocrDisplay(used), InUse.reason(chosen, used, fellBack(mode)))
@@ -230,22 +281,27 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         NAMES.map { (id, name) -> OnlineProvider(id, name, id in setup.keys, needsUrl = id == "kaggle", hasUrl = setup.hasUrl) },
         downloading, failedDownloads, setup.named(p.translator()))
 
-    private fun pickerState(): PickerState {
-        val p = profile()
+    private fun pickerState(p: Profile = profile()): PickerState {
         val setup = setup()
         return setup.picker(p.id, catalog(setup, p), p.translator(), CaptureService.inUse.value.translator)
     }
 
     /** A picker / badge that follows the game's translator for as long as its screen lives. */
-    fun translatorPicker(): TranslatorPicker =
-        TranslatorPicker(context, ::chooseTranslator, onOpen = ::prefetchModels).also { pickers += it; it.render(pickerState()) }
+    fun translatorPicker(): TranslatorPicker = newPicker().also { it.render(pickerState()) }
 
-    fun translatorBadge(): TranslatorBadge = TranslatorBadge(context).also { badges += it; it.render(pickerState().status) }
+    fun translatorBadge(): TranslatorBadge = newBadge().also { it.render(pickerState().status) }
+
+    /** The same two, empty until the next [renderTranslator]. */
+    fun newPicker(): TranslatorPicker = TranslatorPicker(context, ::chooseTranslator, onOpen = ::prefetchModels).also { pickers += it }
+
+    fun newBadge(): TranslatorBadge = TranslatorBadge(context).also { badges += it }
 
     /** Something about the translator changed (a choice, a key, a download, a failure): every picker and badge shows it. */
     fun renderTranslator() {
-        if (pickers.isEmpty() && badges.isEmpty()) return
-        val state = pickerState()
+        if (pickers.isNotEmpty() || badges.isNotEmpty()) renderTranslator(pickerState())
+    }
+
+    fun renderTranslator(state: PickerState) {
         pickers.forEach { it.render(state) }
         badges.forEach { it.render(state.status) }
     }
@@ -274,19 +330,27 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         renderTranslator()
     }
 
+    fun setReadable(readable: Boolean) {
+        repo.save(profile().copy(style = if (readable) "classic" else "match"))
+        host.changed(SettingsChange.STYLE)
+    }
+
+    fun stepTextScale(up: Boolean) {
+        prefs.textScale = if (up) Layout.nextScale(prefs.textScale) else Layout.prevScale(prefs.textScale)
+        host.changed(SettingsChange.STYLE)
+    }
+
     /** The ⚙ panel: style, text size, long translations, OCR, then [tools] (the host's) and this class's screens. */
     fun settingsPanel(tools: List<PanelTile>, onClose: (() -> Unit)?): SettingsPanel {
         lateinit var panel: SettingsPanel
         panel = SettingsPanel(
             context, values(),
             onReadable = { readable ->
-                repo.save(profile().copy(style = if (readable) "classic" else "match"))
-                host.changed(SettingsChange.STYLE)
+                setReadable(readable)
                 panel.render(values())
             },
             onScale = { up ->
-                prefs.textScale = if (up) Layout.nextScale(prefs.textScale) else Layout.prevScale(prefs.textScale)
-                host.changed(SettingsChange.STYLE)
+                stepTextScale(up)
                 panel.render(values())
             },
             onDim = { up ->
@@ -755,8 +819,8 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         if (modelBusy != null) return
         val key = "local/${r.id}"
         modelBusy = r.id
-        downloading[key] = 0
-        failedDownloads.remove(key)
+        downloading = downloading + (key to 0)
+        failedDownloads = failedDownloads - key
         renderModels("Đang tải ${r.label}…")
         host.refresh()
         scope.launch {
@@ -770,7 +834,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
                             shownAt = now
                             val percent = (done * 100 / maxOf(total, 1L)).toInt()
                             scope.launch {
-                                if (modelBusy == r.id) downloading[key] = percent
+                                if (modelBusy == r.id) downloading = downloading + (key to percent)
                                 renderModels("Đang tải ${r.label}: $percent%")
                                 host.refresh()
                             }
@@ -779,7 +843,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
                 }
             }
             modelBusy = null
-            downloading.remove(key)
+            downloading = downloading - key
             result.fold(
                 onSuccess = {
                     host.changed(SettingsChange.GAME)  // a game that chose it uses it now
@@ -787,7 +851,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
                     renderModels("Đã tải ${r.label}.")
                 },
                 onFailure = {
-                    failedDownloads.add(key)
+                    failedDownloads = failedDownloads + key
                     renderModels("Không tải được: ${it.message}")
                 },
             )

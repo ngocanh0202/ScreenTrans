@@ -14,11 +14,16 @@
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
 
-    <!-- the home screen is never the last played game: Android 11+ shows which apps are one only when asked -->
+    <!-- Android 11+ shows other apps only when asked: which are a home screen (never the last played game), and the
+         names of the games -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.HOME" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
 
