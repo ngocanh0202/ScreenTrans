@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from app.cache import TranslationCache
@@ -254,3 +255,19 @@ def test_untranslated_sentences_are_not_listed():
         ("Hello there.", "VI:Hello there."), ("Go north.", "VI:Go north."))
     assert [s.sentences for s in pipeline.iter_segments([_paragraph()])] == [
         (("Hello there.", "VI:Hello there."), ("Go north.", "VI:Go north."))]
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_corrections_are_logged_only_while_translations_are(tmp_path, on):
+    """"Ghi dữ liệu dịch" is one switch for both files; the correction itself holds all the same."""
+    from app.datalog import CorrectionLogger, PairLogger
+
+    pairs = PairLogger(tmp_path / "translations.jsonl", True)
+    p = _p(FakeTranslator(str.upper), corrections=CorrectionLogger(tmp_path / "corrections.jsonl", True), pair_logger=pairs)
+    p.correct("Run.", "RUN.", "Chạy đi!")
+    before = (tmp_path / "corrections.jsonl").read_text(encoding="utf-8")
+    pairs.enabled = on
+    p.correct("Wait.", "WAIT.", "Khoan đã!")
+    after = (tmp_path / "corrections.jsonl").read_text(encoding="utf-8")
+    assert (after != before) == on and after.startswith(before)
+    assert p.overrides == {"Run.": "Chạy đi!", "Wait.": "Khoan đã!"}

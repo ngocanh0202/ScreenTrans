@@ -1,8 +1,12 @@
 """Translation cache: in-memory LRU, optionally backed by SQLite across runs."""
+import contextlib
+import logging
 import sqlite3
 import threading
 from collections import OrderedDict
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 
 def normalize(text: str) -> str:
@@ -15,6 +19,7 @@ class TranslationCache:
         self._mem: OrderedDict[tuple[str, str], str] = OrderedDict()
         self._lock = threading.Lock()
         self._db = None
+        self._warned = False
         if db_path is not None:
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
             self._db = sqlite3.connect(str(db_path), check_same_thread=False)
@@ -54,10 +59,17 @@ class TranslationCache:
         with self._lock:
             self._remember(key, translation)
             if self._db is not None:
-                self._db.execute(
-                    "INSERT OR REPLACE INTO translations (model, src, tgt) VALUES (?, ?, ?)", (*key, translation)
-                )
-                self._db.commit()
+                try:
+                    self._db.execute(
+                        "INSERT OR REPLACE INTO translations (model, src, tgt) VALUES (?, ?, ?)", (*key, translation)
+                    )
+                    self._db.commit()
+                except sqlite3.Error as e:  # a full disk or a locked file: the translation itself is there
+                    with contextlib.suppress(sqlite3.Error):
+                        self._db.rollback()
+                    if not self._warned:
+                        self._warned = True
+                        log.warning("cache: not written (%s)", type(e).__name__)
 
     def close(self) -> None:
         with self._lock:

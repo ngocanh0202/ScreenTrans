@@ -52,3 +52,36 @@ def test_pair_logger_writes_utf8_jsonl(tmp_path):
     rows = [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines()]
     assert rows[0] == {"source": "Hi", "translation": "Chào bạn", "model": "vinai-en2vi", "game": "reverse1999"}
     assert rows[1]["translation"] == "Tạm biệt"
+
+
+def test_a_log_that_cannot_be_written_is_told_once_without_the_text(tmp_path, caplog):
+    from app.datalog import CorrectionLogger
+
+    (tmp_path / "translations.jsonl").mkdir()  # a folder in its place: opening it fails like a locked file
+    (tmp_path / "corrections.jsonl").mkdir()
+    pairs = PairLogger(tmp_path / "translations.jsonl", enabled=True)
+    corrections = CorrectionLogger(tmp_path / "corrections.jsonl", enabled=True)
+    for _ in range(3):
+        pairs.log("The lamp is lit.", "Đèn đã sáng.", "m", "game.exe")
+        corrections.log("game.exe", "m", "The lamp is lit.", "Đèn sáng.", "Đèn đã sáng.")
+    assert len(caplog.records) == 2
+    assert "lamp" not in caplog.text and "sáng" not in caplog.text and str(tmp_path) not in caplog.text
+
+
+def test_a_cache_file_that_cannot_be_written_keeps_the_translation(tmp_path, caplog):
+    import sqlite3
+
+    c = TranslationCache(10, tmp_path / "cache.sqlite")
+    c._db.execute("PRAGMA busy_timeout = 10")
+    other = sqlite3.connect(tmp_path / "cache.sqlite")
+    other.execute("BEGIN EXCLUSIVE")
+    c.put("m", "The lamp is lit.", "Đèn đã sáng.")
+    c.put("m", "It is late.", "Muộn rồi.")
+    assert c.get("m", "The lamp is lit.") == "Đèn đã sáng."
+    other.rollback()
+    assert not c._db.in_transaction
+    c.put("m", "Run.", "Chạy đi.")
+    assert other.execute("SELECT src FROM translations").fetchall() == [("Run.",)]  # written again as soon as it works
+    other.close()
+    c.close()
+    assert len(caplog.records) == 1 and "lamp" not in caplog.text and str(tmp_path) not in caplog.text

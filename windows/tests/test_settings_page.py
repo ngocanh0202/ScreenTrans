@@ -431,8 +431,21 @@ def test_deleting_the_history_asks_first(qtbot, what, answer):
 
 def test_the_data_group_says_what_stays(qtbot):
     page = _page(qtbot, group="data")
-    text = ("Xóa Lịch sử không xóa dữ liệu dịch (translations.jsonl), bộ nhớ đệm và ngữ cảnh của mô hình qua mạng.")
-    assert text in [w.text() for w in page.findChildren(QLabel) if w.isVisible()]
+    text = ("Xóa Lịch sử không xóa dữ liệu dịch (translations.jsonl, corrections.jsonl), bộ nhớ đệm và ngữ cảnh của mô "
+            "hình qua mạng.")
+    shown = [w.text() for w in page.findChildren(QLabel) if w.isVisible()]
+    assert text in shown
+    assert any("vào translations.jsonl" in t and "vào corrections.jsonl" in t for t in shown)  # what the switch covers
+
+
+def test_only_providers_with_a_fallback_promise_one(qtbot):
+    page = _page(qtbot, group="keys")
+    for provider in ("gemini", "openai", "claude", "kaggle"):
+        page.show_provider(provider)
+        assert "tự dùng model trên máy" in page.privacy.text()
+    page.show_provider("google")
+    assert "model trên máy" not in page.privacy.text().replace("không tự đổi sang model trên máy", "")
+    assert "app báo lỗi" in page.privacy.text() and "Google Dịch" in page.privacy.text()
 
 
 @pytest.mark.parametrize("pending", ["", "Ashfall Keep"])

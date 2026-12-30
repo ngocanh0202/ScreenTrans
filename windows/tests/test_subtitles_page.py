@@ -75,7 +75,7 @@ def _answer(page, text):
 
 def test_shows_this_games_subtitles_and_removes_them(qtbot):
     page, _, removed, _ = make(qtbot, FILE)
-    assert "Lantern Road" in page.game_line.text()
+    assert page.game_line.text() == "Game: Lantern Road"
     assert page.current_label.text() == "Lantern Road · 2.3.0 · 1 đoạn" and not page.empty.isVisible()
     page.remove_button.click()
     _answer_delete(page)

@@ -240,7 +240,7 @@ class TranslationWorker(QObject):
                 ocr.upscale = self._ocr_scale
 
     def set_save_pairs(self, on: bool) -> None:
-        """Thread-safe ("Ghi dữ liệu dịch"): the pair logger reads its switch at every sentence."""
+        """Thread-safe ("Ghi dữ liệu dịch"): the pair logger's switch is read at every sentence and correction."""
         self._save_pairs = on
         pair_logger = getattr(self._pipeline, "pair_logger", None)
         if pair_logger is not None:

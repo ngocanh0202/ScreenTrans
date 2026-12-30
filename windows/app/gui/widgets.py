@@ -746,7 +746,7 @@ def note(text: str = "", kind: str = "muted") -> QLabel:
 
 def name_game(line: QLabel, game: str) -> None:
     """Says on a page of whose settings, terms or subtitles it is."""
-    line.setText(f"Riêng của game: {game}")
+    line.setText(f"Game: {game}")
     line.setToolTip(plain_tooltip(game))
 
 

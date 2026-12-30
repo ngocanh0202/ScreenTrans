@@ -44,7 +44,8 @@ SCENE_LINE = 34  # height of a line of text in the scene
 
 SAVED = "Đã lưu."
 NOT_SAVED = "Không lưu được. Nội dung vẫn còn ở đây, hãy thử lại."
-ONLY_HISTORY = "Xóa Lịch sử không xóa dữ liệu dịch (translations.jsonl), bộ nhớ đệm và ngữ cảnh của mô hình qua mạng."
+ONLY_HISTORY = ("Xóa Lịch sử không xóa dữ liệu dịch (translations.jsonl, corrections.jsonl), bộ nhớ đệm và ngữ cảnh của mô "
+                "hình qua mạng.")
 CLEARED = "Đã xóa lịch sử của {}."
 STILL_ON_DISK = ("Lịch sử cũ của {} không còn hiện trong app, nhưng chưa xóa được file trên máy. "
                  "App cũng tự thử lại khi thoát.")
@@ -379,7 +380,8 @@ class SettingsPage(QWidget):
         self.folder_button.clicked.connect(lambda: self.open_data_dir.emit())
         about_history = note("Câu đã dịch nằm trên máy này và không gửi đi đâu. Khi tắt, câu mới chỉ giữ đến lúc thoát "
                              "app; lịch sử cũ còn đến khi bạn xóa.")
-        about_pairs = note("Ghi câu gốc và bản dịch vào translations.jsonl trong thư mục dữ liệu.")
+        about_pairs = note("Ghi câu gốc và bản dịch vào translations.jsonl, câu bạn sửa vào corrections.jsonl, trong thư "
+                           "mục dữ liệu. Khi tắt, file đã có vẫn còn.")
         for widget in (self.save_history, about_history, self.save_pairs, about_pairs, self.session_note,
                        heading("Xóa lịch sử"), field("Game", self.history_game), self.clear_game, self.clear_all,
                        self.clear_note, self.clear_again_button, note(ONLY_HISTORY), heading("Thư mục dữ liệu"),
@@ -557,8 +559,10 @@ class SettingsPage(QWidget):
         self._url_row.setVisible(provider == "kaggle")
         for row in self._llm_rows:
             row.setVisible(provider != "google")
+        on_error = ("app báo lỗi, không tự đổi sang model trên máy." if provider == "google"
+                    else "tự dùng model trên máy.")
         self.privacy.setText(f"Chữ trong game sẽ được gửi tới {NAMES[provider]} để dịch (tính phí theo tài khoản của bạn). "
-                             "Lỗi hoặc hết hạn mức thì tự dùng model trên máy.")
+                             f"Lỗi hoặc hết hạn mức thì {on_error}")
         self._refill_keys()
         self._show_review()
 

@@ -133,7 +133,7 @@ class Pipeline:
             set_examples = getattr(self.translator, "set_examples", None)
             if set_examples is not None:
                 set_examples(self.examples())
-        if self.corrections is not None:
+        if self.corrections is not None and (self.pair_logger is None or self.pair_logger.enabled):  # one switch for both
             self.corrections.log(game, self.translator.model_id, source, machine, corrected)
 
     def run(self, img: Image.Image) -> PipelineResult:
