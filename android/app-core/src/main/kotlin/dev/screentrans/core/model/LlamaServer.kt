@@ -29,7 +29,8 @@ class HelperFailed(message: String) : IOException(message)
 
 /**
  * Hy-MT3 on llama.cpp's `llama-server`, reached on 127.0.0.1 only. [launch] starts it on a port with a key (the model and
- * the paths are the app's business). It stays loaded between translations and stops after [idleMs] without one.
+ * the paths are the app's business). It stays loaded between translations and stops after [idleMs] without one, or when
+ * the phone is short of memory ([lowMemory], asked every [CHECK_MS]: Android 14 and newer tell a service nothing).
  */
 class LlamaServer(
     private val launch: (port: Int, key: String) -> Process,
@@ -38,6 +39,7 @@ class LlamaServer(
     private val loadMs: Long = 60_000,
     private val sentenceMs: Int = 45_000,
     private val idleMs: Long = 300_000,
+    private val lowMemory: () -> Boolean = { false },
 ) : OnDeviceHelper {
     private class Running(val process: Process, val base: String, val key: String) {
         val alive get() = try { process.exitValue(); false } catch (e: IllegalThreadStateException) { true }
@@ -52,6 +54,7 @@ class LlamaServer(
     @Volatile private var stops = 0
     @Volatile private var busy = false
     @Volatile private var lastUsed = 0L
+    private var checking = false  // under [lock]: a check is due
 
     override fun translate(texts: List<String>): List<String> {
         if (texts.all { it.isBlank() }) return texts.map { "" }
@@ -62,7 +65,12 @@ class LlamaServer(
         } finally {
             lastUsed = now()
             busy = false
-            if (server != null) later(idleMs, ::stopIfIdle)
+            synchronized(lock) {
+                if (server != null && !checking) {
+                    checking = true
+                    later(CHECK_MS, ::check)
+                }
+            }
         }
     }
 
@@ -73,7 +81,14 @@ class LlamaServer(
         }
     }
 
-    private fun stopIfIdle() = synchronized(lock) { if (!busy && now() - lastUsed >= idleMs) kill() }
+    private fun check() {
+        val low = lowMemory()
+        synchronized(lock) {
+            if (!busy && (low || now() - lastUsed >= idleMs)) kill()
+            checking = server != null
+            if (checking) later(CHECK_MS, ::check)
+        }
+    }
 
     private fun kill() {
         server?.process?.destroyForcibly()
@@ -87,11 +102,13 @@ class LlamaServer(
             val s = start(stopsBefore)
             try {
                 return ask(s, text)
-            } catch (e: Exception) {  // no answer, or one that is not a translation
+            } catch (e: BadReply) {  // it works, only this text gives nothing: it stays
+                throw HelperFailed(NO_TRANSLATION)
+            } catch (e: Exception) {  // no answer
                 if (stops != stopsBefore) throw HelperFailed(STOPPED)
                 val died = !s.alive || !Thread.interrupted() && endsSoon(s)
                 synchronized(lock) { kill() }
-                if (!died || attempt == 2) throw HelperFailed("Hy-MT3 không trả bản dịch.")
+                if (!died || attempt == 2) throw HelperFailed(NO_TRANSLATION)
             }
         }
         error("not reached")
@@ -108,6 +125,7 @@ class LlamaServer(
 
     private fun start(stopsBefore: Int): Running {
         server?.takeIf { it.alive }?.let { return it }
+        if (lowMemory()) throw HelperFailed("Máy đang thiếu RAM.")
         val port = ServerSocket(0, 1, InetAddress.getByName(HOST)).use { it.localPort }
         val key = UUID.randomUUID().toString()
         val s = synchronized(lock) {
@@ -144,10 +162,15 @@ class LlamaServer(
             addProperty("max_tokens", 768)
             addProperty("stream", false)
         }
-        val reply = JsonParser.parseString(http(s, "/v1/chat/completions", body.toString(), sentenceMs)).asJsonObject
-        val said = reply["choices"].asJsonArray[0].asJsonObject["message"].asJsonObject["content"].asString.trim()
-        if (said.isEmpty()) throw IOException("empty")
-        return said
+        val reply = http(s, "/v1/chat/completions", body.toString(), sentenceMs)
+        val said = try {
+            val choice = JsonParser.parseString(reply).asJsonObject["choices"].asJsonArray[0].asJsonObject
+            // "length": it repeats itself until it is cut off
+            if (choice["finish_reason"]?.asString == "length") "" else choice["message"].asJsonObject["content"].asString.trim()
+        } catch (e: RuntimeException) {  // not JSON, or another kind of it
+            ""
+        }
+        return said.ifEmpty { throw BadReply() }
     }
 
     private fun http(s: Running, path: String, body: String?, timeoutMs: Int): String {
@@ -158,6 +181,7 @@ class LlamaServer(
             c.readTimeout = timeoutMs
             c.instanceFollowRedirects = false
             c.setRequestProperty("Authorization", "Bearer ${s.key}")
+            c.setRequestProperty("Connection", "close")  // an old connection that broke would look like a failure
             if (body != null) {
                 val bytes = body.toByteArray()
                 c.doOutput = true
@@ -165,7 +189,7 @@ class LlamaServer(
                 c.setRequestProperty("Content-Type", "application/json")
                 c.outputStream.use { it.write(bytes) }
             }
-            if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode}")
+            if (c.responseCode != 200) throw BadReply()
             return c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
         } finally {
             request = null
@@ -173,7 +197,12 @@ class LlamaServer(
         }
     }
 
+    /** The server answered, but with no translation. */
+    private class BadReply : IOException()
+
     private companion object {
+        const val CHECK_MS = 10_000L
+        const val NO_TRANSLATION = "Hy-MT3 không trả bản dịch."
         const val HOST = "127.0.0.1"
         const val STOPPED = "Hy-MT3 đã dừng."
         const val NOT_LOADED = "Không nạp được Hy-MT3."

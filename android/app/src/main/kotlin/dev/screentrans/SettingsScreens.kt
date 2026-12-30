@@ -1005,7 +1005,9 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             val users = withContext(Dispatchers.IO) {
                 repo.all().filter { it.translator().let { t -> if (hyMt) t.first == r.id else t == ("local" to r.id) } }.map { repo.nameOf(it) }
             }
-            askFirst(panel, Questions.deleteModel(r.label, users, isDefault = r.active, listed = hyMt || manifest?.any { it.id == r.id } == true)) {
+            val question = if (hyMt) Questions.deleteModel(r.label, users, isDefault = false, listed = true, instead = setup().fallbackModel)
+                else Questions.deleteModel(r.label, users, isDefault = r.active, listed = manifest?.any { it.id == r.id } == true)
+            askFirst(panel, question) {
                 if (!AppDownloads.models.state.value.running) deleteNow(r)
             }
         }

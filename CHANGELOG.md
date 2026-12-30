@@ -4,7 +4,7 @@
 
 - **Thêm model ngoại tuyến Tencent Hy-MT3-1.8B (Windows + Android).** Tải ở trang **Model** (1,35 GB) rồi bấm **Dùng**; app không tự tải. Hy-MT2 trên Windows vẫn còn.
   - Trên Android, model chạy trong một tiến trình riêng, cần máy arm64 có từ 6 GB RAM, và chỉ dùng cho Dịch một lần. Live dùng model Marian bạn dùng gần nhất. Tải dở thì lần sau tải tiếp.
-  - Model rời khỏi bộ nhớ khi bạn đổi bộ dịch hoặc dừng chụp; trên Android còn khi 5 phút không dùng hoặc máy thiếu RAM.
+  - Model rời khỏi bộ nhớ khi bạn đổi bộ dịch. Trên Android, cả khi dừng chụp, 5 phút không dùng, hoặc máy thiếu RAM.
 - **Khi bộ dịch đang chọn không dùng được, app tạm dùng model Marian bạn dùng gần nhất**, kể cả khi sau đó bạn đã chuyển sang Hy-MT hoặc Firefox.
 
 ## v0.9.0

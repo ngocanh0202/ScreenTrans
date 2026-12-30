@@ -23,9 +23,11 @@ object HyMtApp {
 
     /** Why it never runs on this phone, "" when it does. */
     fun unsupported(context: Context): String {
-        val memory = ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
-        return HyMt.unsupported(Build.SUPPORTED_ABIS.toList(), memory.totalMem, server(context).isFile)
+        return HyMt.unsupported(Build.SUPPORTED_ABIS.toList(), memory(context).totalMem, server(context).isFile)
     }
+
+    private fun memory(context: Context) =
+        ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
 
     /** Starts nothing yet; null where it cannot run. */
     fun helper(context: Context): LlamaServer? {
@@ -44,6 +46,6 @@ object HyMtApp {
                     environment()["LLAMA_API_KEY"] = key  // not in the arguments, which other programs may read
                 }
                 .start()
-        })
+        }, lowMemory = { memory(app).lowMemory })
     }
 }

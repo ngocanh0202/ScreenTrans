@@ -11,10 +11,12 @@ object Questions {
         "Không lấy lại được.\n\nThuật ngữ, câu bạn đã sửa, ngữ cảnh của bộ dịch trực tuyến và dữ liệu dịch " +
             "(translations.jsonl, corrections.jsonl) vẫn còn.", "Xóa")
 
-    /** [users]: the games that chose it; [isDefault]: it also stands in for others; [listed]: it can be downloaded again. */
-    fun deleteModel(label: String, users: List<String>, isDefault: Boolean, listed: Boolean) = Question("Xóa $label khỏi máy này?",
+    /** [users]: the games that chose it; [isDefault]: it also stands in for others; [listed]: it can be downloaded again;
+     * [instead]: the model those games use then. */
+    fun deleteModel(label: String, users: List<String>, isDefault: Boolean, listed: Boolean,
+                    instead: String = if (isDefault) "đi kèm app" else "mặc định") = Question("Xóa $label khỏi máy này?",
         listOfNotNull(
-            "Đang dùng cho: ${users.joinToString()}. Các game này sẽ dùng model ${if (isDefault) "đi kèm app" else "mặc định"}.".takeIf { users.isNotEmpty() },
+            "Đang dùng cho: ${users.joinToString()}. Các game này sẽ dùng model $instead.".takeIf { users.isNotEmpty() },
             "Đây là model mặc định của app. Sau khi xóa, model đi kèm app sẽ thay nó.".takeIf { isDefault },
             if (listed) "Có thể tải lại khi cần." else "Model này không có trong danh sách tải: có thể không tải lại được.",
             "Model khác, lịch sử và thiết lập vẫn còn.",
@@ -25,7 +27,7 @@ object Questions {
         listOfNotNull(
             "Tải 1,35 GB. Khi dịch, model dùng khoảng 1,5 GB RAM và chậm hơn model mặc định. Chỉ dùng cho Dịch một lần.",
             "Bạn đang dùng mạng di động, tải có thể tốn tiền.".takeIf { metered },
-            "Tải dở thì lần sau tải tiếp. Xóa được bất cứ lúc nào.",
+            "Hãy giữ app mở khi đang tải. Tải dở thì lần sau tải tiếp. Xóa được bất cứ lúc nào.",
         ).joinToString("\n\n"), "Tải về", "Không tải")
 
     fun deleteKey(provider: String) = Question("Xóa khóa $provider đã lưu?",

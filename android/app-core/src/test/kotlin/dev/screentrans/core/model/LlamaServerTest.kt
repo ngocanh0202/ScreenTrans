@@ -51,13 +51,15 @@ class LlamaServerTest {
     private val started = mutableListOf<Fake>()
     private val later = mutableListOf<Pair<Long, () -> Unit>>()
     private var now = 0L
+    private var lowMemory = false
     private var answer: (Fake, String) -> MockResponse = { _, prompt -> said("VI " + prompt.substringAfter("\n\n")) }
 
     private fun said(text: String) = MockResponse().setBody(
         """{"choices":[{"message":{"content":${com.google.gson.Gson().toJson(text)}}}]}""")
 
     private fun server(sentenceMs: Int = 3000, launch: (Int, String) -> Process = { port, key -> Fake(port, key) { f, p -> answer(f, p) }.also { started += it } }) =
-        LlamaServer(launch, now = { now }, later = { delay, run -> later += delay to run }, loadMs = 3000, sentenceMs = sentenceMs)
+        LlamaServer(launch, now = { now }, later = { delay, run -> later += delay to run }, loadMs = 3000, sentenceMs = sentenceMs,
+            lowMemory = { lowMemory })
 
     @AfterEach
     fun end() = started.forEach { if (it.alive) it.die() }
@@ -108,21 +110,27 @@ class LlamaServerTest {
 
     @Test
     fun `an empty or broken reply is a failure, not a translation`() {
-        for (reply in listOf(said("  "), MockResponse().setBody("{}"), MockResponse().setBody("<html>"), MockResponse().setResponseCode(500))) {
+        for (reply in listOf(said("  "), MockResponse().setBody("{}"), MockResponse().setBody("<html>"), MockResponse().setResponseCode(500),
+            MockResponse().setBody("""{"choices":[{"finish_reason":"length","message":{"content":"la la la la"}}]}"""))) {
             answer = { _, _ -> reply }
             val before = started.size
             val s = server()
             assertFailsWith<HelperFailed> { s.translate(listOf("One")) }
-            assertEquals(before + 1, started.size)  // not tried again: it would say the same
-            assertFalse(s.running)
+            assertTrue(s.running)  // the model is fine: not 1,35 GB read again for one odd sentence
+            answer = { _, prompt -> said("VI " + prompt.substringAfter("\n\n")) }
+            assertEquals(listOf("VI Two"), s.translate(listOf("Two")))
+            assertEquals(listOf("One", "Two"), started.last().prompts.map { it.substringAfter("\n\n") })  // "One" only once
+            assertEquals(before + 1, started.size)
         }
     }
 
     @Test
     fun `a sentence that takes too long fails once`() {
         answer = { _, _ -> said("late").setBodyDelay(2, TimeUnit.SECONDS) }
-        assertFailsWith<HelperFailed> { server(sentenceMs = 200).translate(listOf("One")) }
+        val s = server(sentenceMs = 200)
+        assertFailsWith<HelperFailed> { s.translate(listOf("One")) }
         assertEquals(1, started.size)
+        assertFalse(s.running)  // it still works on that sentence
     }
 
     @Test
@@ -150,20 +158,39 @@ class LlamaServerTest {
         assertFalse(started.single().alive)
     }
 
+    private fun tick() = later.removeAt(0).second()
+
+    @Test
+    fun `short of memory - it stops while nobody waits, and does not start`() {
+        val s = server()
+        s.translate(listOf("One"))
+        tick()
+        assertTrue(s.running)
+        lowMemory = true
+        assertEquals(listOf("VI Two"), s.translate(listOf("Two")))  // loaded already: the work goes on
+        tick()
+        assertFalse(s.running)
+        assertFailsWith<HelperFailed> { s.translate(listOf("Three")) }
+        assertEquals(1, started.size)
+        lowMemory = false
+        assertEquals(listOf("VI Three"), s.translate(listOf("Three")))
+    }
+
     @Test
     fun `after five minutes without work it stops, a used one does not`() {
         val s = server()
         s.translate(listOf("One"))
-        val (delay, check) = later.last()
-        assertEquals(300_000, delay)
+        assertEquals(10_000, later.single().first)
         now = 200_000
         s.translate(listOf("Two"))
         now = 300_000
-        check()
+        tick()
         assertTrue(s.running)
+        assertEquals(1, later.size)  // one check at a time, however many translations
         now = 500_000
-        later.last().second()
+        tick()
         assertFalse(s.running)
+        assertTrue(later.isEmpty())
         assertEquals(listOf("VI Three"), s.translate(listOf("Three")))
     }
 }

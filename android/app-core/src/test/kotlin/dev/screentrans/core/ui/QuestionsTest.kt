@@ -29,6 +29,8 @@ class QuestionsTest {
         val other = Questions.deleteModel("ST", listOf("Lantern Road"), isDefault = false, listed = true)
         assertTrue("Các game này sẽ dùng model mặc định." in other.text)
         assertTrue("model đi kèm app" in used.text)
+        val named = Questions.deleteModel("Hy", listOf("Lantern Road"), isDefault = false, listed = true, instead = "opus-ja")
+        assertTrue("Các game này sẽ dùng model opus-ja." in named.text)
         assertTrue("có thể không tải lại được" in used.text)
     }
 

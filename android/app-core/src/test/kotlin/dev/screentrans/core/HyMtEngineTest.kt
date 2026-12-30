@@ -174,4 +174,17 @@ class HyMtEngineTest {
         assertEquals(List(3) { "HY Line number $it." }, run.shown(3))
         assertEquals(emptyList(), run.told)
     }
+
+    @Test
+    fun `it starts just as another translator is chosen or the engine closes - it is stopped all the same`() = engine { run ->
+        run.game(1); run.idle()
+        run.helper.during = { run.game(3, provider = "local"); run.helper.running = true }
+        run.shot(2); run.idle()
+        assertTrue(!run.helper.running)
+        run.helper.during = {}
+        run.game(4); run.idle()
+        run.helper.during = { run.engine.close(); run.helper.running = true }
+        run.shot(5); run.idle()
+        assertTrue(!run.helper.running)
+    }
 }

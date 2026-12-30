@@ -33,7 +33,7 @@ class HyMtTest {
     @Test
     fun `the download is asked for with what it costs`() {
         val text = Questions.downloadHyMt(metered = false).text
-        for (part in listOf("1,35 GB", "1,5 GB RAM", "chậm hơn")) assertTrue(part in text, part)
+        for (part in listOf("1,35 GB", "1,5 GB RAM", "chậm hơn", "giữ app mở")) assertTrue(part in text, part)
         assertFalse("mạng di động" in text)
         assertTrue("mạng di động" in Questions.downloadHyMt(metered = true).text)
     }

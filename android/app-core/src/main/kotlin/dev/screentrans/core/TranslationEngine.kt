@@ -314,6 +314,7 @@ class TranslationEngine<I>(
         closed = true
         bundle?.helper?.stop()
         CoroutineScope(dispatcher).launch {
+            bundle?.helper?.stop()  // again: it may have started just after
             bundle?.llm?.close()
             bundle?.close?.invoke()
             bundle = null
@@ -388,6 +389,7 @@ class TranslationEngine<I>(
     private fun applyGame(b: EngineBundle<I>, c: EngineControl.SetGame) {
         remote = null
         local = null
+        if (c.provider != HyMt.PROVIDER) b.helper?.stop()  // again: it may have started just after [submit] stopped it
         told = null
         synchronized(lock) { reported.clear() }  // new settings: a fallback that happens again is reported again
         subtitles = c.subtitles
