@@ -11,6 +11,8 @@ import kotlin.math.ceil
 data class HomeState(
     /** The game's name; "": not read yet, like everything below [engine]. */
     val game: String = "",
+    /** Its profile's id. */
+    val gameId: String = "",
     val step: Step = Step.OVERLAY,
     val notificationsOk: Boolean = false,
     /** A source is captured. */
@@ -30,6 +32,8 @@ data class HomeState(
     val ocr: Map<String, Pair<String, String>> = emptyMap(),
     /** The newest sentences of the game; while nothing is captured: of the game played last. */
     val recent: List<HistoryEntry> = emptyList(),
+    /** The captured game [recent] was read for; null: read while nothing was captured. */
+    val recentFor: String? = null,
     /** That game's name. */
     val recentGame: String = "",
 ) {
@@ -57,13 +61,23 @@ data class HomeState(
             else -> HomeStatus(LoadingText.READY)
         }
 
-    val recentTitle: String
-        get() = if (running) "Vừa dịch" else if (recent.isNotEmpty()) "Lần chơi trước, $recentGame" else "Bắt đầu"
+    /** [recent] belongs to what the page shows now; else the right sentences are still being read. */
+    private val recentRead: Boolean get() = recentFor == if (running) gameId else null
 
-    val recentNote: String? get() = if (running && recent.isEmpty()) "Chưa có câu nào của game này." else null
+    /** What stands under [recentTitle]. */
+    val sentences: List<HistoryEntry> get() = if (recentRead) recent else emptyList()
+
+    val recentTitle: String
+        get() = when {
+            running -> "Vừa dịch"
+            !recentRead -> ""
+            else -> if (recent.isNotEmpty()) "Lần chơi trước, $recentGame" else "Bắt đầu"
+        }
+
+    val recentNote: String? get() = if (running && showGuide) "Chưa có câu nào của game này." else null
 
     /** [GUIDE] stands where the sentences will be. */
-    val showGuide: Boolean get() = recent.isEmpty()
+    val showGuide: Boolean get() = recentRead && recent.isEmpty()
 
     companion object {
         /** Sentences under "Vừa dịch". */

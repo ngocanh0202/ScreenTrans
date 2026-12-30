@@ -12,9 +12,13 @@ object ProfileLogic {
             ?: foreground?.takeIf { it.isNotEmpty() && it != own }
             ?: Profile.DEFAULT_ID
 
-    /** The home page's game: the running Live's, else the one picked by hand, else the one translated last. */
-    fun homeGame(liveGame: String?, manual: String?, last: String?): String =
-        listOf(liveGame, manual, last).firstOrNull { !it.isNullOrEmpty() } ?: Profile.DEFAULT_ID
+    /**
+     * The home page's game: the one the capture [session] translates now, else the one picked by hand, else the one
+     * translated last. The last one counts only while the app [canDetect] games (Usage Access): without that a session
+     * translates with the default profile, see [pickGame].
+     */
+    fun homeGame(session: String?, manual: String?, last: String?, canDetect: Boolean): String =
+        listOf(session, manual, last.takeIf { canDetect }).firstOrNull { !it.isNullOrEmpty() } ?: Profile.DEFAULT_ID
 
     /** Phase 3-4a kept the regions and the Live mode in SharedPreferences: they become the default profile. */
     fun migratePrefs(regions: List<RelRect>, liveScope: String): Profile =

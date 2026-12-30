@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.widget.Toast
 import dev.screentrans.core.EngineState
 import dev.screentrans.core.model.TranslatorFailure
 import dev.screentrans.core.model.WRONG_KEY
@@ -30,11 +31,14 @@ internal enum class DashboardAction { REGION, ONCE, START_LIVE, STOP_LIVE }
 class CaptureService : Service() {
     private var projection: MediaProjection? = null
     private val main = Handler(Looper.getMainLooper())
-    private var controller: Controller? = null
+    @Volatile private var controller: Controller? = null  // the home page asks for the game on another thread
 
-    private val projectionCallback = object : MediaProjection.Callback() {
+    private var projectionCallback: MediaProjection.Callback? = null
+
+    /** One for each [source]: the end of one that was replaced says nothing about the next. */
+    private fun endWith(source: MediaProjection) = object : MediaProjection.Callback() {
         override fun onStop() {  // user revoked capture (status bar chip / Android 14+), or another app took it
-            main.post { stopSelf() }
+            main.post { if (projection === source) stopSelf() }
         }
     }
 
@@ -50,14 +54,17 @@ class CaptureService : Service() {
         @Suppress("DEPRECATION")
         val data: Intent? = intent?.getParcelableExtra(EXTRA_DATA)
         if (data != null) {
+            val wasLive = _liveRunning.value
             endSession()  // another source was chosen while one is captured
+            if (wasLive) Toast.makeText(this, "Live đã dừng vì đổi nguồn.", Toast.LENGTH_SHORT).show()
             val mpm = getSystemService(MediaProjectionManager::class.java)
             val p = mpm.getMediaProjection(resultCode, data)
             if (p == null) {
                 stopSelf()
                 return START_NOT_STICKY
             }
-            p.registerCallback(projectionCallback, main)  // must precede createVirtualDisplay on Android 14+
+            val callback = endWith(p).also { projectionCallback = it }
+            p.registerCallback(callback, main)  // must precede createVirtualDisplay on Android 14+
             projection = p
             onProjectionReady(p)
             _running.value = true
@@ -109,7 +116,8 @@ class CaptureService : Service() {
         controller?.stop()
         controller = null
         _lastCapture.value = null  // after the controller: nothing can set it again
-        projection?.unregisterCallback(projectionCallback)
+        projectionCallback?.let { projection?.unregisterCallback(it) }
+        projectionCallback = null
         projection?.stop()
         projection = null
         _liveRunning.value = false
@@ -209,8 +217,8 @@ class CaptureService : Service() {
             s.main.post { s.controller?.onSettingsChanged(change) }
         }
 
-        /** The game Live translates now; null while it does not run, or runs over the home screen. */
-        internal fun liveGameId(): String? = current?.controller?.liveGameId()
+        /** The game the session translates now (Live's, or what a one-shot would use); null: no session, or the home screen. */
+        internal fun sessionGameId(): String? = current?.controller?.sessionGameId()
 
         internal fun runDashboard(action: DashboardAction) {
             val service = current ?: return

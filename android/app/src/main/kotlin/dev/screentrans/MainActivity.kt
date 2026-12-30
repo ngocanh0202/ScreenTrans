@@ -87,7 +87,7 @@ class MainActivity : Activity() {
 
             override fun close() = leave(listOf(frontPage()), ::goBack)
 
-            override fun gameId(): String = ProfileLogic.homeGame(CaptureService.liveGameId(), prefs.manualGame, prefs.lastGame)
+            override fun gameId(): String = homeGame()
 
             override fun changed(change: SettingsChange) {
                 CaptureService.settingsChanged(change)
@@ -300,6 +300,7 @@ class MainActivity : Activity() {
         OwnScreen.stopped()
         watching?.cancel()
         watching = null
+        home.preview.show(null)  // nobody would tell it that the capture ended; onStart shows the picture again
         actionAfterBackground?.let(CaptureService::runDashboard)
         actionAfterBackground = null
         AppHistory.flushSoon()
@@ -359,16 +360,23 @@ class MainActivity : Activity() {
         if (watching == null) return
         homeState = homeState.copy(step = step(), notificationsOk = notificationsAllowed(), running = CaptureService.running.value,
             live = CaptureService.liveRunning.value, engine = CaptureService.engineState.value)
+        showPicture()
         if (frontPage() === home) home.render(homeState)
         loads.offer(Unit)
     }
+
+    /** Also behind another page: the frame of a capture that ended does not stay in memory. */
+    private fun showPicture() = home.preview.show(CaptureService.lastCapture.value?.takeIf { it.game == homeState.gameId })
+
+    /** The game this page and its settings are about. */
+    private fun homeGame(): String =
+        ProfileLogic.homeGame(CaptureService.sessionGameId(), prefs.manualGame, prefs.lastGame, detector.hasAccess())
 
     private suspend fun load() {
         val page = frontPage()
         if (watching == null || (page !== home && page !is SettingsPanel)) return
         withContext(AppHistory.dispatcher) {}  // what was translated last is in the history, and its game is known
-        val id = ProfileLogic.homeGame(CaptureService.liveGameId(), prefs.manualGame, prefs.lastGame)
-        val view = withContext(Dispatchers.IO) { screens.read(id) }
+        val (id, view) = withContext(Dispatchers.IO) { homeGame().let { it to screens.read(it) } }
         if (page === home) {
             // while nothing is captured: the last time, whatever game is chosen now
             val running = CaptureService.running.value
@@ -378,14 +386,14 @@ class MainActivity : Activity() {
                 from to from?.let { history.entries(it).take(HomeState.RECENT) }.orEmpty()
             }
             val recentGame = if (from == null) "" else withContext(Dispatchers.IO) { screens.name(from) }
-            homeState = homeState.copy(game = view.values.game, screenScope = view.values.screenScope, needsRegion = view.needsRegion,
+            homeState = homeState.copy(game = view.values.game, gameId = id, screenScope = view.values.screenScope, needsRegion = view.needsRegion,
                 readable = view.values.readable, dim = view.values.dim, textScale = view.values.textScale, ocr = view.ocr,
-                recent = recent, recentGame = recentGame)
+                recent = recent, recentFor = from.takeIf { running }, recentGame = recentGame)
         }
         if (watching == null || frontPage() !== page) return
         screens.renderTranslator(view.translator)
         if (page is SettingsPanel) return page.render(view.values)
-        home.preview.show(CaptureService.lastCapture.value?.takeIf { it.game == id })
+        showPicture()
         home.render(homeState)
     }
 

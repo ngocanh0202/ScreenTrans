@@ -261,8 +261,8 @@ class HomeView(context: Context, badge: View, picker: View, private val actions:
         recentNote.text = state.recentNote.orEmpty()
         recentNote.visibility = shownIf(state.recentNote != null)
         guide.visibility = shownIf(state.showGuide)
-        for (i in 0 until maxOf(state.recent.size, recent.childCount)) {
-            val entry = state.recent.getOrNull(i)
+        for (i in 0 until maxOf(state.sentences.size, recent.childCount)) {
+            val entry = state.sentences.getOrNull(i)
             val row = recent.getChildAt(i) as SentenceRow?
             if (entry == null) row?.visibility = GONE
             else if (row == null) recent.addView(context.sentenceRow(entry, actions::openEntry))

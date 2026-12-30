@@ -3,6 +3,7 @@ package dev.screentrans.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -17,12 +18,30 @@ import dev.screentrans.core.model.PickerState
 import dev.screentrans.core.model.Sending
 import dev.screentrans.core.model.TranslatorStatus
 
-/** An 18dp icon beside texts that may wrap: what an icon says is always in the text as well. */
-private fun Context.iconRow(icon: ImageView, texts: View) = LinearLayout(this).apply {
-    orientation = LinearLayout.HORIZONTAL
-    icon.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-    addView(icon, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(6); topMargin = dp(1) })
-    addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+private const val ICON_SP = 18f
+
+/**
+ * An icon beside [texts] that may wrap, as large as the text asks for and at the middle of the first line, which is
+ * [first]'s. What an icon says is always in the text as well.
+ */
+@SuppressLint("ViewConstructor")
+private class IconRow(context: Context, private val icon: ImageView, private val texts: View, private val first: TextView) :
+    LinearLayout(context) {
+    init {
+        val size = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, ICON_SP, resources.displayMetrics).toInt()
+        val line = first.paint.fontMetricsInt.run { descent - ascent }
+        icon.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        addView(icon, LayoutParams(size, size).apply { marginEnd = context.dp(6) })
+        // room above the text when the icon is higher than its first line
+        addView(texts, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { topMargin = maxOf(0, (size - line + 1) / 2) })
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        val top = texts.top + if (first === texts) 0 else first.top
+        val middle = top + first.baseline + first.paint.fontMetricsInt.run { ascent + descent } / 2
+        icon.offsetTopAndBottom(middle - (icon.top + icon.bottom) / 2)
+    }
 }
 
 /** The same icon wherever the app says where the text goes. */
@@ -68,7 +87,7 @@ class TranslatorPicker(
         addView(kinds, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addDashboardItem(context.dashboardLabel("Model", 13f))
         addDashboardItem(current, 3)
-        addDashboardItem(context.iconRow(icon, line), 6)
+        addDashboardItem(IconRow(context, icon, line, first = line), 6)
     }
 
     fun render(s: PickerState) {
@@ -112,7 +131,7 @@ class TranslatorBadge(context: Context) : LinearLayout(context) {
             addView(note)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS  // read as one sentence below
         }
-        addView(context.iconRow(icon, texts), LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(IconRow(context, icon, texts, first = label), LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         isScreenReaderFocusable = true
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }

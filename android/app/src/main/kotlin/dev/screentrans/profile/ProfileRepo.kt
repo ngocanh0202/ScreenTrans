@@ -1,12 +1,15 @@
 package dev.screentrans.profile
 
+import android.app.Activity
 import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-
 import android.os.Process
+import android.provider.Settings
+import android.widget.Toast
 import dev.screentrans.CaptureService
 import dev.screentrans.core.profile.Profile
 import dev.screentrans.core.profile.ProfileLogic
@@ -103,9 +106,20 @@ class ProfileRepo(private val context: Context) {
     }.getOrDefault(id)
 }
 
+/** Android's list of apps with Usage Access; some devices have none. */
+internal fun askForUsageAccess(context: Context) {
+    val page = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+    if (context !is Activity) page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+        context.startActivity(page)
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(context, "Máy này không có trang cấp quyền. Hãy chọn game bằng tay.", Toast.LENGTH_LONG).show()
+    }
+}
+
 /** The app in front, from UsageStatsManager (needs Usage Access; without it: null, the user picks by hand). */
 class GameDetector(private val context: Context) {
-    private var lastKnown: String? = null  // the game keeps being "in front" while it is played
+    @Volatile private var lastKnown: String? = null  // the game keeps being "in front" while it is played
     fun hasAccess(): Boolean {
         val ops = context.getSystemService(AppOpsManager::class.java)
         return ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName) ==

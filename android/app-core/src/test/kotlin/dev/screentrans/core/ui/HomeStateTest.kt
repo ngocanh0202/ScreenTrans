@@ -18,7 +18,8 @@ import kotlin.test.assertTrue
 
 class HomeStateTest {
     private val sentence = HistoryEntry(1.0, "g", "The gate is shut.", "Cổng đã đóng.")
-    private val ready = HomeState(step = Step.RUNNING, running = true, engine = EngineState.Ready, game = "Lantern Road")
+    private val ready = HomeState(step = Step.RUNNING, running = true, engine = EngineState.Ready, game = "Lantern Road",
+        gameId = "g", recentFor = "g")
 
     private fun states(steps: List<SetupStep>) = steps.map { it.title to it.state }
 
@@ -108,6 +109,23 @@ class HomeStateTest {
         assertEquals("Bắt đầu" to null, first.recentTitle to first.recentNote)
         assertTrue(first.showGuide)
         assertEquals(3, HomeState.GUIDE.size)
+    }
+
+    @Test
+    fun `sentences read for something else are not shown`() {
+        // the list of the last time, when a source was just chosen; one of another game; and one of a capture that ended
+        val lastTime = ready.copy(recent = listOf(sentence), recentFor = null, recentGame = "Ashfall")
+        val otherGame = ready.copy(recent = listOf(sentence), recentFor = "other")
+        val ended = HomeState(step = Step.CAPTURE, gameId = "g", recent = listOf(sentence), recentFor = "g", recentGame = "Lantern Road")
+        for (state in listOf(lastTime, otherGame, ended)) {
+            assertEquals(emptyList(), state.sentences)
+            assertNull(state.recentNote)  // whether there are any is not known yet
+            assertFalse(state.showGuide)
+        }
+        assertEquals("Vừa dịch", lastTime.recentTitle)
+        assertEquals("", ended.recentTitle)
+        assertEquals(listOf(sentence), ready.copy(recent = listOf(sentence)).sentences)
+        assertEquals(listOf(sentence), HomeState(step = Step.CAPTURE, recent = listOf(sentence)).sentences)
     }
 
     // ---- the picture -------------------------------------------------------------------------------------------

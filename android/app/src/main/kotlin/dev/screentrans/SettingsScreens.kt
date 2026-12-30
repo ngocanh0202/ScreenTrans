@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
-import android.provider.Settings
 import android.view.View
 import android.widget.PopupMenu
 import android.widget.Toast
@@ -39,6 +38,7 @@ import dev.screentrans.engine.AppEngine
 import dev.screentrans.engine.KeyVault
 import dev.screentrans.profile.GameDetector
 import dev.screentrans.profile.ProfileRepo
+import dev.screentrans.profile.askForUsageAccess
 import dev.screentrans.ui.LlmPanel
 import dev.screentrans.ui.LlmValues
 import dev.screentrans.ui.ModelsPanel
@@ -187,7 +187,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
 
     private fun chooseGame(choice: GameChoice) {
         if (choice.action == GameAction.GRANT) {
-            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            askForUsageAccess(context)
             return
         }
         prefs.manualGame = choice.game

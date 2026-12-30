@@ -42,11 +42,19 @@ class ProfileLogicTest {
     }
 
     @Test
-    fun `the home page follows Live, then the manual choice, then the last translated game`() {
-        assertEquals("live", ProfileLogic.homeGame("live", "manual", "last"))
-        assertEquals("manual", ProfileLogic.homeGame(null, "manual", "last"))
-        assertEquals("last", ProfileLogic.homeGame("", "", "last"))
-        assertEquals(Profile.DEFAULT_ID, ProfileLogic.homeGame(null, "", ""))
-        assertEquals(Profile.DEFAULT_ID, ProfileLogic.homeGame(null, null, null))
+    fun `the home page follows the session, then the manual choice, then the last translated game`() {
+        assertEquals("session", ProfileLogic.homeGame("session", "manual", "last", canDetect = true))
+        assertEquals("manual", ProfileLogic.homeGame(null, "manual", "last", canDetect = true))
+        assertEquals("last", ProfileLogic.homeGame("", "", "last", canDetect = true))
+        assertEquals(Profile.DEFAULT_ID, ProfileLogic.homeGame(null, "", "", canDetect = true))
+        assertEquals(Profile.DEFAULT_ID, ProfileLogic.homeGame(null, null, null, canDetect = true))
+    }
+
+    @Test
+    fun `without Usage Access the home page names the game a session would translate`() {
+        for (manual in listOf(null, "", "b.game")) {
+            assertEquals(ProfileLogic.pickGame(null, manual, "dev.screentrans"),
+                ProfileLogic.homeGame(null, manual, "last.game", canDetect = false), "manual: $manual")
+        }
     }
 }

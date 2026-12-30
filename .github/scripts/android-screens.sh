@@ -31,16 +31,37 @@ tap() {
 }
 # only note that $1 is not on the screen
 see() { [ -n "$(spot "$1")" ] || echo "$2: $1" >> "$OUT/missing.txt"; }
-down() { adb shell input swipe 300 900 300 300 300; sleep 1; }
+# scroll the page: a swipe inside its scroll area, wherever that is on this screen; fails when there is none
+down() {
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  local at; at=$(adb exec-out cat /sdcard/ui.xml | python3 -c '
+import re, sys, xml.etree.ElementTree as X
+areas = [tuple(map(int, re.findall(r"-?\d+", n.get("bounds")))) for n in X.fromstring(sys.stdin.buffer.read()).iter("node")
+         if n.get("scrollable") == "true"]
+a, b, c, d = max(areas, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
+print((a + c) // 2, d - (d - b) // 8, (a + c) // 2, b + (d - b) // 8)
+' 2> /dev/null)
+  [ -n "$at" ] || return 1
+  adb shell input swipe $at 300; sleep 1
+}
+# the lower part of the page in $1.png, as $1-down.png
+lower() {
+  if down; then
+    shot "$1-down"
+    if cmp -s "$OUT/$1.png" "$OUT/$1-down.png"; then echo "$1: did not scroll" >> "$OUT/missing.txt"; fi
+  else
+    echo "$1: nothing to scroll" >> "$OUT/missing.txt"
+  fi
+}
 
 tour() {  # $1: prefix of the names
-  start; shot "$1-home"; down; shot "$1-home-down"; down; shot "$1-home-end"
+  start; shot "$1-home"; lower "$1-home"; down; shot "$1-home-end"
   for tab in "Lịch sử" "Thuật ngữ" "Cài đặt"; do
     tap "$tab" "$1" && shot "$1-$tab"
   done
   for group in "Bộ dịch" "Hiển thị" "Nhận diện chữ" "Khóa API" "Model" "Phụ đề" "Dữ liệu" "Cập nhật"; do
     tap "Cài đặt" "$1"
-    if tap "$group" "$1"; then shot "$1-Cài đặt-$group"; down; shot "$1-Cài đặt-$group-down"; back; fi
+    if tap "$group" "$1"; then shot "$1-Cài đặt-$group"; lower "$1-Cài đặt-$group"; back; fi
   done
   adb shell am force-stop "$APP"
 }
@@ -86,7 +107,7 @@ long_name() {  # $1: prefix of the names, $2: what stands before the name in the
   start
   if tap "Game: " "$1-games"; then
     shot "$1-games"
-    if tap "${2:-}The Extremely Long Tale" "$1-games"; then shot "$1-long-name"; down; shot "$1-long-name-down"; fi
+    if tap "${2:-}The Extremely Long Tale" "$1-games"; then shot "$1-long-name"; lower "$1-long-name"; fi
   fi
   adb shell am force-stop "$APP"
 }

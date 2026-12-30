@@ -13,8 +13,6 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import dev.screentrans.capture.ScreenCapturer
-import android.content.Intent
-import android.provider.Settings
 import dev.screentrans.core.EngineControl
 import dev.screentrans.core.EngineEvent
 import dev.screentrans.core.EngineJob
@@ -40,6 +38,7 @@ import dev.screentrans.core.profile.ProfileLogic
 import dev.screentrans.live.LiveController
 import dev.screentrans.profile.GameDetector
 import dev.screentrans.profile.ProfileRepo
+import dev.screentrans.profile.askForUsageAccess
 import dev.screentrans.core.ui.PanelAction
 import dev.screentrans.core.ui.PanelEffect
 import dev.screentrans.core.ui.PanelState
@@ -109,7 +108,7 @@ class Controller(
     private val detector = GameDetector(context)
     private val told = EngineGames()             // the game and translator the engine has; CaptureService.inUse is about them
     private var translatorSet = -1               // the job that gave the engine its translator: older reports say nothing
-    private var liveGame: String? = null
+    @Volatile private var liveGame: String? = null
     private val subtitles = dev.screentrans.core.subtitles.SubtitleStore(java.io.File(context.filesDir, "subtitles"))
     private var lastSegments: List<Segment> = emptyList()  // last one-shot result, for "Sửa"
     private var lastSegmentsGame: String? = null           // the game it belongs to
@@ -281,7 +280,7 @@ class Controller(
         }
     }
 
-    internal fun liveGameId(): String? = liveGame?.takeIf { live.running && !detector.isHome(it) }
+    internal fun sessionGameId(): String? = settingsGameId().takeUnless(detector::isHome)
 
     private fun settingsGameId(): String = liveGame?.takeIf { live.running } ?: gameId()
 
@@ -440,9 +439,7 @@ class Controller(
     private fun showGameMenu() {
         val items = mutableListOf<Pair<String, () -> Unit>>()
         items += "Tự nhận game" to { prefs.manualGame = "" }
-        if (!detector.hasAccess()) items += "Cho phép tự nhận game…" to {
-            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
+        if (!detector.hasAccess()) items += "Cho phép tự nhận game…" to { askForUsageAccess(context) }
         for (p in repo.all()) items += (p.name.ifEmpty { p.id }) to { prefs.manualGame = p.id }
         val panel = MenuPanel(context, items, onClose = ::closeMenu)
         val bp = bubble.params ?: return
