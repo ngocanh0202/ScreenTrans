@@ -37,6 +37,7 @@ tour() {  # $1: prefix of the names
     tap "$tab" "$1" && shot "$1-$tab"
   done
   for group in "Bộ dịch" "Hiển thị" "Nhận diện chữ" "Khóa API" "Model" "Phụ đề" "Dữ liệu" "Cập nhật"; do
+    tap "Cài đặt" "$1"
     if tap "$group" "$1"; then shot "$1-Cài đặt-$group"; down; shot "$1-Cài đặt-$group-down"; back; fi
   done
   adb shell am force-stop "$APP"
@@ -66,13 +67,13 @@ adb shell settings put system user_rotation 1; sleep 2
 tour landscape
 # a tab and its child page survive a rotation
 adb shell settings put system user_rotation 0; sleep 1
-start; tap "Cài đặt" rotation; tap "Hiển thị" rotation; shot rotation-before
+start; tap "Cài đặt" rotation; tap "Khóa API" rotation; shot rotation-before
 adb shell settings put system user_rotation 1; sleep 3; shot rotation-after
 back; shot rotation-back-1; back; shot rotation-back-2
 adb shell settings put system user_rotation 0
 
 # Back: child page -> its tab -> Trang chính -> out of the app
-start; tap "Cài đặt" back; tap "Hiển thị" back; back; shot back-1-settings; back; shot back-2-home
+start; tap "Cài đặt" back; tap "Khóa API" back; back; shot back-1-settings; back; shot back-2-home
 adb shell dumpsys activity activities | grep -m1 -E "ResumedActivity" | grep -q "$APP" || { echo "::error::Back left the app too early"; early=1; }
 back
 
