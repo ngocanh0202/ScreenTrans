@@ -84,8 +84,7 @@ class BackupTest {
 
     @Test
     fun `only the app's own settings are read, never another file of the folder`() {
-        val result = backup.restore(zipOf(mapOf("profiles/a.json" to "{}", "shared_prefs/llm_keys.xml" to "<map/>")))
-        assertNull(result)
+        backup.restore(zipOf(mapOf("profiles/a.json" to "{}", "shared_prefs/llm_keys.xml" to "<map/>")))
         assertNull(applied)
         assertFalse(File(tmp, "shared_prefs").exists())
         assertFalse(File(filesDir, "shared_prefs").exists())
@@ -118,6 +117,47 @@ class BackupTest {
         assertFailsWith<IOException> { backup.restore(zipOf(emptyMap())) }
         assertFailsWith<IOException> { backup.restore(zipOf(mapOf("random.txt" to "x"))) }
         assertFailsWith<IOException> { backup.restore(ByteArrayInputStream("not a zip".toByteArray())) }
+    }
+
+    /** Two files the user has now, and a zip that has both. */
+    private fun current(): Pair<List<File>, ByteArrayInputStream> {
+        val now = listOf("profiles/a.json", "glossary/a.json").map { File(filesDir, it).apply { parentFile.mkdirs(); writeText("now") } }
+        return now to zipOf(mapOf("profiles/a.json" to "{}", "glossary/a.json" to "[]", "shared_prefs/screentrans.xml" to PREFS))
+    }
+
+    @Test
+    fun `a disk that is full at the second file changes nothing`() {
+        val (now, zip) = current()
+        val full = object : RestoreDisk() {
+            var n = 0
+            override fun write(file: File, data: ByteArray) {
+                if (++n == 2) {
+                    file.writeText("c")
+                    throw IOException("/data/private.game: no space")
+                }
+                super.write(file, data)
+            }
+        }
+        val e = assertFailsWith<BackupError> { Backup(filesDir, prefs, full) { applied = it }.restore(zip) }
+        assertEquals(listOf("now", "now"), now.map { it.readText() })
+        assertNull(applied)
+        assertTrue(e.message!!.startsWith("Chưa khôi phục gì"), e.message)
+        assertFalse("private" in e.message!!)
+        assertEquals(now.toSet(), filesDir.walk().filter { it.isFile }.toSet())  // no leftovers
+    }
+
+    @Test
+    fun `stopping while the files are put in place is said, each file is whole`() {
+        val (now, zip) = current()
+        val stops = object : RestoreDisk() {
+            var n = 0
+            override fun move(from: File, to: File) = if (++n == 2) throw IOException("/data/private.game") else super.move(from, to)
+        }
+        val e = assertFailsWith<BackupError> { Backup(filesDir, prefs, stops) { applied = it }.restore(zip) }
+        assertEquals(listOf("{}", "now"), now.map { it.readText() })
+        assertTrue("một phần" in e.message!!, e.message)
+        assertFalse("private" in e.message!!)
+        assertEquals(now.toSet(), filesDir.walk().filter { it.isFile }.toSet())
     }
 
     @Test

@@ -19,6 +19,7 @@ data class DataState(
     val undeleted: Boolean,
     /** The history is being deleted, or a backup or a restore runs: nothing else may start. */
     val busy: Boolean,
+    val restoring: Boolean,
     val backupMessage: String,
     /** Each data file with its size in bytes, -1: not recorded yet. */
     val files: List<Pair<String, Long>>,
@@ -80,6 +81,8 @@ class DataPanel(context: Context, private val actions: Actions, onClose: (() -> 
     fun render(now: DataState) {
         history.show(now.saveHistory)
         pairs.show(now.savePairs)
+        // a restore replaces both choices
+        for (view in listOf(history, pairs)) view.enable(!now.restoring)
         val any = now.games.isNotEmpty()
         none.visibility = if (any) GONE else VISIBLE
         for (view in listOf(gameRow, clearOne, clearAll)) view.visibility = if (any) VISIBLE else GONE

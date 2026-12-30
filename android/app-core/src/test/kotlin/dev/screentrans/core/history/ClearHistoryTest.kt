@@ -14,9 +14,10 @@ class ClearHistoryTest {
     @TempDir
     lateinit var dir: File
     @Volatile private var fails = false
+    @Volatile private var failing: String? = null
     private val disk = object : HistoryDisk() {
         override fun replace(file: File, rows: List<HistoryEntry>) {
-            if (fails) throw IOException("no space")
+            if (fails || failing.let { it != null && it in file.name }) throw IOException("no space")
             super.replace(file, rows)
         }
     }
@@ -25,6 +26,17 @@ class ClearHistoryTest {
 
     @AfterEach
     fun close() = store.close()
+
+    @Test
+    fun `a failure belongs to its own game`() {
+        for (game in listOf("game.a", "game.b")) store.add(game, "Row on.", "Chèo tiếp.", "", "one_shot")
+        store.flush()
+        failing = "game.a"
+        assertFalse(clearHistory(store, "game.a"))
+        assertTrue(clearHistory(store, "game.b"))
+        assertTrue(store.clearPending())
+        assertFalse(clearHistory(store, null))
+    }
 
     @Test
     fun `it says whether the sentences are gone from the disk, too`() {

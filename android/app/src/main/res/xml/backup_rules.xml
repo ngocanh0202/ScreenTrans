@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and older: the translation history (filesDir/history) never leaves the device by itself -->
+<!-- Android 11 and older: the translation history (filesDir/history, and filesDir/restore while a backup is put back) never leaves the device by itself -->
 <full-backup-content>
     <exclude domain="file" path="history/" />
+    <exclude domain="file" path="restore/" />
 </full-backup-content>

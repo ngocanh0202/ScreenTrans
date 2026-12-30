@@ -202,8 +202,11 @@ class HistoryStore internal constructor(
         }
     }
 
-    /** True while a deletion has not reached the disk; after flush() that means it failed. */
-    fun clearPending(): Boolean = lock.withLock { clearAll || files.values.any { it.clears != it.cleared } }
+    /** True while a deletion (of [game]; null: any) has not reached the disk; after flush() that means it failed. */
+    fun clearPending(game: String? = null): Boolean = lock.withLock {
+        val known = if (game == null) files.values else listOfNotNull(files[pathOf(game)])
+        known.any { it.clears != it.cleared } || clearAll && (game == null || known.isEmpty())
+    }
 
     fun setEnabled(on: Boolean) = lock.withLock { enabled = on }
 

@@ -26,27 +26,28 @@ fun flushForBackup(store: HistoryStore) {
 }
 
 /**
- * [Backup.restore] while [store] is in use: the files are replaced only inside [HistoryStore.reload]. The
- * restored "Lưu lịch sử" counts at once, too. Waits for the disk: not on the UI thread.
+ * [Backup.restore] while [store] is in use: the files are replaced only inside [HistoryStore.reload].
+ * [saving]: "Lưu lịch sử" as it is saved now; the store follows it afterwards, however this ends: also a restore that failed
+ * may have changed it. Waits for the disk: not on the UI thread.
  *
  * @throws BackupError with a message for the user; every other error is turned into one, as its text can name a file
  */
-fun restoreBackup(store: HistoryStore, backup: Backup, input: InputStream) {
+fun restoreBackup(store: HistoryStore, backup: Backup, input: InputStream, saving: () -> Boolean) {
     var started = false
-    var prefs: Map<String, Any>? = null
     try {
         store.reload {
             started = true
-            prefs = backup.restore(input)
+            backup.restore(input)
         }
-        prefs?.let { store.setEnabled(it["save_history"] as? Boolean ?: true) }  // as Prefs.saveHistory
     } catch (e: BackupError) {
         throw e
     } catch (e: Exception) {
         throw BackupError(
-            if (started) "Không khôi phục được: file zip hỏng hoặc bộ nhớ máy không ghi được."
+            if (started) "Chưa khôi phục gì: không đọc được file zip."
             else "Chưa khôi phục gì: $NOT_DELETED Hãy xóa lịch sử của mọi game, hoặc đóng và mở lại app, rồi khôi phục lại. " +
                 "Sau khi mở lại app, câu chưa xóa được có thể hiện lại."
         )
+    } finally {
+        store.setEnabled(saving())
     }
 }

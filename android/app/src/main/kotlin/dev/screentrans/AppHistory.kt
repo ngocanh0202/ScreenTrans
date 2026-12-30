@@ -2,6 +2,7 @@ package dev.screentrans
 
 import android.content.Context
 import dev.screentrans.core.history.HistoryStore
+import dev.screentrans.core.history.HistorySwitch
 import dev.screentrans.ui.Prefs
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -29,9 +30,9 @@ object AppHistory {
 
     /** "Lưu lịch sử": saves the choice and applies it to the open store. Off: new sentences stay in memory. */
     fun setSaving(context: Context, on: Boolean) {
-        Prefs(context).saveHistory = on
         val app = context.applicationContext
-        post { store(app).setEnabled(on) }
+        val prefs = Prefs(app)
+        HistorySwitch({ prefs.saveHistory }, { prefs.saveHistory = it }, ::post, { store(app) }).set(on)
     }
 
     /** The app may be killed soon: try once more to write what failed. Does not wait and opens nothing. */

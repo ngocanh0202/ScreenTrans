@@ -1,6 +1,7 @@
 package dev.screentrans.core.model
 
 import com.google.gson.JsonParser
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
@@ -75,6 +76,31 @@ class ModelStoreTest {
         assertEquals(setOf("st"), store(dir).installed().keys)
         store(dir).delete("st")
         assertEquals(emptyMap(), store(dir).installed())
+    }
+
+    @Test
+    fun `a folder that cannot be listed now is looked at again`(@TempDir dir: File) {
+        store(dir).download(model("1"))
+        val moody = object : File(dir.path) {
+            var fails = true
+            override fun listFiles(): Array<File>? = if (fails) null else super.listFiles()
+        }
+        assertEquals(emptyMap(), store(moody).installed())
+        moody.fails = false
+        assertEquals(setOf("st"), store(moody).installed().keys)
+    }
+
+    @Test
+    fun `a deletion that fails is said, and the model stays in the list to try again`(@TempDir dir: File) {
+        val v1 = store(dir).download(model("1"))
+        File(v1, "sub/vocab.json").inputStream().use {  // Windows keeps an open file
+            Assumptions.assumeTrue(System.getProperty("os.name").startsWith("Windows"))
+            assertFalse(store(dir).delete("st"))
+            assertEquals(setOf("st"), store(dir).installed().keys)
+        }
+        assertTrue(store(dir).delete("st"))
+        assertEquals(emptyMap(), store(dir).installed())
+        assertTrue(store(dir).delete("st"))  // nothing there
     }
 
     @Test

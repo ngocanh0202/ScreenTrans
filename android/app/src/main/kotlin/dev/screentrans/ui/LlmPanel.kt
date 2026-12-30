@@ -40,8 +40,8 @@ class LlmPanel(
     private var v: LlmValues,
     /** When not all of it could be saved, everything typed stays. */
     private val onSave: (LlmEdit) -> SavedKeys,
-    /** The key of the provider goes; the values of now. */
-    private val onDeleteKey: (provider: String) -> LlmValues,
+    /** The key of the provider goes; then the values of now. */
+    private val onDeleteKey: (provider: String, done: (LlmValues) -> Unit) -> Unit,
     onClose: (() -> Unit)?,
 ) : SettingsPage(context, "Khóa API", onClose), KeepsTyped {
     /** What came of "Lưu": the values of now, and [error] when not all of it could be saved. */
@@ -55,7 +55,8 @@ class LlmPanel(
     private val provider = ChoiceButton(context, "Nhà cung cấp") { pick(it) }
     private val key = context.textBox("").apply { typeNames(secret = true) }
     private val deleteButton = context.button("Xóa khóa đã lưu", R.drawable.ic_outline_delete) {
-        askFirst(this, Questions.deleteKey(NAMES.getValue(engine))) { deleteKey() }
+        val asked = engine
+        askFirst(this, Questions.deleteKey(NAMES.getValue(asked))) { deleteKey(asked) }
     }
     private val model = context.textBox("Tên model").apply { typeNames() }
     private val modelChips = FlowLayout(context, context.space("s"))  // the provider's usual models: tap to fill (any name can be typed)
@@ -147,11 +148,12 @@ class LlmPanel(
         }
     }
 
-    private fun deleteKey() {
-        v = onDeleteKey(engine)
+    private fun deleteKey(asked: String) = onDeleteKey(asked) { now ->
+        v = now
         show()
-        if (engine in v.savedKeys) message.say("Không xóa được khóa. Hãy thử lại.", ScreenTheme.error)
-        else message.say("Đã xóa khóa.", ScreenTheme.successText)
+        val name = NAMES.getValue(asked)
+        if (asked in now.savedKeys) message.say("Không xóa được khóa $name. Hãy thử lại.", ScreenTheme.error)
+        else message.say("Đã xóa khóa $name.", ScreenTheme.successText)
     }
 
     private fun undo() {

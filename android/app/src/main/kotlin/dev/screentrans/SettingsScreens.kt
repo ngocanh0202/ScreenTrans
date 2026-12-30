@@ -513,7 +513,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private fun renderData() {
         val state = AppBackup.runner(context).state.value
         dataPanel?.render(DataState(prefs.saveHistory, prefs.savePairs, historyGames, historyGame, historyMessage, undeleted,
-            busy = clearing || state.running, backupMessage = dataMessage ?: state.message.orEmpty(), files = dataFiles))
+            busy = clearing || state.running, restoring = state.restoring, backupMessage = dataMessage ?: state.message.orEmpty(), files = dataFiles))
     }
 
     private fun loadData() {
@@ -541,6 +541,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
 
     private val dataActions = object : DataPanel.Actions {
         override fun saveHistory(on: Boolean) {
+            if (restoring) return renderData()
             AppHistory.setSaving(context, on)
             renderData()
             host.refresh()
@@ -558,6 +559,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         override fun deleteAgain() = deleting({ AppHistory.store(context).run { flush(); !clearPending() } }, "đã xóa", "Đã xóa xong.")
 
         override fun savePairs(on: Boolean) {
+            if (restoring) return renderData()
             prefs.savePairs = on
             renderData()
             host.refresh()
@@ -759,12 +761,18 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
 
     private fun keysPage(provider: String? = null): View {
         val first = provider ?: profile().translator().first.takeIf { it in NAMES } ?: prefs.lastTranslator[ONLINE]?.first
-        return LlmPanel(context, llmValues(first.orEmpty()), onSave = ::saveKeys, onDeleteKey = { engine ->
+        return LlmPanel(context, llmValues(first.orEmpty()), onSave = ::saveKeys, onDeleteKey = { engine, done ->
             CaptureService.stopSending(null)  // before anything else: not one more request with it
-            keyVault.set(engine, "")
-            translatorChanged()
-            llmValues(engine)
+            deleteSecret(engine) {
+                translatorChanged()
+                done(llmValues(engine))
+            }
         }, onClose = onClose)
+    }
+
+    /** [done]: the key is gone, also after a restart; false: it is still there. Told also when the screen closes meanwhile. */
+    private fun deleteSecret(name: String, done: (Boolean) -> Unit) {
+        scope.launch { withContext(NonCancellable) { done(withContext(Dispatchers.IO) { keyVault.delete(name) }) } }
     }
 
     private fun llmValues(engine: String) = LlmValues(engine, savedKeys = NAMES.keys.filter { keyVault.has(it) }.toSet(),
@@ -896,9 +904,11 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
                     }
                 }
             },
-            onDeleteToken = {
-                keyVault.set(HF_TOKEN, "")
-                loadModelLists()
+            onDeleteToken = { done ->
+                deleteSecret(HF_TOKEN) {
+                    loadModelLists()
+                    done(it)
+                }
             },
             onClose = onClose)
         modelsPanel = panel
@@ -919,9 +929,9 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
 
     private fun deleteNow(r: ModelRow) {
         if (r.active) prefs.modelId = AppEngine.MODEL_ID
-        modelStore.delete(r.id)
+        val gone = modelStore.delete(r.id)
         host.changed(if (r.active) SettingsChange.OCR else SettingsChange.GAME)  // the engine holds the default one: load it anew
-        renderModels("Đã xóa ${r.label}.")
+        renderModels(if (gone) "Đã xóa ${r.label}." else "Chưa xóa hết ${r.label}: máy không xóa được file. Hãy thử lại.")
         host.refresh()
     }
 

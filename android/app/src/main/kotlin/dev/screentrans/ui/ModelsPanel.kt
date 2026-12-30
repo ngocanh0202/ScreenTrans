@@ -32,7 +32,8 @@ class ModelsPanel(
     repo: String,
     /** False: the token could not be saved (it is asked for again). */
     private val onSaveToken: (repo: String, token: String) -> Boolean,
-    private val onDeleteToken: () -> Unit,
+    /** Then whether it is gone. */
+    private val onDeleteToken: (done: (Boolean) -> Unit) -> Unit,
     onClose: (() -> Unit)?,
 ) : SettingsPage(context, "Model", onClose), KeepsTyped {
     private class Typed(val repo: String, val token: String)
@@ -46,7 +47,12 @@ class ModelsPanel(
     private val tokenField = context.textBox("Dán token vào đây").apply { typeNames(secret = true) }
     private val tokenMessage = MessageLine(context)
     private val deleteToken = context.button("Xóa token đã lưu", R.drawable.ic_outline_delete) {
-        askFirst(this, Questions.deleteToken) { onDeleteToken(); tokenMessage.say("Đã xóa token.", ScreenTheme.successText) }
+        askFirst(this, Questions.deleteToken) {
+            onDeleteToken { gone ->
+                if (gone) tokenMessage.say("Đã xóa token.", ScreenTheme.successText)
+                else tokenMessage.say("Không xóa được token. Hãy thử lại.", ScreenTheme.error)
+            }
+        }
     }
 
     init {

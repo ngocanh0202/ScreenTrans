@@ -322,6 +322,11 @@ class SwitchRow(context: Context, label: String, note: String, onToggle: (Boolea
         addView(context.textLabel(note, "caption", ScreenTheme.muted), LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 
+    override fun setEnabled(enabled: Boolean) {
+        super.setEnabled(enabled)
+        switch.isEnabled = enabled
+    }
+
     fun show(on: Boolean) {
         shown = on
         switch.isChecked = on

@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12+: the translation history (filesDir/history) never leaves the device by itself -->
+<!-- Android 12+: the translation history (filesDir/history, and filesDir/restore while a backup is put back) never leaves the device by itself -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="history/" />
+        <exclude domain="file" path="restore/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="history/" />
+        <exclude domain="file" path="restore/" />
     </device-transfer>
 </data-extraction-rules>

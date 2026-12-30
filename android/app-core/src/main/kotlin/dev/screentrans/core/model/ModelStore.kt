@@ -82,11 +82,16 @@ class ModelStore(private val root: File, private val open: (String, String?) -> 
     }
 
     /** Listed once: only [download] and [delete] change the folder, and both forget what was listed. */
-    fun installed(): Map<String, List<String>> = synchronized(listed) { listed.getOrPut(root.path, ::list) }
-
-    private fun list(): Map<String, List<String>> = root.listFiles().orEmpty().filter { it.isDirectory }.sortedBy { it.name }
-        .associate { m -> m.name to m.listFiles().orEmpty().filter { File(it, COMPLETE).isFile }.map { it.name }.sorted() }
-        .filterValues { it.isNotEmpty() }
+    fun installed(): Map<String, List<String>> = synchronized(listed) {
+        listed[root.path] ?: run {
+            var readable = true
+            /** Null of a folder that is there: it cannot be read now, which must not be remembered as "none". */
+            fun inside(dir: File) = dir.listFiles() ?: emptyArray<File>().also { if (dir.exists()) readable = false }
+            inside(root).filter { it.isDirectory }.sortedBy { it.name }
+                .associate { m -> m.name to inside(m).filter { File(it, COMPLETE).isFile }.map { it.name }.sorted() }
+                .filterValues { it.isNotEmpty() }.also { if (readable) listed[root.path] = it }
+        }
+    }
 
     /** The newest complete version of [id], or null. */
     fun dirFor(id: String): File? = installed()[id]?.maxOrNull()?.let { File(File(root, id), it) }
@@ -138,9 +143,12 @@ class ModelStore(private val root: File, private val open: (String, String?) -> 
         return dir
     }
 
-    fun delete(id: String) {
+    /** False: some of it is still there, and so is the model in the list, to try again. */
+    fun delete(id: String): Boolean {
+        val dir = File(root, id)
         try {
-            File(root, id).deleteRecursively()
+            val gone = dir.walkBottomUp().filter { it.isFile && it.name != COMPLETE }.fold(true) { all, file -> file.delete() && all }
+            return gone && dir.deleteRecursively()
         } finally {
             forget()
         }

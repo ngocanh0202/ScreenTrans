@@ -3,6 +3,7 @@ package dev.screentrans.core.backup
 import dev.screentrans.core.history.HistoryDisk
 import dev.screentrans.core.history.HistoryEntry
 import dev.screentrans.core.history.HistoryStore
+import dev.screentrans.core.history.HistorySwitch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -32,7 +33,11 @@ class BackupRunnerTest {
     lateinit var tmp: File
     private val files by lazy { File(tmp, "files") }
     private val temp by lazy { File(tmp, "cache/backup.zip") }
-    private val backup by lazy { Backup(files, File(tmp, "shared_prefs/screentrans.xml")) {} }
+    private var saving = true  // the preference
+    private var hasKeys = true
+    private var applying: (Boolean?) -> Unit = {}
+    private val prefs by lazy { File(tmp, "shared_prefs/screentrans.xml").apply { parentFile.mkdirs() } }
+    private val backup by lazy { Backup(files, prefs) { applying(it["save_history"] as? Boolean) } }
     @Volatile private var deletionFails = false
     private val disk = object : HistoryDisk() {
         override fun replace(file: File, rows: List<HistoryEntry>) {
@@ -84,7 +89,7 @@ class BackupRunnerTest {
 
     private fun TestScope.runner(temp: File = this@BackupRunnerTest.temp): BackupRunner {
         val d = StandardTestDispatcher(testScheduler)
-        return BackupRunner(this, d, d, { store }, backup, temp, { messages += it }) { on ->
+        return BackupRunner(this, d, d, { store }, backup, temp, { saving }, { hasKeys }, { messages += it }) { on ->
             replacing += "$on ${File(files, "profiles/a.json").takeIf { it.isFile }?.readText()}"
         }
     }
@@ -311,7 +316,7 @@ class BackupRunnerTest {
         val good = Document().also { runner().backup(it) }
         advanceUntilIdle()
         val calls = mutableListOf<Boolean>()
-        BackupRunner(process, d, d, { store }, backup, temp) { on ->
+        BackupRunner(process, d, d, { store }, backup, temp, { saving }, { hasKeys }) { on ->
             calls += on
             if (on) process.cancel()
         }.restore(good)
@@ -319,14 +324,77 @@ class BackupRunnerTest {
         assertEquals(listOf(true, false), calls)
     }
 
+    /** A backup whose "Lưu lịch sử" is off. */
+    private fun TestScope.savedOff(r: BackupRunner): Document {
+        profile()
+        prefs.writeText("<map><boolean name=\"save_history\" value=\"false\" /></map>")
+        return Document().also { r.backup(it) }.also { advanceUntilIdle() }
+    }
+
+    private fun onDisk() = File(files, "history").walk().any { it.isFile && it.length() > 0 }
+
+    @Test
+    fun `a tap on the switch just before the restored choice does not count after it`() = runTest {
+        val r = runner()
+        val doc = savedOff(r)
+        val d = StandardTestDispatcher(testScheduler)
+        val switch = HistorySwitch({ saving }, { saving = it }, { work -> launch(d) { work() } }, { store })
+        applying = {
+            switch.set(true)  // waits for the history's thread, which the restore has
+            saving = it!!
+        }
+        r.restore(doc)
+        advanceUntilIdle()
+        assertFalse(saving)
+        add("Only in memory.")
+        store.flush()
+        assertFalse(onDisk())
+        switch.set(true)
+        advanceUntilIdle()
+        add("Saved.")
+        store.flush()
+        assertTrue(onDisk())
+    }
+
+    @Test
+    fun `the store follows the choice of now also when the settings could not be saved`() = runTest {
+        val r = runner()
+        val doc = savedOff(r)
+        applying = {
+            saving = it!!  // Android has changed them in memory before it says that the disk failed
+            throw IOException("private.game")
+        }
+        r.restore(doc)
+        advanceUntilIdle()
+        assertTrue("một phần" in messages.last(), messages.last())
+        add("Only in memory.")
+        store.flush()
+        assertFalse(onDisk())
+        assertPrivate()
+    }
+
+    @Test
+    fun `keys are asked for only on a phone that has none`() = runTest {
+        profile()
+        val r = runner()
+        val doc = Document().also { r.backup(it) }
+        for (has in listOf(true, false)) {
+            hasKeys = has
+            r.restore(doc)
+            advanceUntilIdle()
+            assertEquals(!has, "khóa API" in messages.last(), messages.last())
+        }
+    }
+
     @Test
     fun `a leftover is removed when the app opens, never the zip in use`() = runTest {
         temp.parentFile.mkdirs()
         temp.writeText("left by a killed app")
+        val staged = File(files, "restore/history/private.game.jsonl").apply { parentFile.mkdirs(); writeText("left, too") }
         val r = runner()
         r.cleanUp()
         advanceUntilIdle()
-        assertFalse(temp.exists())
+        assertFalse(temp.exists() || staged.exists())
         profile()
         val doc = Document()
         r.backup(doc)

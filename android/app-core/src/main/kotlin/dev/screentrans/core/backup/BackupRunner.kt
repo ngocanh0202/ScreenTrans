@@ -42,6 +42,10 @@ class BackupRunner(
     private val backup: Backup,
     /** The zip being made or restored: private text, so it is deleted whatever happens. */
     private val temp: File,
+    /** "Lưu lịch sử" as it is saved now. */
+    private val saving: () -> Boolean,
+    /** Is a key of an online translator saved on this phone? A backup has none. */
+    private val hasKeys: () -> Boolean,
     /** The final message, once per operation; called in [scope]. */
     private val finished: (String) -> Unit = {},
     /** True before a restore replaces the first file, false once it is over, however it ended; called in [scope]. */
@@ -107,12 +111,13 @@ class BackupRunner(
                     withContext(io) { document.read().use { from -> temp.outputStream().use { from.copyTo(it) } } }
                     replacing(true)
                     try {
-                        withContext(history) { temp.inputStream().buffered().use { restoreBackup(store(), backup, it) } }
+                        withContext(history) { temp.inputStream().buffered().use { restoreBackup(store(), backup, it, saving) } }
                     } finally {
                         replacing(false)
                     }
                 }
-                "Đã khôi phục xong — hãy đóng và mở lại app (khóa LLM cần nhập lại)."
+                "Đã khôi phục xong — hãy đóng và mở lại app." +
+                    if (withContext(io) { hasKeys() }) "" else " Bản sao lưu không có khóa API: hãy nhập lại nếu bạn dịch trực tuyến."
             } catch (e: Throwable) {
                 (e as? BackupError)?.message ?: "Chưa khôi phục gì: không đọc được file zip."
             }
@@ -134,7 +139,14 @@ class BackupRunner(
 
     /** Delete what a killed app left behind. */
     fun cleanUp() {
-        scope.launch { tempInUse.withLock { withContext(io) { temp.delete() } } }
+        scope.launch {
+            tempInUse.withLock {
+                withContext(io) {
+                    temp.delete()
+                    backup.cleanUp()
+                }
+            }
+        }
     }
 
     private fun begin(message: String, restoring: Boolean = false): Boolean {

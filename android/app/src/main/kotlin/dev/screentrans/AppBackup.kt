@@ -7,6 +7,8 @@ import android.widget.Toast
 import dev.screentrans.core.backup.Backup
 import dev.screentrans.core.backup.BackupDocument
 import dev.screentrans.core.backup.BackupRunner
+import dev.screentrans.core.llm.NAMES
+import dev.screentrans.engine.KeyVault
 import dev.screentrans.ui.Prefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +32,8 @@ object AppBackup {
             if (!Prefs(app).replaceAll(settings)) throw IOException("settings not saved")
         },
         temp = File(app.cacheDir, "backup.zip"),
+        saving = { Prefs(app).saveHistory },
+        hasKeys = { KeyVault(app).let { vault -> NAMES.keys.any(vault::has) } },
         // the screen that started it may be gone; the data screen shows the same message when it is opened again
         finished = { message -> Toast.makeText(app, message, Toast.LENGTH_LONG).show() },
         // its files say where the game's text goes: none goes online while they are replaced
