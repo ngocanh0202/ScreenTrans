@@ -3,6 +3,8 @@ plugins {
     kotlin("android")
 }
 
+apply(from = "llama.gradle.kts")  // fetchLlama
+
 val ortVersion = "1.32.0" // keep equal to mt-core and models/requirements.txt
 
 android {
@@ -47,6 +49,9 @@ android {
     packaging {
         // OpenCV (PaddleOCR) and other native AARs may each ship the C++ runtime
         jniLibs.pickFirsts += listOf("**/libc++_shared.so")
+        // Hy-MT3's server is a program: it can only be started as a file, not from inside the APK
+        jniLibs.useLegacyPackaging = true
+        jniLibs.keepDebugSymbols += listOf("**/libllama*.so", "**/libggml*.so", "**/libmtmd.so")  // stripped already
     }
 
     androidResources {
@@ -54,6 +59,7 @@ android {
     }
 
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/sharedAssets"))
+    sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("generated/llamaLibs"))
 }
 
 kotlin {
@@ -67,7 +73,7 @@ val copySharedGlossary by tasks.registering(Copy::class) {
     }
     into(layout.buildDirectory.dir("generated/sharedAssets/glossary"))
 }
-tasks.named("preBuild") { dependsOn(copySharedGlossary) }
+tasks.named("preBuild") { dependsOn(copySharedGlossary, "fetchLlama") }
 
 dependencies {
     implementation(project(":mt-core"))

@@ -3,6 +3,8 @@ package dev.screentrans
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.view.View
 import android.widget.PopupMenu
 import android.widget.Toast
@@ -16,12 +18,15 @@ import dev.screentrans.core.llm.LlmSettings
 import dev.screentrans.core.llm.NAMES
 import dev.screentrans.core.llm.UsageStore
 import dev.screentrans.core.model.CatalogItem
+import dev.screentrans.core.model.HyMt
 import dev.screentrans.core.model.InUse
 import dev.screentrans.core.model.ManifestModel
 import dev.screentrans.core.model.ModelCatalog
 import dev.screentrans.core.model.ModelRow
 import dev.screentrans.core.model.ModelStore
+import dev.screentrans.core.model.OFFLINE
 import dev.screentrans.core.model.ONLINE
+import dev.screentrans.core.model.OfflineProvider
 import dev.screentrans.core.model.OnlineProvider
 import dev.screentrans.core.model.PickerState
 import dev.screentrans.core.model.ResolvedTranslator
@@ -29,6 +34,7 @@ import dev.screentrans.core.model.TranslatorCatalog
 import dev.screentrans.core.model.TranslatorChoice
 import dev.screentrans.core.model.TranslatorSetup
 import dev.screentrans.core.model.providerName
+import dev.screentrans.core.model.translatorKind
 import dev.screentrans.core.profile.Profile
 import dev.screentrans.core.subtitles.SubtitleError
 import dev.screentrans.core.subtitles.SubtitleFile
@@ -45,6 +51,7 @@ import dev.screentrans.core.ui.Tokens
 import dev.screentrans.core.ui.gameChoices
 import dev.screentrans.core.ui.settingsSummary
 import dev.screentrans.engine.AppEngine
+import dev.screentrans.engine.HyMtApp
 import dev.screentrans.engine.KeyVault
 import dev.screentrans.profile.GameDetector
 import dev.screentrans.profile.ProfileRepo
@@ -139,6 +146,8 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private val repo = ProfileRepo(context)
     private val keyVault by lazy { KeyVault(context) }
     private val modelStore by lazy { AppEngine.store(context) }
+    private val hyMtStore by lazy { HyMtApp.store(context) }
+    private val hyMtUnsupported by lazy { HyMtApp.unsupported(context) }
     private var modelsPanel: ModelsPanel? = null
     private var modelsGame = ""       // the game the Model page was opened for
         get() = field.ifEmpty { host.gameId() }
@@ -269,7 +278,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             summary = if (!summary) emptyMap() else settingsSummary(SettingsNow(
                 translator = picker.status, translatorLabel = picker.currentLabel, readable = values.readable, textScale = values.textScale,
                 ocr = ocr.getValue(Profile.ONE_SHOT).first to ocr.getValue(Profile.LIVE).first,
-                keys = NAMES.filterKeys { it in setup.keys }.values.toList(), models = setup.installed.size,
+                keys = NAMES.filterKeys { it in setup.keys }.values.toList(), models = setup.installed.size + setup.helpers.values.count { it.isEmpty() },
                 downloading = AppDownloads.models.state.value.let { if (it.running) it.percent else null },
                 subtitles = subtitleStore.index(game)?.file?.let { SubtitleStore.summary(it) },
                 saveHistory = prefs.saveHistory, savePairs = prefs.savePairs, version = build.version,
@@ -381,14 +390,17 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             defaultModel = prefs.modelId.takeIf { it in installed } ?: AppEngine.MODEL_ID,  // deleted: the bundled one
             keys = providers.filter { it in NAMES && keyVault.has(it) }.toSet(), hasUrl = prefs.kaggleUrl.isNotBlank(),
             models = prefs.llmModels, last = prefs.lastTranslator, limitReached = !usage.allows(1, prefs.dailyLimit),
+            helpers = mapOf(HyMt.PROVIDER to HyMt.unusable(hyMtUnsupported, hyMtInstalled())),
         )
     }
+
+    private fun hyMtInstalled() = hyMtStore.dirFor(HyMt.PROVIDER) != null
 
     /** What the engine is told to translate [p] with. */
     fun engineTranslator(p: Profile): Pair<ResolvedTranslator, LlmSettings> {
         val (provider, model) = p.translator()
         val resolved = setup(listOf(provider)).resolve(p.translator())
-        return resolved to if (resolved.provider == "local") LlmSettings() else LlmSettings(
+        return resolved to if (translatorKind(resolved.provider) == OFFLINE) LlmSettings() else LlmSettings(
             model = model.ifBlank { prefs.llmModels[provider].orEmpty() }, url = if (provider == "kaggle") prefs.kaggleUrl else "",
             dailyLimit = prefs.dailyLimit, notes = p.llmNotes,
         )
@@ -397,10 +409,11 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     /** Every translator of the phone with its status; "Đang dùng" at the one of [p]. */
     private fun catalog(setup: TranslatorSetup, p: Profile): List<CatalogItem> {
         val download = AppDownloads.models.state.value
-        return TranslatorCatalog.build(modelRows(p), emptyList(),
+        return TranslatorCatalog.build(modelRows(p),
+            listOf(OfflineProvider(HyMt.PROVIDER, providerName(HyMt.PROVIDER), hyMtInstalled(), HyMt.model.files.sumOf { it.size }, hyMtUnsupported)),
             NAMES.map { (id, name) -> OnlineProvider(id, name, id in setup.keys, needsUrl = id == "kaggle", hasUrl = setup.hasUrl) },
-            if (download.running) mapOf("local/${download.of}" to download.percent) else emptyMap(),
-            download.failed.map { "local/$it" }.toSet(), setup.named(p.translator()))
+            if (download.running) mapOf(TranslatorCatalog.downloadKey(download.of) to download.percent) else emptyMap(),
+            download.failed.map(TranslatorCatalog::downloadKey).toSet(), setup.named(p.translator()))
     }
 
     private fun pickerState(p: Profile = profile(), setup: TranslatorSetup = setup()): PickerState {
@@ -437,7 +450,8 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             TranslatorChoice.Same -> renderTranslator()
             is TranslatorChoice.SetUp ->
                 if (provider in NAMES) showKeys(provider)
-                else showModels(game, "Tải ${if (provider == "local") model else providerName(provider)} về rồi chọn lại để dùng.")
+                else showModels(game, if (provider == HyMt.PROVIDER && hyMtUnsupported.isNotEmpty()) "$hyMtUnsupported."
+                    else "Tải ${if (provider == "local") model else providerName(provider)} về rồi chọn lại để dùng.")
             is TranslatorChoice.Use -> {
                 CaptureService.stopSending(game)  // before anything else: not one more request the old way
                 if (repo.change(game) { it.withTranslator(choice.provider, choice.model) }) prefs.lastTranslator = choice.last
@@ -939,8 +953,11 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             val p = profile(modelsGame)
             val download = AppDownloads.models.state.value
             if (!download.running && download.message.isNotEmpty() && download.of !in download.failed) modelsHint = ""
-            panel.render(catalog(setup(), p), modelRows(p).associateBy { it.id }, download.of.takeIf { download.running },
-                listOf(modelsHint, download.message.ifEmpty { modelsMessage }).filter { it.isNotEmpty() }.joinToString("\n"))
+            val setup = setup()
+            val rows = modelRows(p) + HyMt.row(hyMtInstalled(), hyMtStore.started(HyMt.PROVIDER))
+            panel.render(catalog(setup, p), rows.associateBy { it.id }, download.of.takeIf { download.running },
+                listOf(modelsHint, download.message.ifEmpty { modelsMessage }).filter { it.isNotEmpty() }.joinToString("\n"),
+                if (hyMtUnsupported.isEmpty()) mapOf(HyMt.PROVIDER to HyMt.liveNote(setup.fallbackModel)) else emptyMap())
             if (panel.inSight()) AppDownloads.models.shown()
         }
         renderTranslator()
@@ -984,8 +1001,11 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private fun deleteModel(r: ModelRow) {
         val panel = modelsPanel ?: return
         scope.launch {
-            val users = withContext(Dispatchers.IO) { repo.all().filter { it.translator() == ("local" to r.id) }.map { repo.nameOf(it) } }
-            askFirst(panel, Questions.deleteModel(r.label, users, isDefault = r.active, listed = manifest?.any { it.id == r.id } == true)) {
+            val hyMt = r.id == HyMt.PROVIDER
+            val users = withContext(Dispatchers.IO) {
+                repo.all().filter { it.translator().let { t -> if (hyMt) t.first == r.id else t == ("local" to r.id) } }.map { repo.nameOf(it) }
+            }
+            askFirst(panel, Questions.deleteModel(r.label, users, isDefault = r.active, listed = hyMt || manifest?.any { it.id == r.id } == true)) {
                 if (!AppDownloads.models.state.value.running) deleteNow(r)
             }
         }
@@ -993,7 +1013,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
 
     private fun deleteNow(r: ModelRow) {
         if (r.active) prefs.modelId = AppEngine.MODEL_ID
-        val gone = modelStore.delete(r.id)
+        val gone = (if (r.id == HyMt.PROVIDER) hyMtStore else modelStore).delete(r.id)
         host.changed(if (r.active) SettingsChange.OCR else SettingsChange.GAME)  // the engine holds the default one: load it anew
         AppDownloads.models.forget()
         renderModels(if (gone) "Đã xóa ${r.label}." else "Chưa xóa hết ${r.label}: máy không xóa được file. Hãy thử lại.")
@@ -1037,7 +1057,23 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         }
     }
 
+    /** Hy-MT3 is large: asked first, whatever is left of an earlier download. */
+    private fun downloadHyMt(r: ModelRow) {
+        val panel = modelsPanel ?: return
+        val network = context.getSystemService(ConnectivityManager::class.java)
+        val mobile = network.getNetworkCapabilities(network.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        val store = hyMtStore
+        askFirst(panel, Questions.downloadHyMt(metered = mobile)) {
+            AppDownloads.models.start(r.id, "Đang tải ${r.label}", failed = { "Không tải được: $it" }) { progress ->
+                store.download(HyMt.model, progress = progress)
+                CaptureService.settingsChanged(SettingsChange.GAME)  // a game that chose it uses it now
+                "Đã tải ${r.label}."
+            }
+        }
+    }
+
     private fun downloadModel(r: ModelRow) {
+        if (r.id == HyMt.PROVIDER) return downloadHyMt(r)
         val m = manifest?.firstOrNull { it.id == r.id } ?: return
         val vault = KeyVault(context.applicationContext).takeIf { r.id in privateIds }  // public: never the token
         val store = modelStore

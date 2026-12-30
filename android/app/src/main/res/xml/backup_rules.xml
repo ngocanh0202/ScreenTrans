@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and older: the translation history (filesDir/history, and filesDir/restore while a backup is put back) never leaves the device by itself -->
+<!-- Android 11 and older: the translation history (filesDir/history, and filesDir/restore while a backup is put back) never leaves the device by itself; filesDir/providers (Hy-MT3, 1.35 GB) can be downloaded again -->
 <full-backup-content>
     <exclude domain="file" path="history/" />
     <exclude domain="file" path="restore/" />
+    <exclude domain="file" path="providers/" />
 </full-backup-content>

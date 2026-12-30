@@ -78,12 +78,15 @@ class TranslatorPicker(
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
 
+    private val note = context.dashboardLabel("", 12f, ScreenTheme.muted).apply { visibility = GONE }
+
     init {
         orientation = VERTICAL
         addView(kinds, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addDashboardItem(context.dashboardLabel("Model", 13f))
         addDashboardItem(current, 3)
         addDashboardItem(IconRow(context, icon, line, first = line), 6)
+        addDashboardItem(note, 4)
     }
 
     fun render(s: PickerState) {
@@ -94,6 +97,8 @@ class TranslatorPicker(
         current.contentDescription = "Chọn model dịch. Đang chọn ${s.currentLabel}"
         icon.show(s.status)
         if (line.text.toString() != s.status.line) line.text = s.status.line
+        note.text = s.note
+        note.visibility = if (s.note.isEmpty()) GONE else VISIBLE
     }
 
     private fun openList() {

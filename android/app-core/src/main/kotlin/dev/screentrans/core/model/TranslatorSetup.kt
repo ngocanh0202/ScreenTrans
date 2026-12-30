@@ -58,6 +58,8 @@ data class PickerState(
     /** Where each side of the switch leads. */
     val targets: Map<String, Pair<String, String>>,
     val status: TranslatorStatus,
+    /** What else to know about the translator, "" for nothing. */
+    val note: String = "",
 )
 
 /**
@@ -143,7 +145,8 @@ data class TranslatorSetup(
         val kind = translatorKind(provider)
         val label = all.firstOrNull { it.provider == provider && it.model == model }?.label
             ?: if (provider == "local") model else providerName(provider)
-        return PickerState(game, kind, all.filter { it.group == kind }, label, targets(all), status(game, choice, failure))
+        return PickerState(game, kind, all.filter { it.group == kind }, label, targets(all), status(game, choice, failure),
+            if (provider == HyMt.PROVIDER && unusable(choice).isEmpty()) HyMt.liveNote(fallbackModel) else "")
     }
 
     /** The user chose [wanted] for a game that has [old]. */

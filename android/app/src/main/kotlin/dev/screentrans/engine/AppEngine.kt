@@ -123,6 +123,7 @@ object AppEngine {
                 mt.close()
             },
             llm = llm,
+            helper = HyMtApp.helper(context),
             notice = ocrNotice,
             ocrFor = ::reader,
             localFor = ::local,

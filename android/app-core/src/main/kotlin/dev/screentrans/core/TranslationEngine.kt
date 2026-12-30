@@ -301,6 +301,11 @@ class TranslationEngine<I>(
         return !closed && !holdSending() && now.game == next.game && (now.revoked || next.revoked || !now.sendsLike(next))
     }
 
+    /** Any thread, at once: the phone is short of memory. The next translation starts the helper again. */
+    fun freeMemory() {
+        bundle?.helper?.stop()
+    }
+
     /**
      * Release the bundle on the engine dispatcher (after any running job). Uses its own scope: the
      * caller usually cancels [scope] right after, which would drop a launch made there.

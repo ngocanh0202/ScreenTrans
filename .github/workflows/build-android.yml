@@ -10,6 +10,7 @@ on:
       - ".github/workflows/build-android.yml"
       - ".github/scripts/publish-nightly.sh"
       - ".github/scripts/build-version.sh"
+      - ".github/scripts/check-apk-llama.py"
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -132,6 +133,8 @@ jobs:
           printf '{"sha":"%s","build":%s,"signed":%s,"version":"%s"}\n' "$GITHUB_SHA" "$SCREEN_APK_CODE" "$SIGNED" "$SCREEN_RELEASE" > app/src/main/assets/build_info.json
           ./gradlew :app:assembleRelease -PversionCode="$SCREEN_APK_CODE" -PversionName="$SCREEN_APK_LABEL"
           cp app/build/outputs/apk/release/*.apk $GITHUB_WORKSPACE/ScreenTrans-android.apk
+      - name: The APK holds llama.cpp for Hy-MT3, at most 20 MB of it
+        run: python3 .github/scripts/check-apk-llama.py ScreenTrans-android.apk
       - uses: actions/upload-artifact@v4
         if: ${{ !inputs.upload_release && (github.event_name != 'push' || github.ref_type != 'branch') }}
         with:

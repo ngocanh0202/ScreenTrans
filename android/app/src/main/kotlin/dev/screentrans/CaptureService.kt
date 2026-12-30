@@ -82,6 +82,13 @@ class CaptureService : Service() {
         controller?.onRotated()  // rotation / resolution change: resize the capture surface
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // TRIM_MEMORY_UI_HIDDEN only says that the app's own screen closed
+        @Suppress("DEPRECATION")  // Android 14 and newer send only BACKGROUND of these
+        if (level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_BACKGROUND) controller?.freeMemory()
+    }
+
     private fun startInForeground() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "ScreenTrans", NotificationManager.IMPORTANCE_LOW))

@@ -11,7 +11,7 @@ import dev.screentrans.core.model.ONLINE
 import dev.screentrans.core.ui.Questions
 
 /**
- * "Model": every translator of the phone in one list, Ngoại tuyến (the Marian models: published, private 🔒 and downloaded)
+ * "Model": every translator of the phone in one list, Ngoại tuyến (the Marian models: published, private 🔒 and downloaded; Hy-MT3)
  * then Trực tuyến (the LLM providers), a small status line under each name (spec 2026-12-22 §4), and the row's buttons:
  * [Tải về / Cập nhật] [Dùng] [Xóa], or [Cấu hình…] [Dùng] for an online one. The owner downloads and calls [render] with the
  * new rows / progress, like the Windows page.
@@ -37,7 +37,7 @@ class ModelsPanel(
     onClose: (() -> Unit)?,
 ) : SettingsPage(context, "Model", onClose), KeepsTyped {
     private class Typed(val repo: String, val token: String)
-    private data class Shown(val items: List<CatalogItem>, val rows: Map<String, ModelRow>, val busy: String?)
+    private data class Shown(val items: List<CatalogItem>, val rows: Map<String, ModelRow>, val busy: String?, val notes: Map<String, String>)
 
     private var savedRepo = repo.ifBlank { DEFAULT_REPO }
     private var shown: Shown? = null
@@ -113,13 +113,13 @@ class ModelsPanel(
     }
 
     /**
-     * [items]: the translator catalog (TranslatorCatalog.build, the game's one with "Đang dùng"), [rows]: the Marian
-     * models' rows by id, [busy]: the model being downloaded (every download / delete waits for it),
+     * [items]: the translator catalog (TranslatorCatalog.build, the game's one with "Đang dùng"), [rows]: the rows of
+     * those that are downloaded, by model id (Hy-MT3: by provider), [notes]: a further line by the same key, [busy]: the model being downloaded (every download / delete waits for it),
      * [text] over the list.
      */
-    fun render(items: List<CatalogItem>, rows: Map<String, ModelRow>, busy: String?, text: String) {
+    fun render(items: List<CatalogItem>, rows: Map<String, ModelRow>, busy: String?, text: String, notes: Map<String, String> = emptyMap()) {
         message.say(text, ScreenTheme.muted)
-        val now = Shown(items, rows, busy)
+        val now = Shown(items, rows, busy, notes)
         if (now == shown) return
         shown = now
         list.removeAllViews()
@@ -129,16 +129,18 @@ class ModelsPanel(
             list.addDashboardItem(heading(title), 16)
             list.addDashboardItem(note(about), 4)
             for (item in members) {
-                list.addDashboardItem(row(item, rows[item.model].takeIf { item.provider == "local" }, free = busy == null), 12)
+                val key = item.model.ifEmpty { item.provider }
+                list.addDashboardItem(row(item, rows[key].takeIf { group == OFFLINE }, notes[key].orEmpty(), free = busy == null), 12)
                 list.addDashboardItem(LinearLayout(context).apply { orientation = VERTICAL; addLine() }, 12)
             }
         }
     }
 
-    private fun row(item: CatalogItem, row: ModelRow?, free: Boolean) = LinearLayout(context).apply {
+    private fun row(item: CatalogItem, row: ModelRow?, more: String, free: Boolean) = LinearLayout(context).apply {
         orientation = VERTICAL
         addView(context.textLabel(item.label, bold = item.inUse))
         addView(note(item.status + (row?.version?.let { " · bản $it" } ?: "")))
+        if (more.isNotEmpty()) addView(note(more))
         val buttons = FlowLayout(context, context.space("s"))
         fun action(label: String, enabled: Boolean, icon: Int, run: () -> Unit) = buttons.addView(context.button(label, icon, run).apply {
             enable(enabled)

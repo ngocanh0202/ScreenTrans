@@ -38,6 +38,9 @@ object TranslatorCatalog {
         return CatalogItem(provider, model, group, label, state, if (inUse) "$first · $IN_USE" else first, inUse)
     }
 
+    /** The key in `downloading` / `failed` of what [OneDownload][dev.screentrans.core.OneDownload] calls [of]. */
+    fun downloadKey(of: String) = if (of == HyMt.PROVIDER) "$of/" else "local/$of"
+
     private fun offlineState(key: String, installedState: String, size: Long, downloading: Map<String, Int>,
                              failed: Set<String>): Pair<String, String> = when {
         key in downloading -> "downloading" to "Đang tải ${downloading.getValue(key)}%"

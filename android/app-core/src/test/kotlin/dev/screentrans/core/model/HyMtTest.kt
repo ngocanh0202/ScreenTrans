@@ -45,4 +45,38 @@ class HyMtTest {
         assertEquals("unsupported" to "Máy này cần ít nhất 6 GB RAM", row.state to row.status)
         assertFalse(row.ready)
     }
+
+    private val ready = TranslatorSetup(installed = setOf("opus", "opus-ja"), defaultModel = "opus",
+        last = mapOf(LastTranslators.MARIAN to ("local" to "opus-ja")), helpers = mapOf(HyMt.PROVIDER to ""))
+
+    @Test
+    fun `the picker says what Live uses only while the game uses it`() {
+        fun note(s: TranslatorSetup, choice: Pair<String, String>) = s.picker("g", TranslatorCatalog.build(emptyList(), emptyList(),
+            listOf(OnlineProvider("gemini", "Gemini", false, false, false)), emptyMap(), emptySet(), choice), choice).note
+        assertEquals(HyMt.liveNote("opus-ja"), note(ready, HyMt.PROVIDER to ""))
+        assertEquals("", note(ready, "local" to ""))
+        // Marian translates everything then, and the status says so
+        assertEquals("", note(ready.copy(helpers = mapOf(HyMt.PROVIDER to NOT_DOWNLOADED)), HyMt.PROVIDER to ""))
+    }
+
+    @Test
+    fun `its row can be downloaded, deleted when something of it is here`() {
+        fun row(installed: Boolean, started: Boolean) = HyMt.row(installed, started).run { Triple(status, download, deletable) }
+        assertEquals(Triple("missing", 1_348_432_160L, false), row(false, false))
+        assertEquals(Triple("missing", 1_348_432_160L, true), row(false, true))
+        assertEquals(Triple("installed", 0L, true), row(true, false))
+    }
+
+    @Test
+    fun `why it cannot be used now`() {
+        assertEquals("", HyMt.unusable("", installed = true))
+        assertEquals(NOT_DOWNLOADED, HyMt.unusable("", installed = false))
+        assertEquals("Máy này cần ít nhất 6 GB RAM", HyMt.unusable("Máy này cần ít nhất 6 GB RAM", installed = true))
+    }
+
+    @Test
+    fun `a download is known by the key of its row`() {
+        assertEquals("hy-mt3/", TranslatorCatalog.downloadKey(HyMt.PROVIDER))
+        assertEquals("local/opus-ja", TranslatorCatalog.downloadKey("opus-ja"))
+    }
 }

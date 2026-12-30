@@ -39,4 +39,29 @@ class AndroidApiTest {
             .getElementsByTagName("application").item(0)
         assertEquals("true", application.attributes.getNamedItem("android:enableOnBackInvokedCallback")?.nodeValue)
     }
+
+    private fun xml(name: String) = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+        .parse(File(System.getProperty("app.dir")).resolve("src/main/$name"))
+
+    @Test
+    fun `the 1,35 GB of Hy-MT3 are in no backup of Android`() {
+        for ((file, parts) in listOf("backup_rules" to listOf("full-backup-content"), "data_extraction_rules" to listOf("cloud-backup", "device-transfer"))) {
+            for (part in parts) {
+                val out = (xml("res/xml/$file.xml").getElementsByTagName(part).item(0) as Element).getElementsByTagName("exclude")
+                assertEquals(true, "providers/" in (0 until out.length).map { out.item(it).attributes.getNamedItem("path").nodeValue }, "$file $part")
+            }
+        }
+    }
+
+    @Test
+    fun `plain http goes to this phone only`() {
+        val used = xml("AndroidManifest.xml").getElementsByTagName("application").item(0).attributes
+            .getNamedItem("android:networkSecurityConfig")?.nodeValue
+        assertEquals("@xml/network_security_config", used)
+        val config = xml("res/xml/network_security_config.xml")
+        fun allowed(tag: String) = (config.getElementsByTagName(tag).item(0) as Element).getAttribute("cleartextTrafficPermitted")
+        assertEquals("false" to "true", allowed("base-config") to allowed("domain-config"))
+        val domains = config.getElementsByTagName("domain")
+        assertEquals(listOf("127.0.0.1"), (0 until domains.length).map { domains.item(it).textContent.trim() })
+    }
 }

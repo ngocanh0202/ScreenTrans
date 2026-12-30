@@ -167,6 +167,9 @@ class Controller(
         }
     }
 
+    /** The phone is short of memory. */
+    fun freeMemory() = engine.freeMemory()
+
     fun stop() {
         live.stop()
         (listOf(menu, layer, selector, correctView, bubble) + cards).forEach { overlays.remove(it) }

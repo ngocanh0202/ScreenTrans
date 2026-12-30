@@ -24,6 +24,14 @@ object HyMt {
         else -> ""
     }
 
+    /** Why it cannot translate now, "" when it can; [unsupported] as above, [installed]: its file is here. */
+    fun unusable(unsupported: String, installed: Boolean): String = unsupported.ifEmpty { if (installed) "" else NOT_DOWNLOADED }
+
+    /** Its row on the Model page, beside those of the Marian models; [started]: a download of it broke off. */
+    fun row(installed: Boolean, started: Boolean) = ModelRow(PROVIDER, model.label.orEmpty(), if (installed) "installed" else "missing",
+        version = null, latest = null, download = if (installed) 0 else model.files.sumOf { it.size },
+        deletable = installed || started, active = false)
+
     /** [fallback]: the Marian model Live uses in its place. */
     fun liveNote(fallback: String) = "Live dùng $fallback, vì Hy-MT3 chưa đủ nhanh cho Live trên điện thoại."
 }

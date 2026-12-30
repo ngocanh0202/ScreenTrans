@@ -164,4 +164,14 @@ class HyMtEngineTest {
         assertTrue(run.helper.stops > 0)  // at once, not after the queue
         run.idle()
     }
+
+    @Test
+    fun `little memory left - it stops, and the next translation starts it again`() = engine { run ->
+        run.game(1); run.shot(2); run.idle()
+        run.engine.freeMemory()
+        assertTrue(!run.helper.running)
+        run.shot(3, full = false); run.idle()
+        assertEquals(List(3) { "HY Line number $it." }, run.shown(3))
+        assertEquals(emptyList(), run.told)
+    }
 }
