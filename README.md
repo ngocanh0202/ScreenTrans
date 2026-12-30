@@ -30,7 +30,8 @@ Thiết kế: [docs/superpowers/specs/2026-11-16-screentrans-design.md](docs/sup
 
 Mỗi game có **một bộ dịch**, dùng cho cả Dịch một lần và Live. Chọn **Ngoại tuyến** hoặc **Trực tuyến**, rồi chọn model, ở Trang chính hoặc **Cài đặt → Bộ dịch** (Android: có cả ở nút nổi). Nhãn trên Trang chính luôn cho biết đang dịch ngoại tuyến hay trực tuyến. Bộ nhận diện chữ thì vẫn chọn riêng cho từng chế độ.
 
-- Model chưa tải: app mở trang **Model** để bạn bấm **Tải về** (trừ model mặc định `opus-mt-en-vi` trên Windows, app tự tải). Trên Windows, **Tencent Hy-MT2-1.8B** nặng khoảng 1,13 GB, tốc độ Live phụ thuộc CPU.
+- Model chưa tải: app mở trang **Model** để bạn bấm **Tải về** (trừ model mặc định `opus-mt-en-vi` trên Windows, app tự tải).
+- **Tencent Hy-MT3-1.8B** (Windows + Android) dịch tự nhiên hơn model mặc định nhưng chậm hơn nhiều. Tải 1,35 GB, dùng khoảng 1,5 GB RAM khi dịch. Trên Windows, tốc độ Live phụ thuộc CPU. Trên Android, cần máy arm64 có từ 6 GB RAM; model này chỉ dùng cho Dịch một lần, còn Live dùng model Marian bạn dùng gần nhất. Windows vẫn có **Hy-MT2-1.8B** (1,13 GB).
 - Bộ dịch trực tuyến cần khóa của bạn, nhập ở **Cài đặt → Khóa API**. Trên Windows, trang này đo được độ trễ trên ba câu mẫu.
 
 ### Đóng và cập nhật
@@ -55,10 +56,10 @@ Windows và Android kiểm tra phiên bản ổn định `vX.Y.Z` khi mở app, 
 | Quản lý model | Danh sách model trên Hugging Face và trên máy: tải về (kiểm tra SHA-256), cập nhật, xóa, dùng. Model chỉ được cập nhật khi bạn bấm **Cập nhật**. Thêm model tự export từ thư mục (Windows) | Menu → **Model**, khay → "Model" | Cài đặt → **Model** |
 | Phụ đề dịch sẵn | Game có bản dịch làm sẵn (ví dụ xuất từ na-hook): OCR nhận ra đoạn tiếng Anh đang hiện và vẽ đúng phần tiếng Việt tương ứng, không gọi bộ dịch. Khung chữ cuộn thì bản dịch cuộn theo. Chữ không có trong file vẫn dùng bộ dịch | Menu → **Phụ đề**, khay → "Phụ đề dịch sẵn…" | Cài đặt → **Phụ đề** |
 | Model riêng tư 🔒 | Model bạn train bằng chữ trong game / dữ liệu LLM (notebook đưa lên kho Hugging Face **riêng tư** của bạn); nhập token Hugging Face **chỉ đọc** một lần (mã hóa trên máy) là thấy và tải được như model thường; token chỉ gửi tới huggingface.co | Menu → **Model** → Model riêng tư | Cài đặt → **Model** → Model riêng tư |
-| Model trên máy | `opus-mt-en-vi` (nhanh, mặc định), `screentrans-en-vi` (opus-mt tinh chỉnh cho thoại game) | Cả hai | opus-mt (có sẵn) + model tải về |
+| Model trên máy | `opus-mt-en-vi` (nhanh, mặc định), `screentrans-en-vi` (opus-mt tinh chỉnh cho thoại game) | Cả hai | opus-mt (có sẵn) + model tải về, có cả Hy-MT3-1.8B cho Dịch một lần |
 | Dịch bằng mô hình lớn qua mạng | Dịch tự nhiên hơn: nhớ 10 câu trước của từng game, người nói, ghi chú game (nhân vật, xưng hô) và các câu bạn đã sửa; lỗi / hết hạn mức → tự dùng model trên máy | Bộ dịch → **Trực tuyến** (theo game); khóa ở Cài đặt → **Khóa API**; ghi chú game ở Cài đặt → **Bộ dịch** | Như Windows |
 | Bộ OCR | **Windows OCR** là mặc định cho cả Dịch một lần và Live. **RapidOCR 3.10.0** (PP-OCRv6 Small) chọn được cho từng chế độ, nhưng chậm nên Live sẽ trễ. [Kết quả đo OCR](docs/superpowers/reports/windows-capture-ocr-results.md) | Trang chính → **Thiết lập nhanh**, hoặc Cài đặt → **Nhận diện chữ** | **PaddleOCR** mặc định, hoặc **ML Kit**; chọn ở Trang chính hoặc Cài đặt → **Nhận diện chữ** |
-| Bộ dịch Windows | **Firefox Translations** xử lý trên máy. **Google Dịch** cần API key của Google Cloud và chỉ gửi văn bản OCR. **Hy-MT2-1.8B** hỗ trợ dịch một lần và Live sau khi tải model. | Trang chính hoặc Cài đặt → **Bộ dịch** | — |
+| Bộ dịch Windows | **Firefox Translations** xử lý trên máy. **Google Dịch** cần API key của Google Cloud và chỉ gửi văn bản OCR. **Hy-MT3-1.8B** và **Hy-MT2-1.8B** hỗ trợ dịch một lần và Live sau khi tải model. | Trang chính hoặc Cài đặt → **Bộ dịch** | — |
 | Tắt nhanh | Dừng ScreenTrans (X trên cửa sổ Windows chỉ ẩn xuống khay) | Cài đặt hoặc khay → **Thoát** | Nút nổi → "Tắt", hoặc Trang chính → **Dừng chụp** |
 
 Dịch qua mạng: nhập khóa ở Cài đặt → **Khóa API** (Windows: mã hóa DPAPI; Android: Android Keystore; không ghi ra file cấu hình
