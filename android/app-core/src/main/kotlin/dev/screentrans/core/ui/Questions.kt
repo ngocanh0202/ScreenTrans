@@ -20,6 +20,14 @@ object Questions {
             "Model khác, lịch sử và thiết lập vẫn còn.",
         ).joinToString("\n\n"), "Xóa")
 
+    /** [metered]: the network is paid by the megabyte (mobile data). */
+    fun downloadHyMt(metered: Boolean) = Question("Tải Tencent Hy-MT3-1.8B?",
+        listOfNotNull(
+            "Tải 1,35 GB. Khi dịch, model dùng khoảng 1,5 GB RAM và chậm hơn model mặc định. Chỉ dùng cho Dịch một lần.",
+            "Bạn đang dùng mạng di động, tải có thể tốn tiền.".takeIf { metered },
+            "Tải dở thì lần sau tải tiếp. Xóa được bất cứ lúc nào.",
+        ).joinToString("\n\n"), "Tải về", "Không tải")
+
     fun deleteKey(provider: String) = Question("Xóa khóa $provider đã lưu?",
         "Game đang chọn $provider sẽ dịch bằng model trên máy.\n\nKhóa của nhà cung cấp khác, tên model và ghi chú vẫn còn.", "Xóa khóa")
 

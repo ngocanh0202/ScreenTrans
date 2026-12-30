@@ -327,5 +327,107 @@ class ModelStoreTest {
         // never read anything: nothing to show from the network
         assertEquals(null, ModelCatalog.refreshLists(null, emptySet(), null, null).first)
     }
-}
 
+    // ---- a big file: resumed, and only when it fits ---------------------------------------------------------------
+    private val big = ByteArray(300_000) { (it % 251).toByte() }
+    private val bigModel = ManifestModel("big", "1", null, listOf(ManifestFile("m.gguf", "https://x/m.gguf", sha(big), big.size.toLong())))
+
+    /** A server that breaks off after [cut] bytes of an answer once; [ranges] false: it always sends the whole file. */
+    private inner class Big(var cut: Int? = null, val ranges: Boolean = true) {
+        val asked = mutableListOf<Long>()
+        fun open(from: Long): ModelStore.Partial {
+            asked += from
+            val start = if (ranges) from.toInt() else 0
+            val all = big.copyOfRange(start, big.size).inputStream()
+            val end = cut.also { cut = null } ?: return ModelStore.Partial(all, start.toLong())
+            return ModelStore.Partial(object : java.io.InputStream() {
+                var left = end
+                override fun read() = error("not used")
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    if (left == 0) throw IOException("connection reset")
+                    return all.read(b, off, minOf(len, left)).also { left -= it }
+                }
+            }, start.toLong())
+        }
+        fun store(dir: File, free: Long = Long.MAX_VALUE) =
+            ModelStore(dir, resume = { _, _, from -> open(from) }, freeSpace = { free }) { _, _ -> error("not used") }
+    }
+
+    @Test
+    fun `a download that broke off goes on where it stopped`(@TempDir dir: File) {
+        val server = Big(cut = 200_000)
+        val store = server.store(dir)
+        assertFailsWith<IOException> { store.download(bigModel) }
+        assertTrue(store.started("big"))
+        assertEquals(null, store.dirFor("big"))
+        val told = mutableListOf<Pair<Long, Long>>()
+        store.download(bigModel) { done, total -> told += done to total }
+        assertEquals(listOf(0L, 200_000L), server.asked)
+        assertTrue(told.first().first > 200_000)
+        assertEquals(300_000L to 300_000L, told.last())
+        assertTrue(big.contentEquals(File(store.dirFor("big")!!, "m.gguf").readBytes()))
+        assertFalse(store.started("big"))
+    }
+
+    @Test
+    fun `a server that sends the whole file again starts it over`(@TempDir dir: File) {
+        val server = Big(cut = 200_000, ranges = false)
+        val store = server.store(dir)
+        assertFailsWith<IOException> { store.download(bigModel) }
+        assertTrue(big.contentEquals(File(store.download(bigModel), "m.gguf").readBytes()))
+    }
+
+    @Test
+    fun `a damaged or too long part is not kept`(@TempDir dir: File) {
+        val part = File(dir, "big/1/m.gguf.part").apply { parentFile.mkdirs() }
+        val server = Big()
+        val store = server.store(dir)
+        part.writeBytes(ByteArray(1000))
+        assertFailsWith<IOException> { store.download(bigModel) }  // the hash of the whole file
+        assertFalse(part.exists())
+        part.writeBytes(ByteArray(big.size + 1))
+        store.download(bigModel)
+        assertEquals(listOf(1000L, 0L), server.asked)
+    }
+
+    @Test
+    fun `a part that is complete is only checked`(@TempDir dir: File) {
+        File(dir, "big/1/m.gguf.part").apply { parentFile.mkdirs() }.writeBytes(big)
+        val server = Big()
+        server.store(dir).download(bigModel)
+        assertEquals(emptyList(), server.asked)
+    }
+
+    @Test
+    fun `too little space is said before anything is asked for`(@TempDir dir: File) {
+        val server = Big()
+        val store = server.store(dir, free = 250_000)
+        assertTrue("không đủ chỗ" in assertFailsWith<IOException> { store.download(bigModel) }.message!!)
+        assertEquals(emptyList(), server.asked)
+        File(dir, "big/1/m.gguf.part").apply { parentFile.mkdirs() }.writeBytes(big.copyOf(100_000))
+        store.download(bigModel)  // the rest fits
+    }
+
+    @Test
+    fun `what was started can be deleted`(@TempDir dir: File) {
+        val store = Big(cut = 1000).store(dir)
+        assertFailsWith<IOException> { store.download(bigModel) }
+        assertTrue(store.delete("big"))
+        assertFalse(store.started("big"))
+    }
+
+    @Test
+    fun `resuming over http`() {
+        okhttp3.mockwebserver.MockWebServer().use { web ->
+            fun answer(code: Int, body: String) = web.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(code).setBody(body))
+            val url = web.url("/m").toString()
+            answer(206, "rest"); answer(200, "whole"); answer(416, ""); answer(200, "again"); answer(200, "first")
+            fun open(from: Long) = ModelStore.httpResume(url, null, from).let { it.from to it.stream.readBytes().toString(Charsets.UTF_8) }
+            assertEquals(5L to "rest", open(5))
+            assertEquals(0L to "whole", open(5))
+            assertEquals(0L to "again", open(5))
+            assertEquals(0L to "first", open(0))
+            assertEquals(listOf("bytes=5-", "bytes=5-", "bytes=5-", null, null), List(5) { web.takeRequest().getHeader("Range") })
+        }
+    }
+}

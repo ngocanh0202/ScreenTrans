@@ -6,9 +6,13 @@ import dev.screentrans.core.llm.NAMES
 import dev.screentrans.core.llm.Withdrawn
 import dev.screentrans.core.model.CANNOT_LOAD
 import dev.screentrans.core.model.CANNOT_START
+import dev.screentrans.core.model.HelperFailed
+import dev.screentrans.core.model.HyMt
 import dev.screentrans.core.model.NOT_DOWNLOADED
 import dev.screentrans.core.model.NO_ADDRESS
 import dev.screentrans.core.model.NO_KEY
+import dev.screentrans.core.model.OnDeviceHelper
+import dev.screentrans.core.model.providerName
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -64,6 +68,8 @@ class EngineBundle<I>(
     val localFor: ((String) -> Pair<SentenceTranslator, String>?)? = null,
     /** The downloaded model the game may need now: the bundle may release any other. Engine thread. */
     val keepLocal: ((Set<String>) -> Unit)? = null,
+    /** Hy-MT3, for the one-shot jobs of a game that chose it. */
+    val helper: OnDeviceHelper? = null,
 )
 
 /**
@@ -228,6 +234,7 @@ class TranslationEngine<I>(
                 }
                 return@launch
             }
+            old?.helper?.stop()  // before the new one starts: only one of them fits in memory
             bundle = b
             b.notice?.let { _events.tryEmit(EngineEvent.Notice(it)) }
             remote = null  // the old bundle's remote engines
@@ -257,6 +264,8 @@ class TranslationEngine<I>(
                 else -> pending.also { pending = job }
             }
         }
+        val chosen = (job.control as? EngineControl.SetGame)?.provider
+        if (chosen != null && chosen != HyMt.PROVIDER) bundle?.helper?.stop()  // now, not after the sentence it works on
         if (old != null) _events.tryEmit(EngineEvent.JobFailed(old.id, SUPERSEDED))
         if (job.liveOcr && job.control == null && job.liveParagraphs == null) scope.launch(ocrDispatcher) { processOcr() }
         else scope.launch(dispatcher) { process() }
@@ -278,6 +287,13 @@ class TranslationEngine<I>(
         return !closed && !holdSending() && !now.revoked && !next.revoked && now.sendsLike(next) && job.wanted()
     }
 
+    /** Before each sentence of the helper, which takes seconds: is the result of the one-shot [job] still waited for? */
+    private fun helperWanted(job: EngineJob<I>): Boolean = synchronized(lock) {
+        val now = current
+        val next = newest ?: now
+        !closed && pending == null && now != null && next != null && now.sendsLike(next) && job.wanted()
+    }
+
     /** The user chose or took away something about the translator of this very game. */
     private fun translatorTaken(): Boolean {
         val now = current ?: return false
@@ -291,6 +307,7 @@ class TranslationEngine<I>(
      */
     fun close() {
         closed = true
+        bundle?.helper?.stop()
         CoroutineScope(dispatcher).launch {
             bundle?.llm?.close()
             bundle?.close?.invoke()
@@ -422,6 +439,12 @@ class TranslationEngine<I>(
 
     /** What translated the last batch; tells when the online translator failed or really answered. Before the result. */
     private fun translatedBy(b: EngineBundle<I>): String {
+        val helper = helperJob
+        if (helper != null) {
+            val name = providerName(HyMt.PROVIDER)
+            if (told?.fallback?.isNotEmpty() == true) tell(name, "", "")
+            return name
+        }
         val tr = remote ?: return b.pipeline.local.second
         val name = NAMES[current?.provider].orEmpty()
         if (b.pipeline.fellBack) {
@@ -433,6 +456,35 @@ class TranslationEngine<I>(
         return name
     }
 
+    private var helperJob: EngineJob<I>? = null  // the running job, while the helper translates it
+
+    /** One-shot of a game that chose Hy-MT3: the helper translates until it fails. */
+    private fun useHelper(b: EngineBundle<I>, job: EngineJob<I>): Boolean {
+        val helper = b.helper
+        if (helper == null || current?.provider != HyMt.PROVIDER || job.liveParagraphs != null) return false
+        helperJob = job
+        b.pipeline.setLocal(SentenceTranslator { texts ->
+            texts.map { text ->
+                if (!helperWanted(job)) throw Withdrawn()
+                if (!helper.running && text.isNotBlank()) {
+                    _events.tryEmit(EngineEvent.Notice("Đang nạp ${providerName(HyMt.PROVIDER)}…"))
+                }
+                helper.translate(listOf(text)).single()
+            }
+        }, helper.modelId)
+        return true
+    }
+
+    /** The helper failed: Marian for the rest of [job], unless nobody waits for it any more. */
+    private fun leaveHelper(b: EngineBundle<I>, job: EngineJob<I>) {
+        if (!helperWanted(job)) throw Withdrawn()
+        helperJob = null
+        val (model, id) = localOf(b)
+        b.pipeline.setLocal(model, id)
+        activeModelId = id
+        tell(providerName(HyMt.PROVIDER), id, CANNOT_LOAD)
+    }
+
     /** The translator of the next job. */
     private fun prepare(b: EngineBundle<I>, job: EngineJob<I>) {
         if (remote != null && (current?.revoked == true || holdSending())) {  // no new choice came yet: on the device
@@ -440,8 +492,10 @@ class TranslationEngine<I>(
             b.pipeline.setEngine(null)
         }
         val tr = remote
-        if (tr == null) localOf(b).let { (model, id) -> b.pipeline.setLocal(model, id) }
-        else {
+        helperJob = null
+        if (tr == null) {
+            if (!useHelper(b, job)) localOf(b).let { (model, id) -> b.pipeline.setLocal(model, id) }
+        } else {
             tr.timeoutMs = if (job.liveParagraphs != null) 2500 else 6000  // Live must not stall
             tr.beforeRequest = { if (!mayGoOnline(job)) throw Withdrawn() }
         }
@@ -514,11 +568,19 @@ class TranslationEngine<I>(
                 _events.tryEmit(EngineEvent.Done(job.id, prebuilt))
                 return
             }
-            val segments = if (job.fullScreen) {
-                b.pipeline.iterSegments(paragraphs)
-                    .onEach { _events.tryEmit(EngineEvent.SegmentReady(job.id, it, translatedBy(b))) }.toList()
-            } else {
-                b.pipeline.translateParagraphs(paragraphs)
+            val segments = mutableListOf<Segment>()
+            fun translate() {
+                if (!job.fullScreen) segments += b.pipeline.translateParagraphs(paragraphs)
+                else for (it in b.pipeline.iterSegments(paragraphs.drop(segments.size))) {  // what is shown stays
+                    segments += it
+                    _events.tryEmit(EngineEvent.SegmentReady(job.id, it, translatedBy(b)))
+                }
+            }
+            try {
+                translate()
+            } catch (e: HelperFailed) {
+                leaveHelper(b, job)
+                translate()
             }
             if (segments.isNotEmpty() && ocrLabel != null) _events.tryEmit(EngineEvent.Used(ONE_SHOT, ocrLabel))
             _events.tryEmit(EngineEvent.Done(job.id, segments, translatedBy(b)))

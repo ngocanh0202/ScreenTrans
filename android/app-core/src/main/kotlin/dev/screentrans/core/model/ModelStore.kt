@@ -69,7 +69,16 @@ object ModelCatalog {
  * [open] reads a URL with an optional Hugging Face token (tests inject one); the token is only ever sent to
  * huggingface.co (see [openFollowing]).
  */
-class ModelStore(private val root: File, private val open: (String, String?) -> InputStream = ::httpOpen) {
+class ModelStore(
+    private val root: File,
+    /** Reads a URL from a byte on ([httpResume]): what a broken-off download got is kept for the next try. Null: start over. */
+    private val resume: ((String, String?, Long) -> Partial)? = null,
+    private val freeSpace: (File) -> Long = { Long.MAX_VALUE },
+    private val open: (String, String?) -> InputStream = ::httpOpen,
+) {
+    /** The body from byte [from] on: 0 when the server sends the whole file whatever was asked for. */
+    class Partial(val stream: InputStream, val from: Long)
+
     /**
      * [token]: the private model list (docs/superpowers/specs/2026-11-25-private-model-list-design.md). An entry with a name
      * that must not become a path, or that is broken, is left out; the others stay.
@@ -134,16 +143,35 @@ class ModelStore(private val root: File, private val open: (String, String?) -> 
             forget()
         }
         val total = missing.sumOf { it.size }
+        val kept = missing.sumOf { partOf(dir, it).length() }
+        dir.mkdirs()
+        val free = freeSpace(dir)
+        if (free < total - kept) throw IOException("Bộ nhớ không đủ chỗ: cần thêm ${TranslatorCatalog.sizeText(total - kept - free)}.")
         var done = 0L
         for (f in missing) {
             val dest = File(dir, f.path)
             dest.parentFile?.mkdirs()
-            val part = File(dest.path + ".part")
+            val part = partOf(dir, f)
             val digest = MessageDigest.getInstance("SHA-256")
+            val buf = ByteArray(1 shl 16)
             try {
-                open(f.url, token).use { input ->
-                    part.outputStream().use { out ->
-                        val buf = ByteArray(1 shl 16)
+                val have = part.length()  // partOf: 0 when nothing of it can be used
+                val source = when {
+                    have == 0L || resume == null -> resume?.invoke(f.url, token, 0) ?: Partial(open(f.url, token), 0)
+                    have == f.size -> Partial(ByteArray(0).inputStream(), have)
+                    else -> resume.invoke(f.url, token, have)
+                }
+                source.stream.use { input ->
+                    val goesOn = source.from > 0 && source.from == have
+                    if (goesOn) part.inputStream().use { old ->
+                        while (true) {
+                            val n = old.read(buf)
+                            if (n < 0) break
+                            digest.update(buf, 0, n)
+                        }
+                        done += have
+                    }
+                    java.io.FileOutputStream(part, goesOn).use { out ->
                         while (true) {
                             val n = input.read(buf)
                             if (n < 0) break
@@ -155,7 +183,7 @@ class ModelStore(private val root: File, private val open: (String, String?) -> 
                     }
                 }
             } catch (e: IOException) {
-                part.delete()
+                if (resume == null) part.delete()
                 throw IOException("Tải ${f.path} lỗi (${e.message}). Thử lại sau.", e)
             }
             if (digest.digest().joinToString("") { "%02x".format(it) } != f.sha256) {
@@ -176,6 +204,13 @@ class ModelStore(private val root: File, private val open: (String, String?) -> 
         }
         dir
     }
+
+    /** What an earlier download of [f] left; a file that cannot be the beginning of it is deleted. */
+    private fun partOf(dir: File, f: ManifestFile) = File(dir, f.path + ".part").also { if (resume == null || it.length() > f.size) it.delete() }
+
+    /** A download of [id] broke off; the next one goes on, or [delete] gives the space back. */
+    fun started(id: String): Boolean = dirFor(id) == null &&
+        File(root, id).walkBottomUp().any { it.isFile && it.name.endsWith(".part") }
 
     /** False: some of it is still there, and so is the model in the list, to try again; also while it is being downloaded. */
     fun delete(id: String): Boolean {
@@ -254,13 +289,29 @@ class ModelStore(private val root: File, private val open: (String, String?) -> 
             throw IOException("Too many redirects ($url).")
         }
 
-        fun httpOpen(url: String, token: String? = null): InputStream = openFollowing(url, token) { hop, auth ->
+        fun httpOpen(url: String, token: String? = null): InputStream = request(url, token, 0) {}
+
+        /** From byte [from] on when the server can, else (also when it has no such byte) the whole file. */
+        fun httpResume(url: String, token: String?, from: Long): Partial {
+            var code = 0
+            val body = try {
+                request(url, token, from) { code = it }
+            } catch (e: IOException) {
+                if (code != 416 || from == 0L) throw e
+                return Partial(httpOpen(url, token), 0)
+            }
+            return Partial(body, if (code == 206) from else 0)
+        }
+
+        private fun request(url: String, token: String?, from: Long, answered: (Int) -> Unit) = openFollowing(url, token) { hop, auth ->
             (URL(hop).openConnection() as HttpURLConnection).run {
                 connectTimeout = 30_000
                 readTimeout = 60_000
                 instanceFollowRedirects = false  // Hugging Face "resolve" URLs redirect to its file CDN: no token there
                 if (auth != null) setRequestProperty("Authorization", auth)
+                if (from > 0) setRequestProperty("Range", "bytes=$from-")
                 val code = responseCode
+                answered(code)
                 val location = getHeaderField("Location")
                 when {
                     code in 300..399 && location != null -> { disconnect(); Hop.Redirect(location) }

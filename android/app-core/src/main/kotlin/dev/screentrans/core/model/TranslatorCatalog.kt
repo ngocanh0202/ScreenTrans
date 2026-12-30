@@ -2,8 +2,8 @@ package dev.screentrans.core.model
 
 import java.util.Locale
 
-/** A translator on the device other than the Marian models (Windows: Hy-MT, Firefox). */
-data class OfflineProvider(val provider: String, val label: String, val installed: Boolean, val size: Long)
+/** A translator on the device other than the Marian models (Windows: Hy-MT, Firefox); [unsupported]: why never on this phone. */
+data class OfflineProvider(val provider: String, val label: String, val installed: Boolean, val size: Long, val unsupported: String = "")
 
 data class OnlineProvider(val provider: String, val label: String, val hasKey: Boolean, val needsUrl: Boolean, val hasUrl: Boolean)
 
@@ -13,7 +13,7 @@ data class OnlineProvider(val provider: String, val label: String, val hasKey: B
  */
 data class CatalogItem(
     val provider: String, val model: String, val group: String, val label: String,
-    /** missing | downloading | installed | update | failed | no_key | no_url | ready */
+    /** missing | downloading | installed | update | failed | unsupported | no_key | no_url | ready */
     val state: String,
     val status: String,
     /** The game's translator. */
@@ -59,7 +59,7 @@ object TranslatorCatalog {
             items.add(item("local", row.id, "offline", row.label, state, first, choices))
         }
         for (o in offline) {
-            val (state, first) = offlineState("${o.provider}/", if (o.installed) "installed" else "missing", o.size, downloading, failed)
+            val (state, first) = if (o.unsupported.isNotEmpty()) "unsupported" to o.unsupported else offlineState("${o.provider}/", if (o.installed) "installed" else "missing", o.size, downloading, failed)
             items.add(item(o.provider, "", "offline", o.label, state, first, choices))
         }
         for (r in online) {

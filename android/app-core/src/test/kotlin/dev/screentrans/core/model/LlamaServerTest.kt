@@ -1,0 +1,169 @@
+package dev.screentrans.core.model
+
+import com.google.gson.JsonParser
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** The process is invented, the HTTP is real: a web server on the port the "process" was told. */
+class LlamaServerTest {
+    private class Fake(port: Int, private val key: String, private val answer: (Fake, String) -> MockResponse) : Process() {
+        @Volatile var alive = true
+        val prompts = mutableListOf<String>()
+        val bodies = mutableListOf<String>()
+        private val web = MockWebServer().apply {
+            dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.path == "/health") return MockResponse().setBody("""{"status":"ok"}""")
+                    if (request.getHeader("Authorization") != "Bearer $key") return MockResponse().setResponseCode(401)
+                    val body = request.body.readUtf8()
+                    bodies += body
+                    prompts += JsonParser.parseString(body).asJsonObject["messages"].asJsonArray[0].asJsonObject["content"].asString
+                    return answer(this@Fake, prompts.last())
+                }
+            }
+            start(InetAddress.getByName("127.0.0.1"), port)
+        }
+
+        fun die() { alive = false; thread { web.shutdown() } }
+        override fun getOutputStream(): OutputStream = OutputStream.nullOutputStream()
+        override fun getInputStream(): InputStream = InputStream.nullInputStream()
+        override fun getErrorStream(): InputStream = InputStream.nullInputStream()
+        override fun waitFor() = 0
+        override fun exitValue(): Int = if (alive) throw IllegalThreadStateException() else 1
+        override fun destroy() = die()
+        override fun destroyForcibly(): Process = apply { die() }
+    }
+
+    private val started = mutableListOf<Fake>()
+    private val later = mutableListOf<Pair<Long, () -> Unit>>()
+    private var now = 0L
+    private var answer: (Fake, String) -> MockResponse = { _, prompt -> said("VI " + prompt.substringAfter("\n\n")) }
+
+    private fun said(text: String) = MockResponse().setBody(
+        """{"choices":[{"message":{"content":${com.google.gson.Gson().toJson(text)}}}]}""")
+
+    private fun server(sentenceMs: Int = 3000, launch: (Int, String) -> Process = { port, key -> Fake(port, key) { f, p -> answer(f, p) }.also { started += it } }) =
+        LlamaServer(launch, now = { now }, later = { delay, run -> later += delay to run }, loadMs = 3000, sentenceMs = sentenceMs)
+
+    @AfterEach
+    fun end() = started.forEach { if (it.alive) it.die() }
+
+    @Test
+    fun `the prompt of the model card, a blank text is not sent, the process stays`() {
+        val s = server()
+        assertFalse(s.running)
+        assertEquals(listOf("VI Hello", "", "VI Bye"), s.translate(listOf("Hello", " ", "Bye")))
+        assertEquals(listOf("VI Again"), s.translate(listOf("Again")))
+        val one = started.single()
+        assertEquals("Translate the following text into Vietnamese. Note that you should only output the translated result without any " +
+            "additional explanation:\n\nHello", one.prompts.first())
+        assertEquals(0.0, JsonParser.parseString(one.bodies.first()).asJsonObject["temperature"].asDouble)
+        assertTrue(s.running)
+    }
+
+    @Test
+    fun `nothing to translate starts nothing`() {
+        assertEquals(listOf("", ""), server().translate(listOf("", " ")))
+        assertTrue(started.isEmpty())
+    }
+
+    @Test
+    fun `killed between two translations, the next one starts it again`() {
+        val s = server()
+        s.translate(listOf("One"))
+        started.single().die()
+        assertEquals(listOf("VI Two"), s.translate(listOf("Two")))
+        assertEquals(2, started.size)
+    }
+
+    @Test
+    fun `killed in the middle of a sentence, it is tried once more`() {
+        answer = { f, p -> if (started.size == 1) { f.die(); MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST) } else said("VI " + p.substringAfter("\n\n")) }
+        assertEquals(listOf("VI One"), server().translate(listOf("One")))
+        assertEquals(2, started.size)
+    }
+
+    @Test
+    fun `killed twice, it gives up`() {
+        answer = { f, _ -> f.die(); MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST) }
+        val s = server()
+        assertFailsWith<HelperFailed> { s.translate(listOf("One")) }
+        assertEquals(2, started.size)
+        assertFalse(s.running)
+    }
+
+    @Test
+    fun `an empty or broken reply is a failure, not a translation`() {
+        for (reply in listOf(said("  "), MockResponse().setBody("{}"), MockResponse().setBody("<html>"), MockResponse().setResponseCode(500))) {
+            answer = { _, _ -> reply }
+            val before = started.size
+            val s = server()
+            assertFailsWith<HelperFailed> { s.translate(listOf("One")) }
+            assertEquals(before + 1, started.size)  // not tried again: it would say the same
+            assertFalse(s.running)
+        }
+    }
+
+    @Test
+    fun `a sentence that takes too long fails once`() {
+        answer = { _, _ -> said("late").setBodyDelay(2, TimeUnit.SECONDS) }
+        assertFailsWith<HelperFailed> { server(sentenceMs = 200).translate(listOf("One")) }
+        assertEquals(1, started.size)
+    }
+
+    @Test
+    fun `a process that ends while it loads fails at once`() {
+        var count = 0
+        val s = server { port, key -> count++; Fake(port, key) { _, _ -> said("") }.apply { die() } }
+        val from = System.nanoTime()
+        assertFailsWith<HelperFailed> { s.translate(listOf("One")) }
+        assertTrue(System.nanoTime() - from < 2_500_000_000L)
+        assertEquals(1, count)
+        assertFailsWith<HelperFailed> { server { _, _ -> throw java.io.IOException("/data/app/secret path") }.translate(listOf("One")) }
+            .let { assertFalse("secret" in it.message.orEmpty()) }
+    }
+
+    @Test
+    fun `stop ends a waiting request and it is not tried again`() {
+        val asked = CountDownLatch(1)
+        answer = { _, _ -> asked.countDown(); said("late").setBodyDelay(3, TimeUnit.SECONDS) }
+        val s = server(sentenceMs = 10_000)
+        thread { asked.await(); s.stop() }
+        val from = System.nanoTime()
+        assertFailsWith<HelperFailed> { s.translate(listOf("One")) }
+        assertTrue(System.nanoTime() - from < 2_500_000_000L)
+        assertEquals(1, started.size)
+        assertFalse(started.single().alive)
+    }
+
+    @Test
+    fun `after five minutes without work it stops, a used one does not`() {
+        val s = server()
+        s.translate(listOf("One"))
+        val (delay, check) = later.last()
+        assertEquals(300_000, delay)
+        now = 200_000
+        s.translate(listOf("Two"))
+        now = 300_000
+        check()
+        assertTrue(s.running)
+        now = 500_000
+        later.last().second()
+        assertFalse(s.running)
+        assertEquals(listOf("VI Three"), s.translate(listOf("Three")))
+    }
+}
