@@ -3,8 +3,10 @@ package dev.screentrans.core.ui
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.io.File
+import kotlin.math.pow
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class TokensTest {
     private val tokens: JsonObject =
@@ -27,6 +29,25 @@ class TokensTest {
     fun androidEntriesMatchSharedFile() {
         assertEquals(androidEntries("nav"), Tokens.NAV)
         assertEquals(androidEntries("settings_groups"), Tokens.SETTINGS_GROUPS)
+    }
+
+    /** As WCAG counts it. */
+    private fun contrast(one: String, other: String): Double {
+        fun light(name: String) = listOf(16 to 0.2126, 8 to 0.7152, 0 to 0.0722).sumOf { (shift, share) ->
+            val c = (Tokens.COLORS.getValue(name) shr shift and 0xFF) / 255.0
+            share * if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
+        }
+        val (a, b) = light(one) to light(other)
+        return (maxOf(a, b) + 0.05) / (minOf(a, b) + 0.05)
+    }
+
+    @Test
+    fun textIsReadableOnEveryGround() {
+        for (ground in listOf("bg_page", "bg_surface", "bg_surface_elevated")) {
+            for (text in listOf("text_primary", "text_secondary", "success_text", Tokens.ERROR_TEXT)) {
+                assertTrue(contrast(text, ground) >= 4.5, "$text on $ground: ${contrast(text, ground)}")
+            }
+        }
     }
 
     private fun sizes(key: String) = tokens.getAsJsonObject(key).entrySet().associate { it.key to it.value.asInt }

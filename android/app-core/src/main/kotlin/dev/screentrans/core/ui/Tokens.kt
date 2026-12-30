@@ -20,6 +20,8 @@ object Tokens {
         "warning" to 0xFFFBC02D,
         "error" to 0xFFD32F2F,
     )
+    /** The colour of a message that something failed, as on Windows: "error" is too dark to read as text. */
+    const val ERROR_TEXT = "warning"
     val TYPE: Map<String, Int> = mapOf("title" to 20, "section" to 14, "body" to 13, "caption" to 12)
     val SPACE: Map<String, Int> = mapOf("xs" to 4, "s" to 8, "m" to 12, "l" to 16, "xl" to 24)
     val RADIUS: Map<String, Int> = mapOf("control" to 8, "panel" to 10)

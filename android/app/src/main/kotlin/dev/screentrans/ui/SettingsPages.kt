@@ -154,6 +154,7 @@ class TranslatorPage(
         minLines = 3
     }
     private val message = MessageLine(context)
+    private val saveRow = context.saveRow(::save) { notes.setText(savedNotes); message.say("") }
 
     init {
         add(name, "xs")
@@ -163,7 +164,8 @@ class TranslatorPage(
         add(context.field("Ghi chú game cho LLM", notes,
             note("Gửi kèm mỗi lần dịch bằng Gemini, OpenAI, Claude hoặc Custom server.")))
         add(message, "s")
-        add(context.saveRow({ save() }) { notes.setText(savedNotes); message.say("") })
+        add(saveRow)
+        notes.whenTyped(::showSave)
         follow(game, gameName, savedNotes)
     }
 
@@ -174,7 +176,10 @@ class TranslatorPage(
         notesOf.text = "Của game: $title"
         showName(current)
         if (notes.text.toString() != text) notes.setText(text)
+        showSave()
     }
+
+    private fun showSave() = saveRow.enable(notes.text.toString() != savedNotes)
 
     /** Of the game now; the notes name theirs when it is another one. */
     private fun showName(now: String) {
@@ -189,7 +194,7 @@ class TranslatorPage(
             savedNotes = text
             notes.setText(text)
             message.say("Đã lưu.", ScreenTheme.successText)
-        } else message.say("Không lưu được. Nội dung vẫn còn ở đây, hãy thử lại.", ScreenTheme.error)
+        } else message.say("Không lưu được. Nội dung vẫn còn ở đây, hãy thử lại.", ScreenTheme.errorText)
     }
 
     override fun show(values: SettingsValues) = showName(values.game)
@@ -204,6 +209,7 @@ class TranslatorPage(
     /** The notes are [now], they were [before] when the user began to type: what is typed stays. */
     private fun meet(before: String, now: String) {
         savedNotes = now
+        showSave()
         if (notesChanged(before, notes.text.toString(), now)) message.say("Ghi chú đã đổi ở nơi khác. Lưu sẽ thay bản đó.")
     }
 
@@ -223,8 +229,8 @@ class TranslatorPage(
     }
 }
 
-/** "Lưu" (the page's orange button) and "Bỏ thay đổi", under what was typed. */
-internal fun Context.saveRow(onSave: () -> Unit, onUndo: () -> Unit): LinearLayout = ButtonPair(this,
+/** "Lưu" (the page's orange button) and "Bỏ thay đổi", under what was typed; the page enables them only while something was. */
+internal fun Context.saveRow(onSave: () -> Unit, onUndo: () -> Unit) = ButtonPair(this,
     button("Bỏ thay đổi", R.drawable.ic_outline_close, onUndo),
     primaryButton("Lưu", R.drawable.ic_outline_check, onSave),
 )
@@ -250,11 +256,11 @@ class DisplayControls(context: Context, actions: DisplayActions) : LinearLayout(
     init {
         orientation = VERTICAL
         fun note(text: String) = context.textLabel(text, "caption", ScreenTheme.muted)
-        addView(context.field("Kiểu bản dịch", style, note("Riêng từng game.")))
+        addView(context.field("Cỡ chữ bản dịch", scale, note("So với cỡ chữ gốc trong game. Cho mọi game.")))
         val gap = Tokens.SPACE.getValue("l")
-        addDashboardItem(context.field("Cỡ chữ bản dịch", scale, note("So với cỡ chữ gốc trong game. Cho mọi game.")), gap)
         addDashboardItem(context.field("Bản dịch dài", long, note("Giữ cỡ chữ đã chọn khi còn chỗ, hoặc ưu tiên thu nhỏ để vừa vùng chữ gốc.")), gap)
         addDashboardItem(context.field("Độ tối nền", dim, dimNote), gap)
+        addDashboardItem(context.field("Kiểu bản dịch", style, note("Riêng từng game.")), gap)
     }
 
     fun show(v: SettingsValues) {
@@ -327,7 +333,7 @@ class OcrPage(context: Context, onChoose: (anchor: View, mode: String, game: Str
     private var gameId = ""
     private val game = note("")
     private val modes = listOf(Profile.ONE_SHOT to "Bộ OCR, Dịch một lần", Profile.LIVE to "Bộ OCR, Live").map { (mode, label) ->
-        val button = context.button("") {}.apply { setOnClickListener { onChoose(this, mode, gameId) } }
+        val button = context.choiceBox {}.apply { setOnClickListener { onChoose(this, mode, gameId) } }
         OcrMode(mode, label, button, note(""))
     }
     private val scale = OcrScale(context, onScale)

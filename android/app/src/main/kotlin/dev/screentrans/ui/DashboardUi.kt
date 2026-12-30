@@ -132,6 +132,8 @@ internal class ButtonPair(context: Context, private val first: Button, private v
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
+    fun enable(on: Boolean) = listOf(first, second).forEach { it.enable(on) }
+
     private fun Button.leastWidth(): Int {
         val icon = compoundDrawables[0]?.let { it.intrinsicWidth + compoundDrawablePadding } ?: 0
         return 2 * context.dp(BUTTON_SIDE_DP) + icon + ceil(android.text.Layout.getDesiredWidth(text, paint)).toInt() + 2

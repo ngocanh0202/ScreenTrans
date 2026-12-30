@@ -50,25 +50,31 @@ class ModelsPanel(
         askFirst(this, Questions.deleteToken) {
             onDeleteToken { gone ->
                 if (gone) tokenMessage.say("Đã xóa token.", ScreenTheme.successText)
-                else tokenMessage.say("Không xóa được token. Hãy thử lại.", ScreenTheme.error)
+                else tokenMessage.say("Không xóa được token. Hãy thử lại.", ScreenTheme.errorText)
             }
         }
     }
+
+    private val saveRow = context.saveRow(::save, ::undo)
 
     init {
         add(note("Nút “Dùng” chọn bộ dịch cho game: $game"), "xs")
         add(message, "s")
         add(list, null)
-        add(context.button("Đọc lại danh sách", R.drawable.ic_outline_refresh, onReadAgain))
+        add(context.button("Đọc lại", R.drawable.ic_outline_refresh, onReadAgain))
         section("Model riêng tư")
         add(context.field("Kho", repoField))
         add(context.field("Token Hugging Face", tokenField, note("Tạo token fine-grained, chỉ đọc, chỉ cho kho riêng tư tại " +
             "huggingface.co/settings/tokens. Token được mã hóa trên máy.")))
         add(deleteToken, "s")
         add(tokenMessage, "s")
-        add(context.saveRow(::save) { undo() })
+        add(saveRow)
+        for (box in listOf(repoField, tokenField)) box.whenTyped(::showSave)
+        showSave()
         setTokenSaved(false)
     }
+
+    private fun showSave() = saveRow.enable(tokenField.text.isNotEmpty() || repoField.text.toString() != savedRepo)
 
     private fun save() {
         val token = tokenField.text.toString().filterNot { it.isWhitespace() }
@@ -77,7 +83,7 @@ class ModelsPanel(
             if (typed.isNotEmpty()) savedRepo = typed
             undo()
             tokenMessage.say("Đã lưu.", ScreenTheme.successText)
-        } else tokenMessage.say("Không lưu được token (Android Keystore lỗi). Thử lại, hoặc khởi động lại máy.", ScreenTheme.error)
+        } else tokenMessage.say("Không lưu được token (Android Keystore lỗi). Thử lại, hoặc khởi động lại máy.", ScreenTheme.errorText)
     }
 
     private fun undo() {

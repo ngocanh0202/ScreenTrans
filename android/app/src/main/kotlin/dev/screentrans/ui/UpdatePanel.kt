@@ -61,6 +61,6 @@ class UpdatePanel(
             download to (info != null && flow.phase == "available"), install to flow.canInstall)) {
             view.visibility = if (shown) VISIBLE else GONE
         }
-        error.say(flow.error?.let { "Lỗi: $it" }.orEmpty(), ScreenTheme.error)
+        error.say(flow.error?.let { "Lỗi: $it" }.orEmpty(), ScreenTheme.errorText)
     }
 }

@@ -81,6 +81,26 @@ internal fun Context.primaryButton(label: String, icon: Int? = null, onClick: ()
 internal fun Context.button(label: String, icon: Int? = null, onClick: () -> Unit): Button =
     dashboardButton(label, icon = icon?.let { outlineIcon(it, ScreenTheme.primary) }, action = onClick)
 
+/**
+ * Opens a list: what is chosen at the start, an arrow at the end, like the choice boxes of the Windows app. It says all of
+ * it, on as many lines as that takes. The caller tells a screen reader what it chooses.
+ */
+internal fun Context.choiceBox(onClick: () -> Unit): Button = Button(this).apply {
+    isAllCaps = false
+    textSize = 14f
+    minimumWidth = 0
+    minHeight = dp(TOUCH_DP)
+    stateListAnimator = null
+    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+    val side = space("m")
+    val gap = space("s")
+    setPadding(side, gap, side, gap)
+    setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, outlineIcon(R.drawable.ic_outline_arrow_down, ScreenTheme.muted), null)
+    compoundDrawablePadding = gap
+    paintDashboardButton(ScreenTheme.elevated)
+    setOnClickListener { onClick() }
+}
+
 /** Lit while touched; no shape of its own, for rows that lines keep apart. */
 private fun rowBackground() = RippleDrawable(ColorStateList.valueOf(ScreenTheme.glow), null, ColorDrawable(Color.WHITE))
 
@@ -258,11 +278,11 @@ internal fun Context.field(label: String, control: View, vararg notes: View): Li
     for (note in notes) addDashboardItem(note, Tokens.SPACE.getValue("xs"))
 }
 
-/** One of [options] (value to label), on a button that opens the list; [name]: what it chooses, for a screen reader. */
+/** One of [options] (value to label), in a box that opens the list; [name]: what it chooses, for a screen reader. */
 @SuppressLint("ViewConstructor")
 class ChoiceButton(context: Context, private val name: String, private val onSelect: (String) -> Unit) : LinearLayout(context) {
     private var options: List<Pair<String, String>> = emptyList()
-    private val button: Button = context.button("") { openList() }
+    private val button: Button = context.choiceBox(::openList)
 
     var value = ""
         private set

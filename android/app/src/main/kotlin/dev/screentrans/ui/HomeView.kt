@@ -150,7 +150,7 @@ class HomeView(context: Context, badge: View, picker: View, private val actions:
         quick.add(heading("Bộ dịch"), l)
         quick.add(picker, s)
         for ((mode, title) in OCR_TITLES) {
-            val button = context.button("") { actions.chooseOcr(ocrButtons.getValue(mode), mode) }
+            val button = context.choiceBox { actions.chooseOcr(ocrButtons.getValue(mode), mode) }
             val used = context.textLabel("", "caption", ScreenTheme.muted)
             ocrButtons[mode] = button
             ocrInUse[mode] = used

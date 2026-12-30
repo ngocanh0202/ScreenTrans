@@ -69,7 +69,10 @@ class TermsPanel(
         empty.visibility = if (nothing) VISIBLE else GONE
         addButton.visibility = if (nothing) GONE else VISIBLE
         saveRow.visibility = addButton.visibility
+        showSave()
     }
+
+    private fun showSave() = saveRow.enable(unsaved())
 
     private fun addNew() {
         addRow(TermEdit.Row("", null)).source.requestFocus()
@@ -93,6 +96,7 @@ class TermsPanel(
         view.addDashboardItem(LinearLayout(context).apply { orientation = VERTICAL; addLine() }, 12)
         list.addView(view)
         rowViews.add(rv)
+        for (typed in listOf(source, target)) typed.whenTyped(::showSave)
         return rv
     }
 
@@ -101,7 +105,7 @@ class TermsPanel(
     private fun save() {
         val typed = current()
         if (hasUnfinishedTerm(typed)) {
-            message.say("Có dòng chưa có “Từ gốc”. Điền thêm hoặc xóa dòng đó rồi lưu lại.", ScreenTheme.error)
+            message.say("Có dòng chưa có “Từ gốc”. Điền thêm hoặc xóa dòng đó rồi lưu lại.", ScreenTheme.errorText)
             return
         }
         val now = onSave(game, saved, TermEdit.clean(typed))
@@ -109,7 +113,7 @@ class TermsPanel(
             saved = now
             fill(now)
             message.say("Đã lưu. Áp dụng từ câu tiếp theo.", ScreenTheme.successText)
-        } else message.say("Không lưu được. Các dòng vẫn còn ở đây, hãy thử lại.", ScreenTheme.error)
+        } else message.say("Không lưu được. Các dòng vẫn còn ở đây, hãy thử lại.", ScreenTheme.errorText)
     }
 
     override fun unsaved(): Boolean =

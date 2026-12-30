@@ -70,6 +70,7 @@ class LlmPanel(
     private val used = note("")
     private val privacy = note("", ScreenTheme.warning)
     private val message = MessageLine(context)
+    private val saveRow = context.saveRow(::save, ::undo)
 
     init {
         add(note("Bộ dịch trực tuyến cần khóa của bạn. Lưu khóa xong, chọn “Trực tuyến” ở nhóm Bộ dịch."), "xs")
@@ -81,7 +82,8 @@ class LlmPanel(
         add(context.field("Giới hạn mỗi ngày", limit, used))
         add(privacy)
         add(message, "s")
-        add(context.saveRow(::save) { undo() }, "m")
+        add(saveRow)
+        for (box in listOf(key, model, url, limit)) box.whenTyped(::showSave)
         limit.setText(v.dailyLimit.toString())
         pick(v.engine.takeIf { it in NAMES } ?: NAMES.keys.first())
     }
@@ -117,7 +119,10 @@ class LlmPanel(
 
     override fun unsaved(): Boolean = limitTyped() || (drafts + (engine to draft())).any { (id, d) -> typedIn(id, d) }
 
+    private fun showSave() = saveRow.enable(unsaved())
+
     private fun show() {
+        showSave()
         val name = NAMES.getValue(engine)
         provider.show(NAMES.toList(), engine)
         urlRow.visibility = if (engine == "kaggle") VISIBLE else GONE
@@ -147,7 +152,7 @@ class LlmPanel(
             message.say(if (others.isEmpty()) "Đã lưu." else "Đã lưu. Chưa lưu: $others.", ScreenTheme.successText)
         } else {
             show()
-            message.say(result.error, ScreenTheme.error)
+            message.say(result.error, ScreenTheme.errorText)
         }
     }
 
@@ -155,7 +160,7 @@ class LlmPanel(
         v = now
         show()
         val name = NAMES.getValue(asked)
-        if (asked in now.savedKeys) message.say("Không xóa được khóa $name. Hãy thử lại.", ScreenTheme.error)
+        if (asked in now.savedKeys) message.say("Không xóa được khóa $name. Hãy thử lại.", ScreenTheme.errorText)
         else message.say("Đã xóa khóa $name.", ScreenTheme.successText)
     }
 

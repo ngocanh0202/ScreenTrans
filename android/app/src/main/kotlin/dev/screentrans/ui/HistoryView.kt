@@ -44,7 +44,7 @@ class HistoryView(context: Context, private val actions: Actions) : LinearLayout
     val games: List<Pair<String, String>> get() = state.games
     val query: String get() = search.text.toString()
 
-    private val gameButton = context.button("", onClick = ::chooseGame)
+    private val gameButton = context.choiceBox(::chooseGame)
     private val search = context.textBox("Tìm trong câu gốc hoặc bản dịch").apply {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         imeOptions = EditorInfo.IME_ACTION_SEARCH

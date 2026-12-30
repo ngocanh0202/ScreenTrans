@@ -2,7 +2,6 @@ package dev.screentrans.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -73,10 +72,7 @@ class TranslatorPicker(
         val s = state ?: return@segmented
         s.targets[kind]?.let { (provider, model) -> onChoose(s.game, provider, model) }
     }
-    private val current: Button = context.dashboardButton("") { openList() }.apply {
-        setSingleLine()
-        ellipsize = TextUtils.TruncateAt.END
-    }
+    private val current: Button = context.choiceBox(::openList)
     private val icon = ImageView(context)
     private val line = context.dashboardLabel("", 12f, ScreenTheme.muted).apply {
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE

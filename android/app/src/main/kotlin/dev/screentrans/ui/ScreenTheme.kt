@@ -21,6 +21,7 @@ internal object ScreenTheme {
     val successText = color("success_text")
     val warning = color("warning")
     val error = color("error")
+    val errorText = color(Tokens.ERROR_TEXT)
 
     private fun color(name: String): Int = Tokens.COLORS.getValue(name).toInt()
 

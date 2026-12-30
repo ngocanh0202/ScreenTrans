@@ -52,8 +52,8 @@ class DataPanel(context: Context, private val actions: Actions, onClose: (() -> 
     private val none = note("Chưa có lịch sử")
     private val historyMessage = MessageLine(context)
     private val again = context.button("Thử xóa lại", R.drawable.ic_outline_refresh) { actions.deleteAgain() }
-    private val pairs = SwitchRow(context, "Ghi dữ liệu dịch", "Ghi câu gốc, bản dịch và lỗi bạn sửa để cải tiến model. File nằm " +
-        "trên máy này, không gửi đi đâu; bạn tự chia sẻ khi muốn.") { actions.savePairs(it) }
+    private val pairs = SwitchRow(context, "Ghi dữ liệu dịch", "Ghi câu gốc, bản dịch và lỗi bạn sửa để cải tiến model. App không " +
+        "gửi các file này đi đâu; bạn tự chia sẻ khi muốn.") { actions.savePairs(it) }
     private val files = LinearLayout(context).apply { orientation = VERTICAL }
     private val backup = context.button("Sao lưu dữ liệu…", R.drawable.ic_outline_backup) { actions.backup() }
     private val restore = context.button("Khôi phục từ bản sao lưu…", R.drawable.ic_outline_restore) { actions.restore() }
@@ -61,6 +61,7 @@ class DataPanel(context: Context, private val actions: Actions, onClose: (() -> 
 
     init {
         add(history)
+        add(pairs, "l")
         section("Xóa lịch sử")
         add(none, "xs")
         add(gameRow)
@@ -68,8 +69,7 @@ class DataPanel(context: Context, private val actions: Actions, onClose: (() -> 
         add(clearAll, "s")
         add(historyMessage, "s")
         add(again, "s")
-        section("Dữ liệu dịch")
-        add(pairs, "s")
+        section("File dữ liệu dịch")
         add(files, null)
         section("Sao lưu")
         add(note("Gồm thiết lập, thuật ngữ, lịch sử và dữ liệu dịch. Không gồm khóa API, model và phụ đề."), "xs")
@@ -88,7 +88,7 @@ class DataPanel(context: Context, private val actions: Actions, onClose: (() -> 
         for (view in listOf(gameRow, clearOne, clearAll)) view.visibility = if (any) VISIBLE else GONE
         game.show(now.games, now.game)
         for (view in listOf(game, clearOne, clearAll, again, backup, restore)) view.enable(!now.busy)
-        historyMessage.say(now.historyMessage, if (now.undeleted) ScreenTheme.error else ScreenTheme.text)
+        historyMessage.say(now.historyMessage, if (now.undeleted) ScreenTheme.errorText else ScreenTheme.text)
         again.visibility = if (now.undeleted) VISIBLE else GONE
         backupMessage.say(now.backupMessage)
         if (now.files != state?.files) showFiles(now.files)
