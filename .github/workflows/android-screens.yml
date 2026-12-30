@@ -4,7 +4,7 @@ name: android-screens
 on:
   workflow_dispatch:
   push:
-    branches: [ui-redesign]
+    branches: [main, ui-redesign]
     paths:
       - "android/**"
       - ".github/workflows/android-screens.yml"

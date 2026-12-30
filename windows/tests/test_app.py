@@ -246,6 +246,47 @@ def test_self_test(capsys):
     assert "OK" in capsys.readouterr().out
 
 
+def test_self_test_builds_the_claude_client_without_a_request(monkeypatch, capsys):
+    import socket
+
+    import anthropic
+
+    from app.main import main
+
+    built, real = [], anthropic.Anthropic.__init__
+    monkeypatch.setattr(anthropic.Anthropic, "__init__", lambda self, **kw: (built.append(1), real(self, **kw))[1])
+    monkeypatch.setattr(socket.socket, "connect", lambda *a: pytest.fail("the self-test asked a server"))
+    assert main(["--self-test"]) == 0
+    assert built == [1] and f"anthropic {anthropic.__version__}" in capsys.readouterr().out
+
+
+def test_the_app_listens_for_a_second_start_before_it_is_built(monkeypatch):
+    """Building it takes seconds; a start in that time must find it instead of becoming a second app."""
+    import app.main as m
+    from app import single_instance
+
+    order, shown = [], []
+
+    class Tray:
+        def __init__(self, config):
+            order.append("build")
+            shown.append(on_show[0]())  # a second start already asks for the window
+
+        def show_window(self):
+            order.append("show")
+
+        def start(self):
+            order.append("start")
+
+    on_show = []
+    monkeypatch.setattr(single_instance, "signal_running", lambda name: False)
+    monkeypatch.setattr(single_instance, "listen", lambda name, show: (order.append("listen"), on_show.append(show)))
+    monkeypatch.setattr(m, "TrayApp", Tray)
+    monkeypatch.setattr(m.QApplication, "exec", lambda *a: on_show[0]() or 0)
+    assert m.main([]) == 0
+    assert order == ["listen", "build", "start", "show"]  # start() shows the window; later starts show it again
+
+
 def test_self_test_writes_report_file(tmp_path):
     from app.main import main
 

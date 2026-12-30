@@ -2128,7 +2128,8 @@ class TrayApp(QObject):
         return not on
 
     def set_save_pairs(self, on: bool) -> None:
-        """translations.jsonl ("Ghi dữ liệu dịch"), also for a replaced worker that is still finishing a job."""
+        """translations.jsonl and corrections.jsonl ("Ghi dữ liệu dịch"), also for a replaced worker that is
+        still finishing a job."""
         if not self._save_log_choice("save_pairs", "Ghi dữ liệu dịch", on):
             return
         self.config.logging.save_pairs = on
@@ -2777,13 +2778,16 @@ def replace_translation(seg, fixed: dict[str, str]):
 def self_test(model_dir: Path | None = None) -> int:
     """Packaging check: every heavy runtime import must resolve inside the frozen app; with a model
     directory, also load it and translate one sentence (AutoTokenizer imports modules lazily)."""
+    import anthropic
     import ctranslate2  # noqa: F401
     import mss  # noqa: F401
     from transformers import MarianTokenizer, MBartTokenizerFast  # noqa: F401
 
     from app.gui.icons import validate_icons
     from app.ocr.windows_ocr import language_available
+    from app.translate.remote import make_client
 
+    make_client("claude", "self-test")  # no request
     Glossary.load(*game_glossaries(), COMMON_GLOSSARY)
     app_icon()
     icon_count = validate_icons()
@@ -2805,8 +2809,8 @@ def self_test(model_dir: Path | None = None) -> int:
             raise RuntimeError(f"PP-OCRv6 failed to recognize the sample: {lines}")
         ppocr_status = "OK"
 
-    print(f"OK (ctranslate2 {ctranslate2.__version__}, english ocr: {language_available('en')}, "
-          f"ppocr-v6: {ppocr_status}, icons: {icon_count}, build {BUILD_SHA[:7]}{sample})")
+    print(f"OK (ctranslate2 {ctranslate2.__version__}, anthropic {anthropic.__version__}, "
+          f"english ocr: {language_available('en')}, ppocr-v6: {ppocr_status}, icons: {icon_count}, build {BUILD_SHA[:7]}{sample})")
     return 0
 
 
@@ -2848,7 +2852,14 @@ def main(argv: list[str] | None = None) -> int:
     name = single_instance.instance_name()
     if single_instance.signal_running(name):  # already running: its window comes up, no second app
         return 0
+    tray = None
+
+    def show() -> None:
+        if tray is not None:  # else start() is about to show the window anyway
+            tray.show_window()
+
+    # before the app is built, which takes seconds: a second start in that time must find this one
+    server = single_instance.listen(name, show)  # noqa: F841 (kept alive until exit)
     tray = TrayApp(config)
-    server = single_instance.listen(name, tray.show_window)  # noqa: F841 (kept alive until exit)
     tray.start()
     return app.exec()
