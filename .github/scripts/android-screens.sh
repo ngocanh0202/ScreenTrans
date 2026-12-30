@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Pictures of the Android app's pages on the running emulator, in screens/. All texts are invented.
+# Every page is found by its visible text, so a page that cannot be reached is reported in screens/missing.txt.
+set -uo pipefail
+APP=dev.screentrans
+OUT=screens
+mkdir -p "$OUT"
+: > "$OUT/missing.txt"
+
+shot() { adb exec-out screencap -p > "$OUT/$1.png"; }
+start() { adb shell am start -W -n "$APP/.MainActivity" > /dev/null; sleep 4; }
+back() { adb shell input keyevent 4; sleep 1; }
+# the middle of the first visible element whose text or description is (or starts with) $1
+spot() {
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  adb exec-out cat /sdcard/ui.xml | python3 -c '
+import re, sys, xml.etree.ElementTree as X
+want = sys.argv[1]
+nodes = list(X.fromstring(sys.stdin.buffer.read()).iter("node"))
+for match in (str.__eq__, str.startswith):
+    for n in reversed(nodes):  # the bottom bar comes last
+        if any(match(n.get(k, ""), want) for k in ("text", "content-desc")):
+            a, b, c, d = map(int, re.findall(r"-?\d+", n.get("bounds")))
+            print((a + c) // 2, (b + d) // 2); sys.exit()
+' "$1" 2> /dev/null
+}
+tap() {
+  local at; at=$(spot "$1")
+  if [ -z "$at" ]; then echo "$2: $1" >> "$OUT/missing.txt"; return 1; fi
+  adb shell input tap $at; sleep 2
+}
+down() { adb shell input swipe 300 900 300 300 300; sleep 1; }
+
+tour() {  # $1: prefix of the names
+  start; shot "$1-home"; down; shot "$1-home-down"
+  for tab in "Lịch sử" "Thuật ngữ" "Cài đặt"; do
+    tap "$tab" "$1" && shot "$1-$tab"
+  done
+  for group in "Bộ dịch" "Hiển thị" "Nhận diện chữ" "Khóa API" "Model" "Phụ đề" "Dữ liệu" "Cập nhật"; do
+    if tap "$group" "$1"; then shot "$1-Cài đặt-$group"; down; shot "$1-Cài đặt-$group-down"; back; fi
+  done
+  adb shell am force-stop "$APP"
+}
+
+adb install -r -g android/app/build/outputs/apk/debug/app-debug.apk
+adb logcat -c
+adb shell wm size 720x1560; adb shell wm density 320   # 360 dp wide
+start; shot first-start
+adb shell am force-stop "$APP"
+
+adb shell "run-as $APP sh -c 'mkdir -p files/history && cat > files/history/com.example.lantern.jsonl'" <<'J'
+{"ts": 1, "game": "com.example.lantern", "source": "Then we leave before sunset.", "translation": "Vậy thì ta đi trước lúc mặt trời lặn.", "engine": "opus-mt-en-vi", "mode": "live", "edited": false, "kind": "text"}
+{"ts": 2, "game": "com.example.lantern", "source": "Nobody walks that road after dark.", "translation": "Không ai đi đường đó sau khi trời tối đâu.", "engine": "opus-mt-en-vi", "mode": "live", "edited": true, "kind": "text"}
+{"ts": 3, "game": "com.example.lantern", "source": "The ferry sleeps until the bell rings.", "translation": "Con đò ngủ cho tới khi chuông reo.", "engine": "", "mode": "live", "edited": false, "kind": "subtitle"}
+{"ts": 4, "game": "com.example.lantern", "source": "The bridge is out. We will have to take the long forest road around the lake, past the mill and the old watchtower.", "translation": "Cây cầu sập rồi. Ta sẽ phải đi đường rừng dài vòng quanh hồ, qua cối xay và tháp canh cũ.", "engine": "opus-mt-en-vi", "mode": "one_shot", "edited": false, "kind": "text"}
+J
+adb shell appops set $APP SYSTEM_ALERT_WINDOW allow
+tour phone
+
+adb shell settings put system font_scale 2.0
+tour large-text
+adb shell settings put system font_scale 1.0
+
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put system user_rotation 1; sleep 2
+tour landscape
+# a tab and its child page survive a rotation
+adb shell settings put system user_rotation 0; sleep 1
+start; tap "Cài đặt" rotation; tap "Hiển thị" rotation; shot rotation-before
+adb shell settings put system user_rotation 1; sleep 3; shot rotation-after
+back; shot rotation-back-1; back; shot rotation-back-2
+adb shell settings put system user_rotation 0
+
+adb logcat -d -v brief AndroidRuntime:E '*:S' > "$OUT/crashes.txt"
+echo "Not found:"; cat "$OUT/missing.txt"
+if grep -q "FATAL EXCEPTION" "$OUT/crashes.txt"; then echo "::error::The app crashed"; cat "$OUT/crashes.txt"; exit 1; fi

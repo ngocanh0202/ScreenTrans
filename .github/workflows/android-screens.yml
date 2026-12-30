@@ -1,0 +1,61 @@
+# Runs the Android app on an emulator with invented data and keeps pictures of its pages. Fails when the app crashes.
+name: android-screens
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ui-redesign]
+    paths:
+      - "android/**"
+      - ".github/workflows/android-screens.yml"
+      - ".github/scripts/android-screens.sh"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-screens-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 34]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Build
+        working-directory: android
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" 2>/dev/null || true
+          ./gradlew :app:assembleDebug
+      - name: Pictures
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash .github/scripts/android-screens.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-screens-${{ matrix.api }}
+          path: screens
+          retention-days: 7
