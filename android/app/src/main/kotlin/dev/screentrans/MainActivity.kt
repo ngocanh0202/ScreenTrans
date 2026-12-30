@@ -22,7 +22,6 @@ import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -31,11 +30,16 @@ import dev.screentrans.core.Step
 import dev.screentrans.core.history.HistoryEntry
 import dev.screentrans.core.nextStep
 import dev.screentrans.core.profile.ProfileLogic
+import dev.screentrans.core.ui.HistoryState
 import dev.screentrans.core.ui.HomeState
 import dev.screentrans.core.ui.PageStack
 import dev.screentrans.core.ui.Tokens
+import dev.screentrans.core.ui.historyGame
+import dev.screentrans.core.ui.sameSentence
 import dev.screentrans.profile.GameDetector
 import dev.screentrans.ui.BottomNav
+import dev.screentrans.ui.HistoryEditView
+import dev.screentrans.ui.HistoryView
 import dev.screentrans.ui.HomeView
 import dev.screentrans.ui.PanelTile
 import dev.screentrans.ui.Prefs
@@ -46,7 +50,6 @@ import dev.screentrans.ui.UpdateDialog
 import dev.screentrans.ui.bottomNav
 import dev.screentrans.ui.button
 import dev.screentrans.ui.dp
-import dev.screentrans.ui.emptyState
 import dev.screentrans.ui.space
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -130,7 +133,12 @@ class MainActivity : Activity() {
         root.requestApplyInsets()
         val shown = savedInstanceState?.getStringArrayList(PAGES).orEmpty()
         selectTab(shown.firstOrNull() ?: PageStack.HOME)
-        shown.drop(1).forEach(screens::open)
+        savedInstanceState?.getBundle(HISTORY)?.let { (tabView as? HistoryView)?.restore(it) }
+        for (page in shown.drop(1)) {
+            val typed = savedInstanceState?.getBundle(SENTENCE)
+            if (page != SENTENCE) screens.open(page)
+            else if (typed != null) HistoryEditView.entryOf(typed)?.let { openSentence(it, typed) }
+        }
         AppBackup.runner(this).cleanUp()
         screens.prefetchModels()  // the translator list shows the published models too
         UpdateCenter.maybeCheck(this, scope) {
@@ -152,22 +160,42 @@ class MainActivity : Activity() {
             else runOnSource(DashboardAction.START_LIVE)
         }
         override fun setScreenScope(screen: Boolean) = screens.setScreenScope(screen)
-        override fun openEntry(entry: HistoryEntry) = selectTab("history")
+        override fun openEntry(entry: HistoryEntry) {
+            selectTab("history")
+            (tabView as? HistoryView)?.turnTo(entry.game)
+            openSentence(entry)
+        }
         override fun chooseOcr(anchor: View, mode: String) = screens.showOcrChoices(anchor, mode)
         override fun setReadable(readable: Boolean) = screens.setReadable(readable)
         override fun stepTextScale(up: Boolean) = screens.stepTextScale(up)
     })
 
-    private fun scrolling(page: View) = ScrollView(this).apply {
-        isFillViewport = true
-        addView(page)
+    private fun buildHistory() = HistoryView(this, object : HistoryView.Actions {
+        override fun changed() = refresh()
+        override fun open(entry: HistoryEntry) = openSentence(entry)
+        override fun goHome() = selectTab(PageStack.HOME)
+    })
+
+    /** [before]: what was typed there before the screen was made again. */
+    private fun openSentence(entry: HistoryEntry, before: Bundle? = null) {
+        val view = HistoryEditView(this, entry, before) { page, text, terms ->
+            scope.launch {
+                val result = screens.saveCorrection(entry.game, page.entry, text, terms)  // its own game, whichever is current
+                page.saved(result, text, terms)
+                refresh()
+            }
+        }
+        openPage(SENTENCE, view)
+        refresh()
+        scope.launch {
+            val (common, known) = screens.termHints(entry.game)
+            view.show(withContext(Dispatchers.IO) { screens.name(entry.game) }, common, known)
+        }
     }
 
     /** The page of a tab, made anew each time the tab is chosen: what it shows may have changed meanwhile. */
     private fun tabPage(tab: String): View = when (tab) {
-        "history" -> scrolling(emptyState("Trang này đang được làm", "Câu đã dịch vẫn được lưu như trước.", "Về Trang chính") {
-            selectTab(PageStack.HOME)
-        })
+        "history" -> buildHistory()
         "terms" -> screens.termsPanel(
             onSaved = {
                 Toast.makeText(this, "Đã lưu thuật ngữ.", Toast.LENGTH_SHORT).show()
@@ -271,6 +299,8 @@ class MainActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putStringArrayList(PAGES, ArrayList(listOf(stack.tab) + stack.pages))
+        (tabView as? HistoryView)?.let { outState.putBundle(HISTORY, it.state()) }
+        (children[SENTENCE] as? HistoryEditView)?.let { outState.putBundle(SENTENCE, it.state()) }
         super.onSaveInstanceState(outState)
     }
 
@@ -291,7 +321,7 @@ class MainActivity : Activity() {
         OwnScreen.started()
         watching = scope.launch {
             merge(CaptureService.running, CaptureService.liveRunning, CaptureService.inUse, CaptureService.engineState,
-                CaptureService.lastCapture).collect { refresh() }
+                CaptureService.lastCapture, AppBackup.runner(this@MainActivity).state).collect { refresh() }
         }
     }
 
@@ -362,6 +392,7 @@ class MainActivity : Activity() {
             live = CaptureService.liveRunning.value, engine = CaptureService.engineState.value)
         showPicture()
         if (frontPage() === home) home.render(homeState)
+        (frontPage() as? HistoryEditView)?.restoring(screens.restoring)
         loads.offer(Unit)
     }
 
@@ -377,7 +408,10 @@ class MainActivity : Activity() {
 
     private suspend fun load() {
         val page = frontPage()
-        if (watching == null || (page !== home && page !is SettingsPanel)) return
+        if (watching == null) return
+        if (page is HistoryView) return loadHistory(page)
+        if (page is HistoryEditView) return loadSentence(page)
+        if (page !== home && page !is SettingsPanel) return
         withContext(AppHistory.dispatcher) {}  // what was translated last is in the history, and its game is known
         val (id, view) = withContext(Dispatchers.IO) { homeGame().let { it to screens.read(it) } }
         var next = homeState.copy(game = view.values.game, gameId = id, screenScope = view.values.screenScope,
@@ -402,6 +436,27 @@ class MainActivity : Activity() {
         if (page is SettingsPanel) return page.render(view.values)
         showPicture()
         home.render(homeState)
+    }
+
+    /** What the history page shows; the names of games it knows already are not read again for every typed letter. */
+    private suspend fun loadHistory(page: HistoryView) {
+        val (asked, query, known) = Triple(page.game, page.query, page.games.toMap())
+        val home = asked.ifEmpty { withContext(Dispatchers.IO) { homeGame() } }
+        val (game, games, texts) = withContext(AppHistory.dispatcher) {
+            val history = AppHistory.store(applicationContext)
+            val games = history.games()
+            val game = asked.ifEmpty { historyGame(home, games.filterNot(detector::neverGame)) }
+            Triple(game, if (game in games) games else listOf(game) + games, history.entries(game).size to history.entries(game, query))
+        }
+        val names = withContext(Dispatchers.IO) { games.map { it to (known[it] ?: screens.name(it)) } }
+        if (page.game == asked) page.render(HistoryState(game, names, texts.first, texts.second))  // else it is being read again
+    }
+
+    private suspend fun loadSentence(page: HistoryEditView) {
+        val now = withContext(AppHistory.dispatcher) {
+            AppHistory.store(applicationContext).entries(page.entry.game).firstOrNull { sameSentence(it, page.entry) }
+        }
+        page.follow(now)
     }
 
     private fun requestSource() {
@@ -445,6 +500,8 @@ class MainActivity : Activity() {
     private companion object {
         const val REQ_NOTIFY = 1
         const val REQ_CAPTURE = 2
+        const val SENTENCE = "sentence"   // the child page of the history, and its state
+        const val HISTORY = "history_page"
         const val PAGES = "screen_pages"  // the tab, then the child pages
     }
 }

@@ -27,8 +27,10 @@ import dev.screentrans.core.SUPERSEDED
 import dev.screentrans.core.TRANSLATOR_CHANGED
 import dev.screentrans.core.TranslationEngine
 import dev.screentrans.engine.AppEngine
+import dev.screentrans.core.history.HistoryEntry
 import dev.screentrans.core.history.HistoryRecorder
 import dev.screentrans.core.history.OneShot
+import dev.screentrans.core.history.correctable
 import dev.screentrans.core.live.LiveParams
 import dev.screentrans.core.model.EngineGame
 import dev.screentrans.core.model.EngineGames
@@ -51,8 +53,10 @@ import dev.screentrans.ui.LlmPanel
 import dev.screentrans.ui.Bubble
 import dev.screentrans.ui.FullScreenLayer
 import dev.screentrans.ui.MenuPanel
+import dev.screentrans.ui.NOT_SAVED
 import dev.screentrans.ui.Overlays
 import dev.screentrans.ui.Prefs
+import dev.screentrans.ui.RESTORING
 import dev.screentrans.ui.RegionEditView
 import dev.screentrans.ui.ResultCard
 import dev.screentrans.ui.dp
@@ -66,9 +70,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import screentrans.text.Kind
 import screentrans.text.Segment
-import screentrans.text.normalizeText
 import screentrans.text.replaceTranslation
-import screentrans.text.sentenceSegments
 import java.util.concurrent.Executors
 
 /**
@@ -147,7 +149,7 @@ class Controller(
         if (!capturer.resize()) return  // night mode / font scale: same screen, keep Live and its translations
         // focusable panels sized for the old orientation would hide their buttons and block the game
         if (menu is LlmPanel || menu is ControlPanel) closeMenu()
-        correctView?.let { overlays.remove(it); correctView = null; syncLivePause() }
+        correctView?.let { overlays.update(it, correctParams()) }  // what is typed there stays
         keepBubbleOnScreen()
         if (live.running) startLive()  // region pixels changed with the screen size
     }
@@ -191,8 +193,7 @@ class Controller(
             },
             onScope = { screen ->
                 val effect = panelState().onScopeChanged(screen)
-                val p = profile()
-                repo.save(p.copy(scope = if (screen) "screen" else "region"))
+                repo.change(gameId()) { it.copy(scope = if (screen) "screen" else "region") }
                 if (effect == PanelEffect.RESTART_LIVE) { closeMenu(); startLive() } else panel.render(panelState())
             },
             onChooseRegion = { closeMenu(); chooseRegion(gameId(), null) },
@@ -408,10 +409,9 @@ class Controller(
             overlays.remove(selector)
             selector = null
             syncLivePause()
-            if (regions != null) {
-                val now = profile(p.id)  // what was saved while the editor was open stays, above all its translator
-                val profile = if (regions.isNotEmpty()) now.copy(scope = "region") else now
-                repo.save(ProfileLogic.withRegions(profile, regions))
+            // what was saved while the editor was open stays, above all its translator
+            if (regions != null) repo.change(p.id) { now ->
+                ProfileLogic.withRegions(if (regions.isNotEmpty()) now.copy(scope = "region") else now, regions)
             }
             when {
                 regions != null && regions.isNotEmpty() && after != null -> after()
@@ -433,7 +433,7 @@ class Controller(
             overlays.remove(selector)
             selector = null
             syncLivePause()
-            if (rects != null) repo.save(ProfileLogic.withIgnore(profile(p.id), rects))
+            if (rects != null) repo.change(p.id) { ProfileLogic.withIgnore(it, rects) }
             if (wasLive) startLive(p.id)
         }
         overlays.add(view, overlays.params(MATCH_PARENT, MATCH_PARENT, focusable = true))
@@ -462,7 +462,7 @@ class Controller(
         }
         fun asset(name: String) = runCatching { context.assets.open(name).bufferedReader().use { it.readText() } }.getOrNull()
         val shipped = runCatching { context.assets.list("glossary/games") }.getOrNull().orEmpty().sorted()
-        val user = runCatching { repo.userGlossary(p.id).takeIf { it.isFile }?.readText() }.getOrNull()
+        val user = runCatching { repo.files.glossary(p.id).takeIf { it.isFile }?.readText() }.getOrNull()
         val json = listOfNotNull(user) + (shipped.map { "glossary/games/$it" } + "glossary/common.json").mapNotNull(::asset)
         translatorSet = nextId++
         engine.submit(EngineJob<Bitmap>(translatorSet, fullScreen = false, image = null,
@@ -566,17 +566,6 @@ class Controller(
     }
 
     // ---- live -----------------------------------------------------------------------------------
-    private fun toggleLive() {
-        if (live.running) stopLive() else startLive()
-    }
-
-    private fun switchLiveScope() {
-        val p = profile()
-        repo.save(p.copy(scope = if (p.scope == "screen") "region" else "screen"))
-        if (live.running) startLive()
-    }
-
-
     private var loadingJob: kotlinx.coroutines.Job? = null
 
     /**
@@ -657,23 +646,6 @@ class Controller(
     }
 
     // ---- corrections ----------------------------------------------------------------------------
-    /** Common English words (names are not among them): term suggestions in the correction view. */
-    private val commonWords: Set<String> by lazy {
-        try {
-            context.assets.open("glossary/common_words_en.txt").bufferedReader().readLines().map { it.trim().lowercase() }.toSet()
-        } catch (e: Exception) {
-            emptySet()
-        }
-    }
-
-    /** Terms already in the game's own glossary (not suggested again). */
-    private fun knownTerms(id: String): Set<String> = try {
-        com.google.gson.JsonParser.parseString(repo.userGlossary(id).readText()).asJsonObject["entries"].asJsonArray
-            .mapNotNull { it.asJsonObject["source"]?.asString }.toSet()
-    } catch (e: Exception) {
-        emptySet()
-    }
-
     private fun editLast() {
         val segments = live.shownSegments()
         if (segments.isNotEmpty()) openCorrect(segments, liveGame) else openCorrect(lastSegments, lastSegmentsGame)
@@ -681,42 +653,66 @@ class Controller(
 
     /** [game]: the one the sentences belong to, and the corrections; another may be in front when the user saves. */
     private fun openCorrect(segments: List<Segment>, game: String?) {
-        val editable = sentenceSegments(segments)  // both ways in (Sửa bản dịch, the card's button) come through here
-        if (editable.none { !it.translation.isNullOrEmpty() }) {
+        val sentences = correctable(segments)  // both ways in (Sửa bản dịch, the card's button) come through here
+        if (sentences.isEmpty()) {
             showCard(null, "Chưa có bản dịch nào để sửa.")
             return
         }
-        closeResults()
+        val id = game ?: gameId()
+        scope.launch {
+            val (common, known) = screens.termHints(id)
+            closeResults()
+            closeCorrect()
+            lateinit var v: CorrectView
+            v = CorrectView(context, sentences, common, known, onDone = { fixes, terms -> saveCorrections(v, fixes, terms, id) },
+                onCancel = ::closeCorrect)
+            overlays.add(v, correctParams())
+            correctView = v
+            syncLivePause()
+        }
+    }
+
+    private fun closeCorrect() {
         overlays.remove(correctView)
-        lateinit var v: CorrectView
-        v = CorrectView(context, editable, commonWords, knownTerms(game ?: gameId()), onDone = { fixes, terms ->
-            overlays.remove(v); correctView = null; syncLivePause()
-            saveCorrections(fixes, terms, game)
-        }, onCancel = { overlays.remove(v); correctView = null; syncLivePause() })
-        val w = (capturer.width * 0.9f).toInt()
-        val h = (capturer.height * 0.8f).toInt()
-        overlays.add(v, overlays.params(w, h, focusable = true).apply {
-            x = (capturer.width - w) / 2; y = (capturer.height - h) / 4
-        })
-        correctView = v
+        correctView = null
         syncLivePause()
     }
 
-    private fun saveCorrections(fixes: List<Fix>, terms: List<Pair<String, String?>>, game: String?) {
-        if (fixes.isEmpty() && terms.isEmpty()) return
-        val id = game ?: gameId()
-        val p = profile(id)
-        repo.save(p.copy(overrides = p.overrides + fixes.associate { normalizeText(it.source) to it.corrected }))
-        if (terms.isNotEmpty()) repo.addTerms(id, terms)
-        val model = engine.activeModelId.ifEmpty { AppEngine.MODEL_ID }  // the engine that translated (e.g. gemini:…)
-        for (f in fixes) repo.logCorrection(id, model, f.source, f.machine, f.corrected)
+    private fun correctParams(): WindowManager.LayoutParams {
+        val w = (capturer.width * 0.9f).toInt()
+        val h = (capturer.height * 0.8f).toInt()
+        return overlays.params(w, h, focusable = true).apply { x = (capturer.width - w) / 2; y = (capturer.height - h) / 4 }
+    }
+
+    /** [view] goes only when all of it is saved. */
+    private fun saveCorrections(view: CorrectView, fixes: List<Fix>, terms: List<Pair<String, String?>>, game: String) {
+        if (fixes.isEmpty() && terms.isEmpty()) return closeCorrect()
+        val model = engine.activeModelId  // the engine that translated (e.g. gemini:…)
+        view.saving(true)
+        scope.launch {
+            val saved = fixes.map {
+                screens.saveCorrection(game, HistoryEntry(0.0, game, it.source, it.machine, model), it.corrected, emptyList())
+            } + screens.saveCorrection(game, HistoryEntry(0.0, game, "", ""), "", terms)
+            view.saving(false)
+            if (saved.any { !it.all }) return@launch toast(if (screens.restoring) RESTORING else NOT_SAVED)
+            if (correctView === view) closeCorrect()
+            showCard(null, "Đã lưu ${fixes.size} câu sửa" + if (terms.isEmpty()) "." else " và ${terms.size} thuật ngữ.")
+        }
+    }
+
+    /** See CaptureService.corrected. The engine and Live only take what is for the game they are at. */
+    internal fun corrected(game: String, source: String, text: String, terms: List<Pair<String, String?>>) {
+        if (text.isEmpty() && terms.isEmpty()) return
+        val fixed = if (text.isEmpty()) emptyMap() else mapOf(source to text)
         engine.submit(EngineJob<Bitmap>(nextId++, fullScreen = false, image = null,
-            control = EngineControl.Correct(fixes.map { it.source to it.corrected }, terms, id)))
-        fixes.forEach { live.applyCorrection(it.source, it.corrected) }
-        val fixed = fixes.associate { it.source to it.corrected }
-        history.edited(id, fixed)
-        lastSegments = lastSegments.map { replaceTranslation(it, fixed) }
-        showCard(null, "Đã lưu ${fixes.size} câu sửa" + if (terms.isEmpty()) "." else " và ${terms.size} thuật ngữ.")
+            control = EngineControl.Correct(fixed.toList(), terms, game)))
+        if (fixed.isEmpty()) return
+        if (liveGameId() == game) live.applyCorrection(source, text)
+        history.edited(game, fixed)  // also a result that is still on its way
+        if (lastSegmentsGame == game) lastSegments = lastSegments.map { replaceTranslation(it, fixed) }
+        CaptureService.lastCapture.value?.takeIf { it.game == game }?.let { picture ->
+            CaptureService.keepCapture(picture.copy(segments = picture.segments.map { replaceTranslation(it, fixed) }))
+        }
     }
 
     // ---- capture probe (debug) ------------------------------------------------------------------

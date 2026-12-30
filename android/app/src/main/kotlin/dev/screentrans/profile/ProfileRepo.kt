@@ -13,82 +13,41 @@ import android.widget.Toast
 import dev.screentrans.CaptureService
 import dev.screentrans.core.profile.AppKind
 import dev.screentrans.core.profile.Profile
+import dev.screentrans.core.profile.ProfileFiles
 import dev.screentrans.core.profile.ProfileLogic
 import dev.screentrans.ui.Prefs
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
-/** One JSON file per game in filesDir/profiles (same format as Windows, shared/fixtures/profiles). */
+/** The files of the games ([ProfileFiles], the same format as Windows) with what the phone knows about them. */
 class ProfileRepo(private val context: Context) {
-    private val dir = File(context.filesDir, "profiles")
+    val files = ProfileFiles(context.filesDir, { CaptureService.sendingHeld })
 
-    private fun file(id: String) = File(dir, id.map { if (it.isLetterOrDigit() || it in "._-") it else '_' }.joinToString("") + ".json")
-
-    fun get(id: String): Profile? {
-        val f = file(id)
-        if (!f.isFile) return null
-        // unreadable right now: the defaults, which translate on the phone (the file stays)
-        val text = try { f.readText() } catch (e: java.io.IOException) { return null }
-        val p = Profile.parse(text)
-        // keep it for the user, start over with defaults; while a backup is restored it may only be half written
-        if (p == null && !CaptureService.sendingHeld) f.renameTo(File(f.path + ".bad"))
-        return p
-    }
+    /** Null also when it cannot be read right now: the defaults then, which translate on the phone (the file stays). */
+    fun get(id: String): Profile? = try { files.read(id) } catch (e: IOException) { null }
 
     fun getOrDefault(id: String, name: String = ""): Profile = get(id) ?: Profile(id, name)
 
-    fun save(p: Profile) {
-        dir.mkdirs()
-        val f = file(p.id)
-        val tmp = File(f.path + ".tmp")
-        tmp.writeText(p.serialize())
-        if (!tmp.renameTo(f)) {
-            f.delete()
-            tmp.renameTo(f)
+    /** Change the saved profile of [id]; false: it could not be done, nothing changed and the user was told. */
+    fun change(id: String, how: (Profile) -> Profile): Boolean = try {
+        files.change(id, label(id), how)
+        true
+    } catch (e: IOException) {
+        context.mainExecutor.execute {
+            Toast.makeText(context, "Không lưu được thiết lập của game này. Hãy thử lại.", Toast.LENGTH_LONG).show()
         }
+        false
     }
 
-    fun all(): List<Profile> = dir.listFiles { f -> f.extension == "json" }.orEmpty()
+    fun all(): List<Profile> = File(context.filesDir, "profiles").listFiles { f -> f.extension == "json" }.orEmpty()
         .mapNotNull { f -> runCatching { Profile.parse(f.readText()) }.getOrNull() }.sortedBy { it.name.ifEmpty { it.id } }
 
     /** Phase 3-4a regions / Live mode from SharedPreferences become the default profile, once. */
     fun migrateOnce(prefs: Prefs) {
         if (prefs.profilesMigrated) return
-        if (get(Profile.DEFAULT_ID) == null) save(ProfileLogic.migratePrefs(prefs.regions, prefs.liveScope))
-        prefs.profilesMigrated = true
-    }
-
-    /** The user's own glossary terms for a game (filesDir/glossary/<id>.json, Windows format). */
-    fun userGlossary(id: String) = File(File(context.filesDir, "glossary"), "$id.json")
-
-    fun addTerms(id: String, terms: List<Pair<String, String?>>) {
-        val f = userGlossary(id)
-        val root = runCatching { JSONObject(f.readText()) }.getOrElse { JSONObject().put("entries", JSONArray()) }
-        val entries = root.optJSONArray("entries") ?: JSONArray().also { root.put("entries", it) }
-        for ((src, target) in terms) {
-            entries.put(JSONObject().apply {
-                put("source", src)
-                put("type", if (target.isNullOrBlank()) "keep" else "map")
-                if (!target.isNullOrBlank()) put("target", target)
-                put("case_sensitive", true)
-            })
-        }
-        f.parentFile?.mkdirs()
-        f.writeText(root.toString(1))
-    }
-
-    /** Cài đặt → Thuật ngữ: the game's terms replaced by [rows] (already cleaned), written atomically. */
-    fun saveTerms(id: String, rows: List<screentrans.text.TermEdit.Row>) {
-        val f = userGlossary(id)
-        f.parentFile?.mkdirs()
-        val tmp = File(f.path + ".tmp")
-        tmp.writeText(screentrans.text.TermEdit.dump(rows))
-        if (!tmp.renameTo(f)) {
-            f.delete()
-            tmp.renameTo(f)
-        }
+        if (get(Profile.DEFAULT_ID) != null || files.hasProfile(Profile.DEFAULT_ID) ||
+            change(Profile.DEFAULT_ID) { ProfileLogic.migratePrefs(prefs.regions, prefs.liveScope) }) prefs.profilesMigrated = true
     }
 
     /** corrections.jsonl (training data for Phase 6), same fields as Windows; only while "Ghi dữ liệu dịch" is on. */

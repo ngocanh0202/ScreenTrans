@@ -15,6 +15,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
+import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -33,7 +34,7 @@ private val NAV_ICONS = mapOf(
     "settings" to R.drawable.ic_outline_settings,
 )
 private const val ICON_GAP_DP = 4
-private const val TOUCH_DP = 48        // the least height of what can be tapped
+internal const val TOUCH_DP = 48        // the least height of what can be tapped
 private const val NAV_DP = 56
 private const val EMPTY_TEXT_DP = 440  // a line of help stays short enough to read
 
@@ -71,6 +72,11 @@ private fun LinearLayout.addLine() {
 /** A layout that is tapped as a whole: a screen reader calls it a button. */
 internal fun View.tapsAsButton(action: () -> Unit) {
     background = rowBackground()
+    actsAsButton(action)
+}
+
+/** The same with the view's own look. */
+internal fun View.actsAsButton(action: () -> Unit) {
     setOnClickListener { action() }
     accessibilityDelegate = object : View.AccessibilityDelegate() {
         override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
@@ -203,6 +209,19 @@ class Stepper(context: Context, name: String, onStep: (up: Boolean) -> Unit) : L
         background = rowBackground()
         setOnClickListener { action() }
     }
+}
+
+/** A box to type in, for [field]. */
+internal fun Context.textBox(hint: String): EditText = EditText(this).apply {
+    this.hint = hint
+    textSize = 14f
+    minHeight = dp(TOUCH_DP)
+    setTextColor(ScreenTheme.text)
+    setHintTextColor(ScreenTheme.muted)
+    background = ScreenTheme.box(context, ScreenTheme.elevated, ScreenTheme.border)
+    val side = space("m")
+    val gap = space("s")
+    setPadding(side, gap, side, gap)
 }
 
 /** A form row: the label, the control on a full row under it, then its [notes] (a warning, "Đang dùng: …"). */

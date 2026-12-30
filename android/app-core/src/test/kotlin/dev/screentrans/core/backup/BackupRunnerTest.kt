@@ -93,6 +93,20 @@ class BackupRunnerTest {
 
     private fun profile() = File(files, "profiles/a.json").apply { parentFile.mkdirs(); writeText("{}") }
 
+    @Test
+    fun `it says when a restore runs, from its start to its end`() = runTest {
+        profile()
+        val r = runner()
+        val doc = Document()
+        r.backup(doc)
+        assertFalse(r.state.value.restoring)
+        advanceUntilIdle()
+        r.restore(doc)
+        assertTrue(r.state.value.restoring)
+        advanceUntilIdle()
+        assertFalse(r.state.value.restoring)
+    }
+
     private fun assertPrivate() = messages.forEach { assertFalse("private" in it || "content:" in it || "Old." in it, it) }
 
     @Test

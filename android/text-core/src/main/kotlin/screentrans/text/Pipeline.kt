@@ -127,7 +127,7 @@ fun sentenceSegments(segments: List<Segment>): List<Segment> =
 
 /** A shown segment after the user corrected some of its sentences. */
 fun replaceTranslation(seg: Segment, fixed: Map<String, String>): Segment {
-    if (seg.kind != Kind.TEXT) return seg
+    if (seg.kind != Kind.TEXT || seg.passage != null) return seg
     if (seg.sentences.isEmpty()) return fixed[seg.source]?.let { seg.copy(translation = it) } ?: seg  // one sentence
     if (seg.sentences.none { it.first in fixed }) return seg
     val sentences = seg.sentences.map { (source, text) -> source to (fixed[source] ?: text) }

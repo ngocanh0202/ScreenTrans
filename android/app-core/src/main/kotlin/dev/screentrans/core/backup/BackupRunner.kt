@@ -44,8 +44,11 @@ class BackupRunner(
     /** True before a restore replaces the first file, false once it is over, however it ended; called in [scope]. */
     private val replacing: (Boolean) -> Unit = {},
 ) {
-    /** [message]: what is going on, or how the last operation of this process ended. */
-    data class State(val running: Boolean = false, val message: String? = null)
+    /**
+     * [message]: what is going on, or how the last operation of this process ended. [restoring]: what the user changes now
+     * would be lost, or belong to nothing in the restored files.
+     */
+    data class State(val running: Boolean = false, val message: String? = null, val restoring: Boolean = false)
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
@@ -88,7 +91,7 @@ class BackupRunner(
 
     /** False when another operation still runs. */
     fun restore(document: BackupDocument): Boolean {
-        if (!begin("Đang khôi phục…")) {
+        if (!begin("Đang khôi phục…", restoring = true)) {
             scope.launch { release(document) }
             return false
         }
@@ -129,9 +132,9 @@ class BackupRunner(
         scope.launch { tempInUse.withLock { withContext(io) { temp.delete() } } }
     }
 
-    private fun begin(message: String): Boolean {
+    private fun begin(message: String, restoring: Boolean = false): Boolean {
         val now = _state.value
-        return !now.running && _state.compareAndSet(now, State(true, message))
+        return !now.running && _state.compareAndSet(now, State(true, message, restoring))
     }
 
     private fun run(document: BackupDocument, work: suspend () -> String) {

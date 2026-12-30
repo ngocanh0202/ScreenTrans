@@ -23,6 +23,16 @@ class WordSelection {
         }
     }
 
+    /** The selected words of [sentence]; null: none. */
+    val words: IntRange? get() = if (sentence < 0) null else from..to
+
+    /** Select [words] of sentence [s] as before the screen was made again. */
+    fun select(s: Int, words: IntRange) {
+        clear()
+        tap(s, words.first)
+        if (words.last != words.first) tap(s, words.last)
+    }
+
     fun clear() {
         sentence = -1; anchor = -1; from = -1; to = -1
     }

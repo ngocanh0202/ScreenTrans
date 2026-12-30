@@ -8,6 +8,10 @@ import android.view.View
 import android.widget.PopupMenu
 import android.widget.Toast
 import dev.screentrans.core.Layout
+import dev.screentrans.core.history.CorrectionDraft
+import dev.screentrans.core.history.CorrectionSaver
+import dev.screentrans.core.history.HistoryEntry
+import dev.screentrans.core.history.Saved
 import dev.screentrans.core.llm.LlmSettings
 import dev.screentrans.core.llm.NAMES
 import dev.screentrans.core.llm.UsageStore
@@ -54,11 +58,13 @@ import dev.screentrans.ui.choiceText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import screentrans.text.TermEdit
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Collections
@@ -69,6 +75,7 @@ import java.util.WeakHashMap
 enum class SettingsChange { STYLE, GAME, OCR, SCOPE, SUBTITLES }
 
 private const val BACKUP_BUSY = "Lần sao lưu hoặc khôi phục trước chưa xong. Hãy đợi rồi thử lại."
+private const val TERMS_UNREAD = "Chưa đọc được file thuật ngữ của game này. Hãy mở lại trang."
 private const val HF_TOKEN = "hf"  // KeyVault name of the private model list's read-only Hugging Face token
 private const val PRIVATE_FAILED = "Không đọc được danh sách riêng tư (token sai / hết hạn / mất mạng)."
 
@@ -202,7 +209,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         val p = profile()
         val newScope = if (screen) "screen" else "region"
         if (p.scope == newScope) return
-        repo.save(p.copy(scope = newScope))
+        repo.change(p.id) { it.copy(scope = newScope) }
         host.changed(SettingsChange.SCOPE)
     }
 
@@ -243,7 +250,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     fun setOcr(mode: String, engine: String) {
         val p = profile()
         if (p.ocrFor(mode) == engine) return
-        repo.save(p.withChoice(mode, ocr = engine))
+        repo.change(p.id) { it.withChoice(mode, ocr = engine) }
         CaptureService.forgetUsed(mode)
         host.changed(SettingsChange.GAME)  // the engine reads with the game's choice (no reload)
     }
@@ -317,8 +324,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
                 else showModels(game, "Tải ${if (provider == "local") model else providerName(provider)} về rồi chọn lại để dùng.")
             is TranslatorChoice.Use -> {
                 CaptureService.stopSending(game)  // before anything else: not one more request the old way
-                repo.save(p.withTranslator(choice.provider, choice.model))
-                prefs.lastTranslator = choice.last
+                if (repo.change(game) { it.withTranslator(choice.provider, choice.model) }) prefs.lastTranslator = choice.last
                 translatorChanged()
                 renderModels(null)
             }
@@ -332,7 +338,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     }
 
     fun setReadable(readable: Boolean) {
-        repo.save(profile().copy(style = if (readable) "classic" else "match"))
+        repo.change(host.gameId()) { it.copy(style = if (readable) "classic" else "match") }
         host.changed(SettingsChange.STYLE)
     }
 
@@ -686,7 +692,8 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             prefs.llmModels = dev.screentrans.core.ui.LlmPrefsLogic.models(prefs.llmModels, e.engine, e.model)
             if (e.engine == "kaggle") prefs.kaggleUrl = e.kaggleUrl
             prefs.dailyLimit = e.dailyLimit
-            repo.save(profile(p.id).copy(llmNotes = e.notes))  // the game the panel showed; its translator stays
+            // the game the panel showed; notes the user did not touch may be defaults, shown while the file could not be read
+            if (e.notes != p.llmNotes) repo.change(p.id) { it.copy(llmNotes = e.notes) }
             translatorChanged()
             host.dismiss()
         }, onClose = host::dismiss), focusable = true, page = "keys")
@@ -697,20 +704,67 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
 
     fun termsPanel(onSaved: () -> Unit, onClose: () -> Unit): TermsPanel {
         val id = host.gameId()
-        val file = repo.userGlossary(id)
-        var rows = emptyList<TermEdit.Row>()
-        if (file.isFile) {
-            val parsed = runCatching { TermEdit.parse(file.readText()) }.getOrNull()
-            if (parsed == null) {  // keep the broken file for the user, start a new one
-                file.renameTo(File(file.path + ".bad"))
-                Toast.makeText(context, "File thuật ngữ hỏng, đã đổi tên thành ${file.name}.bad.", Toast.LENGTH_LONG).show()
-            } else rows = parsed
+        fun tell(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+        val rows = try {
+            repo.files.terms(id) { kept -> tell("File thuật ngữ hỏng, đã đổi tên thành ${kept.name}.") }
+        } catch (e: IOException) {
+            null
         }
-        return TermsPanel(context, repo.label(id), rows, onSave = { edited ->
-            repo.saveTerms(id, edited)
-            host.changed(SettingsChange.GAME)  // reload the game's glossaries in the engine
-            onSaved()
+        if (rows == null) tell(TERMS_UNREAD)
+        return TermsPanel(context, repo.label(id), rows.orEmpty(), onSave = { edited ->
+            if (rows == null) tell(TERMS_UNREAD)  // what the page shows are not the user's terms
+            else try {
+                repo.files.saveTerms(id, edited)
+                host.changed(SettingsChange.GAME)  // reload the game's glossaries in the engine
+                onSaved()
+            } catch (e: IOException) {
+                tell("Không lưu được thuật ngữ. Hãy thử lại.")
+            }
         }, onClose = onClose)
+    }
+
+    // ---- corrections (the history page, and "Sửa bản dịch" over the game) -------------------------------------------
+    private val saver = CorrectionSaver(repo.files) { AppHistory.store(context) }
+
+    /** A restore replaces the user's files: nothing can be corrected until it is over. */
+    val restoring: Boolean get() = AppBackup.runner(context).state.value.restoring
+
+    /**
+     * Saves [text] as the translation of [entry], and [terms], for [game], whichever game is current now; a running session
+     * takes them over. It is not given up halfway when this screen closes.
+     */
+    suspend fun saveCorrection(game: String, entry: HistoryEntry, text: String, terms: List<Pair<String, String?>>): Saved =
+        withContext(NonCancellable) {
+            if (restoring) return@withContext Saved(text = false, terms = false)
+            val corrected = CorrectionDraft(entry).correction(text)
+            val saved = withContext(AppHistory.dispatcher) {  // a restore runs there too, never at the same time
+                saver.save(game, repo.label(game), entry, text, terms).also {
+                    if (it.text && corrected.isNotEmpty()) try {
+                        repo.logCorrection(game, entry.engine.ifEmpty { AppEngine.MODEL_ID }, entry.source, entry.translation, corrected)
+                    } catch (e: IOException) {
+                        // only training data; the correction itself is saved
+                    }
+                }
+            }
+            CaptureService.corrected(game, entry.source, if (saved.text) corrected else "", if (saved.terms) terms else emptyList())
+            saved
+        }
+
+    /** Common English words (names are not among them) and the terms [game] has: neither is suggested as a term. */
+    suspend fun termHints(game: String): Pair<Set<String>, Set<String>> = withContext(Dispatchers.IO) {
+        commonWords to try {
+            TermEdit.parse(repo.files.glossary(game).readText()).orEmpty().map { it.source }.toSet()
+        } catch (e: IOException) {
+            emptySet()
+        }
+    }
+
+    private val commonWords: Set<String> by lazy {
+        try {
+            context.assets.open("glossary/common_words_en.txt").bufferedReader().useLines { lines -> lines.map { it.trim().lowercase() }.toSet() }
+        } catch (e: IOException) {
+            emptySet()
+        }
     }
 
     // ---- models ---------------------------------------------------------------------------------

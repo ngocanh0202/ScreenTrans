@@ -248,6 +248,8 @@ class PipelineTest {
         assertEquals(listOf("Hello there." to "Xin chào.", "Go north." to "Đi về phía bắc."), fixed.sentences)
         assertEquals(shown, replaceTranslation(shown, mapOf("Other." to "Khác.")))
         val live = Segment(Kind.TEXT, "Hi.", "Chào.", 0f, 0f, 10f, 10f)
+        val subtitle = live.copy(passage = "Hi." to "Chào.")
+        assertEquals(subtitle, replaceTranslation(subtitle, mapOf("Hi." to "Chào cậu.")))  // drawn before any correction
         assertEquals("Chào cậu.", replaceTranslation(live, mapOf("Hi." to "Chào cậu.")).translation)
     }
 }

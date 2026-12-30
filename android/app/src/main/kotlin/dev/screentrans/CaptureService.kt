@@ -220,6 +220,14 @@ class CaptureService : Service() {
         /** The game Live runs for, whatever it is; null while it does not run. */
         internal fun liveGameId(): String? = current?.controller?.liveGameId()
 
+        /**
+         * A translation of [game] was corrected to [text] ("": not) and [terms] were added to its glossary, all saved
+         * already: the running session goes on with them (main thread).
+         */
+        internal fun corrected(game: String, source: String, text: String, terms: List<Pair<String, String?>>) {
+            current?.controller?.corrected(game, source, text, terms)
+        }
+
         /** [game]: the one the home page shows; the action is for that one. */
         internal fun runDashboard(action: DashboardAction, game: String) {
             val service = current ?: return

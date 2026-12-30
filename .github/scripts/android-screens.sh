@@ -123,14 +123,66 @@ long_name() {  # $1: prefix of the names, $2: what stands before the name in the
 }
 long_name phone
 
+# types into the box with the hint or the text $1 (ASCII only: a limit of "input text")
+type_in() { tap "$1" "$3" && adb shell input text "$2" && sleep 2; }
+hide_keyboard() {  # Back closes only the keyboard while it is open
+  adb shell dumpsys input_method | grep -q "mInputShown=true" && back
+}
+# scroll until $1 is on the screen: with large text or in landscape the list begins under the fields
+reach() {
+  local i; for i in 1 2 3 4; do [ -n "$(spot "$1")" ] && return; down || return; done
+}
+open_history() {  # of the game with sentences: long_name has made another one the current game
+  start; tap "Lịch sử" "$1" && tap "Game. Đang chọn" "$1" && tap "com.example.lantern" "$1"
+}
+open_sentence() { open_history "$2"; reach "$1"; tap "$1" "$2"; }
+
+# the history: the list, the search with and without a result, one sentence, a subtitle, the question, a rotation
+tour_history() {  # $1: prefix of the names
+  start; tap "Lịch sử" "$1-history" && shot "$1-history-other-game"
+  adb shell am force-stop "$APP"
+  open_history "$1-history"; shot "$1-history-list"
+  if type_in "Tìm trong câu gốc" ferry "$1-history"; then
+    hide_keyboard; shot "$1-history-found"
+    [ -z "$(spot "Cây cầu sập rồi.")" ] || echo "$1-history-found: not searched" >> "$OUT/missing.txt"
+    if tap ferry "$1-history"; then
+      adb shell input text zzz; sleep 2; hide_keyboard; shot "$1-history-nothing"
+      reach "Không tìm thấy câu nào"; see "Không tìm thấy câu nào" "$1-history-nothing"
+    fi
+  fi
+  adb shell am force-stop "$APP"
+  open_sentence "Cây cầu sập rồi." "$1-edit"; shot "$1-edit"; see "Sửa bản dịch" "$1-edit"; lower "$1-edit"
+  adb shell am force-stop "$APP"
+  if open_sentence "Con đò ngủ" "$1-subtitle"; then shot "$1-subtitle"; see "Phụ đề dịch sẵn, chỉ đọc." "$1-subtitle"; fi
+  adb shell am force-stop "$APP"
+}
+tour_history phone
+# Back with unsaved text asks; staying keeps the text
+open_sentence "Cây cầu sập rồi." unsaved
+if type_in "Cây cầu sập rồi." "+typed" unsaved; then
+  shot unsaved-keyboard; hide_keyboard; back; shot unsaved-question
+  see "Có thay đổi chưa lưu" unsaved-question
+  tap "Ở lại" unsaved; shot unsaved-stays; see "Lưu bản sửa" unsaved-stays
+  # the same text after a rotation, and the question again
+  adb shell settings put system accelerometer_rotation 0
+  adb shell settings put system user_rotation 1; sleep 3; shot unsaved-turned
+  adb shell settings put system user_rotation 0; sleep 3; shot unsaved-turned-back
+  see "Lưu bản sửa" unsaved-turned-back
+  hide_keyboard; back; see "Có thay đổi chưa lưu" unsaved-turned-back
+  tap "Bỏ thay đổi" unsaved; shot unsaved-dropped; see "Tìm câu" unsaved-dropped
+fi
+adb shell am force-stop "$APP"
+
 adb shell settings put system font_scale 2.0
 long_name large-text "✓ "
 tour large-text
+tour_history large-text
 adb shell settings put system font_scale 1.0
 
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 1; sleep 2
 tour landscape
+tour_history landscape
 # a tab and its child page survive a rotation
 adb shell settings put system user_rotation 0; sleep 1
 start; tap "Cài đặt" rotation; tap "Khóa API" rotation; shot rotation-before

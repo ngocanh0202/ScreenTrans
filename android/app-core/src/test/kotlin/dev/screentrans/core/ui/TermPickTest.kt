@@ -29,6 +29,18 @@ class TermPickTest {
     }
 
     @Test
+    fun `the selected words can be selected again`() {
+        val sel = WordSelection()
+        assertEquals(null, sel.words)
+        sel.tap(0, 5)
+        assertEquals(5..5, sel.words)
+        sel.tap(0, 4)
+        assertEquals(4..5, sel.words)
+        val again = WordSelection().apply { select(0, sel.words!!) }
+        assertEquals("Madam Constantine", again.text(sentences))
+    }
+
+    @Test
     fun `a tap in another sentence starts a new selection there`() {
         val sel = WordSelection()
         sel.tap(0, 4)
