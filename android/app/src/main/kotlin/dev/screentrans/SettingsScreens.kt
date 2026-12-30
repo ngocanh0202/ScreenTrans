@@ -3,7 +3,6 @@ package dev.screentrans
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.os.SystemClock
 import android.view.View
 import android.widget.PopupMenu
 import android.widget.Toast
@@ -144,10 +143,6 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private var modelsGame = ""       // the game the Model page was opened for
         get() = field.ifEmpty { host.gameId() }
     @Volatile private var manifest: List<ManifestModel>? = null
-    private var modelBusy: String? = null
-    // replaced, never changed: [read] looks at them on another thread
-    @Volatile private var downloading: Map<String, Int> = emptyMap()  // "local/<id>" → percent (TranslatorCatalog keys)
-    @Volatile private var failedDownloads: Set<String> = emptySet()
     private var privateIds: Set<String> = emptySet()
     private val subtitleStore by lazy { SubtitleStore(File(context.filesDir, "subtitles")) }
     private var subtitlesPanel: SubtitlesPanel? = null
@@ -156,7 +151,21 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private var subtitleListings: List<SubtitleListing>? = null  // null: being read
     private var subtitleMessage: String? = null
     private var subtitleListError: String? = null  // apart: it must not replace the result of an import
-    private var subtitleBusy = false
+
+    init {  // wherever a download was started, also before this screen was turned
+        scope.launch {
+            AppDownloads.models.state.collect {
+                renderModels(null)
+                host.refresh()
+            }
+        }
+        scope.launch {
+            AppDownloads.subtitles.state.collect {
+                renderSubtitles()
+                host.refresh()
+            }
+        }
+    }
 
     /** The settings page "Cài đặt" of the app's own screen: each group with what is set there. */
     fun groupList(): View = GroupList(context, ::open)
@@ -261,7 +270,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
                 translator = picker.status, translatorLabel = picker.currentLabel, readable = values.readable, textScale = values.textScale,
                 ocr = ocr.getValue(Profile.ONE_SHOT).first to ocr.getValue(Profile.LIVE).first,
                 keys = NAMES.filterKeys { it in setup.keys }.values.toList(), models = setup.installed.size,
-                downloading = downloading.values.firstOrNull(),
+                downloading = AppDownloads.models.state.value.let { if (it.running) it.percent else null },
                 subtitles = subtitleStore.index(game)?.file?.let { SubtitleStore.summary(it) },
                 saveHistory = prefs.saveHistory, savePairs = prefs.savePairs, version = build.version,
                 newVersion = UpdateCenter.flow.info?.version, updatePhase = UpdateCenter.flow.phase, updatePercent = UpdateCenter.flow.percent,
@@ -386,9 +395,13 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     }
 
     /** Every translator of the phone with its status; "Đang dùng" at the one of [p]. */
-    private fun catalog(setup: TranslatorSetup, p: Profile): List<CatalogItem> = TranslatorCatalog.build(modelRows(p), emptyList(),
-        NAMES.map { (id, name) -> OnlineProvider(id, name, id in setup.keys, needsUrl = id == "kaggle", hasUrl = setup.hasUrl) },
-        downloading, failedDownloads, setup.named(p.translator()))
+    private fun catalog(setup: TranslatorSetup, p: Profile): List<CatalogItem> {
+        val download = AppDownloads.models.state.value
+        return TranslatorCatalog.build(modelRows(p), emptyList(),
+            NAMES.map { (id, name) -> OnlineProvider(id, name, id in setup.keys, needsUrl = id == "kaggle", hasUrl = setup.hasUrl) },
+            if (download.running) mapOf("local/${download.of}" to download.percent) else emptyMap(),
+            download.failed.map { "local/$it" }.toSet(), setup.named(p.translator()))
+    }
 
     private fun pickerState(p: Profile = profile(), setup: TranslatorSetup = setup()): PickerState {
         return setup.picker(p.id, catalog(setup, p), p.translator(), CaptureService.inUse.value.translator)
@@ -672,7 +685,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         val p = profile()
         subtitlesGame = p.id
         subtitleMessage = null
-        subtitleBusy = false
+        AppDownloads.subtitles.run { if (state.value.shown) forget() }
         val panel = SubtitlesPanel(context, repo.nameOf(p), onImport = ::importSubtitles,
             onRemove = ::removeSubtitles, onRefresh = ::loadSubtitleList, onDownload = ::downloadSubtitles, onClose = onClose)
         subtitlesPanel = panel
@@ -681,8 +694,27 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     }
 
     private fun renderSubtitles() {
+        val panel = subtitlesPanel ?: return
         val current = subtitleStore.index(subtitlesGame)?.file?.let { SubtitleStore.summary(it) }
-        subtitlesPanel?.render(current, subtitleListings, subtitleMessage, subtitleListError, subtitleBusy)
+        val download = AppDownloads.subtitles.state.value
+        val message = when {
+            download.message.isEmpty() -> subtitleMessage
+            download.of == subtitlesGame -> download.message
+            download.running -> "Đang gắn phụ đề cho game khác. Hãy đợi rồi thử lại."
+            else -> subtitleMessage
+        }
+        panel.render(current, subtitleListings, message, subtitleListError, busy = download.running)
+        if (download.of == subtitlesGame && panel.inSight()) AppDownloads.subtitles.shown()
+    }
+
+    /** Not while another app is in front: the page may be made again before the user is back. */
+    private fun View.inSight() = isShown && windowVisibility == View.VISIBLE
+
+    /** What a button of the page did takes the place of the result of the last download. */
+    private fun saySubtitles(message: String) {
+        AppDownloads.subtitles.forget()
+        subtitleMessage = message
+        renderSubtitles()
     }
 
     private fun loadSubtitleList() {
@@ -697,38 +729,32 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         }
     }
 
-    private fun attachSubtitles(f: SubtitleFile, how: String) {
-        subtitleStore.save(subtitlesGame, f)
-        subtitleMessage = "Đã gắn phụ đề $how: ${SubtitleStore.summary(f)}."
-        host.changed(SettingsChange.SUBTITLES)
-        renderSubtitles()
-    }
-
-    private fun downloadSubtitles(listing: SubtitleListing) {
-        subtitleBusy = true
-        subtitleMessage = "Đang tải ${listing.title}…"
-        renderSubtitles()
-        scope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { SubtitleHub.download(listing, SubtitleHub.DEFAULT_REPO) } }
-            subtitleBusy = false
-            result.fold(onSuccess = { attachSubtitles(it, "từ Hugging Face") },
-                onFailure = { subtitleMessage = it.message; renderSubtitles() })
+    /** The game gets what [read] gives, also when this screen is turned or closed meanwhile. */
+    private fun attachSubtitles(doing: String, how: String, read: () -> SubtitleFile) {
+        val game = subtitlesGame
+        val store = subtitleStore
+        AppDownloads.subtitles.start(game, doing, failed = { it }) {
+            val f = read()
+            store.save(game, f)
+            CaptureService.settingsChanged(SettingsChange.SUBTITLES)
+            "Đã gắn phụ đề $how: ${SubtitleStore.summary(f)}."
         }
     }
 
+    private fun downloadSubtitles(listing: SubtitleListing) =
+        attachSubtitles("Đang tải ${listing.title}", "từ Hugging Face") { SubtitleHub.download(listing, SubtitleHub.DEFAULT_REPO) }
+
     private fun removeSubtitles() {
         subtitleStore.remove(subtitlesGame)
-        subtitleMessage = "Đã bỏ phụ đề của game này."
         host.changed(SettingsChange.SUBTITLES)
-        renderSubtitles()
+        saySubtitles("Đã bỏ phụ đề của game này.")
     }
 
     // SAF needs an Activity: from the floating panel we point the user to the app's start screen.
     private fun importSubtitles() {
         val activity = context as? Activity
         if (activity == null) {
-            subtitleMessage = "Mở app ScreenTrans từ màn hình chính để nhập file phụ đề."
-            renderSubtitles()
+            saySubtitles("Mở app ScreenTrans từ màn hình chính để nhập file phụ đề.")
             return
         }
         activity.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -739,24 +765,14 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     }
 
     private fun onSubtitleFile(uri: android.net.Uri?) {
-        if (uri == null) {
-            subtitleMessage = "Đã hủy."
-            renderSubtitles()
-            return
-        }
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val text = try {
-                        context.contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
-                    } catch (e: Exception) {
-                        throw SubtitleError("File phụ đề không đọc được.")
-                    }
-                    SubtitleFile.parse(text)
-                }
-            }
-            result.fold(onSuccess = { attachSubtitles(it, "từ file") },
-                onFailure = { subtitleMessage = it.message; renderSubtitles() })
+        if (uri == null) return saySubtitles("Đã hủy.")
+        val resolver = context.applicationContext.contentResolver
+        attachSubtitles("Đang đọc file", "từ file") {
+            SubtitleFile.parse(try {
+                resolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
+            } catch (e: Exception) {
+                throw SubtitleError("File phụ đề không đọc được.")
+            })
         }
     }
 
@@ -916,13 +932,16 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private var modelsMessage = ""
     private var modelsHint = ""  // why the page opened: a model was chosen that is not here yet
 
-    /** [message]: the note under the title (null keeps the last one). */
+    /** [message]: the note under the title (null keeps the last one); that of a download comes before it. */
     private fun renderModels(message: String?) {
         if (message != null) modelsMessage = message
         modelsPanel?.let { panel ->
             val p = profile(modelsGame)
-            panel.render(catalog(setup(), p), modelRows(p).associateBy { it.id }, modelBusy,
-                listOf(modelsHint, modelsMessage).filter { it.isNotEmpty() }.joinToString("\n"))
+            val download = AppDownloads.models.state.value
+            if (!download.running && download.message.isNotEmpty() && download.of !in download.failed) modelsHint = ""
+            panel.render(catalog(setup(), p), modelRows(p).associateBy { it.id }, download.of.takeIf { download.running },
+                listOf(modelsHint, download.message.ifEmpty { modelsMessage }).filter { it.isNotEmpty() }.joinToString("\n"))
+            if (panel.inSight()) AppDownloads.models.shown()
         }
         renderTranslator()
     }
@@ -933,24 +952,25 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private fun modelsPage(game: String = host.gameId(), hint: String = ""): View {
         modelsGame = game
         modelsHint = hint
+        AppDownloads.models.run { if (state.value.shown) forget() }
         val panel = ModelsPanel(context, name(game),
             onDownload = ::downloadModel,
             onUse = { item -> chooseTranslator(game, item.provider, item.model) },
             onDelete = ::deleteModel,
             onConfigure = ::showKeys,
-            onReadAgain = ::loadModelLists,
+            onReadAgain = ::readListsAgain,
             repo = prefs.privateModelsRepo,
             onSaveToken = { repo, token ->
                 (token.isEmpty() || keyVault.set(HF_TOKEN, token)).also {
                     if (it) {
                         if (repo.isNotBlank()) prefs.privateModelsRepo = repo
-                        loadModelLists()
+                        readListsAgain()
                     }
                 }
             },
             onDeleteToken = { done ->
                 deleteSecret(HF_TOKEN) {
-                    loadModelLists()
+                    readListsAgain()
                     done(it)
                 }
             },
@@ -966,7 +986,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         scope.launch {
             val users = withContext(Dispatchers.IO) { repo.all().filter { it.translator() == ("local" to r.id) }.map { repo.nameOf(it) } }
             askFirst(panel, Questions.deleteModel(r.label, users, isDefault = r.active, listed = manifest?.any { it.id == r.id } == true)) {
-                if (modelBusy == null) deleteNow(r)
+                if (!AppDownloads.models.state.value.running) deleteNow(r)
             }
         }
     }
@@ -975,6 +995,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         if (r.active) prefs.modelId = AppEngine.MODEL_ID
         val gone = modelStore.delete(r.id)
         host.changed(if (r.active) SettingsChange.OCR else SettingsChange.GAME)  // the engine holds the default one: load it anew
+        AppDownloads.models.forget()
         renderModels(if (gone) "Đã xóa ${r.label}." else "Chưa xóa hết ${r.label}: máy không xóa được file. Hãy thử lại.")
         host.refresh()
     }
@@ -982,6 +1003,12 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     /** The home page reads the published list too (its menu shows models not downloaded yet). */
     fun prefetchModels() {
         if (manifest == null) loadModelLists()
+    }
+
+    /** Asked for: what comes of it is shown, not the result of the last download any more. */
+    private fun readListsAgain() {
+        AppDownloads.models.forget()
+        loadModelLists()
     }
 
     private var readingLists = false
@@ -1012,46 +1039,12 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
 
     private fun downloadModel(r: ModelRow) {
         val m = manifest?.firstOrNull { it.id == r.id } ?: return
-        if (modelBusy != null) return
-        val key = "local/${r.id}"
-        modelBusy = r.id
-        downloading = downloading + (key to 0)
-        failedDownloads = failedDownloads - key
-        renderModels("Đang tải ${r.label}…")
-        host.refresh()
-        scope.launch {
-            var shownAt = 0L
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val token = if (r.id in privateIds) keyVault.key(HF_TOKEN) else null  // public: never the token
-                    modelStore.download(m, token) { done, total ->
-                        val now = SystemClock.uptimeMillis()
-                        if (now - shownAt > 300) {
-                            shownAt = now
-                            val percent = (done * 100 / maxOf(total, 1L)).toInt()
-                            scope.launch {
-                                if (modelBusy == r.id) downloading = downloading + (key to percent)
-                                renderModels("Đang tải ${r.label}: $percent%")
-                                host.refresh()
-                            }
-                        }
-                    }
-                }
-            }
-            modelBusy = null
-            downloading = downloading - key
-            result.fold(
-                onSuccess = {
-                    host.changed(SettingsChange.GAME)  // a game that chose it uses it now
-                    modelsHint = ""
-                    renderModels("Đã tải ${r.label}.")
-                },
-                onFailure = {
-                    failedDownloads = failedDownloads + key
-                    renderModels("Không tải được: ${it.message}")
-                },
-            )
-            host.refresh()
+        val vault = KeyVault(context.applicationContext).takeIf { r.id in privateIds }  // public: never the token
+        val store = modelStore
+        AppDownloads.models.start(r.id, "Đang tải ${r.label}", failed = { "Không tải được: $it" }) { progress ->
+            store.download(m, vault?.key(HF_TOKEN), progress)
+            CaptureService.settingsChanged(SettingsChange.GAME)  // a game that chose it uses it now
+            "Đã tải ${r.label}."
         }
     }
 }

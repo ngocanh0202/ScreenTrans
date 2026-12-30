@@ -9,6 +9,10 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -116,6 +120,63 @@ class ModelStoreTest {
         val m = store(dir).manifest("https://hf/manifest.json")
         assertEquals(listOf("st" to "2"), m.map { it.id to it.version })
         assertEquals("ST", m.single().label)
+    }
+
+    // ---- one model at a time --------------------------------------------------------------------------------------
+    /** As if the first request were slow: it waits for [other], at most half a second. */
+    private fun slow(dir: File, opened: MutableList<String>, begun: CountDownLatch, other: CountDownLatch) = ModelStore(dir) { url, _ ->
+        val first = synchronized(opened) { opened += url; opened.size == 1 }
+        if (first) {
+            begun.countDown()
+            other.await(500, TimeUnit.MILLISECONDS)
+        } else other.countDown()
+        files.getValue(url.removePrefix("https://x/")).inputStream()
+    }
+
+    @Test
+    fun `two downloads of one model at once end with all of its files`(@TempDir dir: File) {
+        val opened = mutableListOf<String>()
+        val (begun, other) = CountDownLatch(1) to CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        val one = pool.submit(Callable { slow(dir, opened, begun, other).download(model("1")) })
+        begun.await()
+        val two = pool.submit(Callable { slow(dir, opened, begun, other).download(model("1")) })
+        assertEquals(one.get(), two.get())
+        pool.shutdown()
+        assertEquals(files.keys.map { "https://x/$it" }, opened)  // the second one found the files of the first
+        for ((path, bytes) in files) assertEquals(bytes.toList(), File(one.get(), path).readBytes().toList())
+        assertEquals(setOf("st"), store(dir).installed().keys)
+        assertTrue(dir.walk().none { it.name.endsWith(".part") })
+    }
+
+    @Test
+    fun `a model being downloaded is not deleted, and nobody waits for it`(@TempDir dir: File) {
+        val (begun, other) = CountDownLatch(1) to CountDownLatch(1)
+        val pool = Executors.newSingleThreadExecutor()
+        val download = pool.submit(Callable { slow(dir, mutableListOf(), begun, other).download(model("1")) })
+        begun.await()
+        assertFalse(store(dir).delete("st"))
+        assertFalse(download.isDone)
+        download.get()
+        pool.shutdown()
+        assertEquals(setOf("st"), store(dir).installed().keys)
+        assertTrue(store(dir).delete("st"))
+    }
+
+    @Test
+    fun `a model with a missing file is not installed`(@TempDir dir: File) {
+        val v1 = store(dir).download(model("1"))
+        File(v1, "enc.onnx").delete()
+        assertFailsWith<IOException> { store(dir).download(model("1", badSha = true)) }
+        assertEquals(emptyMap(), store(dir).installed())
+        assertFalse(File(v1, ".complete").exists())
+        // nor one whose list has two names for one place
+        val twice = model("1").let { it.copy(files = it.files + it.files[0].copy(path = "enc.onnx.part", url = "https://x/sub/vocab.json",
+            sha256 = it.files[1].sha256, size = it.files[1].size)) }
+        assertFailsWith<IOException> { store(dir).download(twice.copy(files = twice.files.reversed())) }
+        assertEquals(emptyMap(), store(dir).installed())
+        store(dir).download(model("1"))
+        assertEquals(setOf("st"), store(dir).installed().keys)
     }
 
     // ---- names from a list, the settings or a backup become paths only inside the folder of their model ---------------

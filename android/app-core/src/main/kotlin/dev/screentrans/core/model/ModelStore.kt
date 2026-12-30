@@ -8,6 +8,8 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /** The app's model list on Hugging Face (same file as Windows; models/manifest.py publishes it). */
 const val MANIFEST_URL = "https://huggingface.co/anhbui02/screentrans-models/resolve/main/manifest.json"
@@ -116,12 +118,21 @@ class ModelStore(private val root: File, private val open: (String, String?) -> 
     /** The newest complete version of [id], or null. */
     fun dirFor(id: String): File? = installed()[id]?.maxOrNull()?.let { File(File(root, id), it) }
 
-    /** Every file of [m], verified by SHA-256; the old versions are removed afterwards. */
-    fun download(m: ManifestModel, token: String? = null, progress: (Long, Long) -> Unit = { _, _ -> }): File {
+    /**
+     * Every file of [m], verified by SHA-256; the old versions are removed afterwards. While the same model is being
+     * downloaded this waits, then only what is still missing is.
+     */
+    fun download(m: ManifestModel, token: String? = null, progress: (Long, Long) -> Unit = { _, _ -> }): File = busy(m.id).withLock {
         if (!safe(m)) throw IOException("Tên trong danh sách model không hợp lệ.")
         val dir = inside(m.id, m.version)
         for (f in m.files) inside(m.id, m.version, *f.path.split('/').toTypedArray())
-        val missing = m.files.filter { File(dir, it.path).let { f -> !f.isFile || f.length() != it.size } }
+        fun missing() = m.files.filter { File(dir, it.path).let { f -> !f.isFile || f.length() != it.size } }
+        val missing = missing()
+        val complete = File(dir, COMPLETE)
+        if (missing.isNotEmpty() && complete.exists()) {
+            if (!complete.delete()) throw IOException("cannot replace the model")
+            forget()
+        }
         val total = missing.sumOf { it.size }
         var done = 0L
         for (f in missing) {
@@ -156,17 +167,28 @@ class ModelStore(private val root: File, private val open: (String, String?) -> 
                 if (!part.renameTo(dest)) throw IOException("cannot save ${f.path}")
             }
         }
+        if (missing().isNotEmpty()) throw IOException("Danh sách model không hợp lệ.")  // two of its files have one place
         try {
-            File(dir, COMPLETE).writeText(m.version)
+            complete.writeText(m.version)
             File(root, m.id).listFiles().orEmpty().filter { it.isDirectory && it != dir }.forEach { it.deleteRecursively() }
         } finally {
             forget()
         }
-        return dir
+        dir
     }
 
-    /** False: some of it is still there, and so is the model in the list, to try again. */
+    /** False: some of it is still there, and so is the model in the list, to try again; also while it is being downloaded. */
     fun delete(id: String): Boolean {
+        val lock = busy(id)
+        if (!lock.tryLock()) return false  // the UI thread does not wait for a download
+        try {
+            return deleteFiles(id)
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    private fun deleteFiles(id: String): Boolean {
         val dir = try {
             inside(id)
         } catch (e: IOException) {
@@ -179,6 +201,9 @@ class ModelStore(private val root: File, private val open: (String, String?) -> 
             forget()
         }
     }
+
+    /** Held while the files of a model are changed. */
+    private fun busy(id: String) = synchronized(locks) { locks.getOrPut(File(root, id).path) { ReentrantLock() } }
 
     private fun forget() = synchronized(listed) { listed.remove(root.path) }
 
@@ -198,6 +223,7 @@ class ModelStore(private val root: File, private val open: (String, String?) -> 
         private fun plainName(name: String) =
             name.isNotEmpty() && name != "." && name != ".." && name.none { it in "/\\:" || it.isISOControl() }
 
+        private val locks = HashMap<String, ReentrantLock>()  // by folder, for the same reason as below
         private val listed = HashMap<String, Map<String, List<String>>>()  // by folder; every screen makes its own instance
 
         private const val HF_HOST = "huggingface.co"
