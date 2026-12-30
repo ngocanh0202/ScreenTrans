@@ -1,6 +1,9 @@
 package dev.screentrans.core.subtitles
 
+import dev.screentrans.core.gameFile
+import dev.screentrans.core.replaceFile
 import java.io.File
+import java.io.IOException
 
 /**
  * Each game's subtitles: [dir]/<game id>.json (one per game; having the file means using it). The index is built
@@ -16,7 +19,7 @@ class SubtitleStore(private val dir: File) {
             else listOf(f.title.ifEmpty { f.exe }, f.version, "${f.entries.size} đoạn").filter { it.isNotEmpty() }.joinToString(" · ")
     }
 
-    fun file(gameId: String) = File(dir, "$gameId.json")
+    fun file(gameId: String) = gameFile(dir, gameId)
 
     fun index(gameId: String): SubtitleIndex? {
         val f = file(gameId)
@@ -30,21 +33,20 @@ class SubtitleStore(private val dir: File) {
             SubtitleIndex(SubtitleFile.parse(f.readText()))
         } catch (e: SubtitleError) {
             null
-        } catch (e: java.io.IOException) {
+        } catch (e: IOException) {
             null
         }
         synchronized(cache) { cache[f.path] = Triple(modified, size, index) }
         return index
     }
 
+    /** Waits for the disk. @throws SubtitleError it could not be written; the game keeps the subtitles it had */
     fun save(gameId: String, subtitles: SubtitleFile) {
-        dir.mkdirs()
         val target = file(gameId)
-        val tmp = File(dir, "$gameId.json.tmp")
-        tmp.writeText(subtitles.toJson())
-        if (!tmp.renameTo(target)) {  // Windows-style rename onto an existing file fails: replace it
-            target.delete()
-            tmp.renameTo(target)
+        try {
+            replaceFile(target, subtitles.toJson().toByteArray())
+        } catch (e: IOException) {  // its message names the game
+            throw SubtitleError("Chưa lưu được phụ đề: bộ nhớ máy không ghi được. Phụ đề đang có của game còn nguyên.")
         }
         synchronized(cache) { cache.remove(target.path) }
     }

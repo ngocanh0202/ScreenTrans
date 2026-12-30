@@ -12,8 +12,8 @@ import java.util.zip.ZipOutputStream
 /**
  * User-data backup for the one-time signature change (spec §7): profiles, glossaries, history, the two JSONL
  * logs and LLM usage, plus shared_prefs. Models are re-downloadable and Keystore keys are not
- * exportable, so neither is included. Restore validates every entry (zip-slip) before writing, and writes them all next to
- * the user's files before it replaces the first of those.
+ * exportable, so neither is included. Restore validates every entry (zip-slip) before writing, leaves out what [writeZip] never
+ * writes, and writes them all next to the user's files before it replaces the first of those.
  */
 class Backup internal constructor(
     private val filesDir: File,
@@ -70,7 +70,7 @@ class Backup internal constructor(
                 if (!e.isDirectory) {
                     val name = e.name
                     if (!safe(name)) throw BackupError("File zip không hợp lệ.")  // not the name: it can be a game
-                    entries[name] = zip.readBytes()
+                    if (ours(name)) entries[name] = zip.readBytes()
                 }
                 e = zip.nextEntry
             }
@@ -81,7 +81,7 @@ class Backup internal constructor(
         val prefs = entries[prefsEntry]?.let {
             PrefsXml.parse(it) ?: throw BackupError("Chưa khôi phục gì: file zip hỏng.")
         }
-        val restored = entries.filterKeys { !it.startsWith("shared_prefs/") }
+        val restored = entries - prefsEntry
         try {
             cleanUp()
             try {
@@ -112,6 +112,10 @@ class Backup internal constructor(
     internal companion object {
         const val PARTLY = "Khôi phục chưa xong: một phần dữ liệu có thể đã bị thay bằng bản trong file. Hãy khôi phục lại từ file đó."
     }
+
+    /** What [writeZip] may have written, also that of an older version. */
+    private fun ours(name: String): Boolean =
+        name == prefsEntry || name in files || dirs.any { name.startsWith("$it/") }
 
     /** Relative unix paths only: no absolute paths, drive letters, backslashes or ".." segments. */
     private fun safe(name: String): Boolean =

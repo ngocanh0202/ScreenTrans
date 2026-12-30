@@ -5,6 +5,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import dev.screentrans.core.FileCache
+import dev.screentrans.core.gameFile
 import dev.screentrans.core.replaceFile
 import screentrans.text.TermEdit
 import java.io.File
@@ -30,12 +31,9 @@ class ProfileFiles(
         val seen = FileCache<Profile>()
     }
 
-    private fun file(folder: String, id: String) =
-        File(File(root, folder), id.map { if (it.isLetterOrDigit() || it in "._-") it else '_' }.joinToString("") + ".json")
+    private fun profile(id: String) = gameFile(File(root, "profiles"), id)
 
-    private fun profile(id: String) = file("profiles", id)
-
-    fun glossary(id: String): File = file("glossary", id)
+    fun glossary(id: String): File = gameFile(File(root, "glossary"), id)
 
     fun hasProfile(id: String): Boolean = profile(id).exists()
 

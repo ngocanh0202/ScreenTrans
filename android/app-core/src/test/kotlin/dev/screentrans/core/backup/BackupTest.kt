@@ -113,6 +113,31 @@ class BackupTest {
     }
 
     @Test
+    fun `only what a backup holds is restored, the rest of a zip is left out`() {
+        val model = File(filesDir, "models/big/1/model.bin").apply { parentFile.mkdirs(); writeText("mine") }
+        val others = listOf("models/big/1/model.bin", "models/big/1/.complete", "model/VERSION", "subtitles/a.json", "update/app.apk",
+            "restore/moving", "settings.json", "Profiles/a.json", "profiles", "profilesx/a.json", "history.jsonl", "translations.jsonl/a",
+            "translations.jsonl.tmp", "shared_prefs/other.xml", "SHARED_PREFS/screentrans.xml", "profiles\u200b/a.json")
+        val zip = zipOf(others.associateWith { "theirs" } + ("profiles/a.json" to "{}"))
+        backup.restore(zip)
+        assertEquals("mine", model.readText())
+        assertNull(applied)
+        assertEquals(setOf("profiles/a.json", "models/big/1/model.bin"),
+            filesDir.walk().filter { it.isFile }.map { it.relativeTo(filesDir).invariantSeparatorsPath }.toSet())
+    }
+
+    @Test
+    fun `a backup made by v0_8_2 is restored whole`() {
+        // Backup.writeZip of v0.8.2: every file of three folders (also a leftover .tmp), two files, the settings
+        val old = mapOf("profiles/com.example.game.json" to "{\"id\":\"com.example.game\"}", "profiles/default.json" to "{}",
+            "glossary/com.example.game.json" to "{}", "llm/usage.json" to "{}", "llm/usage.json.tmp" to "{",
+            "llm/llm_context/com.example.game-0123abcd.json" to "[]", "translations.jsonl" to "{}\n", "corrections.jsonl" to "{}\n")
+        backup.restore(zipOf(old + ("shared_prefs/screentrans.xml" to PREFS)))
+        assertEquals(old, filesDir.walk().filter { it.isFile }.associate { it.relativeTo(filesDir).invariantSeparatorsPath to it.readText() })
+        assertEquals(mapOf("save_history" to false, "dim" to 0.5f), applied)
+    }
+
+    @Test
     fun `a zip without the backup structure is rejected`() {
         assertFailsWith<IOException> { backup.restore(zipOf(emptyMap())) }
         assertFailsWith<IOException> { backup.restore(zipOf(mapOf("random.txt" to "x"))) }

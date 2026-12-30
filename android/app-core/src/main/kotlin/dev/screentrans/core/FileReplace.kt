@@ -24,6 +24,10 @@ internal fun replaceFile(file: File, data: ByteArray, move: (File, File) -> Unit
     }
 }
 
+/** The JSON file of a game in [folder]. The id can come from a file somebody else made: it never leads to another folder. */
+internal fun gameFile(folder: File, id: String) =
+    File(folder, id.map { if (it.isLetterOrDigit() || it in "._-") it else '_' }.joinToString("") + ".json")
+
 /** In one step: without ATOMIC_MOVE the old file may be removed first. */
 internal fun moveOver(from: File, to: File) {
     Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)

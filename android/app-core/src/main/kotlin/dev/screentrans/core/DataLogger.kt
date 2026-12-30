@@ -2,6 +2,7 @@ package dev.screentrans.core
 
 import com.google.gson.JsonObject
 import java.io.File
+import java.io.IOException
 
 /**
  * translations.jsonl + corrections.jsonl (training data for Phase 6), same fields as windows/app/datalog.py.
@@ -35,7 +36,11 @@ class DataLogger(private val dir: File, private val enabled: () -> Boolean) {
     }
 
     private fun append(name: String, row: JsonObject) {
-        dir.mkdirs()
-        File(dir, name).appendText(row.toString() + "\n", Charsets.UTF_8)
+        try {
+            dir.mkdirs()
+            File(dir, name).appendText(row.toString() + "\n", Charsets.UTF_8)
+        } catch (e: IOException) {
+            // the disk is full: only training data is missing, the translation is there and must reach the user
+        }
     }
 }

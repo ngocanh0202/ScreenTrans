@@ -118,6 +118,75 @@ class ModelStoreTest {
         assertEquals("ST", m.single().label)
     }
 
+    // ---- names from a list, the settings or a backup become paths only inside the folder of their model ---------------
+    /** Not one name of a folder. */
+    private val badNames = listOf("", ".", "..", "../x", "/x", "x/", "a/b", "a/../../x", "..\\x", "a\\b", "C:", "C:x", "a:b", "a\nb",
+        "a\u0000", "\u007f", "a\u0085")
+    private val badPaths = badNames - "a/b" + listOf("a//b", "a/./b", "sub/..", "sub/../../../x", "/data/x", "C:/x", ".complete", ".COMPLETE")
+
+    private fun entry(id: Any?, version: Any?, vararg paths: Any?) = mapOf("id" to id, "platform" to "android", "version" to version,
+        "files" to paths.map { mapOf("path" to it, "url" to "u", "sha256" to "0", "size" to 1) })
+
+    private fun listed(vararg models: Any?) = ModelStore(File("unused")) { _, _ ->
+        com.google.gson.GsonBuilder().serializeNulls().create().toJson(mapOf("models" to models.toList())).byteInputStream()
+    }.manifest("https://hf/manifest.json").map { it.id }
+
+    @Test
+    fun `an entry with a name that is no plain file name is left out, the others stay`() {
+        val good = entry("good", "1.0-b", "sub/vocab.json", "..a", "b..", "...", "Tiếng Việt ．．.bin")
+        for (bad in badNames) {
+            assertEquals(listOf("good"), listed(entry(bad, "1", "f"), good), "id [$bad]")
+            assertEquals(listOf("good"), listed(good, entry("bad", bad, "f")), "version [$bad]")
+        }
+        for (bad in badPaths) assertEquals(listOf("good"), listed(entry("bad", "1", "f", bad), good), "path [$bad]")
+        for (broken in listOf(entry(null, "1"), entry("bad", null), entry("bad", "1", null), "text", mapOf("platform" to "android"))) {
+            assertEquals(listOf("good"), listed(broken, good), "$broken")
+        }
+    }
+
+    @Test
+    fun `nothing outside the folder of the model is written or deleted, whoever gives the name`(@TempDir tmp: File) {
+        val root = File(tmp, "files/models")
+        val s = store(root)
+        s.download(model("1"))
+        val others = listOf("files/profiles/game.json", "prefs.xml", "files/models/other/1/a").map { File(tmp, it) }
+        for (f in others) f.apply { parentFile.mkdirs(); writeText("mine") }
+        fun all() = tmp.walk().filter { it.isFile }.map { it.path }.toSet()
+        val before = all()
+        val file = model("1").files.first()
+        for (bad in badNames) {
+            assertFailsWith<IOException>("id [$bad]") { s.download(ManifestModel(bad, "1", null, listOf(file))) }
+            assertFailsWith<IOException>("version [$bad]") { s.download(ManifestModel("st", bad, null, listOf(file))) }
+            assertFalse(s.delete(bad), "delete [$bad]")
+            assertEquals(null, s.dirFor(bad))
+        }
+        for (bad in badPaths) {
+            assertFailsWith<IOException>("path [$bad]") { s.download(ManifestModel("st", "1", null, listOf(file.copy(path = bad)))) }
+        }
+        assertEquals(before, all())
+        assertTrue(others.all { it.readText() == "mine" })
+        assertEquals(setOf("st"), s.installed().keys)
+    }
+
+    @Test
+    fun `a link inside the folder leads nowhere else`(@TempDir tmp: File) {
+        val root = File(tmp, "models").apply { mkdirs() }
+        val mine = File(tmp, "mine").apply { mkdirs() }
+        val kept = File(mine, "1/enc.onnx").apply { parentFile.mkdirs(); writeText("mine") }
+        try {
+            java.nio.file.Files.createSymbolicLink(File(root, "st").toPath(), mine.toPath())
+        } catch (e: Exception) {
+            Assumptions.abort<Unit>("no links here")  // Windows asks for a right; the CI has them
+        }
+        assertFailsWith<IOException> { store(root).download(model("1")) }
+        assertFalse(store(root).delete("st"))
+        assertEquals("mine", kept.readText())
+        // the folder of all models may itself be reached through one, as Android's /data/user/0
+        val same = File(tmp, "same").also { java.nio.file.Files.createSymbolicLink(it.toPath(), File(tmp, "real").apply { mkdirs() }.toPath()) }
+        assertTrue(File(store(same).download(model("1")), "enc.onnx").isFile)
+        assertTrue(store(same).delete("st"))
+    }
+
     // ---- private model list: the token goes to huggingface.co only ----------------------------------------
     private val hf = "https://huggingface.co/me/screentrans-models-private/resolve/main/"
 

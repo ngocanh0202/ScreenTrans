@@ -39,6 +39,14 @@ class DataLoggerTest {
     }
 
     @Test
+    fun `a file that cannot be written ends no translation`() {
+        for (name in listOf("translations.jsonl", "corrections.jsonl")) File(dir, name).mkdirs()  // like a full disk
+        val log = DataLogger(dir) { true }
+        log.logPair("game", "model", "Hello.", "Xin chào.")
+        log.logCorrection("game", "model", "Hello.", "Xin chao.", "Xin chào.")
+    }
+
+    @Test
     fun `correction rows keep the Windows corrections_jsonl schema with a timestamp`() {
         DataLogger(dir) { true }.logCorrection("com.game", "opus", "Hello.", "Xin chao.", "Xin chào.")
         val row = rows("corrections.jsonl").single()

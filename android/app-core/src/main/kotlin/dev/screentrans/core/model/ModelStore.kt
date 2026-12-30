@@ -1,5 +1,6 @@
 package dev.screentrans.core.model
 
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.io.File
 import java.io.IOException
@@ -67,18 +68,37 @@ object ModelCatalog {
  * huggingface.co (see [openFollowing]).
  */
 class ModelStore(private val root: File, private val open: (String, String?) -> InputStream = ::httpOpen) {
-    /** [token]: the private model list (docs/superpowers/specs/2026-11-25-private-model-list-design.md). */
+    /**
+     * [token]: the private model list (docs/superpowers/specs/2026-11-25-private-model-list-design.md). An entry with a name
+     * that must not become a path, or that is broken, is left out; the others stay.
+     */
     fun manifest(url: String = MANIFEST_URL, platform: String = "android", token: String? = null): List<ManifestModel> {
         val doc = JsonParser.parseString(open(url, token).use { it.readBytes().toString(Charsets.UTF_8) }).asJsonObject
-        return doc["models"].asJsonArray.map { it.asJsonObject }.filter { it["platform"]?.asString == platform }.map { o ->
-            ManifestModel(
-                o["id"].asString, o["version"].asString, o["label"]?.asString,
-                o["files"].asJsonArray.map { f ->
-                    val x = f.asJsonObject
-                    ManifestFile(x["path"].asString, x["url"].asString, x["sha256"].asString, x["size"].asLong)
-                },
-            )
+        return doc["models"].asJsonArray.mapNotNull { entry ->
+            try {
+                entry.asJsonObject.takeIf { it["platform"]?.asString == platform }?.let(::model)?.takeIf { safe(it) }
+            } catch (e: RuntimeException) {  // a field is missing or of another kind
+                null
+            }
         }
+    }
+
+    private fun model(o: JsonObject) = ManifestModel(
+        o["id"].asString, o["version"].asString, o["label"]?.asString,
+        o["files"].asJsonArray.map { f ->
+            val x = f.asJsonObject
+            ManifestFile(x["path"].asString, x["url"].asString, x["sha256"].asString, x["size"].asLong)
+        },
+    )
+
+    /**
+     * The path of these names under [root], whoever gave them (a list, the settings, a restored backup); IOException when
+     * one is not a plain file name, or when it leads anywhere else.
+     */
+    private fun inside(vararg names: String): File {
+        val file = names.fold(root, ::File)
+        if (!names.all(::plainName) || file.canonicalFile != names.fold(root.canonicalFile, ::File)) throw IOException("Tên trong danh sách model không hợp lệ.")
+        return file
     }
 
     /** Listed once: only [download] and [delete] change the folder, and both forget what was listed. */
@@ -98,7 +118,9 @@ class ModelStore(private val root: File, private val open: (String, String?) -> 
 
     /** Every file of [m], verified by SHA-256; the old versions are removed afterwards. */
     fun download(m: ManifestModel, token: String? = null, progress: (Long, Long) -> Unit = { _, _ -> }): File {
-        val dir = File(File(root, m.id), m.version)
+        if (!safe(m)) throw IOException("Tên trong danh sách model không hợp lệ.")
+        val dir = inside(m.id, m.version)
+        for (f in m.files) inside(m.id, m.version, *f.path.split('/').toTypedArray())
         val missing = m.files.filter { File(dir, it.path).let { f -> !f.isFile || f.length() != it.size } }
         val total = missing.sumOf { it.size }
         var done = 0L
@@ -145,7 +167,11 @@ class ModelStore(private val root: File, private val open: (String, String?) -> 
 
     /** False: some of it is still there, and so is the model in the list, to try again. */
     fun delete(id: String): Boolean {
-        val dir = File(root, id)
+        val dir = try {
+            inside(id)
+        } catch (e: IOException) {
+            return false  // no model has that name
+        }
         try {
             val gone = dir.walkBottomUp().filter { it.isFile && it.name != COMPLETE }.fold(true) { all, file -> file.delete() && all }
             return gone && dir.deleteRecursively()
@@ -164,6 +190,13 @@ class ModelStore(private val root: File, private val open: (String, String?) -> 
 
     companion object {
         const val COMPLETE = ".complete"
+
+        private fun safe(m: ManifestModel) = plainName(m.id) && plainName(m.version) &&
+            m.files.all { f -> f.path.split('/').all(::plainName) && !f.path.equals(COMPLETE, ignoreCase = true) }
+
+        /** The name of one file or folder: no way to another folder, on Windows neither. */
+        private fun plainName(name: String) =
+            name.isNotEmpty() && name != "." && name != ".." && name.none { it in "/\\:" || it.isISOControl() }
 
         private val listed = HashMap<String, Map<String, List<String>>>()  // by folder; every screen makes its own instance
 
