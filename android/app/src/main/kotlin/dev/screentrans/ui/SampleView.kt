@@ -20,11 +20,11 @@ private const val W = 520
 private const val H = 300
 private const val LINE = 30f
 
-/** (source, translation, left, top): invented, like the scene. The second one is a little longer than its English:
- * with large text it needs a second row, or gets smaller. */
+/** (source, translation, left, top): invented, like the scene. They fit into the box of dialogue at every text size;
+ * the first one needs a second row at the largest. */
 private val LINES = listOf(
     SampleLine("The last boat leaves at dawn.", "Chuyến đò cuối rời bến lúc rạng đông.", 40f, 152f),
-    SampleLine("Bring a lantern, and tell nobody.", "Nhớ mang đèn, đừng kể với ai.", 40f, 190f),
+    SampleLine("Bring a lantern, and tell nobody.", "Nhớ mang đèn, giữ bí mật.", 40f, 190f),
 )
 
 private class SampleLine(val source: String, val translation: String, val left: Float, val top: Float)
