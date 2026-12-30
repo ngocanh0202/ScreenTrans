@@ -31,7 +31,7 @@
 
 - **Sửa bản dịch của đoạn nhiều câu nay có tác dụng (Windows + Android).** Trước đây bản sửa được lưu theo cả đoạn nên lần sau không khớp lại. Giờ mỗi câu được sửa riêng và được dùng ở lần dịch sau. Bản sửa cũ của cả đoạn không tự chuyển, hãy sửa lại từng câu.
 - **Chuyển sang Ngoại tuyến là app ngừng gửi chữ đi (Windows + Android)**, kể cả khi đang dịch dở hoặc đang kết nối tới máy chủ. Chữ đã gửi đi rồi thì không lấy lại được.
-- **Khóa API sai thì app ngừng gửi (Windows + Android).** Với Gemini, OpenAI, Claude và Custom server, app dịch tạm bằng model trên máy. App chỉ thử lại khi bạn lưu lại khóa, chọn lại bộ dịch, đổi game hoặc mở lại app. Riêng Google Dịch (Windows) không có dự phòng: lỗi thì app báo lỗi.
+- **Khóa API của Gemini, OpenAI, Claude hoặc Custom server bị từ chối thì app ngừng gửi (Windows + Android)** và dịch tạm bằng model trên máy. App thử lại khi bạn lưu lại khóa, chọn lại bộ dịch, đổi game, mở lại app, hoặc thay đổi thuật ngữ, ghi chú, phụ đề, model hay bộ nhận diện chữ. Riêng Google Dịch (Windows) không tự ngừng và không có dự phòng: mỗi lần dịch vẫn gửi chữ đi, lỗi thì app báo lỗi.
 - **Công tắc "Ghi dữ liệu dịch" trên Windows**, ở Cài đặt → Dữ liệu. Tắt thì app không ghi thêm vào `translations.jsonl` và `corrections.jsonl`; file đã có vẫn còn. Mặc định vẫn bật như trước; trên Android vẫn tắt.
 - **Xem thử cách hiện bản dịch** ngay trong Cài đặt → Hiển thị khi đổi kiểu, cỡ chữ hay độ tối nền.
 - **Không ghi đè lên file thiết lập, thuật ngữ chưa đọc được (Windows + Android).** File bị hỏng thì app đổi tên thành `.bad` để giữ lại và bắt đầu với thiết lập mặc định. Lưu không được thì app báo và giữ nguyên chữ bạn vừa gõ.

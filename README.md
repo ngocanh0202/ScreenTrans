@@ -74,7 +74,7 @@ Dữ liệu Windows ở `%LOCALAPPDATA%\ScreenTrans` (khay hoặc Cài đặt �
 - **Xóa:** Cài đặt → **Dữ liệu**, theo từng game hoặc tất cả. App hỏi lại trước khi xóa.
 - Xóa Lịch sử **không** xóa các chỗ khác còn giữ chữ trong game: câu bạn đã sửa, thuật ngữ, ngữ cảnh của bộ dịch trực tuyến, bộ nhớ đệm bản dịch (Windows) và dữ liệu dịch `translations.jsonl`, `corrections.jsonl`.
 - **Ghi dữ liệu dịch** (`translations.jsonl`, `corrections.jsonl`) là công tắc riêng, cũng ở Cài đặt → **Dữ liệu**: Windows bật sẵn, Android tắt sẵn. App không tự gửi các file này đi đâu. Trên Android, bản sao lưu tự động của hệ thống có thể chứa chúng.
-- **Android:** Lịch sử không nằm trong bản sao lưu đám mây và bản chuyển máy tự động của Android. Câu bạn đã sửa, ngữ cảnh của bộ dịch trực tuyến và dữ liệu dịch thì có thể nằm trong các bản đó. Bản bạn tự tạo bằng **Sao lưu dữ liệu…** thì có Lịch sử, nên hãy cất file đó ở chỗ an toàn.
+- **Android:** Lịch sử không nằm trong bản sao lưu đám mây và bản chuyển máy tự động của Android. Câu bạn đã sửa, thuật ngữ, ghi chú game, ngữ cảnh của bộ dịch trực tuyến và dữ liệu dịch thì có thể nằm trong các bản đó. Bản bạn tự tạo bằng **Sao lưu dữ liệu…** thì có Lịch sử, nên hãy cất file đó ở chỗ an toàn.
 - App chỉ gửi chữ trong game đi khi bạn chọn bộ dịch **Trực tuyến**; ghi chú game, thuật ngữ, vài câu trước và câu bạn đã sửa được gửi kèm nếu bộ dịch là mô hình lớn. Chọn lại **Ngoại tuyến** là app ngừng gửi; chữ đã gửi đi rồi thì không lấy lại được. Phụ đề chỉ được chia sẻ khi bạn bấm **Tải lên Hugging Face**.
 
 ## Phụ đề dịch sẵn
