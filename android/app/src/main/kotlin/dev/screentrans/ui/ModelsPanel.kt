@@ -35,14 +35,15 @@ class ModelsPanel(
     repo: String = "",
     private val onSaveToken: (repo: String, token: String) -> Unit = { _, _ -> },
     private val onDeleteToken: () -> Unit = {},
-) : LinearLayout(context) {
+) : LinearLayout(context), TypedPage {
+    private var savedRepo = repo.ifBlank { "anhbui02/screentrans-models-private" }
     private val idle = ScreenTheme.elevated
     private val list = LinearLayout(context).apply { orientation = VERTICAL }
     private val note = TextView(context).apply {
         textSize = 12f; setTextColor(ScreenTheme.muted); setPadding(0, context.dp(4), 0, context.dp(6))
     }
     val repoField = textField("anhbui02/screentrans-models-private", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
-        .apply { setText(repo.ifBlank { "anhbui02/screentrans-models-private" }) }
+        .apply { setText(savedRepo) }
     val tokenField = textField("Dán token Hugging Face (chỉ đọc)",
         InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
     private val deleteToken = action("Xóa token", true, R.drawable.ic_outline_delete) { onDeleteToken() }
@@ -62,7 +63,9 @@ class ModelsPanel(
             addView(context.dashboardButton("Lưu token", ScreenTheme.primary, context.getDrawable(R.drawable.ic_outline_check)?.apply { setTint(ScreenTheme.onPrimary) }) {
                 val token = tokenField.text.toString().filterNot { it.isWhitespace() }
                 tokenField.setText("")
-                onSaveToken(repoField.text.toString().trim(), token)
+                val typed = repoField.text.toString().trim()
+                if (typed.isNotEmpty()) savedRepo = typed
+                onSaveToken(typed, token)
             }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = context.dp(6) })
             addView(deleteToken, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         })
@@ -79,6 +82,11 @@ class ModelsPanel(
             centerIconAndText()
             setOnClickListener { onClose() }
         })
+    }
+
+    override fun unsaved(): Boolean {
+        val typed = repoField.text.toString().trim()  // an empty one is never saved
+        return tokenField.text.isNotBlank() || (typed.isNotEmpty() && typed != savedRepo.trim())
     }
 
     /** [tokenSaved]: a private-list token is stored (shown as such, never its value). */

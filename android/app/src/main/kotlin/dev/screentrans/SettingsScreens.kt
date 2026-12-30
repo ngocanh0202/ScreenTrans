@@ -49,6 +49,7 @@ import dev.screentrans.ui.choiceText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import screentrans.text.TermEdit
@@ -115,6 +116,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         get() = field.ifEmpty { host.gameId() }
     private var subtitleListings: List<SubtitleListing>? = null  // null: being read
     private var subtitleMessage: String? = null
+    private var subtitleListError: String? = null  // apart: it must not replace the result of an import
     private var subtitleBusy = false
 
     /** Open a page again by the name it was presented with (the Activity was made anew). */
@@ -403,10 +405,14 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             onRestore = ::restoreData,
             onClose = host::dismiss)
         dataPanel = panel
+        dataMessage = null
         host.present(panel, focusable = false, page = "data")
         renderData()
         dataState?.cancel()
-        dataState = scope.launch { AppBackup.runner(context).state.collect { dataMessage = null; renderData() } }
+        val state = AppBackup.runner(context).state
+        val shown = state.value
+        // only a change since now: a message about this page (such as "Đã hủy.") may come before the first value does
+        dataState = scope.launch { state.dropWhile { it == shown }.collect { dataMessage = null; renderData() } }
     }
 
     private var dataMessage: String? = null  // null: how the last backup / restore went
@@ -479,16 +485,18 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
 
     private fun renderSubtitles() {
         val current = subtitleStore.index(subtitlesGame)?.file?.let { SubtitleStore.summary(it) }
-        subtitlesPanel?.render(current, subtitleListings, subtitleMessage, subtitleBusy)
+        val message = listOfNotNull(subtitleMessage, subtitleListError).joinToString("\n").ifEmpty { null }
+        subtitlesPanel?.render(current, subtitleListings, message, subtitleBusy)
     }
 
     private fun loadSubtitleList() {
         subtitleListings = null
+        subtitleListError = null
         renderSubtitles()
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { SubtitleHub.fetchIndex(SubtitleHub.DEFAULT_REPO) } }
             subtitleListings = result.getOrDefault(emptyList())
-            result.exceptionOrNull()?.let { subtitleMessage = it.message }
+            subtitleListError = result.exceptionOrNull()?.message
             renderSubtitles()
         }
     }

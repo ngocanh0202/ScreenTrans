@@ -70,6 +70,7 @@ class TermsPanel(
         view.addView(TextView(context).apply {
             text = "Xóa thuật ngữ"
             textSize = 13f
+            minHeight = context.dp(48)
             setTextColor(ScreenTheme.text)
             setPadding(context.dp(10), context.dp(6), context.dp(10), context.dp(6))
             setCompoundDrawablesWithIntrinsicBounds(context.getDrawable(R.drawable.ic_outline_close)?.apply { setTint(ScreenTheme.text) }, null, null, null)
@@ -77,7 +78,7 @@ class TermsPanel(
             centerIconAndText()
             background = GradientDrawable().apply { setColor(idle); cornerRadius = context.dp(6).toFloat() }
             setOnClickListener { list.removeView(view); rowViews.remove(rv) }
-        }, LayoutParams(LayoutParams.WRAP_CONTENT, context.dp(40)).apply { gravity = Gravity.END })
+        }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.END })
         list.addView(view)
         rowViews.add(rv)
         return rv

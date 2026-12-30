@@ -27,5 +27,6 @@ tasks.test {
     systemProperty("app.dir", app.path)
     inputs.dir(shared)  // shared fixtures: editing them must re-run the tests
     inputs.files(fileTree(File(app, "src/main/res/drawable")) { include("ic_outline_*.xml") })
+    inputs.file(File(app, "src/main/AndroidManifest.xml"))
     testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }

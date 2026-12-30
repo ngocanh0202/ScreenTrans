@@ -318,12 +318,13 @@ class MainActivity : Activity() {
         return insets.systemWindowInsetBottom > insets.stableInsetBottom
     }
 
-    // API 33+ goes through the platform callback registered by listenForBack.
+    // Before Android 13. From then on the system calls the callback of listenForBack instead, as the manifest's
+    // enableOnBackInvokedCallback asks; without callback handling this still does the same.
     @android.annotation.SuppressLint("GestureBackNavigation")
-    @Deprecated("Android versions before API 33 use onBackPressed.")
+    @Deprecated("Android 13 and later use OnBackInvokedCallback.")
     override fun onBackPressed() {
         @Suppress("DEPRECATION")
-        if (Build.VERSION.SDK_INT < 33 && stack.canGoBack) leave(listOf(frontPage()), ::goBack) else super.onBackPressed()
+        if (stack.canGoBack) leave(listOf(frontPage()), ::goBack) else super.onBackPressed()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

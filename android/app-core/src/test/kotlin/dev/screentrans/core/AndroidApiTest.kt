@@ -2,6 +2,7 @@ package dev.screentrans.core
 
 import org.junit.jupiter.api.Test
 import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.test.assertEquals
 
 /**
@@ -17,5 +18,14 @@ class AndroidApiTest {
             .flatMap { f -> f.readLines().mapIndexedNotNull { i, line -> if (banned.containsMatchIn(line)) "${f.name}:${i + 1}" else null } }
             .toList()
         assertEquals(emptyList(), hits)
+    }
+
+    @Test
+    fun `Android 13 is told that Back is handled by a callback`() {
+        // it reads only the attribute of <application>; the one of <activity> exists since Android 14
+        val manifest = File(System.getProperty("app.dir")).resolve("src/main/AndroidManifest.xml")
+        val application = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(manifest)
+            .getElementsByTagName("application").item(0)
+        assertEquals("true", application.attributes.getNamedItem("android:enableOnBackInvokedCallback")?.nodeValue)
     }
 }

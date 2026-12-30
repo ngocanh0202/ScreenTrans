@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
+import android.view.Gravity
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.PopupMenu
@@ -177,7 +178,10 @@ class LlmPanel(
         text = label
         textSize = 12f
         setTextColor(ScreenTheme.text)
-        setPadding(context.dp(7), context.dp(4), context.dp(7), context.dp(4))
+        gravity = Gravity.CENTER
+        minHeight = context.dp(48)
+        minWidth = context.dp(48)
+        setPadding(context.dp(12), context.dp(4), context.dp(12), context.dp(4))
         background = GradientDrawable().apply { setColor(ScreenTheme.elevated); cornerRadius = context.dp(6).toFloat() }
         setOnClickListener { action() }
     }

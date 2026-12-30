@@ -188,7 +188,7 @@ class SentenceRow(context: Context, private val onClick: (HistoryEntry) -> Unit)
     private var entry: HistoryEntry? = null
     private val translation = line("body", ScreenTheme.text)
     private val source = line("caption", ScreenTheme.muted)
-    private val tag = context.textLabel("", "caption", ScreenTheme.muted)
+    private val tagLabel = context.textLabel("", "caption", ScreenTheme.muted)
 
     init {
         orientation = VERTICAL
@@ -202,7 +202,7 @@ class SentenceRow(context: Context, private val onClick: (HistoryEntry) -> Unit)
             minimumHeight = context.dp(TOUCH_DP)
             setPadding(gap, gap, gap, gap)
             addView(texts, LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(tag, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = context.space("m") })
+            addView(tagLabel, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = context.space("m") })
         }, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         addLine()
         tapsAsButton { entry?.let(onClick) }
@@ -213,8 +213,8 @@ class SentenceRow(context: Context, private val onClick: (HistoryEntry) -> Unit)
         val shown = SentenceText.of(entry)
         translation.text = shown.translation
         source.text = shown.source
-        tag.text = shown.tag
-        tag.visibility = if (shown.tag.isEmpty()) GONE else VISIBLE
+        tagLabel.text = shown.tag
+        tagLabel.visibility = if (shown.tag.isEmpty()) GONE else VISIBLE
         contentDescription = shown.spoken
     }
 
