@@ -40,6 +40,8 @@ class LlmPanel(
     private var v: LlmValues,
     /** When not all of it could be saved, everything typed stays. */
     private val onSave: (LlmEdit) -> SavedKeys,
+    /** All that was typed is saved. */
+    private val onAllSaved: () -> Unit,
     /** The key of the provider goes; then the values of now. */
     private val onDeleteKey: (provider: String, done: (LlmValues) -> Unit) -> Unit,
     onClose: (() -> Unit)?,
@@ -85,7 +87,7 @@ class LlmPanel(
     }
 
     /** Show what [id] has, typed or saved. */
-    private fun pick(id: String) {
+    fun pick(id: String) {
         if (engine == id) return
         if (engine in NAMES) drafts[engine] = draft()
         engine = id
@@ -141,6 +143,7 @@ class LlmPanel(
             limit.setText(v.dailyLimit.toString())
             fill(null)
             val others = drafts.filter { (id, d) -> typedIn(id, d) }.keys.joinToString { NAMES.getValue(it) }
+            if (others.isEmpty()) onAllSaved()
             message.say(if (others.isEmpty()) "Đã lưu." else "Đã lưu. Chưa lưu: $others.", ScreenTheme.successText)
         } else {
             show()

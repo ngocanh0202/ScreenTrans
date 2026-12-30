@@ -44,7 +44,7 @@ class SettingsPanel(
     }
 
     override fun show(values: SettingsValues) {
-        game.text = values.game
+        game.text = "Game: ${values.game}"
         controls.show(values)
         ocrScale.show(values.ocrScale)
     }

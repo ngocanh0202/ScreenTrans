@@ -14,7 +14,7 @@ object Questions {
     /** [users]: the games that chose it; [isDefault]: it also stands in for others; [listed]: it can be downloaded again. */
     fun deleteModel(label: String, users: List<String>, isDefault: Boolean, listed: Boolean) = Question("Xóa $label khỏi máy này?",
         listOfNotNull(
-            "Đang dùng cho: ${users.joinToString()}. Các game này sẽ dùng model mặc định.".takeIf { users.isNotEmpty() },
+            "Đang dùng cho: ${users.joinToString()}. Các game này sẽ dùng model ${if (isDefault) "đi kèm app" else "mặc định"}.".takeIf { users.isNotEmpty() },
             "Đây là model mặc định của app. Sau khi xóa, model đi kèm app sẽ thay nó.".takeIf { isDefault },
             if (listed) "Có thể tải lại khi cần." else "Model này không có trong danh sách tải: có thể không tải lại được.",
             "Model khác, lịch sử và thiết lập vẫn còn.",

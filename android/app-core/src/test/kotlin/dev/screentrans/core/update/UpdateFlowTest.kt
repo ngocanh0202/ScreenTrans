@@ -26,6 +26,27 @@ class UpdateFlowTest {
     }
 
     @Test
+    fun `each version is asked about once, for the whole process`() {
+        val f = UpdateFlow()
+        assertNull(f.toAsk(null))
+        f.onFound(info)
+        assertNull(f.toAsk(info.version))  // "Để sau"
+        assertEquals(info, f.toAsk(null))
+        f.asked()
+        assertNull(f.toAsk(null))
+        f.onFound(info)  // found again, by hand
+        assertNull(f.toAsk(null))
+        f.asked(answered = false)
+        assertEquals(info, f.toAsk(null))
+        f.asked()
+        val newer = info.copy(version = "v9")
+        f.onFound(newer)
+        assertEquals(newer, f.toAsk(info.version))
+        f.onProgress(1, 2)
+        assertNull(f.toAsk(null))
+    }
+
+    @Test
     fun `download error can be retried and keeps the message`() {
         val f = UpdateFlow()
         f.onFound(info)

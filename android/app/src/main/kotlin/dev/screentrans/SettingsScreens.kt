@@ -39,6 +39,7 @@ import dev.screentrans.core.subtitles.SubtitleStore
 import dev.screentrans.core.ui.GameAction
 import dev.screentrans.core.ui.GameChoice
 import dev.screentrans.core.ui.LlmPrefsLogic
+import dev.screentrans.core.ui.PageDrafts
 import dev.screentrans.core.ui.Questions
 import dev.screentrans.core.ui.SettingsNow
 import dev.screentrans.core.ui.Tokens
@@ -57,6 +58,7 @@ import dev.screentrans.ui.GameView
 import dev.screentrans.ui.GroupList
 import dev.screentrans.ui.LlmEdit
 import dev.screentrans.ui.LlmPanel
+import dev.screentrans.ui.KeepsTyped
 import dev.screentrans.ui.LlmValues
 import dev.screentrans.ui.ModelsPanel
 import dev.screentrans.ui.OCR_OPTIONS
@@ -127,7 +129,7 @@ interface SettingsHost {
 class SettingsScreens(private val context: Context, private val scope: CoroutineScope, private val host: SettingsHost) : DisplayActions {
     companion object {
         /** The pages with something to type: over the game they need the keyboard. */
-        private val TYPED_PAGES = setOf("translator", "keys", "models")
+        private val TYPED_PAGES = setOf("translator", "keys", "models", "terms")
 
         const val REQ_BACKUP = 3
         const val REQ_RESTORE = 4
@@ -175,7 +177,37 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     /** Open a page by its name: a group, or "terms". */
     fun open(page: String) {
         if (page == "terms") showTerms()
-        else if (Tokens.SETTINGS_GROUPS.any { it.first == page }) host.present(group(page), focusable = page in TYPED_PAGES, page = page)
+        else if (Tokens.SETTINGS_GROUPS.any { it.first == page }) present(group(page), page)
+    }
+
+    // Over the game one page closes when another one opens; what is typed on it waits here. In the app the pages stay.
+    private val drafts = PageDrafts()
+    private var typing: Pair<String, KeepsTyped>? = null  // the page in front, when it has something to type
+
+    private fun present(panel: View, page: String) {
+        if (host.floating) {
+            keepTyped()
+            drafts.back(page)?.let { (panel as KeepsTyped).typeAgain(it) }
+        }
+        host.present(panel, focusable = page in TYPED_PAGES, page = page)
+        if (host.floating) typing = (panel as? KeepsTyped)?.let { page to it }
+    }
+
+    /** The page over the game closes, but not because the user is done with it. */
+    fun keepTyped() {
+        typing?.let { (page, panel) -> drafts.leave(page, panel.typed()) }
+        typing = null
+    }
+
+    /** Over the game: the page closes, all of it is saved. */
+    private fun saved() {
+        dropTyped()
+        host.dismiss()
+    }
+
+    /** "Đóng": what is not saved goes. */
+    fun dropTyped() {
+        typing = null
     }
 
     private val onClose: (() -> Unit)? = if (host.floating) host::close else null
@@ -199,7 +231,12 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     /** Saved: apply it, and show it on the page in front at once. */
     private fun displayChanged(change: SettingsChange) {
         host.changed(change)
-        val now = values()
+        if (host.floating && pickers.isNotEmpty()) renderTranslator() else showValues(profile())
+    }
+
+    private fun showValues(p: Profile) {
+        if (following.isEmpty()) return
+        val now = values(p)
         following.toList().forEach { (it as ShowsSettings).show(now) }
     }
 
@@ -207,7 +244,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
 
     fun values(p: Profile = profile()) = SettingsValues(
         readable = p.style == "classic", textScale = prefs.textScale,
-        growLong = prefs.longText != "shrink", game = repo.nameOf(p),
+        growLong = prefs.longText != "shrink", game = repo.nameOf(p), gameId = p.id,
         screenScope = p.scope == "screen",
         ocrScale = prefs.ocrScale, dim = prefs.dim,
     )
@@ -299,19 +336,19 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         return InUse.line(ocrDisplay(used), InUse.reason(chosen, used, fellBack(mode)))
     }
 
-    fun showOcrChoices(anchor: View, mode: String) {
-        val current = profile().ocrFor(mode)
+    fun showOcrChoices(anchor: View, mode: String, game: String) {
+        val current = profile(game).ocrFor(mode)
         PopupMenu(context, anchor).apply {
             for (key in listOf("auto", "paddle", "mlkit")) {
                 menu.add(choiceText(ocrLabel(key), "", key == current || (key == "auto" && current !in OCR_OPTIONS)))
-                    .setOnMenuItemClickListener { setOcr(mode, key); true }
+                    .setOnMenuItemClickListener { setOcr(game, mode, key); true }
             }
             show()
         }
     }
 
-    fun setOcr(mode: String, engine: String) {
-        val p = profile()
+    private fun setOcr(game: String, mode: String, engine: String) {
+        val p = profile(game)
         if (p.ocrFor(mode) == engine) return
         repo.change(p.id) { it.withChoice(mode, ocr = engine) }
         CaptureService.forgetUsed(mode)
@@ -369,7 +406,10 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
 
     /** Something about the translator changed (a choice, a key, a download, a failure): every picker and badge shows it. */
     fun renderTranslator() {
-        if (pickers.isNotEmpty() || badges.isNotEmpty()) renderTranslator(pickerState())
+        if (pickers.isEmpty() && badges.isEmpty()) return
+        val p = profile()
+        renderTranslator(pickerState(p))
+        showValues(p)  // the name beside the picker is of the same game
     }
 
     fun renderTranslator(state: PickerState) {
@@ -400,8 +440,8 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         renderTranslator()
     }
 
-    override fun setReadable(readable: Boolean) {
-        repo.change(host.gameId()) { it.copy(style = if (readable) "classic" else "match") }
+    override fun setReadable(game: String, readable: Boolean) {
+        repo.change(game) { it.copy(style = if (readable) "classic" else "match") }
         displayChanged(SettingsChange.STYLE)
     }
 
@@ -444,14 +484,14 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
 
     private fun translatorPage(): View {
         val p = profile()
-        return TranslatorPage(context, p.id, repo.nameOf(p), translatorPicker(), p.llmNotes, onSaveNotes = { game, notes ->
+        return followed(TranslatorPage(context, p.id, repo.nameOf(p), translatorPicker(), p.llmNotes, onSaveNotes = { game, notes ->
             repo.change(game) { it.copy(llmNotes = notes) }.also {
                 if (it) {
                     host.changed(SettingsChange.GAME)
-                    if (host.floating) host.dismiss()
+                    if (host.floating) saved()
                 }
             }
-        }, onClose = onClose)
+        }, onClose = onClose))
     }
 
     // ---- stable release update -----------------------------------------------------------------
@@ -757,11 +797,15 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     }
 
     /** "Khóa API": key, model, address and limit of the online translators. */
-    fun showKeys(provider: String? = null) = host.present(keysPage(provider), focusable = true, page = "keys")
+    fun showKeys(provider: String? = null) {
+        val page = keysPage(provider)
+        present(page, "keys")
+        provider?.let(page::pick)  // what was typed before may have been for another one
+    }
 
-    private fun keysPage(provider: String? = null): View {
+    private fun keysPage(provider: String? = null): LlmPanel {
         val first = provider ?: profile().translator().first.takeIf { it in NAMES } ?: prefs.lastTranslator[ONLINE]?.first
-        return LlmPanel(context, llmValues(first.orEmpty()), onSave = ::saveKeys, onDeleteKey = { engine, done ->
+        return LlmPanel(context, llmValues(first.orEmpty()), onSave = ::saveKeys, onAllSaved = { if (host.floating) saved() }, onDeleteKey = { engine, done ->
             CaptureService.stopSending(null)  // before anything else: not one more request with it
             deleteSecret(engine) {
                 translatorChanged()
@@ -786,13 +830,12 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         if (e.engine == "kaggle") prefs.kaggleUrl = e.kaggleUrl
         prefs.dailyLimit = e.dailyLimit
         translatorChanged()
-        if (saved && host.floating) host.dismiss()
         return LlmPanel.SavedKeys(llmValues(e.engine),
             if (saved) "" else "Không lưu được khóa (Android Keystore lỗi). Nội dung vẫn còn ở đây, hãy thử lại.")
     }
 
     /** "Thuật ngữ" over the game; in the app it is a tab. */
-    private fun showTerms() = host.present(termsPage(onReadAgain = ::showTerms), focusable = true, page = "terms")
+    private fun showTerms() = present(termsPage(onReadAgain = ::showTerms), "terms")
 
     /** The game's own glossary terms; saved to its file and sent to the engine at once. */
     fun termsPage(onReadAgain: () -> Unit): TermsPanel {
@@ -806,7 +849,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             try {
                 repo.files.saveTerms(game, edited)
                 host.changed(SettingsChange.GAME)  // reload the game's glossaries in the engine
-                if (host.floating) host.dismiss()
+                if (host.floating) saved()
                 true
             } catch (e: IOException) {
                 false
@@ -884,7 +927,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     }
 
     /** "Model": every translator in one list (spec 2026-12-22 §4), for [game]; the private list's token; [hint]: why it opened. */
-    private fun showModels(game: String, hint: String) = host.present(modelsPage(game, hint), focusable = true, page = "models")
+    private fun showModels(game: String, hint: String) = present(modelsPage(game, hint), "models")
 
     private fun modelsPage(game: String = host.gameId(), hint: String = ""): View {
         modelsGame = game

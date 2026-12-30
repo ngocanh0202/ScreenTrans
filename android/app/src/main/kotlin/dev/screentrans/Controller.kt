@@ -233,7 +233,7 @@ class Controller(
     }
 
     /** The ⚙ settings screens (the same on the app's start screen), shown as overlays here. */
-    private val screens = SettingsScreens(context, scope, object : SettingsHost {
+    private val screens: SettingsScreens = SettingsScreens(context, scope, object : SettingsHost {
         override fun present(panel: View, focusable: Boolean, page: String) {
             closeMenu()
             showPage(panel) {
@@ -246,6 +246,11 @@ class Controller(
         }
 
         override fun dismiss() = closeMenu()
+
+        override fun close() {
+            screens.dropTyped()
+            closeMenu()
+        }
 
         override val floating = true
 
@@ -386,6 +391,7 @@ class Controller(
     }
 
     private fun closeMenu() {
+        screens.keepTyped()
         overlays.remove(menu)
         menu = null
         menuPlace = null

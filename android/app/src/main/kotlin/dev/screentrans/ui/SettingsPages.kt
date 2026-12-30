@@ -41,7 +41,9 @@ data class SettingsValues(
     val readable: Boolean,
     val textScale: Float,
     val growLong: Boolean,
+    /** Its name; [gameId] is what a change on a page is for: the game now may be another one by then. */
     val game: String,
+    val gameId: String,
     val screenScope: Boolean = false,
     val ocrScale: Float = 1f,
     val dim: Float = Layout.DEFAULT_DIM,
@@ -143,6 +145,7 @@ class TranslatorPage(
 ) : SettingsPage(context, "Bộ dịch", onClose), ShowsSettings, KeepsTyped {
     private data class Typed(val game: String, val name: String, val saved: String, val notes: String)
 
+    private var current = gameName  // the picker's game
     private val name = note("")
     private val notesOf = note("")
     private val notes = context.textBox("Bối cảnh, nhân vật và cách xưng hô.\nVí dụ: Mira: nữ, gọi Tobin là \"bác\". Tobin gọi Mira là \"cháu\".").apply {
@@ -168,12 +171,13 @@ class TranslatorPage(
         gameName = title
         savedNotes = text
         notesOf.text = "Của game: $title"
-        showName(title)
+        showName(current)
         if (notes.text.toString() != text) notes.setText(text)
     }
 
     /** Of the game now; the notes name theirs when it is another one. */
     private fun showName(now: String) {
+        current = now
         name.text = "Game: $now"
         notesOf.visibility = if (now == gameName) GONE else VISIBLE
     }
@@ -186,6 +190,8 @@ class TranslatorPage(
             message.say("Đã lưu.", ScreenTheme.successText)
         } else message.say("Không lưu được. Nội dung vẫn còn ở đây, hãy thử lại.", ScreenTheme.error)
     }
+
+    override fun show(values: SettingsValues) = showName(values.game)
 
     /** The picker is always about the game now; notes being typed stay with theirs, whose name stands over them. */
     override fun show(now: GameView) {
@@ -205,14 +211,14 @@ class TranslatorPage(
 }
 
 /** "Lưu" (the page's orange button) and "Bỏ thay đổi", under what was typed. */
-internal fun Context.saveRow(onSave: () -> Unit, onUndo: () -> Unit): LinearLayout = dashboardRow(
+internal fun Context.saveRow(onSave: () -> Unit, onUndo: () -> Unit): LinearLayout = ButtonPair(this,
     button("Bỏ thay đổi", R.drawable.ic_outline_close, onUndo),
     primaryButton("Lưu", R.drawable.ic_outline_check, onSave),
 )
 
 /** What the controls of [DisplayControls] do; each takes effect at once. */
 interface DisplayActions {
-    fun setReadable(readable: Boolean)
+    fun setReadable(game: String, readable: Boolean)
     fun stepTextScale(up: Boolean)
     fun setGrowLong(grow: Boolean)
     fun stepDim(up: Boolean)
@@ -221,7 +227,8 @@ interface DisplayActions {
 /** How translations look in the game: on the page "Hiển thị" and in the settings over the game. */
 @SuppressLint("ViewConstructor")
 class DisplayControls(context: Context, actions: DisplayActions) : LinearLayout(context) {
-    private val style = context.segmented(listOf("classic" to "Dễ đọc", "match" to "Giống game")) { actions.setReadable(it == "classic") }
+    private var game = ""
+    private val style = context.segmented(listOf("classic" to "Dễ đọc", "match" to "Giống game")) { actions.setReadable(game, it == "classic") }
     private val scale = context.stepper("Cỡ chữ bản dịch") { actions.stepTextScale(it) }
     private val long = context.segmented(listOf("grow" to "Luôn trong màn hình", "shrink" to "Thu nhỏ để vừa")) { actions.setGrowLong(it == "grow") }
     private val dim = context.stepper("Độ tối nền") { actions.stepDim(it) }
@@ -238,6 +245,7 @@ class DisplayControls(context: Context, actions: DisplayActions) : LinearLayout(
     }
 
     fun show(v: SettingsValues) {
+        game = v.gameId
         style.show(if (v.readable) "classic" else "match")
         long.show(if (v.growLong) "grow" else "shrink")
         scale.show("${Math.round(v.textScale * 100)}%", Layout.prevScale(v.textScale) != v.textScale, Layout.nextScale(v.textScale) != v.textScale)
@@ -253,14 +261,16 @@ class DisplayControls(context: Context, actions: DisplayActions) : LinearLayout(
 @SuppressLint("ViewConstructor")
 class DisplayPage(context: Context, actions: DisplayActions, onClose: (() -> Unit)?) :
     SettingsPage(context, "Hiển thị", onClose), ShowsSettings {
+    private val game = note("")
     private val sample = SampleView(context)
     private val controls = DisplayControls(context, actions)
 
     init {
+        add(game, "xs")
         val framed = LinearLayout(context).apply {
             orientation = VERTICAL
             addView(sample, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addDashboardItem(note("Xem thử với thiết lập hiện tại."), Tokens.SPACE.getValue("xs"))
+            addDashboardItem(note("Xem thử như khi Live. Live để chữ gốc hiện mờ phía sau, nhờ vậy bạn vẫn chạm được vào game."), Tokens.SPACE.getValue("xs"))
         }
         if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
             // it stays in sight while the controls scroll
@@ -274,6 +284,7 @@ class DisplayPage(context: Context, actions: DisplayActions, onClose: (() -> Uni
     }
 
     override fun show(values: SettingsValues) {
+        game.text = "Game: ${values.game}"
         controls.show(values)
         sample.show(values)
     }
@@ -296,13 +307,14 @@ class OcrScale(context: Context, onSelect: (Float) -> Unit) : LinearLayout(conte
 
 /** "Nhận diện chữ": the OCR of each mode, for the game, and how finely it reads. */
 @SuppressLint("ViewConstructor")
-class OcrPage(context: Context, onChoose: (anchor: View, mode: String) -> Unit, onScale: (Float) -> Unit, onClose: (() -> Unit)?) :
+class OcrPage(context: Context, onChoose: (anchor: View, mode: String, game: String) -> Unit, onScale: (Float) -> Unit, onClose: (() -> Unit)?) :
     SettingsPage(context, "Nhận diện chữ", onClose), ShowsSettings {
     private class OcrMode(val mode: String, val label: String, val button: Button, val used: TextView)
 
+    private var gameId = ""
     private val game = note("")
     private val modes = listOf(Profile.ONE_SHOT to "Bộ OCR, Dịch một lần", Profile.LIVE to "Bộ OCR, Live").map { (mode, label) ->
-        val button = context.button("") {}.apply { setOnClickListener { onChoose(this, mode) } }
+        val button = context.button("") {}.apply { setOnClickListener { onChoose(this, mode, gameId) } }
         OcrMode(mode, label, button, note(""))
     }
     private val scale = OcrScale(context, onScale)
@@ -315,10 +327,11 @@ class OcrPage(context: Context, onChoose: (anchor: View, mode: String) -> Unit, 
         add(scale)
     }
 
-    override fun show(values: SettingsValues) = scale.show(values.ocrScale)
+    override fun show(values: SettingsValues) = scale.show(values.ocrScale)  // the rest is not read yet
 
     override fun show(now: GameView) {
         show(now.values)
+        gameId = now.id
         game.text = "Game: ${now.values.game}"
         for (m in modes) {
             val (chosen, inUse) = now.ocr[m.mode] ?: continue

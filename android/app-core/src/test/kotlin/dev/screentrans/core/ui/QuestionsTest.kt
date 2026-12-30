@@ -24,7 +24,10 @@ class QuestionsTest {
         assertFalse("Đang dùng" in free.text)
         assertTrue("tải lại" in free.text)
         val used = Questions.deleteModel("ST", listOf("Lantern Road", "Salt Harbour"), isDefault = true, listed = false)
-        assertTrue("Đang dùng cho: Lantern Road, Salt Harbour." in used.text)
+        assertTrue("Đang dùng cho: Lantern Road, Salt Harbour. Các game này sẽ dùng model đi kèm app." in used.text, used.text)
+        assertFalse("sẽ dùng model mặc định" in used.text)  // that is the one that goes
+        val other = Questions.deleteModel("ST", listOf("Lantern Road"), isDefault = false, listed = true)
+        assertTrue("Các game này sẽ dùng model mặc định." in other.text)
         assertTrue("model đi kèm app" in used.text)
         assertTrue("có thể không tải lại được" in used.text)
     }

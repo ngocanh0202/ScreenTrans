@@ -40,6 +40,7 @@ class CorrectView(
     private val terms = TermPicker(context, rows.map { it.source })
     private val edits = rows.map { seg ->
         EditText(context).apply {
+            minimumHeight = context.dp(TOUCH_DP)
             setText(seg.translation)
             hint = "Bản dịch"
             setHintTextColor(ScreenTheme.muted)

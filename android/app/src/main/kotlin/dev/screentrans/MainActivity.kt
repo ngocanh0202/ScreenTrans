@@ -81,7 +81,6 @@ class MainActivity : Activity() {
     private var watchingUpdate: Job? = null
     private var actionAfterBackground: Pair<DashboardAction, String>? = null  // with the game the page showed
     private var updateDialog: Dialog? = null
-    private var updateAskedVersion: String? = null
 
     private val screens by lazy {
         SettingsScreens(this, scope, object : SettingsHost {
@@ -173,8 +172,8 @@ class MainActivity : Activity() {
             (tabView as? HistoryView)?.turnTo(entry.game)
             openSentence(entry)
         }
-        override fun chooseOcr(anchor: View, mode: String) = screens.showOcrChoices(anchor, mode)
-        override fun setReadable(readable: Boolean) = screens.setReadable(readable)
+        override fun chooseOcr(anchor: View, mode: String) = screens.showOcrChoices(anchor, mode, shownGame())
+        override fun setReadable(readable: Boolean) = screens.setReadable(shownGame(), readable)
         override fun stepTextScale(up: Boolean) = screens.stepTextScale(up)
     })
 
@@ -352,6 +351,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         unregisterBack?.invoke()
         leaveDialog?.dismiss()
+        if (updateDialog != null) UpdateCenter.flow.asked(answered = false)
         updateDialog?.dismiss()
         scope.cancel()
         super.onDestroy()
@@ -368,11 +368,9 @@ class MainActivity : Activity() {
     }
 
     private fun maybeAskUpdate() {
-        val flow = UpdateCenter.flow
-        val info = flow.info ?: return
-        if (flow.phase != "available" || isFinishing || isDestroyed) return
-        if (prefs.deferredReleaseVersion == info.version || updateAskedVersion == info.version || updateDialog?.isShowing == true) return
-        updateAskedVersion = info.version
+        val info = UpdateCenter.flow.toAsk(prefs.deferredReleaseVersion) ?: return
+        if (isFinishing || isDestroyed || updateDialog?.isShowing == true) return
+        UpdateCenter.flow.asked()
         if (frontPage() is UpdatePanel) return  // it says so itself
         updateDialog = Dialog(this).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)

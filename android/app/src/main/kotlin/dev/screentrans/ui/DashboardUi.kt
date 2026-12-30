@@ -1,5 +1,6 @@
 package dev.screentrans.ui
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Typeface
@@ -41,6 +42,8 @@ internal fun Context.dashboardLabel(label: String, size: Float, color: Int = Scr
         if (bold) typeface = Typeface.DEFAULT_BOLD
     }
 
+private const val BUTTON_SIDE_DP = 10  // the least room beside icon and label
+
 internal fun Context.dashboardButton(label: String, fill: Int = ScreenTheme.elevated, icon: Drawable? = null, action: () -> Unit) =
     Button(this).apply {
         text = label
@@ -50,7 +53,7 @@ internal fun Context.dashboardButton(label: String, fill: Int = ScreenTheme.elev
         minimumWidth = 0
         minHeight = context.dp(48)
         stateListAnimator = null
-        setPadding(context.dp(10), context.dp(6), context.dp(10), context.dp(6))
+        setPadding(context.dp(BUTTON_SIDE_DP), context.dp(6), context.dp(BUTTON_SIDE_DP), context.dp(6))
         if (icon != null) setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
         compoundDrawablePadding = context.space("s")
         centerIconAndText()
@@ -102,8 +105,35 @@ internal fun Context.dashboardRow(vararg views: View) = LinearLayout(this).apply
     orientation = LinearLayout.HORIZONTAL
     gravity = Gravity.CENTER_VERTICAL
     views.forEachIndexed { index, view ->
-        addView(view, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
-            if (index != 0) marginStart = context.dp(6)
-        })
+        // as high as the highest, whose label may need two lines
+        addView(view, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { if (index != 0) marginStart = context.dp(6) })
+    }
+}
+
+/** Two buttons side by side, or one under the other where a label would not fit on one line (large text). */
+@SuppressLint("ViewConstructor")
+internal class ButtonPair(context: Context, private val first: Button, private val second: Button) : LinearLayout(context) {
+    init {
+        for (button in listOf(first, second)) addView(button, LayoutParams(0, MATCH_PARENT, 1f))
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val gap = context.dp(6)
+        val room = (MeasureSpec.getSize(widthMeasureSpec) - gap) / 2
+        val stacked = listOf(first, second).any { it.leastWidth() > room }
+        orientation = if (stacked) VERTICAL else HORIZONTAL
+        for (button in listOf(first, second)) (button.layoutParams as LayoutParams).run {
+            width = if (stacked) MATCH_PARENT else 0
+            height = if (stacked) WRAP_CONTENT else MATCH_PARENT
+            weight = if (stacked) 0f else 1f
+            leftMargin = if (!stacked && button === second) gap else 0  // marginStart is not looked at again while measuring
+            topMargin = if (stacked && button === second) gap else 0
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    private fun Button.leastWidth(): Int {
+        val icon = compoundDrawables[0]?.let { it.intrinsicWidth + compoundDrawablePadding } ?: 0
+        return 2 * context.dp(BUTTON_SIDE_DP) + icon + ceil(android.text.Layout.getDesiredWidth(text, paint)).toInt() + 2
     }
 }

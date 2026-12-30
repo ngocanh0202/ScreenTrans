@@ -232,7 +232,7 @@ class Stepper(context: Context, name: String, onStep: (up: Boolean) -> Unit) : L
 internal fun Context.textBox(hint: String): EditText = EditText(this).apply {
     this.hint = hint
     textSize = 14f
-    minHeight = dp(TOUCH_DP)
+    minimumHeight = dp(TOUCH_DP)  // not minHeight: a single-line inputType replaces that by one line
     setTextColor(ScreenTheme.text)
     setHintTextColor(ScreenTheme.muted)
     background = ScreenTheme.box(context, ScreenTheme.elevated, ScreenTheme.border)

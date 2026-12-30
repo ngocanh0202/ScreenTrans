@@ -11,6 +11,16 @@ class UpdateFlow {
     var error: String? = null
         private set
 
+    /** The update to ask the user about now; null: none, or it was asked about, or put off ([deferred]). */
+    fun toAsk(deferred: String?): UpdateInfo? = info?.takeIf { phase == "available" && it.version != deferred && it.version != askedVersion }
+
+    /** The user saw the question (or the page that says the same); [answered] false: the screen was turned under it. */
+    fun asked(answered: Boolean = true) {
+        askedVersion = info?.version?.takeIf { answered }
+    }
+
+    private var askedVersion: String? = null
+
     val canInstall: Boolean get() = phase == "ready" && info != null
 
     /** A check found [info]. What is on its way, or here already in the same version, stays. */

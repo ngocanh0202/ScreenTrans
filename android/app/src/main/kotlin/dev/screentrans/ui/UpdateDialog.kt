@@ -25,7 +25,7 @@ class UpdateDialog(context: Context, version: String, onConfirm: () -> Unit, onD
             addView(ScrollView(context).apply { addView(context.textLabel(notes.trim(), "caption", ScreenTheme.muted)) },
                 LayoutParams(LayoutParams.MATCH_PARENT, context.dp(NOTES_DP)))
         }
-        addDashboardItem(context.dashboardRow(
+        addDashboardItem(ButtonPair(context,
             context.button("Để sau", R.drawable.ic_outline_close, onDefer),
             context.primaryButton("Cập nhật ngay", R.drawable.ic_outline_download, onConfirm),
         ), 16)

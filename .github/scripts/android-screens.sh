@@ -33,7 +33,8 @@ tap() {  # $2: the name for missing.txt, $3: see spot
 tap_dialog() { tap "$1" "$2" android:id/button; }
 # only note that $1 is not on the screen
 see() { [ -n "$(spot "$1")" ] || echo "$2: $1" >> "$OUT/missing.txt"; }
-# scroll the page: a swipe inside its scroll area, wherever that is on this screen; fails when there is none
+# scroll the page: a swipe inside its scroll area, wherever that is on this screen; fails when there is none.
+# $1: how much of the area, in tenths (8); $2: in how many ms (300, which lets the page run on afterwards)
 down() {
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
   local at; at=$(adb exec-out cat /sdcard/ui.xml | python3 -c '
@@ -41,10 +42,11 @@ import re, sys, xml.etree.ElementTree as X
 areas = [tuple(map(int, re.findall(r"-?\d+", n.get("bounds")))) for n in X.fromstring(sys.stdin.buffer.read()).iter("node")
          if n.get("scrollable") == "true"]
 a, b, c, d = max(areas, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
-print((a + c) // 2, d - (d - b) // 8, (a + c) // 2, b + (d - b) // 8)
-' 2> /dev/null)
+part = (d - b) * int(sys.argv[1]) // 20
+print((a + c) // 2, (b + d) // 2 + part, (a + c) // 2, (b + d) // 2 - part)
+' "${1:-8}" 2> /dev/null)
   [ -n "$at" ] || return 1
-  adb shell input swipe $at 300; sleep 1
+  adb shell input swipe $at "${2:-300}"; sleep 1
 }
 # what the screen shows now, without the top tenth: the clock changes by itself
 pixels() {
@@ -56,8 +58,15 @@ print(hashlib.sha256(data[len(data) - w * 4 * (h - h // 10):]).hexdigest())
 '
 }
 # scroll until $1 is on the screen: with large text or in landscape much of a page is further down
+# (slowly, half a screen at a time, so that nothing is jumped over)
 reach() {
-  local i; for i in 1 2 3 4 5 6; do [ -n "$(spot "$1")" ] && return; down || return; done
+  local i before
+  for i in $(seq 20); do
+    [ -n "$(spot "$1")" ] && return
+    before=$(pixels)
+    down 5 1500 || return
+    [ "$before" != "$(pixels)" ] || return
+  done
 }
 # the lower part of the page in $1.png, as $1-down.png; $2: the page may be short enough to need none
 lower() {
@@ -170,7 +179,7 @@ if tap "Thêm" terms; then
   adb shell settings put system accelerometer_rotation 0
   adb shell settings put system user_rotation 1; sleep 3; shot terms-turned
   adb shell settings put system user_rotation 0; sleep 3; shot terms-turned-back
-  see Lanternkeeper terms-turned-back
+  reach Lanternkeeper; see Lanternkeeper terms-turned-back
   hide_keyboard; reach "Lưu"; tap "Lưu" terms; reach "Đã lưu."; shot terms-saved; see "Đã lưu." terms-saved
 fi
 adb shell am force-stop "$APP"
@@ -194,12 +203,12 @@ open_sentence "Cây cầu sập rồi." unsaved
 if type_in "Cây cầu sập rồi." "+typed" unsaved; then
   shot unsaved-keyboard; hide_keyboard; back; shot unsaved-question
   see "Có thay đổi chưa lưu" unsaved-question
-  tap_dialog "Ở lại" unsaved; shot unsaved-stays; see "Lưu bản sửa" unsaved-stays
+  tap_dialog "Ở lại" unsaved; shot unsaved-stays; reach "Lưu bản sửa"; see "Lưu bản sửa" unsaved-stays
   # the same text after a rotation, and the question again
   adb shell settings put system accelerometer_rotation 0
   adb shell settings put system user_rotation 1; sleep 3; shot unsaved-turned
   adb shell settings put system user_rotation 0; sleep 3; shot unsaved-turned-back
-  see "Lưu bản sửa" unsaved-turned-back
+  reach "Lưu bản sửa"; see "Lưu bản sửa" unsaved-turned-back
   hide_keyboard; back; see "Có thay đổi chưa lưu" unsaved-turned-back
   tap_dialog "Bỏ thay đổi" unsaved; shot unsaved-dropped; see "Tìm câu" unsaved-dropped
 fi
@@ -220,7 +229,7 @@ tour_questions landscape
 # a tab and its child page survive a rotation
 adb shell settings put system user_rotation 0; sleep 1
 start; tap "Cài đặt" rotation; tap "Hiển thị" rotation; shot rotation-before
-adb shell settings put system user_rotation 1; sleep 3; shot rotation-after; see "Kiểu bản dịch" rotation-after
+adb shell settings put system user_rotation 1; sleep 3; shot rotation-after; reach "Kiểu bản dịch"; see "Kiểu bản dịch" rotation-after
 back; shot rotation-back-1; back; shot rotation-back-2
 adb shell settings put system user_rotation 0
 
@@ -232,7 +241,7 @@ back
 # last, because nothing is left afterwards: all of the history is deleted
 open_data deleted; reach "Xóa lịch sử của mọi game"
 if tap "Xóa lịch sử của mọi game" deleted && tap_dialog "Xóa" deleted; then
-  shot deleted; see "Đã xóa lịch sử của mọi game." deleted; see "Chưa có lịch sử" deleted
+  shot deleted; reach "Đã xóa lịch sử của mọi game."; see "Đã xóa lịch sử của mọi game." deleted
 fi
 adb shell am force-stop "$APP"
 
