@@ -10,6 +10,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Callable
 
+from app.paths import inside
 from app.translate.base import ModelNotFound
 
 CHUNK = 1 << 20
@@ -112,7 +113,21 @@ _downloads: dict[Path, threading.Lock] = {}  # model folder -> held while its fi
 
 
 def _model_root(data_dir: Path, model_id: str) -> Path:
-    return Path(data_dir) / "models" / model_id
+    try:
+        return inside(Path(data_dir) / "models", model_id)
+    except OSError:
+        raise ModelDownloadError("Tên model không hợp lệ.") from None
+
+
+def _version_dir(root: Path, entry: dict) -> Path:
+    """The folder of a version of the list, once neither it nor one of its files leads out of its place."""
+    try:
+        model_dir = inside(root, entry["version"])
+        for f in entry["files"]:
+            inside(model_dir, f["path"])
+    except OSError:
+        raise ModelDownloadError("Danh sách model có tên thư mục hoặc tên file không hợp lệ.") from None
+    return model_dir
 
 
 def _download_lock(root: Path) -> threading.Lock:
@@ -214,7 +229,7 @@ def _entry(manifest: dict, model_id: str, platform: str) -> dict | None:
 
 def _fetch_version(root: Path, entry: dict, progress: Callable[[int, int], None] | None, token: str | None,
                    imported: bool = True) -> Path:
-    model_dir = root / entry["version"]
+    model_dir = _version_dir(root, entry)
     missing = [
         f for f in entry["files"]
         if not (model_dir / f["path"]).is_file() or (model_dir / f["path"]).stat().st_size != f["size"]
@@ -256,13 +271,13 @@ def fetch_to_load(model_id: str, manifest_url: str, data_dir: Path,
     """ensure_model() for a model to be loaded that has no complete version here. The user's own is not replaced: it is
     theirs to import again."""
     root = _model_root(data_dir, model_id)
-    here = [d for d in root.iterdir() if d.is_dir()] if root.is_dir() else []
-    if any(_is_imported(d) and (d / COMPLETE).is_file() for d in here):
+    here = [d for d in root.iterdir() if (d / COMPLETE).is_file()] if root.is_dir() else []
+    if any(_is_imported(d) for d in here):
         raise _import_again(model_id)
     try:
         return ensure_model(model_id, manifest_url, data_dir, progress=progress)
     except (ModelDownloadError, ModelNotFound) as e:
-        if not here:  # never on this computer: nothing is damaged
+        if not here:  # never complete on this computer: nothing is damaged
             raise
         raise _not_repaired(model_id, e) from e
 
@@ -293,7 +308,7 @@ def hold_repaired(version: Path, error: Exception, manifest_url: str,
             entry = _entry(_fetch_manifest(manifest_url), model_id, platform)
             if entry is None:
                 raise ModelNotFound(model_id)
-            model_dir = root / entry["version"]
+            model_dir = _version_dir(root, entry)
             bad = [model_dir / f["path"] for f in entry["files"] if not _is_published(model_dir / f["path"], f)]
         except (ModelDownloadError, ModelNotFound, OSError) as e:  # not known which files are bad
             if not _of_files(error):
@@ -335,7 +350,7 @@ def installed(data_dir: Path) -> dict[str, list[str]]:
 
 
 def delete_model(data_dir: Path, model_id: str) -> None:
-    shutil.rmtree(Path(data_dir) / "models" / model_id, ignore_errors=True)
+    shutil.rmtree(_model_root(data_dir, model_id), ignore_errors=True)
 
 
 def import_folder(src: Path, data_dir: Path, model_id: str) -> Path:

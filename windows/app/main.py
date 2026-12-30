@@ -54,7 +54,7 @@ from app.profiles import DEFAULT_ID, Profile, ProfileStore, _rel, set_aside, to_
 from app.process_lifecycle import HelperProcesses, remaining_ms
 from app.screen_session import CaptureSource, ScreenSession
 from app.wgc_capture import WindowsCaptureBackend
-from app.paths import default_config_path
+from app.paths import default_config_path, inside
 from app.translate.providers import (DAILY_LIMIT, NAMES, NO_ADDRESS, NO_KEY, ON_DEVICE, WRONG_KEY, TranslatorStatus,
                                       kind)
 from app.translate.remote import DEFAULT_MODELS as LLM_PROVIDERS
@@ -2407,8 +2407,12 @@ class TrayApp(QObject):
         if self._in_use_game != p.id:  # another game: the last one's runs say nothing about it
             self._forget_in_use()
             self._in_use_game = p.id
-        user = self._user_glossary(p.id)
-        glossaries = ([str(user)] if user.exists() else []) + [str(g) for g in game_glossaries()] + [str(COMMON_GLOSSARY)]
+        try:
+            user = self._user_glossary(p.id)
+            own = [str(user)] if user.exists() else []
+        except OSError:  # an id that is no file name
+            own = []
+        glossaries = own + [str(g) for g in game_glossaries()] + [str(COMMON_GLOSSARY)]
         self._set_game_job = self._stale_until = next(self._ids)
         provider, model, _ = self._resolve(p)
         payload = {"game": p.id, "glossaries": glossaries, "overrides": dict(p.overrides), "ocr": p.ocr_for("one_shot"),
@@ -2424,14 +2428,14 @@ class TrayApp(QObject):
 
     # ---- phụ đề dịch sẵn (docs/superpowers/specs/2026-12-22-prebuilt-subtitles-design.md) -------------------------
     def _subtitles_path(self, game_id: str) -> Path:
-        return self._data_dir() / "subtitles" / f"{game_id}.json"
+        return inside(self._data_dir() / "subtitles", f"{game_id}.json")
 
     def _subtitle_index(self, game_id: str):
         """The game's subtitles, matched against OCR reads (built once per file version); None: none or unreadable."""
         from app.subtitles import Index, SubtitleError, parse
 
-        path = self._subtitles_path(game_id)
         try:
+            path = self._subtitles_path(game_id)
             stat = path.stat()
         except OSError:
             return None
@@ -2506,7 +2510,7 @@ class TrayApp(QObject):
         self.refresh_window()
 
     def _user_glossary(self, game_id: str) -> Path:
-        return self._data_dir() / "glossary" / "games" / f"{game_id}.json"
+        return inside(self._data_dir() / "glossary" / "games", f"{game_id}.json")
 
     def stop_live(self) -> None:
         self._refresh_preview()  # its last translations: the window may have been hidden all the time
@@ -2681,7 +2685,12 @@ class TrayApp(QObject):
     def _load_terms(self, p: Profile) -> None:
         from app.text.term_edit import parse
 
-        path, name = self._user_glossary(p.id), p.name or p.id
+        name = p.name or p.id
+        try:
+            path = self._user_glossary(p.id)
+        except OSError:  # an id that is no file name
+            self._terms_page.show_unread(p.id, name)
+            return
         rows: list = []
         if path.exists():
             try:
@@ -2702,9 +2711,9 @@ class TrayApp(QObject):
         """The game's own glossary file, in effect at once. False: it could not be written, the page tells the user."""
         from app.text.term_edit import dump
 
-        path = self._user_glossary(game)
-        tmp = path.with_name(path.name + ".tmp")
         try:
+            path = self._user_glossary(game)
+            tmp = path.with_name(path.name + ".tmp")
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp.write_text(json.dumps(dump(rows), ensure_ascii=False, indent=1), encoding="utf-8")
             os.replace(tmp, path)

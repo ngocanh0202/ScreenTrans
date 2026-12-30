@@ -2017,6 +2017,60 @@ def test_without_a_game_subtitles_go_to_the_game_the_file_names(qtbot, tmp_path)
     assert not (tmp_path / "subtitles" / "_default.json").exists()
 
 
+def _tree(folder):
+    return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("current", [None, game()], ids=["no game", "a game"])
+@pytest.mark.parametrize("exe", ["..\\settings", "../settings", "<full path>", "sub/x", "x.exe:y", ".."])
+def test_a_subtitle_file_cannot_write_outside_its_folder(qtbot, tmp_path, exe, current):
+    import json
+
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "settings.json").write_text("{}", encoding="utf-8")
+    app, *_ = _live_app(qtbot, data, current)
+    app._remember_game()
+    app.open_page("subtitles")
+    page, given = app._subtitles_page, tmp_path / "given.json"
+    exe = exe.replace("<full path>", str(data / "settings"))
+    given.write_text(json.dumps({**json.loads(SUBS_JSON), "game": {"title": "Story", "exe": exe}}), encoding="utf-8")
+    before = _tree(tmp_path)
+    page._pick = lambda: str(given)
+    page.import_file()
+    assert "game.exe" in page.note.text() and _tree(tmp_path) == before
+
+
+def test_a_game_id_that_is_no_file_name_stays_in_its_folders(qtbot, tmp_path):
+    """The second guard: a profile of that id, whatever way it came, with nothing but an answer to the user."""
+    from app.profiles import Profile, ProfileStore
+    from app.subtitles import SubtitleFile, parse
+
+    data, bad = tmp_path / "data", "..\\..\\settings"
+    data.mkdir()
+    (data / "settings.json").write_text("{}", encoding="utf-8")
+    ProfileStore(data / "profiles").save(Profile(bad, "Story"))
+    app, factory, *_ = _live_app(qtbot, data)
+    before, p = _tree(tmp_path), app.profiles.get(bad)
+    assert p is not None
+    subtitles = parse(SUBS_JSON)
+    with pytest.raises(OSError):
+        app._attach_subtitles(None, SubtitleFile("Story", bad, "1", subtitles.entries))
+    with pytest.raises(OSError):
+        app._attach_subtitles(p, subtitles)
+    with pytest.raises(OSError):
+        app._remove_subtitles(p)
+    assert app._save_term_rows(bad, []) is False and app._known_terms(bad) == set()
+    assert app._apply_corrections(bad, [], [("Mira", None)]) is False
+    app._load_terms(p)
+    assert app._terms_page.game == bad and app._terms_page.rows() == []
+    assert app._subtitle_index(bad) is None
+    app._send_set_game(p)  # it still translates, without terms or subtitles of its own
+    job = [j for j in factory.workers[0].all_jobs if j.mode == "set_game"][-1]
+    assert job.payload["game"] == bad and not any("settings" in g for g in job.payload["glossaries"])
+    assert _tree(tmp_path) == before
+
+
 def test_the_window_goes_to_the_floating_button_when_another_app_comes_in_front(qtbot):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication, QMessageBox

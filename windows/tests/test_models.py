@@ -703,3 +703,50 @@ def test_redirect_response_is_closed_before_following():
 
     assert open_url(HF + "a", token="t", opener=opener).read() == b"ok"
     assert bodies and bodies[0].closed  # the socket of the redirect is released at once
+
+
+# ---- names in a list never lead out of the models folder ------------------------------------------------------------
+@pytest.mark.parametrize("change", [
+    {"version": "..\\..\\out"}, {"version": "../../out"}, {"version": ".."}, {"version": ""}, {"version": "<full path>"},
+    {"path": "..\\..\\..\\out.bin"}, {"path": "../out.bin"}, {"path": "<full path>"}, {"path": "model.bin:x"},
+    {"version": "a\\..\\..\\..\\out"}], ids=str)
+def test_a_list_cannot_write_outside_the_folder_of_its_model(server, tmp_path, change):
+    root, base = server
+    url = _publish(root, base, FILES)
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    entry = manifest["models"][0]
+    change = {k: v.replace("<full path>", str(tmp_path / "out")) for k, v in change.items()}  # no test leaves tmp_path
+    (entry["files"][1] if "path" in change else entry).update(change)
+    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ModelDownloadError) as e:
+        ensure_model("tiny", url, tmp_path / "data")
+    assert _CountingHandler.requests == ["/manifest.json"]  # refused before anything is downloaded
+    assert not [p for p in (tmp_path / "data").rglob("*") if p.is_file()] and str(tmp_path) not in str(e.value)
+
+
+@pytest.mark.parametrize("model_id", ["..", "", ".", "..\\profiles", "../profiles", "a:b"])
+def test_a_model_id_cannot_name_another_folder(server, tmp_path, model_id):
+    from app import models
+
+    data = tmp_path / "data"
+    (data / "profiles").mkdir(parents=True)
+    (data / "profiles" / "game.json").write_text("{}", encoding="utf-8")
+    (data / "models" / "other" / "1").mkdir(parents=True)
+    calls = [lambda: models.delete_model(data, model_id), lambda: models.hold_newest(data, model_id),
+             lambda: ensure_model(model_id, _publish(*server, FILES), data),
+             lambda: models.import_folder(_export(tmp_path, b"mine"), data, model_id)]
+    for call in calls:
+        with pytest.raises(ModelDownloadError):
+            call()
+    assert (data / "profiles" / "game.json").is_file() and (data / "models" / "other" / "1").is_dir()
+
+
+# ---- a first download that failed is not a damaged model -------------------------------------------------------------
+def test_a_first_download_that_failed_twice_is_told_for_what_it_is(server, tmp_path):
+    url = _publish_version(*server, "1", b"one", {"model.bin": "0" * 64})
+    said = []
+    for _ in range(2):
+        with pytest.raises(ModelDownloadError) as e:
+            _load(tmp_path, url)
+        said.append(str(e.value))
+    assert "SHA-256" in said[0] and said[1] == said[0]

@@ -1,5 +1,6 @@
 """The subtitle file (version 1): JSON with the game and whole passages {"en", "vi"}."""
 import json
+import unicodedata
 from dataclasses import dataclass, field
 
 FORMAT = "screentrans-subtitles"
@@ -29,6 +30,15 @@ def _text(value) -> str:
     return value if isinstance(value, str) else ""
 
 
+def _exe(value) -> str:
+    """The game's file name, "" when the file names none. It becomes the name of files: a path is refused, not repaired."""
+    name = _text(value)
+    exe = name.strip().lower()
+    if name and (exe in ("", ".", "..") or any(c in "\\/:" or unicodedata.category(c) == "Cc" for c in name)):
+        raise SubtitleError("File phụ đề ghi game.exe không phải là tên file. Hãy sửa lại file.")
+    return exe
+
+
 def parse(text: str) -> SubtitleFile:
     try:
         data = json.loads(text.removeprefix("\ufeff"))  # a byte order mark (Notepad's "UTF-8 with BOM")
@@ -55,7 +65,7 @@ def parse(text: str) -> SubtitleFile:
     if not entries:
         raise SubtitleError("File phụ đề không có đoạn nào.")
     game = data.get("game") if isinstance(data.get("game"), dict) else {}
-    return SubtitleFile(_text(game.get("title")).strip(), _text(game.get("exe")).strip().lower(),
+    return SubtitleFile(_text(game.get("title")).strip(), _exe(game.get("exe")),
                         _text(game.get("version")).strip(), entries, _text(data.get("generator")))
 
 
