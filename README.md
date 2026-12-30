@@ -11,15 +11,31 @@ Thiết kế: [docs/superpowers/specs/2026-11-16-screentrans-design.md](docs/sup
 | Nền tảng | File | Ghi chú |
 |---|---|---|
 | Windows 10/11 | `ScreenTrans-windows.zip` | Giải nén, chạy `ScreenTrans.exe`: cửa sổ chính hiện trên taskbar, đồng thời có biểu tượng chữ **T** ở khay hệ thống. Bấm sang game hay app khác, thu nhỏ (−) hoặc đóng (X) thì cửa sổ ẩn xuống nút tròn **T** ở góc phải dưới màn hình (không nằm khuất sau app khác); bấm nút đó để mở lại. Model tải từ Hugging Face ([`anhbui02/screentrans-models`](https://huggingface.co/anhbui02/screentrans-models)) lần đầu dùng. Cần gói **English OCR** của Windows. |
-| Android 10+ | `ScreenTrans-android.apk` | Cài APK, mở app, cấp quyền hiển thị trên ứng dụng khác và thông báo, rồi bấm **Chọn nguồn chụp…**. Model opus-mt có sẵn trong APK. |
+| Android 10+ | `ScreenTrans-android.apk` | Cài APK, mở app, làm theo các bước trên Trang chính: cho phép hiện trên ứng dụng khác, cho phép thông báo, rồi bấm **Chọn nguồn chụp…**. Model opus-mt có sẵn trong APK. |
 
-Trên Android, chọn nguồn trong hộp thoại ghi màn hình của hệ thống. Có thể bấm **Dịch một lần** hoặc **Bật Live** trên màn hình chính sau khi chia sẻ nguồn. Mục **Bộ dịch** cho đổi model. **Cài đặt đầy đủ** mở trang riêng với các mục Bộ dịch, Hiển thị và Nhận diện chữ.
+### Các trang
 
-Trên Windows, bấm **Chọn nguồn chụp** để chọn một cửa sổ hoặc một màn hình. Có thể lọc theo loại nguồn và xem ảnh thu nhỏ trước khi xác nhận. **Dịch vùng** mở ảnh nguồn toàn màn hình để kéo chọn vùng. Nhấn **Enter** để xác nhận hoặc **Esc** để hủy. **Dịch toàn bộ** nhận diện chữ trên toàn bộ nguồn đã chọn. Cả hai phạm vi đều dùng được với **Dịch một lần** và **Live**.
+- **Windows:** menu bên trái gồm **Trang chính, Lịch sử, Thuật ngữ, Phụ đề, Model** và **Cài đặt**. Cửa sổ kéo giãn được và nhớ kích thước lần trước.
+- **Android:** thanh dưới gồm **Trang chính, Lịch sử, Thuật ngữ, Cài đặt**. Phụ đề và Model nằm trong **Cài đặt**.
 
-Ngay trên màn hình chính của Windows, mục **Bộ dịch** nhóm model thành **Ngoại tuyến** và **Trực tuyến**. Có thể chọn bộ dịch riêng cho **Dịch một lần** và **Dịch Live**. Để tải **Tencent Hy-MT2-1.8B**, mở **Cài đặt → Quản lý model ngoại tuyến**. Sau khi tải xong gói GGUF Q4_K_M khoảng 1,13 GB, model xuất hiện trong hai chế độ. Tốc độ Live phụ thuộc CPU. **Cài đặt → Bộ dịch** có phần nhập khóa API và đo độ trễ trên ba câu mẫu.
+### Chọn nguồn và dịch
 
-**X** và **Alt+F4** ẩn cửa sổ về khay, giữ Live và phím tắt. Chọn **Mở ScreenTrans** từ khay để mở lại. **Thoát** dừng ứng dụng và các tiến trình hỗ trợ.
+**Trên Windows**, Trang chính hiện sẵn các cửa sổ hoặc màn hình đang mở, kèm ảnh thu nhỏ. Bấm một ô là dùng ngay nguồn đó. **Xem tất cả nguồn** mở danh sách đầy đủ; **Đổi nguồn…** để chọn nguồn khác. Khi đã có nguồn, trang hiện ảnh của game và các câu vừa dịch.
+
+Ở **Phạm vi dịch**, chọn **Vùng** hoặc **Toàn cửa sổ** (**Toàn màn hình** nếu nguồn là một màn hình). Với **Vùng**, bấm **Chọn vùng dịch…** rồi kéo chọn trên ảnh của nguồn: **Enter** để xác nhận, **Esc** để hủy. Chưa có vùng mà bấm **Dịch một lần** hoặc **Bật Live** thì app tự mở bước chọn vùng.
+
+**Trên Android**, chọn nguồn trong hộp thoại ghi màn hình của hệ thống, rồi mở game và dùng nút nổi. Cũng có thể bấm **Dịch một lần** hoặc **Bật Live** ở Trang chính: app lùi ra sau và dịch cho game đang ghi ở đầu trang. Bấm tên game để chọn game khác, hoặc để cho phép app tự nhận game.
+
+### Chọn bộ dịch
+
+Mỗi game có **một bộ dịch**, dùng cho cả Dịch một lần và Live. Chọn **Ngoại tuyến** hoặc **Trực tuyến**, rồi chọn model, ở Trang chính hoặc **Cài đặt → Bộ dịch** (Android: có cả ở nút nổi). Nhãn trên Trang chính luôn cho biết đang dịch ngoại tuyến hay trực tuyến. Bộ nhận diện chữ thì vẫn chọn riêng cho từng chế độ.
+
+- Model chưa tải: app mở trang **Model** để bạn bấm **Tải về**. Trên Windows, **Tencent Hy-MT2-1.8B** nặng khoảng 1,13 GB, tốc độ Live phụ thuộc CPU.
+- Bộ dịch trực tuyến cần khóa của bạn, nhập ở **Cài đặt → Khóa API**. Trên Windows, trang này đo được độ trễ trên ba câu mẫu.
+
+### Đóng và cập nhật
+
+Trên Windows, **X** và **Alt+F4** ẩn cửa sổ về khay, giữ Live và phím tắt. Chọn **Mở ScreenTrans** từ khay để mở lại. **Thoát** (ở khay hoặc trong Cài đặt) dừng ứng dụng và các tiến trình hỗ trợ; còn chữ chưa lưu thì app hỏi trước.
 
 Windows và Android kiểm tra phiên bản ổn định `vX.Y.Z` khi mở app, tối đa một lần mỗi ngày. Khi có bản mới, Windows tải rồi cài khi bấm **Cập nhật & khởi động lại**. Bản mới thay hẳn bản cũ: thư mục sao lưu tạm và file tải về bị xóa sau khi cài xong. Android tải APK và mở trình cài đặt hệ thống để bạn xác nhận. APK đã cài được xóa khi mở app lần sau. Android yêu cầu APK cập nhật được ký bằng cùng khóa với bản đã cài.
 
@@ -27,28 +43,39 @@ Windows và Android kiểm tra phiên bản ổn định `vX.Y.Z` khi mở app, 
 
 | Tính năng | Dùng để | Windows | Android |
 |---|---|---|---|
-| Dịch vùng | Dịch chữ trong vùng đã xác nhận trên nguồn | Cửa sổ chính → **Dịch vùng** → **Dịch một lần**, hoặc `Ctrl+Alt+T` | Nút nổi → "Dịch 1 lần" + "Vùng" |
-| Dịch toàn bộ | Dịch chữ trên toàn bộ nguồn đã chọn | Cửa sổ chính → **Toàn cửa sổ** hoặc **Toàn màn hình** → **Dịch một lần**, hoặc `Ctrl+Alt+F` | Nút nổi → "Toàn màn hình" |
-| Live | Tự dịch khi chữ đổi, bản dịch đè lên chữ gốc từng câu ngay khi câu hiện xong; câu đã dịch không gửi dịch lại; khung không nhảy, không đè nhau, câu ngắn không rớt chữ | Cửa sổ chính → "Bật Live", hoặc `Ctrl+Alt+L` | Nút nổi → "Tự động" |
-| Hiển thị bản dịch | Windows: bản dịch phủ chữ gốc, cỡ 100% theo chữ gốc. Bản dịch dài có hai chế độ **Luôn trong màn hình** và **Thu nhỏ để vừa**. Android: "Giống game" hoặc "Dễ đọc". **Độ tối nền** của kiểu Dễ đọc chỉnh được ở cả hai bản (50–100%, mặc định 94%); Live trên Android hiện tối đa 80% để vẫn chạm được vào game | Cửa sổ chính → "Hiển thị", hoặc Cài đặt → "Bản dịch dài" | ⚙ Cài đặt, hoặc màn hình mở app |
-| Phạm vi Live | Toàn bộ nguồn hoặc chỉ các vùng đã chọn, có vùng bỏ qua. Chữ nghiêng được vẽ nghiêng theo | **Nguồn chụp** và **Phạm vi dịch** trên cửa sổ chính | Nút nổi → "Vùng" / "Toàn màn hình", "Chọn vùng", ⚙ → "Vùng bỏ qua" |
-| Hồ sơ theo game | Tự nhận game; nhớ vùng, kiểu, bộ dịch, bản sửa, thuật ngữ riêng từng game | Tự động | Usage Access hoặc chọn tay (⚙ → "🎮 Game") |
-| Sửa bản dịch | Lần sau gặp đúng câu sẽ dùng bản của bạn; chọn chữ ở câu gốc để thêm thuật ngữ (giữ nguyên / dịch cố định), có gợi ý tên riêng | `Ctrl+Alt+E` | Nút nổi → "✍ Sửa bản dịch" |
-| Bảng thuật ngữ | Xem / thêm / sửa / xóa thuật ngữ của game (để trống bản dịch = giữ nguyên); áp dụng ngay | Cài đặt → "Xem / sửa thuật ngữ…", tray → "Thuật ngữ của game…" | ⚙ → "📖 Thuật ngữ" |
-| Quản lý model | Danh sách model trên Hugging Face và trên máy: tải về (kiểm tra SHA-256), cập nhật, xóa, dùng; thêm model tự export từ thư mục (Windows) | Cài đặt → "Quản lý model…", tray → "Model" | ⚙ → "🧠 Model", hoặc "🌐 Dịch bằng" → Máy |
-| Phụ đề dịch sẵn | Game có bản dịch làm sẵn (ví dụ xuất từ na-hook): OCR nhận ra đoạn tiếng Anh đang hiện và vẽ đúng phần tiếng Việt tương ứng, không gọi bộ dịch. Khung chữ cuộn thì bản dịch cuộn theo. Chữ không có trong file vẫn dùng bộ dịch | Trang chính → **Phụ đề dịch sẵn** → **Phụ đề…**, tray → "Phụ đề dịch sẵn…" | Màn hình mở app → **Phụ đề dịch sẵn** → **Phụ đề…** |
-| Model riêng tư 🔒 | Model bạn train bằng chữ trong game / dữ liệu LLM (notebook đưa lên kho Hugging Face **riêng tư** của bạn); nhập token Hugging Face **chỉ đọc** một lần (mã hóa trên máy) là thấy và tải được như model thường; token chỉ gửi tới huggingface.co | Quản lý model → "🔒 Model riêng tư" | ⚙ → "🧠 Model" → "🔒 Model riêng tư" |
-| Model trên máy | `vinai-en2vi` (chất lượng), `opus-mt-en-vi` (nhanh, mặc định), `screentrans-en-vi` (opus-mt tinh chỉnh cho thoại game, Phase 6) | Cả ba | opus-mt (có sẵn) + model tải về |
-| Dịch bằng mô hình lớn qua mạng | Dịch tự nhiên hơn: nhớ 10 câu trước của từng game, người nói, ghi chú game (nhân vật, xưng hô) và các câu bạn đã sửa; model riêng cho Live; lỗi / hết hạn mức → tự dùng model trên máy | Cài đặt → "Dịch bằng" (theo game) | ⚙ → "🌐 Dịch bằng" (theo game) |
-| Bộ OCR | **Windows OCR** mặc định và dùng cho Live. **RapidOCR 3.10.0** chạy PP-OCRv6 Small cho cả phát hiện và nhận dạng chữ khi dịch một lần. [Kết quả đo OCR](docs/superpowers/reports/windows-capture-ocr-results.md) | Cửa sổ chính → **OCR và bộ dịch**, hoặc Cài đặt → **Bộ OCR** | ML Kit |
-| Bộ dịch Windows | **Firefox Translations** xử lý trên máy. **Google Dịch** cần API key của Google Cloud và chỉ gửi văn bản OCR. **Hy-MT2-1.8B** hỗ trợ dịch một lần và Live sau khi tải model. | Cài đặt → **Dịch một lần** và **Dịch Live** | — |
-| Tắt nhanh | Dừng ScreenTrans (X trên cửa sổ Windows chỉ ẩn xuống tray) | Cửa sổ chính hoặc tray → "Thoát" | Nút nổi → "✖ Tắt", hoặc "■ Dừng" ở màn hình mở app |
+| Dịch vùng | Dịch chữ trong vùng đã xác nhận trên nguồn | Trang chính → Phạm vi dịch **Vùng** → **Dịch một lần**, hoặc `Ctrl+Alt+T` | Nút nổi → "Dịch 1 lần" + "Vùng" |
+| Dịch toàn bộ | Dịch chữ trên toàn bộ nguồn đã chọn | Trang chính → Phạm vi dịch **Toàn cửa sổ** hoặc **Toàn màn hình** → **Dịch một lần**, hoặc `Ctrl+Alt+F` | Nút nổi → "Toàn màn hình" |
+| Live | Tự dịch khi chữ đổi, bản dịch đè lên chữ gốc từng câu ngay khi câu hiện xong; câu đã dịch không gửi dịch lại; khung không nhảy, không đè nhau, câu ngắn không rớt chữ | Trang chính → **Bật Live**, hoặc `Ctrl+Alt+L` | Nút nổi → "Tự động", hoặc Trang chính → **Bật Live** |
+| Hiển thị bản dịch | Windows: bản dịch phủ chữ gốc, cỡ 100% theo chữ gốc. Bản dịch dài có hai chế độ **Luôn trong màn hình** và **Thu nhỏ để vừa**. Android: "Giống game" hoặc "Dễ đọc". **Độ tối nền** của kiểu Dễ đọc chỉnh được ở cả hai bản (50–100%, mặc định 94%); Live trên Android hiện tối đa 80% để vẫn chạm được vào game | Cài đặt → **Hiển thị**, có hình xem thử. Kiểu và cỡ chữ có cả ở Trang chính | Như Windows, có cả ở nút nổi → "Cài đặt" |
+| Phạm vi Live | Toàn bộ nguồn hoặc chỉ các vùng đã chọn, có vùng bỏ qua. Chữ nghiêng được vẽ nghiêng theo | Trang chính → **Phạm vi dịch**; vùng bỏ qua: khay → "Vùng Live" | Nút nổi → "Vùng" / "Toàn màn hình", "Chọn vùng"; vùng bỏ qua: nút nổi → "Cài đặt" → "Vùng bỏ qua" |
+| Hồ sơ theo game | Tự nhận game; nhớ vùng, kiểu, bộ dịch, bản sửa, thuật ngữ riêng từng game | Tự động | Bấm tên game ở Trang chính, hoặc nút nổi → "Cài đặt" → "Game: …": cho phép tự nhận, hoặc chọn tay |
+| Lịch sử | Xem lại và tìm các câu đã dịch của từng game, còn nguyên sau khi tắt app. Giữ 1.000 câu gần nhất mỗi game, chỉ trên máy | Menu → **Lịch sử** | Thanh dưới → **Lịch sử** |
+| Sửa bản dịch | Lần sau gặp đúng câu sẽ dùng bản của bạn; chọn chữ ở câu gốc để thêm thuật ngữ (giữ nguyên / dịch cố định), có gợi ý tên riêng | **Lịch sử** → chọn một câu, hoặc `Ctrl+Alt+E` để mở câu mới nhất | **Lịch sử** → chạm một câu, hoặc nút nổi → "Sửa bản dịch" ngay trong game |
+| Bảng thuật ngữ | Xem / thêm / sửa / xóa thuật ngữ của game (để trống bản dịch = giữ nguyên); áp dụng ngay | Menu → **Thuật ngữ**, khay → "Thuật ngữ của game…" | Thanh dưới → **Thuật ngữ**, nút nổi → "Cài đặt" → "Thuật ngữ" |
+| Quản lý model | Danh sách model trên Hugging Face và trên máy: tải về (kiểm tra SHA-256), cập nhật, xóa, dùng. Model chỉ được cập nhật khi bạn bấm **Cập nhật**. Thêm model tự export từ thư mục (Windows) | Menu → **Model**, khay → "Model" | Cài đặt → **Model** |
+| Phụ đề dịch sẵn | Game có bản dịch làm sẵn (ví dụ xuất từ na-hook): OCR nhận ra đoạn tiếng Anh đang hiện và vẽ đúng phần tiếng Việt tương ứng, không gọi bộ dịch. Khung chữ cuộn thì bản dịch cuộn theo. Chữ không có trong file vẫn dùng bộ dịch | Menu → **Phụ đề**, khay → "Phụ đề dịch sẵn…" | Cài đặt → **Phụ đề** |
+| Model riêng tư 🔒 | Model bạn train bằng chữ trong game / dữ liệu LLM (notebook đưa lên kho Hugging Face **riêng tư** của bạn); nhập token Hugging Face **chỉ đọc** một lần (mã hóa trên máy) là thấy và tải được như model thường; token chỉ gửi tới huggingface.co | Menu → **Model** → Model riêng tư | Cài đặt → **Model** → Model riêng tư |
+| Model trên máy | `opus-mt-en-vi` (nhanh, mặc định), `screentrans-en-vi` (opus-mt tinh chỉnh cho thoại game) | Cả hai | opus-mt (có sẵn) + model tải về |
+| Dịch bằng mô hình lớn qua mạng | Dịch tự nhiên hơn: nhớ 10 câu trước của từng game, người nói, ghi chú game (nhân vật, xưng hô) và các câu bạn đã sửa; lỗi / hết hạn mức → tự dùng model trên máy | Bộ dịch → **Trực tuyến** (theo game); khóa ở Cài đặt → **Khóa API**; ghi chú game ở Cài đặt → **Bộ dịch** | Như Windows |
+| Bộ OCR | **Windows OCR** mặc định và dùng cho Live. **RapidOCR 3.10.0** chạy PP-OCRv6 Small cho cả phát hiện và nhận dạng chữ khi dịch một lần. [Kết quả đo OCR](docs/superpowers/reports/windows-capture-ocr-results.md) | Trang chính → **Thiết lập nhanh**, hoặc Cài đặt → **Nhận diện chữ** | **PaddleOCR** mặc định, hoặc **ML Kit**; chọn ở Trang chính hoặc Cài đặt → **Nhận diện chữ** |
+| Bộ dịch Windows | **Firefox Translations** xử lý trên máy. **Google Dịch** cần API key của Google Cloud và chỉ gửi văn bản OCR. **Hy-MT2-1.8B** hỗ trợ dịch một lần và Live sau khi tải model. | Trang chính hoặc Cài đặt → **Bộ dịch** | — |
+| Tắt nhanh | Dừng ScreenTrans (X trên cửa sổ Windows chỉ ẩn xuống khay) | Cài đặt hoặc khay → **Thoát** | Nút nổi → "Tắt", hoặc Trang chính → **Dừng chụp** |
 
-Dịch qua mạng: nhập key trong Cài đặt (Windows: mã hóa DPAPI; Android: Android Keystore; không ghi ra file cấu hình
+Dịch qua mạng: nhập khóa ở Cài đặt → **Khóa API** (Windows: mã hóa DPAPI; Android: Android Keystore; không ghi ra file cấu hình
 hay nhật ký). Chữ trong game được gửi tới nhà cung cấp đã chọn; có giới hạn ký tự mỗi ngày (mặc định 50 000).
-Custom server miễn phí: chạy [training/kaggle_serve.ipynb](training/kaggle_serve.ipynb), dán URL + token vào Cài đặt.
+Custom server miễn phí: chạy [training/kaggle_serve.ipynb](training/kaggle_serve.ipynb), dán URL + token vào Cài đặt → **Khóa API** → Custom server.
 
-Dữ liệu Windows ở `%LOCALAPPDATA%\ScreenTrans` (tray → "Mở thư mục dữ liệu"), cấu hình ở [windows/config.yaml](windows/config.yaml).
+Dữ liệu Windows ở `%LOCALAPPDATA%\ScreenTrans` (khay hoặc Cài đặt → **Dữ liệu** → "Mở thư mục dữ liệu"), cấu hình ở [windows/config.yaml](windows/config.yaml).
+
+## Lịch sử và quyền riêng tư
+
+- **Lịch sử chỉ nằm trên máy của bạn** và không được gửi đi đâu. Mục này bật sẵn, giữ 1.000 câu gần nhất mỗi game.
+- **Tắt:** Cài đặt → **Dữ liệu** → **Lưu lịch sử**. Khi tắt, câu mới chỉ giữ tới lúc thoát app. Lịch sử cũ còn đến khi bạn xóa.
+- **Xóa:** Cài đặt → **Dữ liệu**, theo từng game hoặc tất cả. App hỏi lại trước khi xóa.
+- Xóa Lịch sử **không** xóa các chỗ khác còn giữ chữ trong game: câu bạn đã sửa, thuật ngữ, ngữ cảnh của bộ dịch trực tuyến, bộ nhớ đệm bản dịch (Windows) và dữ liệu dịch `translations.jsonl`, `corrections.jsonl`.
+- **Ghi dữ liệu dịch** (`translations.jsonl`) là công tắc riêng, cũng ở Cài đặt → **Dữ liệu**: Windows bật sẵn, Android tắt sẵn. File chỉ nằm trên máy.
+- **Android:** Lịch sử không nằm trong bản sao lưu đám mây và bản chuyển máy tự động của Android. Bản bạn tự tạo bằng **Sao lưu dữ liệu…** thì có Lịch sử, nên hãy cất file đó ở chỗ an toàn.
+- Chữ trong game chỉ rời máy khi bạn chọn bộ dịch **Trực tuyến**; ghi chú game, thuật ngữ, vài câu trước và câu bạn đã sửa được gửi kèm nếu bộ dịch là mô hình lớn. Chọn lại **Ngoại tuyến** là app ngừng gửi. Phụ đề chỉ được chia sẻ khi bạn bấm **Tải lên Hugging Face**.
 
 ## Phụ đề dịch sẵn
 
@@ -86,7 +113,7 @@ Hướng dẫn: [training/README.md](training/README.md).
 
 ## Sắp làm
 
-- Nghiệm thu trên game thật, đo FPS, release **v0.1.0**.
+- Nghiệm thu trên game thật, đo FPS.
 - Phase 5: chọn beam / số luồng mặc định theo kết quả `windows/scripts/bench_models.py`; đo tốc độ trên Android.
 - Phase 6: chạy notebook trên Kaggle, đánh giá model `screentrans-en-vi`.
 - Phase 7: tiếng Nhật (OCR, lọc furigana, dịch qua LLM).
@@ -114,7 +141,7 @@ uv pip install --python .venv -r windows/requirements-dev.txt
 - Test chạy ngầm, không mở cửa sổ nào trên màn hình. Nhóm test dùng màn hình và bàn phím thật chỉ chạy khi đặt `$env:QT_QPA_PLATFORM="windows"` rồi thêm `-m local`; xong thì chạy `Remove-Item Env:QT_QPA_PLATFORM` để các lần sau lại chạy ngầm.
 - Chạy app Windows từ mã nguồn: `cd windows; ..\.venv\Scripts\python -m app` (thêm `--config <file>` nếu cần).
 - Android: build trên CI (`build-android`); test JVM chạy được trên máy có JDK 17: `cd android; ./gradlew :text-core:test :app-core:test`.
-- **RapidOCR · PP-OCRv6 Small** chạy trên máy và được đóng gói trong bản Windows. Chạy từ mã nguồn thì cài `uv pip install --python .venv -r windows/requirements-rapidocr.txt`, rồi chọn **Cài đặt → Bộ OCR**. Nếu đang nâng cấp môi trường đã có RapidOCR PP-OCRv4, chạy `uv pip uninstall --python .venv rapidocr-onnxruntime opencv-python` trước khi cài.
+- **RapidOCR · PP-OCRv6 Small** chạy trên máy và được đóng gói trong bản Windows. Chạy từ mã nguồn thì cài `uv pip install --python .venv -r windows/requirements-rapidocr.txt`, rồi chọn ở **Cài đặt → Nhận diện chữ**. Nếu đang nâng cấp môi trường đã có RapidOCR PP-OCRv4, chạy `uv pip uninstall --python .venv rapidocr-onnxruntime opencv-python` trước khi cài.
 - Export model (máy dev): cài thêm torch CPU rồi `uv pip install --python .venv -r models/requirements.txt`.
 
 ### Model: export và đăng lên Hugging Face

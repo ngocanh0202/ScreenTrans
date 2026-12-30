@@ -2,6 +2,41 @@
 
 ## Chưa phát hành
 
+## v0.9.0
+
+- **Giao diện mới (Windows + Android).** Hai app có cùng tên mục, thứ tự và màu sắc.
+  - Windows có menu bên trái: **Trang chính, Lịch sử, Thuật ngữ, Phụ đề, Model, Cài đặt**. Cửa sổ kéo giãn được và nhớ kích thước lần trước.
+  - Android có thanh dưới: **Trang chính, Lịch sử, Thuật ngữ, Cài đặt**. Phụ đề và Model nằm trong **Cài đặt**.
+  - Trang chính hiện hình của game, bản dịch gần nhất và các câu vừa dịch. Khi chưa chọn nguồn, trang chỉ cho bạn việc cần làm tiếp.
+- **Lịch sử (Windows + Android).** App lưu các câu đã dịch của từng game để bạn xem lại, tìm và sửa.
+  - Lịch sử **bật sẵn**, giữ 1.000 câu gần nhất mỗi game, chỉ nằm trên máy và không gửi đi đâu.
+  - Tắt hoặc xóa ở **Cài đặt → Dữ liệu**. Khi tắt, câu mới chỉ giữ tới lúc thoát app. Xóa Lịch sử không xóa dữ liệu dịch, câu bạn đã sửa và ngữ cảnh của bộ dịch trực tuyến.
+  - Trên Android, bản tạo bằng **Sao lưu dữ liệu…** có cả Lịch sử.
+
+**Có thể khác với cách bạn đang dùng**
+
+- **Mỗi game chỉ còn một bộ dịch, dùng cho cả Dịch một lần và Live.** Chọn **Ngoại tuyến** hoặc **Trực tuyến** rồi chọn model. Nhãn trên Trang chính cho biết đang dịch bằng loại nào, kể cả khi bộ dịch trực tuyến lỗi và app tạm dùng model trên máy.
+  - Trước đây bạn chọn hai bộ dịch khác nhau thì app giữ bộ của Dịch một lần. Nếu một bên ngoại tuyến, một bên trực tuyến thì app giữ **ngoại tuyến**; muốn dịch trực tuyến, hãy chọn lại.
+  - Không còn ô "Model riêng cho Live" và ô chọn model mặc định. Bộ OCR vẫn chọn riêng cho từng chế độ.
+- **Chọn model chưa tải thì app mở trang Model**, không tự tải như trước. Tải xong, bấm **Dùng**.
+- **Model chỉ được cập nhật khi bạn bấm Cập nhật ở trang Model (Windows).** Trước đây app tự tải bản mới lúc nạp model. Model bạn thêm từ thư mục không bao giờ bị app tự thay.
+- **Lịch sử thay hộp thoại "Sửa bản dịch" (Windows).** `Ctrl+Alt+E` và nút **Sửa** mở đúng câu đó trong Lịch sử. Trên Android, "Sửa bản dịch" ở nút nổi vẫn mở ngay trong game.
+- **Cài đặt có hiệu lực ngay**, không còn nút Lưu chung. Riêng những gì bạn gõ (khóa, token, địa chỉ server, tên model, giới hạn mỗi ngày, ghi chú game) có nút **Lưu** riêng.
+- **App hỏi trước khi bỏ chữ chưa lưu**, ví dụ khi bạn rời trang Thuật ngữ, hoặc thoát app trên Windows.
+- **Chọn nguồn xong không còn mở luôn bước chọn vùng (Windows).** Bấm **Chọn vùng dịch…** trên hình của game, hoặc bấm Dịch một lần hay Bật Live khi chưa có vùng.
+- **Dịch từ Trang chính dùng đúng game đang ghi ở đầu trang (Android).** Bấm tên game để đổi. Live giữ game đó tới khi dừng, nên trước khi chơi game khác hãy tắt Live rồi bật lại. Màn hình chủ không còn được tính là game. Đổi nguồn khi Live đang chạy thì Live dừng.
+- **Phiên bản và Kiểm tra cập nhật** nằm ở **Cài đặt → Cập nhật**. Nút **Thoát** của Windows nằm trong Cài đặt và ở khay.
+
+**Thêm và sửa**
+
+- **Sửa bản dịch của đoạn nhiều câu nay có tác dụng (Windows + Android).** Trước đây bản sửa được lưu theo cả đoạn nên lần sau không khớp lại. Giờ mỗi câu được sửa riêng và được dùng ở lần dịch sau.
+- **Chuyển sang Ngoại tuyến là app ngừng gửi chữ đi**, kể cả khi đang dịch dở. Khóa API sai thì app ngừng gửi và dịch bằng model trên máy, tới khi bạn lưu lại khóa hoặc chọn lại bộ dịch.
+- **Công tắc "Ghi dữ liệu dịch" trên Windows**, ở Cài đặt → Dữ liệu. Tắt thì app không ghi thêm vào `translations.jsonl`. Mặc định vẫn bật như trước; trên Android vẫn tắt.
+- **Xem thử cách hiện bản dịch** ngay trong Cài đặt → Hiển thị khi đổi kiểu, cỡ chữ hay độ tối nền.
+- **Không còn mất thiết lập và thuật ngữ khi file lỗi (Windows + Android).** File của game chưa đọc được thì app không ghi đè lên nữa. Lưu không được thì app báo và giữ nguyên chữ bạn vừa gõ.
+- **Sao lưu và khôi phục an toàn hơn (Android).** App chỉ thay dữ liệu hiện tại sau khi đã đọc xong toàn bộ bản sao lưu. Sao lưu lỗi không làm hỏng bản cũ. Thiết lập khôi phục có hiệu lực ngay.
+- **Model hỏng được tự tải lại (Windows).** Model trên máy không nạp được thì app kiểm tra và chỉ tải lại những file bị thiếu hoặc hỏng.
+
 ## v0.8.2
 
 - **Mở lại cửa sổ từ nút T (Windows).** Trước đây bấm nút tròn **T** để mở lại thì cửa sổ ẩn ngay. Giờ nút mở được cửa sổ, và nút hiện icon app thay cho chữ "ST".

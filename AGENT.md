@@ -54,6 +54,7 @@ screentrans/
 ├── AGENT.md
 ├── docs/superpowers/specs/      # thiết kế
 ├── shared/
+│   ├── design/tokens.json       # màu, cỡ chữ, khoảng cách, tên và thứ tự các trang, nhóm Cài đặt của cả hai app
 │   ├── schemas/                 # profile.schema.json, glossary.schema.json, model-manifest.schema.json
 │   ├── glossary/common.json     # thuật ngữ chung (HP, MP, Buff, Quest...)
 │   └── fixtures/postprocess/    # input dòng OCR → output kỳ vọng; cả Python và Kotlin phải pass
@@ -61,12 +62,12 @@ screentrans/
 │   ├── requirements.txt
 │   ├── config.yaml
 │   ├── app/
-│   │   ├── main.py              # cửa sổ chính + tray + hotkey + vòng đời
+│   │   ├── main.py              # TrayApp: khay + hotkey + vòng đời, nối các trang với worker
+│   │   ├── gui/                 # cửa sổ (main_window), mỗi trang một file (*_page, models_dialog, terms_dialog), widgets, theme
+│   │   ├── history.py           # Lịch sử: một file JSONL mỗi game trong data_dir/history
 │   │   ├── cli.py               # python -m app.cli --image sample.png
 │   │   ├── config.py
 │   │   ├── capture.py           # mss, DPI
-│   │   ├── selector.py          # kéo chọn vùng
-│   │   ├── overlay.py           # overlay bản dịch (tương tác + click-through)
 │   │   ├── live.py              # phát hiện thay đổi + chờ chữ ổn định
 │   │   ├── profiles.py          # hồ sơ game, nhận game theo process foreground
 │   │   ├── glossary.py          # placeholder, tên riêng tự động, ghi sửa
@@ -139,7 +140,7 @@ Test bằng fixtures trong `shared/fixtures/postprocess/`: nhiều đoạn, gạ
 - Trước khi dịch thay thuật ngữ bằng placeholder (`⟦0⟧`, `⟦1⟧`…), sau khi dịch khôi phục. Nếu placeholder bị hỏng trong output → dịch lại câu đó không dùng placeholder.
 - **Tên riêng tự động:** từ viết hoa không đứng đầu câu, xuất hiện ≥ 3 lần trong phiên, không thuộc danh sách từ tiếng Anh thông dụng → thêm `keep` vào lớp tự động (người dùng xem/xóa được).
 - **Sửa từ overlay**, hai thao tác:
-  - **Sửa cả câu** → lưu vào `overrides` của hồ sơ game (câu nguồn chuẩn hóa → bản dịch người dùng), lần sau dùng luôn, không qua model; ghi thêm `corrections.jsonl`.
+  - **Sửa từng câu** (đoạn nhiều câu được tách ra) → lưu vào `overrides` của hồ sơ game (câu nguồn chuẩn hóa → bản dịch người dùng), lần sau dùng luôn, không qua model; ghi thêm `corrections.jsonl`.
   - **Đánh dấu từ/cụm từ** trong câu gốc → `keep` hoặc `map` → thêm vào bảng thuật ngữ của game.
 - Thứ tự áp dụng: `overrides` → cache → thuật ngữ + model.
 
@@ -151,6 +152,15 @@ Test bằng fixtures trong `shared/fixtures/postprocess/`: nhiều đoạn, gạ
 - Game chưa có hồ sơ → tạo mặc định khi người dùng chọn vùng lần đầu.
 
 ## 11. Chế độ Live & overlay
+
+> **Cập nhật 2026-12-30: giao diện v0.9.0** ([thiết kế](docs/superpowers/specs/2026-12-26-ui-redesign-design.md), [bảng đối chiếu và nghiệm thu](docs/superpowers/reports/2026-12-26-ui-parity.md)). Chỗ nào bên dưới khác mục này thì theo mục này.
+> - **Trang:** Windows có menu trái Trang chính, Lịch sử, Thuật ngữ, Phụ đề, Model, Cài đặt. Android có thanh dưới Trang chính, Lịch sử, Thuật ngữ, Cài đặt; Phụ đề và Model nằm trong Cài đặt. Tên, thứ tự, màu lấy từ `shared/design/tokens.json`, hai app có test so với file này. Không thêm thư viện giao diện.
+> - **Mỗi game một bộ dịch**, dùng cho cả Dịch một lần và Live; OCR vẫn riêng từng chế độ. Hồ sơ cũ có hai lựa chọn khác nhau: lấy của Dịch một lần, trừ khi một bên ngoại tuyến thì lấy ngoại tuyến (`shared/fixtures/profiles`). File vẫn ghi đủ hai trường cũ với cùng giá trị.
+> - **Không gửi chữ ngoài ý người dùng:** chọn Ngoại tuyến là dừng gửi ngay, kể cả việc đang chạy. Sai khóa API thì không gửi nữa cho tới khi lưu lại khóa hoặc chọn lại bộ dịch. Nhãn trên Trang chính nói bộ dịch vừa chạy thật.
+> - **Lịch sử** thay hộp thoại Sửa bản dịch trên Windows; `Ctrl+Alt+E` mở câu mới nhất. Trên Android, "Sửa bản dịch" ở nút nổi vẫn là lớp phủ trong game.
+> - **Ảnh xem trước** trên Trang chính chỉ nằm trong bộ nhớ. Windows cập nhật tối đa 2 lần mỗi giây khi trang đang hiện; Android giữ khung của lần dịch gần nhất.
+> - **Android:** việc bấm từ Trang chính dùng đúng game trang đang hiện; Live giữ game đó tới khi dừng. Màn hình chủ và Cài đặt của máy không bao giờ là game.
+> - **Cài đặt có hiệu lực ngay.** Chỉ chữ gõ (khóa, URL, tên model, giới hạn, ghi chú) có nút Lưu riêng, và không bị bỏ mà không hỏi khi rời trang.
 
 > **Cập nhật 2026-11-18 (người dùng chọn) — Live đè lên chữ gốc, dịch realtime từng câu.** Thay cho Live khung thoại (thẻ cạnh vùng) / Live vùng lớn ở trên:
 > - Live có **hai phạm vi**: **Toàn màn hình** và **Vùng** (một hoặc nhiều vùng đã chọn). Cả hai **đè bản dịch lên đúng chỗ từng khối chữ gốc** (như chế độ toàn màn hình một lần), click-through. Bỏ kiểu thẻ đặt cạnh vùng. Thay quyết định cũ "không có Live toàn màn hình".
@@ -169,7 +179,7 @@ Test bằng fixtures trong `shared/fixtures/postprocess/`: nhiều đoạn, gạ
 - Overlay Live **click-through** (Windows `WS_EX_TRANSPARENT`; Android `FLAG_NOT_TOUCHABLE`), có nút nhỏ tạm ẩn / chuyển sang chế độ tương tác để sửa bản dịch.
 - **Overlay đặt cạnh khung thoại, không che chữ gốc** (mặc định phía trên, tràn thì đặt dưới) và **không bao giờ nằm trong vùng chụp** (tránh OCR chính bản dịch). Windows thêm `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`. Android: nếu buộc phải chồng thì cắt vùng chụp tránh phần overlay.
 - Overlay chung: nền tối bán trong suốt, chữ trắng, font hỗ trợ tiếng Việt (Windows: Segoe UI), cỡ chữ và độ trong cấu hình được, tùy chọn hiện bản gốc song song.
-- Windows có **cửa sổ chính theo UI Android** (cập nhật 2026-11-22): khởi động hiện trên taskbar, có các nút **Dịch vùng / Toàn màn hình / Bật Live**, cài đặt nhanh (cỡ chữ, độ tối nền, bộ OCR, độ nhận diện chữ, phạm vi + vùng Live) và công cụ Dịch bằng / Model / Thuật ngữ / Sửa bản dịch. *(2026-11-25: 🔍 Phân tích game + danh sách người nói tự học + câu dịch tự động trên Windows — `docs/superpowers/specs/2026-11-25-game-context-analyser-design.md`; Android chưa có.)* *(2026-11-25: bỏ kiểu "Giống game" và tùy chọn bản dịch dài trên Windows — Live luôn chữ trắng nền tối, khung kéo dài; xem `docs/superpowers/reports/2026-11-25-ocr-upscale.md` cho độ nhận diện chữ.)* **X hoặc minimize chỉ ẩn xuống tray**, Live và hotkey tiếp tục chạy; click tray hoặc "Mở ScreenTrans" để mở lại, "Thoát" mới dừng app. Các nút từ cửa sổ, hotkey và tray đều tự ẩn cửa sổ đang hiện trước khi chọn/chụp; khi cửa sổ đã ẩn thì giữ đường thực thi ngay như cũ. Cài đặt từ cửa sổ chỉnh đúng profile đang hiển thị; đổi model/cài đặt không chuyển Live sang game foreground khác.
+- Windows có **cửa sổ chính** (bố cục trong mục này là của 2026-11-22, đã thay bằng v0.9.0 ở trên; phần ẩn cửa sổ và khay vẫn đúng): khởi động hiện trên taskbar, có các nút **Dịch vùng / Toàn màn hình / Bật Live**, cài đặt nhanh (cỡ chữ, độ tối nền, bộ OCR, độ nhận diện chữ, phạm vi + vùng Live) và công cụ Dịch bằng / Model / Thuật ngữ / Sửa bản dịch. *(2026-11-25: 🔍 Phân tích game + danh sách người nói tự học + câu dịch tự động trên Windows — `docs/superpowers/specs/2026-11-25-game-context-analyser-design.md`; Android chưa có.)* *(2026-11-25: bỏ kiểu "Giống game" và tùy chọn bản dịch dài trên Windows — Live luôn chữ trắng nền tối, khung kéo dài; xem `docs/superpowers/reports/2026-11-25-ocr-upscale.md` cho độ nhận diện chữ.)* **X hoặc minimize chỉ ẩn xuống tray**, Live và hotkey tiếp tục chạy; click tray hoặc "Mở ScreenTrans" để mở lại, "Thoát" mới dừng app. Các nút từ cửa sổ, hotkey và tray đều tự ẩn cửa sổ đang hiện trước khi chọn/chụp; khi cửa sổ đã ẩn thì giữ đường thực thi ngay như cũ. Cài đặt từ cửa sổ chỉnh đúng profile đang hiển thị; đổi model/cài đặt không chuyển Live sang game foreground khác.
 - Windows một lần: `Ctrl+Alt+T` chọn vùng → overlay (Esc / click ngoài để đóng, nút copy, nút sửa). `Ctrl+Alt+L` bật/tắt Live. Tray: mở lại cửa sổ, bật/tắt Live, đổi engine OCR/dịch, mở cài đặt, thoát.
 - Android: nút nổi — chạm mở menu: **Dịch vùng Live** / **Toàn màn hình** / **Chọn vùng mới**; thông báo foreground service có nút dừng.
 - **Toàn màn hình (một lần):** Windows `Ctrl+Alt+F`; Android: menu nút nổi → "Toàn màn hình". Chụp cả màn hình → OCR → nhóm **khối chữ** theo vị trí → lọc khối chỉ số/ký hiệu → cache → dịch batch → overlay **đè đúng vị trí từng khối**; hiện "Đang dịch…", khối nào xong hiện trước. Esc / chạm ra ngoài để đóng. Chạm một khối: bản gốc, copy, sửa, **"Dùng khối này làm vùng Live"** (lưu vào hồ sơ game). **Không có Live toàn màn hình.**
@@ -177,9 +187,13 @@ Test bằng fixtures trong `shared/fixtures/postprocess/`: nhiều đoạn, gạ
 
 ## 12. Cache, dữ liệu, model
 
+- **Lịch sử** (`history/` trong thư mục dữ liệu của cả hai app): một file JSONL mỗi game, mỗi dòng **một câu**, 1.000 câu gần nhất. Bật sẵn, tắt bằng Cài đặt → Dữ liệu → **Lưu lịch sử**. Không rời máy: loại khỏi sao lưu tự động của Android, không ghi chữ trong game vào log hay exception. Quy tắc: `shared/fixtures/history`, Python là chuẩn, Kotlin pass cùng file.
+- Hồ sơ, thuật ngữ: file chưa đọc được thì **không ghi đè**; ghi ra file tạm rồi thay trong một bước.
+- Model trên Windows: nạp bản mới nhất **đang có trên máy**, không hỏi mạng. Chỉ nút **Cập nhật** ở trang Model tải bản mới. Model nạp lỗi thì so SHA-256 với manifest và tải lại file hỏng. Model thêm từ thư mục không bao giờ tự bị thay.
+
 - Cache LRU (key = câu đã chuẩn hóa + model id) + SQLite giữ giữa các lần chạy.
-- Ghi `translations.jsonl` (gốc, dịch, model, game) và `corrections.jsonl` — có thể tắt trong cấu hình.
-- **Android ghi dữ liệu từ 2026-11-24:** ⚙ → **📊 Dữ liệu** → "Bật ghi dữ liệu" (**mặc định TẮT**, bật mới ghi cả 2 file; `Prefs.savePairs`). `Pipeline.pairLogger` chỉ ghi câu dịch mới (không ghi cache hit / bản người dùng tự sửa), credit đúng model (remote hay local fallback) và game; `DataLogger` (app-core) ghi JSONL cùng schema Windows vào `filesDir`. Nút **Chia sẻ** từng file qua FileProvider để mang sang PC/Kaggle làm `EXTRA_TSV`.
+- Ghi `translations.jsonl` (gốc, dịch, model, game) và `corrections.jsonl`. Windows bật sẵn: `translations.jsonl` tắt ở Cài đặt → Dữ liệu → **Ghi dữ liệu dịch**, `corrections.jsonl` tắt trong `config.yaml` (`save_corrections`).
+- **Android ghi dữ liệu từ 2026-11-24:** Cài đặt → **Dữ liệu** → **Ghi dữ liệu dịch** (**mặc định TẮT**, bật mới ghi cả 2 file; `Prefs.savePairs`). `Pipeline.pairLogger` chỉ ghi câu dịch mới (không ghi cache hit / bản người dùng tự sửa), credit đúng model (remote hay local fallback) và game; `DataLogger` (app-core) ghi JSONL cùng schema Windows vào `filesDir`. Nút **Chia sẻ** từng file qua FileProvider để mang sang PC/Kaggle làm `EXTRA_TSV`.
 - Model đăng trên **repo model public ở Hugging Face Hub** (repo code private nên không dùng Release để chứa model), kèm `manifest.json` (tên, nền tảng, định dạng, URL, SHA-256, kích thước, phiên bản). App đọc manifest từ URL cố định, **chỉ tải model người dùng chọn**, kiểm SHA-256, lưu vào thư mục dữ liệu app; xóa/đổi model trong cài đặt. Kiểm tra giấy phép từng model trước khi đăng lại.
 - Dung lượng đo ở Phase 0: CT2 opus-mt 78 MB, CT2 vinai 439 MB, ONNX opus-mt (Android) 131 MB. App Windows ước tính ~250–350 MB, `.apk` ước tính ~40–60 MB (chưa gồm model).
 - ONNX Android: nén int8 **per-channel**, nén encoder + 2 decoder **trước** rồi mới merge. `onnxruntime` Python và `ortVersion` Gradle **phải cùng phiên bản** (hiện 1.32.0).
@@ -238,6 +252,7 @@ Ngoài ra: hiển thị đúng tiếng Việt có dấu; vùng không lệch ở
 ## 14. CI/CD (GitHub Actions)
 
 - `ci.yml` — mỗi push/PR: pytest (`windows-latest`), `./gradlew test`, fixtures dùng chung.
+- `android-screens.yml` — chạy app Android trên máy ảo (API 29, 33, 34) với dữ liệu bịa, chụp các trang, báo lỗi khi app sập; hiện chỉ tự chạy trên nhánh `ui-redesign`, nhánh khác thì chạy tay.
 - `build-windows.yml` — PyInstaller `--noconsole` → artifact `.zip`; đóng dấu `app/_build.py` (`BUILD_SHA`) và đăng pre-release `nightly-windows` (run trễ, commit không còn là head → bỏ publish).
 - `build-android.yml` — `assembleRelease`, ký bằng keystore từ Secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) → artifact `.apk`; đóng dấu `build_info.json` (`sha`/`build`/`signed`) + `versionCode=run_number`, đăng pre-release `nightly-android`.
 - **Auto-update kênh nightly**: app tự kiểm tra bản mới (mở app, tối đa 1 lần/24h, so SHA với tag của nền tảng), tải nền có kiểm chứng SHA-256/zip và cập nhật bằng 1 chạm — Windows đổi thư mục cài có backup `ScreenTrans.old-*` (không `/MIR`), Android mở system installer (chỉ build `signed=true`; backup/restore dữ liệu qua SAF trong ⚙ → 📊 Dữ liệu). Runbook: `docs/superpowers/reports/2026-11-24-auto-update-runbook.md`.
@@ -344,6 +359,10 @@ Ngoài ra: hiển thị đúng tiếng Việt có dấu; vùng không lệch ở
 - [ ] OCR tiếng Nhật (Windows OCR gói Japanese / RapidOCR japan; ML Kit Japanese), lọc furigana, hậu xử lý riêng (không khoảng trắng, tách câu theo 。！？), fixtures tiếng Nhật; dịch qua engine LLM từ xa của Phase 5 (Gemini / OpenAI / Claude / Custom server).
 
 ## 16. Ghi chú cho Claude Code
+
+- **Test chạy ngầm, không mở cửa sổ nào trên màn hình của người dùng.** `pytest` mặc định dùng `QT_QPA_PLATFORM=offscreen` và bỏ nhóm `local` (màn hình, bàn phím thật). Chỉ chạy `-m local` hoặc app thật khi người dùng đồng ý. Script tự viết cũng đặt `QT_QPA_PLATFORM=offscreen`.
+- Ảnh các trang Windows: `windows/scripts/ui_screenshots.py` (offscreen, dữ liệu bịa). Đo Live: `windows/scripts/bench_live_ui.py`.
+- Repo công khai: không đưa chữ, ảnh chụp game thật, khóa hay đường dẫn trên máy vào commit.
 
 - Làm tuần tự theo Phase; cuối mỗi Phase chạy test + benchmark và báo cáo số liệu.
 - Giữ code đơn giản; tách interface `OcrEngine` / `Translator` để dễ thay engine.
