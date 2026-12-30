@@ -7,6 +7,7 @@ import android.widget.Toast
 import dev.screentrans.core.backup.Backup
 import dev.screentrans.core.backup.BackupDocument
 import dev.screentrans.core.backup.BackupRunner
+import dev.screentrans.ui.Prefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,7 +26,9 @@ object AppBackup {
     private fun create(app: Context) = BackupRunner(
         CoroutineScope(SupervisorJob() + Dispatchers.Main), Dispatchers.IO, AppHistory.dispatcher,
         store = { AppHistory.store(app) },
-        backup = Backup(app.filesDir, File(app.filesDir.parentFile, "shared_prefs/screentrans.xml")),
+        backup = Backup(app.filesDir, File(app.filesDir.parentFile, "shared_prefs/screentrans.xml")) { settings ->
+            if (!Prefs(app).replaceAll(settings)) throw IOException("settings not saved")
+        },
         temp = File(app.cacheDir, "backup.zip"),
         // the screen that started it may be gone; the data screen shows the same message when it is opened again
         finished = { message -> Toast.makeText(app, message, Toast.LENGTH_LONG).show() },

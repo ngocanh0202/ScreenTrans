@@ -160,7 +160,7 @@ class LiveController(
         startedAt = SystemClock.uptimeMillis()
         this.game = game
         this.beforeTranslate = beforeTranslate
-        val s = LiveSession(params, scopeName, regionsPx.size, host = this, onSentence = onSentence, ownScreen = { OwnScreen.open })
+        val s = LiveSession(params, scopeName, regionsPx.size, host = this, onSentence = onSentence, own = OwnScreen)
         s.subtitles = subtitles  // phụ đề dịch sẵn: passages of the game's subtitles are drawn, not translated
         session = s
         shown = { frame ->

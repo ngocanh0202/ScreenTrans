@@ -31,8 +31,8 @@ class BackupRunnerTest {
     @TempDir
     lateinit var tmp: File
     private val files by lazy { File(tmp, "files") }
-    private val temp by lazy { File(tmp, "cache/restore.zip") }
-    private val backup by lazy { Backup(files, File(tmp, "shared_prefs/screentrans.xml")) }
+    private val temp by lazy { File(tmp, "cache/backup.zip") }
+    private val backup by lazy { Backup(files, File(tmp, "shared_prefs/screentrans.xml")) {} }
     @Volatile private var deletionFails = false
     private val disk = object : HistoryDisk() {
         override fun replace(file: File, rows: List<HistoryEntry>) {
@@ -227,7 +227,7 @@ class BackupRunnerTest {
         assertEquals(listOf(true, true, false), listOf(older, unknown, fresh).map { it.exists })
         assertEquals(listOf(3, 3), listOf(older, unknown).map { it.data.size })
         assertTrue(messages.all { it.startsWith("Chưa tạo bản sao lưu nào") && "hãy xóa file" !in it }, "$messages")
-        assertEquals(listOf(true, true, false), messages.map { "không bị thay đổi" in it })
+        assertEquals(listOf(true, true, false), messages.map { "chưa ghi gì vào file đã chọn" in it })
         assertPrivate()
     }
 
@@ -242,6 +242,22 @@ class BackupRunnerTest {
         assertEquals(3, older.data.size)
         assertTrue(messages.single().startsWith("Chưa tạo bản sao lưu nào"))
         assertPrivate()
+    }
+
+    @Test
+    fun `the finished zip is open for reading before the document is touched`() = runTest {
+        profile()
+        val r = runner()
+        val older = Document(byteArrayOf(1, 2, 3))
+        r.backup(object : BackupDocument by older {
+            override fun write(): OutputStream {
+                assertTrue(temp.delete() || temp.exists())  // Windows keeps an open file, Linux lets it be read on
+                return older.write()
+            }
+        })
+        advanceUntilIdle()
+        assertTrue(messages.single().startsWith("Đã sao lưu"), messages.single())
+        assertTrue(older.data.size > 3)
     }
 
     @Test

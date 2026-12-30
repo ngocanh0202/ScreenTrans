@@ -3,6 +3,7 @@ package dev.screentrans.core
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -302,11 +303,13 @@ class TranslationEngineTest {
 
     @Test
     fun `live ocr is not held up by a slow translation`() = kotlinx.coroutines.runBlocking {
+        val stuck = 60L  // seconds; only ends a test that would hang, however busy the machine is
         val ocrDone = java.util.concurrent.CountDownLatch(1)
         val translating = java.util.concurrent.CountDownLatch(1)
+        val ocrCameFirst = java.util.concurrent.atomic.AtomicBoolean()
         val tr = SentenceTranslator { texts ->
             translating.countDown()
-            ocrDone.await(5, java.util.concurrent.TimeUnit.SECONDS)  // a slow remote call: done only after the OCR
+            ocrCameFirst.set(ocrDone.await(stuck, java.util.concurrent.TimeUnit.SECONDS))  // a slow remote call: ends after the OCR
             texts.map { "VI $it" }
         }
         val engineThread = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -315,16 +318,22 @@ class TranslationEngineTest {
         try {
             val engine = TranslationEngine({ EngineBundle(ocr = { _: String -> lines }, pipeline = Pipeline(tr, "fake", Glossary(emptyList()), TranslationCache(100))) },
                 scope, engineThread.asCoroutineDispatcherCompat(), ocrDispatcher = ocrThread.asCoroutineDispatcherCompat())
-            val events = java.util.Collections.synchronizedList(mutableListOf<EngineEvent>())
-            scope.launch { engine.events.collect { if (it is EngineEvent.OcrDone) ocrDone.countDown(); events.add(it) } }
+            val translated = kotlinx.coroutines.CompletableDeferred<Unit>()
+            // undispatched: it listens before the first job is sent
+            scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                engine.events.collect {
+                    if (it is EngineEvent.OcrDone) ocrDone.countDown()
+                    if (it is EngineEvent.Done && it.jobId == 1) translated.complete(Unit)
+                }
+            }
             engine.start()
-            kotlinx.coroutines.withTimeout(5000) { while (engine.state.value != EngineState.Ready) kotlinx.coroutines.delay(10) }
+            kotlinx.coroutines.withTimeout(stuck * 1000) { engine.state.first { it == EngineState.Ready } }
             val a = Paragraph(Kind.TEXT, "One.", listOf("One."), 0f, 0f, 10f, 10f)
             engine.submit(EngineJob<String>(1, fullScreen = false, image = null, liveParagraphs = listOf(listOf(a))))
-            assertTrue(translating.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue(translating.await(stuck, java.util.concurrent.TimeUnit.SECONDS))
             engine.submit(EngineJob(2, fullScreen = false, image = "img", liveOcr = true))
-            assertTrue(ocrDone.await(3, java.util.concurrent.TimeUnit.SECONDS), "OCR waited for the translation")
-            kotlinx.coroutines.withTimeout(5000) { while (events.none { it is EngineEvent.Done && it.jobId == 1 }) kotlinx.coroutines.delay(10) }
+            kotlinx.coroutines.withTimeout(2 * stuck * 1000) { translated.await() }
+            assertTrue(ocrCameFirst.get(), "OCR waited for the translation")
         } finally {
             scope.cancel()
             engineThread.shutdownNow(); ocrThread.shutdownNow()

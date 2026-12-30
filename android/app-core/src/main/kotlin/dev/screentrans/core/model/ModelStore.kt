@@ -81,7 +81,10 @@ class ModelStore(private val root: File, private val open: (String, String?) -> 
         }
     }
 
-    fun installed(): Map<String, List<String>> = root.listFiles().orEmpty().filter { it.isDirectory }.sortedBy { it.name }
+    /** Listed once: only [download] and [delete] change the folder, and both forget what was listed. */
+    fun installed(): Map<String, List<String>> = synchronized(listed) { listed.getOrPut(root.path, ::list) }
+
+    private fun list(): Map<String, List<String>> = root.listFiles().orEmpty().filter { it.isDirectory }.sortedBy { it.name }
         .associate { m -> m.name to m.listFiles().orEmpty().filter { File(it, COMPLETE).isFile }.map { it.name }.sorted() }
         .filterValues { it.isNotEmpty() }
 
@@ -126,14 +129,24 @@ class ModelStore(private val root: File, private val open: (String, String?) -> 
                 if (!part.renameTo(dest)) throw IOException("cannot save ${f.path}")
             }
         }
-        File(dir, COMPLETE).writeText(m.version)
-        File(root, m.id).listFiles().orEmpty().filter { it.isDirectory && it != dir }.forEach { it.deleteRecursively() }
+        try {
+            File(dir, COMPLETE).writeText(m.version)
+            File(root, m.id).listFiles().orEmpty().filter { it.isDirectory && it != dir }.forEach { it.deleteRecursively() }
+        } finally {
+            forget()
+        }
         return dir
     }
 
     fun delete(id: String) {
-        File(root, id).deleteRecursively()
+        try {
+            File(root, id).deleteRecursively()
+        } finally {
+            forget()
+        }
     }
+
+    private fun forget() = synchronized(listed) { listed.remove(root.path) }
 
     /** One step of a download: the server redirected, or here is the body. */
     sealed class Hop {
@@ -143,6 +156,8 @@ class ModelStore(private val root: File, private val open: (String, String?) -> 
 
     companion object {
         const val COMPLETE = ".complete"
+
+        private val listed = HashMap<String, Map<String, List<String>>>()  // by folder; every screen makes its own instance
 
         private const val HF_HOST = "huggingface.co"
         private const val MAX_REDIRECTS = 5

@@ -13,7 +13,9 @@ class UpdateFlow {
 
     val canInstall: Boolean get() = phase == "ready" && info != null
 
+    /** A check found [info]. What is on its way, or here already in the same version, stays. */
     fun onFound(info: UpdateInfo) {
+        if (phase == "downloading" || (phase == "ready" && this.info?.version == info.version)) return
         this.info = info
         phase = "available"
         percent = 0

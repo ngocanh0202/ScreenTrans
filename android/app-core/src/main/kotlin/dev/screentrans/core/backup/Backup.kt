@@ -12,7 +12,16 @@ import java.util.zip.ZipOutputStream
  * logs and LLM usage, plus shared_prefs. Models are re-downloadable and Keystore keys are not
  * exportable, so neither is included. Restore validates every entry (zip-slip) before writing.
  */
-class Backup(private val filesDir: File, private val sharedPrefsFile: File) {
+class Backup(
+    private val filesDir: File,
+    private val sharedPrefsFile: File,
+    /**
+     * Makes these the app's settings and waits until they are saved; throws when they are not. Not by writing the file:
+     * Android writes the whole of it from memory at the next change, over whatever a restore put there.
+     */
+    private val applyPrefs: (Map<String, Any>) -> Unit,
+) {
+    private val prefsEntry = "shared_prefs/${sharedPrefsFile.name}"
     private val dirs = listOf("profiles", "glossary", "llm", "history")
     private val files = listOf("translations.jsonl", "corrections.jsonl")
 
@@ -33,11 +42,12 @@ class Backup(private val filesDir: File, private val sharedPrefsFile: File) {
                 val f = File(filesDir, name)
                 if (f.isFile) entry(name, f)
             }
-            if (sharedPrefsFile.isFile) entry("shared_prefs/${sharedPrefsFile.name}", sharedPrefsFile)
+            if (sharedPrefsFile.isFile) entry(prefsEntry, sharedPrefsFile)
         }
     }
 
-    fun restore(input: InputStream) {
+    /** The settings that were in the zip, now applied; null when it held none. */
+    fun restore(input: InputStream): Map<String, Any>? {
         val entries = mutableListOf<Pair<String, ByteArray>>()
         ZipInputStream(input).use { zip ->
             var e = zip.nextEntry
@@ -50,18 +60,20 @@ class Backup(private val filesDir: File, private val sharedPrefsFile: File) {
                 e = zip.nextEntry
             }
         }
-        if (entries.none { it.first == "shared_prefs/${sharedPrefsFile.name}" || it.first.startsWith("profiles/") }) {
+        if (entries.none { it.first == prefsEntry || it.first.startsWith("profiles/") }) {
             throw BackupError("File zip không phải bản sao lưu ScreenTrans.")
         }
+        val prefs = entries.lastOrNull { it.first == prefsEntry }?.let { (_, bytes) ->
+            PrefsXml.parse(bytes) ?: throw BackupError("Chưa khôi phục gì: file zip hỏng.")
+        }
         for ((name, bytes) in entries) {
-            val target = if (name.startsWith("shared_prefs/")) {
-                File(sharedPrefsFile.parentFile, name.removePrefix("shared_prefs/"))
-            } else {
-                File(filesDir, name)
-            }
+            if (name.startsWith("shared_prefs/")) continue
+            val target = File(filesDir, name)
             target.parentFile?.mkdirs()
             target.writeBytes(bytes)
         }
+        prefs?.let(applyPrefs)
+        return prefs
     }
 
     /** Relative unix paths only: no absolute paths, drive letters, backslashes or ".." segments. */

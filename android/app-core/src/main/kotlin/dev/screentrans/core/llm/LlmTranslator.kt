@@ -2,6 +2,7 @@ package dev.screentrans.core.llm
 
 import com.google.gson.Gson
 import com.google.gson.JsonParser
+import dev.screentrans.core.FileCache
 import dev.screentrans.core.model.DAILY_LIMIT
 import dev.screentrans.core.model.LIMIT_TOO_SMALL
 import dev.screentrans.core.model.WRONG_KEY
@@ -18,13 +19,22 @@ import java.util.concurrent.TimeoutException
 
 /** Characters sent to remote engines today (daily limit): dir/usage.json, written atomically. */
 open class UsageStore(dir: File, private val clock: () -> LocalDate = { LocalDate.now() }) {
+    private companion object {
+        val seen = FileCache<Pair<String, Int>>()  // (day, characters); every screen makes its own instance
+    }
+
     private val file = File(dir, "usage.json")
 
     fun today(): String = clock().toString()
 
+    protected open fun read(file: File): String = file.readText()
+
     fun used(): Int = try {
-        val o = JsonParser.parseString(file.readText()).asJsonObject
-        if (o["date"].asString == today()) o["chars"].asInt else 0
+        val (date, chars) = seen.get(file) {
+            val o = JsonParser.parseString(read(file)).asJsonObject
+            o["date"].asString to o["chars"].asInt
+        }!!
+        if (date == today()) chars else 0
     } catch (e: Exception) {
         0
     }

@@ -163,6 +163,24 @@ class LlmTranslatorTest {
     }
 
     @Test
+    fun `the counter is read once while nothing is sent, by every screen`() {
+        var reads = 0
+        var day = LocalDate.of(2026, 11, 19)
+        fun store() = object : UsageStore(dir, { day }) {
+            override fun read(file: File): String = super.read(file).also { reads++ }
+        }
+        store().add(5)
+        File(dir, "usage.json").setLastModified(1_700_000_000_000)
+        reads = 0
+        repeat(3) { assertEquals(5, store().used()) }
+        assertEquals(1, reads)
+        store().add(7)
+        assertEquals(12, store().used())
+        day = day.plusDays(1)  // the same file means something else tomorrow
+        assertEquals(0, store().used())
+    }
+
+    @Test
     fun `a locked usage file does not fail the job`() {
         val usage = object : UsageStore(dir, { LocalDate.of(2026, 11, 19) }) {
             override fun add(chars: Int) = throw java.io.IOException("locked")

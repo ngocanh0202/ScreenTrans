@@ -63,6 +63,23 @@ class ProfileFilesTest {
     }
 
     @Test
+    fun `a profile that did not change is read once, whichever screen asks`() {
+        put(profile, Profile("other.game", scope = "screen").serialize()).setLastModified(1_700_000_000_000)
+        var reads = 0
+        fun another() = ProfileFiles(tmp, { replacing }) { reads++; it.readText() }
+        repeat(3) { assertEquals("screen", another().read("other.game")?.scope) }
+        assertEquals(1, reads)
+        another().change("other.game", "") { it.copy(scope = "region") }
+        assertEquals("region", another().read("other.game")?.scope)
+        profile.setLastModified(1_700_000_000_000)
+        another().read("other.game")
+        reads = 0
+        replacing = true  // the files change under us: only what is there now counts
+        another().read("other.game")
+        assertEquals(1, reads)
+    }
+
+    @Test
     fun `while a restore replaces the files nothing is changed or moved`() {
         replacing = true
         put(profile, "{half writ")

@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import dev.screentrans.core.llm.KeyPresence
 import dev.screentrans.core.llm.KeyProvider
 import dev.screentrans.core.llm.cleanKey
 import java.security.KeyStore
@@ -38,10 +39,12 @@ class KeyVault(context: Context) : KeyProvider {
         cipher.init(Cipher.DECRYPT_MODE, secret(), GCMParameterSpec(128, raw, 0, IV))
         String(cipher.doFinal(raw, IV, raw.size - IV), Charsets.UTF_8)
     } catch (e: Exception) {
+        presence.failed(engine)
         ""
     }
 
-    fun has(engine: String) = key(engine).isNotEmpty()
+    /** Is a key saved that can be read? Decrypts each saved one only once. */
+    fun has(engine: String): Boolean = presence.has(engine, prefs.getString(engine, null)) { key(engine).isNotEmpty() }
 
     /** Empty (after cleaning) removes the key. False when it could not be saved (Keystore unavailable). */
     fun set(engine: String, key: String): Boolean {
@@ -62,6 +65,8 @@ class KeyVault(context: Context) : KeyProvider {
     }
 
     private companion object {
+        val presence = KeyPresence()  // every screen makes its own vault
+
         const val ALIAS = "screentrans_llm_keys"
         const val TRANSFORM = "AES/GCM/NoPadding"
         const val IV = 12

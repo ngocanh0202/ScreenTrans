@@ -1,5 +1,6 @@
 package dev.screentrans.core.live
 
+import dev.screentrans.core.OwnScreens
 import org.junit.jupiter.api.Test
 import screentrans.text.Kind
 import screentrans.text.Paragraph
@@ -570,8 +571,13 @@ class LiveSessionTest {
         val h = Host()
         val told = mutableListOf<Triple<String, String, String>>()
         val makers = mutableListOf<String>()
+        val screens = OwnScreens()
         var own = false
-        val s = LiveSession(params, "region", regions, host = h, onSentence = { a, b, c, d -> told += Triple(a, b, c); makers += d }, ownScreen = { own })
+            set(on) {
+                field = on
+                if (on) screens.started() else screens.stopped()
+            }
+        val s = LiveSession(params, "region", regions, host = h, onSentence = { a, b, c, d -> told += Triple(a, b, c); makers += d }, own = screens)
         private var ids = 900
         /** The first read of a session is asked for by its first frame; answer it so that Live is at rest. */
         fun settle() {
@@ -817,6 +823,26 @@ class LiveSessionTest {
         read(para("Hello there."))
         translateLast()
         assertEquals(listOf("Hello there."), sources)
+    }
+
+    @Test
+    fun `our own screen is noticed even when it came and went between two frames`() = with(Reporting()) {
+        settle()
+        read(para("Hello there."))
+        s.debugExpectOcr(700, true)
+        own = true
+        own = false
+        s.onOcrDone(700, listOf(listOf(para("Choose a source to start."))))
+        translateLast()
+        assertTrue(told.isEmpty(), "$told")
+        read(para("Mind the gap."))
+        own = true
+        own = false
+        translateLast()  // what is drawn may stand on our own screen's text
+        assertTrue(told.isEmpty(), "$told")
+        assertEquals(false, s.showsGame)
+        read(para("Mind the gap."))
+        assertEquals(listOf("Mind the gap."), sources)
     }
 
     @Test

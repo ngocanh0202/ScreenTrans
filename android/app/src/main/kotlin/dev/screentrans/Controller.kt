@@ -839,7 +839,7 @@ class Controller(
     private class Captured(val frame: Bitmap, val looksBlack: Boolean, val ownScreen: Boolean)
 
     private suspend fun captureWithoutOverlays(): Captured? {
-        val ownScreen = OwnScreen.open  // before and after: it may close or open while we wait for the frame
+        val before = OwnScreen.mark()  // our own screen may close or open while we wait for the frame
         closeMenu()
         closeResults()
         live.setVisible(false)
@@ -856,7 +856,7 @@ class Controller(
         val pixels = IntArray(small.width * small.height)
         small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
         // A black-looking frame may still be a dark scene with thin text: OCR decides (see onEvent).
-        return Captured(frame, Frames.isMostlyBlack(pixels), ownScreen || OwnScreen.open)
+        return Captured(frame, Frames.isMostlyBlack(pixels), ownScreen = !OwnScreen.closedSince(before))
     }
 
     // ---- results --------------------------------------------------------------------------------

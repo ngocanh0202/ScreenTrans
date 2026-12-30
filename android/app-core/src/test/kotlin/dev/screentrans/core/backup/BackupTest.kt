@@ -11,14 +11,19 @@ import java.util.zip.ZipOutputStream
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+
+private const val PREFS = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n" +
+    "    <boolean name=\"save_history\" value=\"false\" />\n    <float name=\"dim\" value=\"0.5\" />\n</map>\n"
 
 class BackupTest {
     @TempDir
     lateinit var tmp: File
     private val filesDir by lazy { File(tmp, "files").apply { mkdirs() } }
     private val prefs by lazy { File(tmp, "shared_prefs/screentrans.xml") }
-    private val backup by lazy { Backup(filesDir, prefs) }
+    private var applied: Map<String, Any>? = null
+    private val backup by lazy { Backup(filesDir, prefs) { applied = it } }
 
     private fun fakeData() {
         File(filesDir, "profiles/game.json").apply { parentFile.mkdirs(); writeText("{\"id\":\"game\"}") }
@@ -31,7 +36,7 @@ class BackupTest {
         File(filesDir, "models/big/model.bin").apply { parentFile.mkdirs(); writeText("not backed up") }
         File(filesDir, "update/app.apk").apply { parentFile.mkdirs(); writeText("not backed up") }
         prefs.parentFile.mkdirs()
-        prefs.writeText("<map/>")
+        prefs.writeText(PREFS)
     }
 
     private fun zipOf(entries: Map<String, String>): ByteArrayInputStream {
@@ -72,7 +77,30 @@ class BackupTest {
         assertEquals("{\"ts\":1}\n", File(filesDir, "history/a.jsonl").readText())
         assertEquals("{\"en\":\"a\"}\n", File(filesDir, "translations.jsonl").readText())
         assertEquals("{\"en\":\"b\"}\n", File(filesDir, "corrections.jsonl").readText())
-        assertEquals("<map/>", prefs.readText())
+        assertEquals(mapOf("save_history" to false, "dim" to 0.5f), applied)
+        // Android writes the whole file from memory at the next change: only what the app applies itself lasts
+        assertFalse(prefs.exists())
+    }
+
+    @Test
+    fun `only the app's own settings are read, never another file of the folder`() {
+        val result = backup.restore(zipOf(mapOf("profiles/a.json" to "{}", "shared_prefs/llm_keys.xml" to "<map/>")))
+        assertNull(result)
+        assertNull(applied)
+        assertFalse(File(tmp, "shared_prefs").exists())
+        assertFalse(File(filesDir, "shared_prefs").exists())
+    }
+
+    @Test
+    fun `settings that cannot be read stop the restore before the first file`() {
+        for (bad in listOf("<map>", "", "<!DOCTYPE map []><map/>", "<map><int name=\"a\" value=\"private\"/></map>")) {
+            val e = assertFailsWith<BackupError>(bad) {
+                backup.restore(zipOf(mapOf("profiles/a.json" to "{}", "shared_prefs/screentrans.xml" to bad)))
+            }
+            assertFalse("private" in e.message!!)
+            assertFalse(File(filesDir, "profiles/a.json").exists(), bad)
+            assertNull(applied)
+        }
     }
 
     @Test

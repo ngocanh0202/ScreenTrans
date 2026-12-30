@@ -67,6 +67,17 @@ class ModelStoreTest {
     }
 
     @Test
+    fun `the folder is listed once until a model comes or goes, for every screen`(@TempDir dir: File) {
+        assertEquals(emptyMap(), store(dir).installed())
+        store(dir).download(model("1"))
+        assertEquals(setOf("st"), store(dir).installed().keys)
+        File(dir, "st/1/.complete").delete()  // nobody else changes the folder: this shows that it is not listed again
+        assertEquals(setOf("st"), store(dir).installed().keys)
+        store(dir).delete("st")
+        assertEquals(emptyMap(), store(dir).installed())
+    }
+
+    @Test
     fun `a wrong checksum leaves nothing installed`(@TempDir dir: File) {
         val s = store(dir)
         assertFailsWith<IOException> { s.download(model("1", badSha = true)) }

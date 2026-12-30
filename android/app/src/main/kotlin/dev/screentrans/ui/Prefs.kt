@@ -128,6 +128,18 @@ class Prefs(context: Context) {
         get() = sp.getInt("llm_daily_limit", 50_000)
         set(v) = sp.edit().putInt("llm_daily_limit", v).apply()
 
+    /** All settings are [values] now (a restore; types as in PrefsXml.parse). Waits for the disk; false: they are not saved. */
+    fun replaceAll(values: Map<String, Any>): Boolean = sp.edit().clear().apply {
+        for ((name, v) in values) when (v) {
+            is String -> putString(name, v)
+            is Int -> putInt(name, v)
+            is Long -> putLong(name, v)
+            is Float -> putFloat(name, v)
+            is Boolean -> putBoolean(name, v)
+            is Set<*> -> putStringSet(name, v.filterIsInstance<String>().toSet())
+        }
+    }.commit()
+
     /** Generic boolean read (for keys not yet promoted to typed properties). */
     fun getBoolean(key: String, default: Boolean) = sp.getBoolean(key, default)
 

@@ -15,7 +15,10 @@ import java.io.OutputStream
 
 /** The zip the user picked. Its methods may block and throw. */
 interface BackupDocument {
-    /** Opens it and drops what it held; when this throws, nothing was changed. */
+    /**
+     * Opens it and drops what it held. When this throws, the app has written nothing; whether the provider had emptied the
+     * document already is not known.
+     */
     fun write(): OutputStream
     fun read(): InputStream
     /** It holds nothing yet: the picker just made it. */
@@ -70,9 +73,11 @@ class BackupRunner(
                 withTemp {
                     withContext(io) {
                         temp.outputStream().use { backup.writeZip(it) }  // complete before the document is touched
-                        document.write().use { to ->
-                            written = true
-                            temp.inputStream().use { it.copyTo(to) }
+                        temp.inputStream().use { from ->  // and open, too: opening the document empties it
+                            document.write().use { to ->
+                                written = true
+                                from.copyTo(to)
+                            }
                         }
                     }
                 }
@@ -82,7 +87,7 @@ class BackupRunner(
                 when {
                     written -> if (delete(document)) why else "$why File đã chọn không dùng được, hãy xóa file đó."
                     discard(document) -> why
-                    else -> "$why File đã chọn không bị thay đổi."
+                    else -> "$why App chưa ghi gì vào file đã chọn."
                 }
             }
         }

@@ -1,5 +1,6 @@
 package dev.screentrans.core.live
 
+import dev.screentrans.core.OwnScreens
 import dev.screentrans.core.subtitles.SubtitleFound
 import dev.screentrans.core.subtitles.SubtitleIndex
 import dev.screentrans.core.subtitles.findSubtitle
@@ -48,7 +49,7 @@ class LiveSession(
      */
     private val onSentence: (String, String, String, String) -> Unit = { _, _, _, _ -> },
     /** ScreenTrans' own screen may cover the game: what Live reads meanwhile is not told to onSentence. */
-    private val ownScreen: () -> Boolean = { false },
+    private val own: OwnScreens = OwnScreens(),
 ) {
     private class BlockState {
         var kind = Kind.TEXT
@@ -69,7 +70,7 @@ class LiveSession(
         var toldPassage: Pair<String, String>? = null  // the same for the passage
     }
 
-    /** An OCR job; [own]: the value of ownSeen when it began, -1 when our own screen was open. */
+    /** An OCR job; [own]: [OwnScreens.mark] when it began. */
     private class Read(val final: Boolean, val own: Int)
 
     private data class Item(val region: Int, val key: String, val index: Int, val source: String)
@@ -113,7 +114,7 @@ class LiveSession(
     /** False from the moment our own screen opens until a read begun and finished with it closed. */
     var showsGame = true
         private set
-    private var ownSeen = 0      // how often our own screen was seen open: a read begun before may show it
+    private var ownTimes = own.times  // of our own screen, seen last
 
     /**
      * True: another app than a game is in front. What is shown goes, and nothing is read, translated or told until a game
@@ -132,14 +133,17 @@ class LiveSession(
             } else pending = true
         }
 
+    /** Is our own screen open? One that came and went since the last look counts for [showsGame], too. */
     private fun ownOpen(): Boolean {
-        if (!ownScreen()) return false
-        ownSeen++
-        showsGame = false
-        return true
+        if (own.open || own.times != ownTimes) showsGame = false
+        ownTimes = own.times
+        return own.open
     }
 
-    private fun begun(final: Boolean): Read = Read(final, if (ownOpen()) -1 else ownSeen)
+    private fun begun(final: Boolean): Read {
+        ownOpen()
+        return Read(final, own.mark())
+    }
 
     /** Translations shown last (for "edit the last translation"). */
     var lastSegments: List<Segment> = emptyList()
@@ -183,7 +187,7 @@ class LiveSession(
         val read = reads.remove(jobId) ?: return
         if (!running) return
         val final = read.final
-        if (!ownOpen()) showsGame = read.own == ownSeen  // our screen was closed all the while
+        if (!ownOpen()) showsGame = own.closedSince(read.own)
         if (jobId == ocrJob) ocrJob = -1
         val request = mutableListOf<Item>()
         perRegion.take(regionCount).forEachIndexed { i, paragraphs ->

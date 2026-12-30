@@ -4,6 +4,7 @@ import com.google.gson.GsonBuilder
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import dev.screentrans.core.FileCache
 import dev.screentrans.core.replaceFile
 import screentrans.text.TermEdit
 import java.io.File
@@ -26,6 +27,7 @@ class ProfileFiles(
     /** One for the process: every screen makes its own instance. */
     private companion object {
         val lock = Any()
+        val seen = FileCache<Profile>()
     }
 
     private fun file(folder: String, id: String) =
@@ -38,7 +40,11 @@ class ProfileFiles(
     fun hasProfile(id: String): Boolean = profile(id).exists()
 
     /** Null: the game has none. */
-    fun read(id: String): Profile? = synchronized(lock) { usable(profile(id), Profile::parse) }
+    fun read(id: String): Profile? = synchronized(lock) {
+        val f = profile(id)
+        // not remembered while a restore writes: its files may be half there
+        if (replacing()) usable(f, Profile::parse) else seen.get(f) { usable(f, Profile::parse) }
+    }
 
     /** Read, change and save it as one step; a game without a profile gets one called [name]. */
     fun change(id: String, name: String, how: (Profile) -> Profile) = synchronized(lock) {

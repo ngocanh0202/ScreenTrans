@@ -50,4 +50,26 @@ class UpdateFlowTest {
         f.onFound(info)
         assertNull(f.error)
     }
+
+    @Test
+    fun `a check while it downloads changes nothing`() {
+        val f = UpdateFlow()
+        f.onFound(info)
+        f.onProgress(50, 100)
+        f.onFound(info.copy(version = "b".repeat(40)))  // the file on its way is the first one
+        assertEquals(Triple("downloading", 50, info), Triple(f.phase, f.percent, f.info))
+    }
+
+    @Test
+    fun `what is downloaded stays ready until a newer one is out`() {
+        val f = UpdateFlow()
+        f.onFound(info)
+        f.onProgress(100, 100)
+        f.onDownloaded()
+        f.onFound(info)
+        assertTrue(f.canInstall)
+        f.onFound(info.copy(version = "b".repeat(40)))
+        assertEquals("available", f.phase)
+        assertFalse(f.canInstall)
+    }
 }

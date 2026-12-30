@@ -23,7 +23,7 @@ class HistoryBackupTest {
     @TempDir
     lateinit var tmp: File
     private val files by lazy { File(tmp, "files") }
-    private val backup by lazy { Backup(files, File(tmp, "shared_prefs/screentrans.xml")) }
+    private val backup by lazy { Backup(files, File(tmp, "shared_prefs/screentrans.xml")) {} }
     @Volatile private var deletionFails = false
     private val disk = object : HistoryDisk() {
         override fun replace(file: File, rows: List<HistoryEntry>) {
@@ -75,9 +75,43 @@ class HistoryBackupTest {
         store.clear()
         assertFailsWith<BackupError> { flushForBackup(store) }  // the zip would hold what the user deleted
         val e = assertFailsWith<BackupError> { restoreBackup(store, backup, zip("profiles/a.json")) }
-        assertTrue("Chưa khôi phục" in e.message!!)
+        assertTrue("Chưa khôi phục gì" in e.message!!)
+        assertTrue("xóa lịch sử của mọi game" in e.message!! && "mở lại app" in e.message!!, e.message)  // the two ways out
         assertFalse(File(files, "profiles/a.json").exists())
         assertTrue(store.clearPending())
+    }
+
+    @Test
+    fun `the restored choice about the history counts at once`() {
+        val prefs = File(tmp, "shared_prefs/screentrans.xml").apply { parentFile.mkdirs() }
+        fun saved(on: Boolean): ByteArrayInputStream {
+            prefs.writeText("<map><boolean name=\"save_history\" value=\"$on\" /></map>")
+            return ByteArrayInputStream(ByteArrayOutputStream().also { backup.writeZip(it) }.toByteArray())
+        }
+        restoreBackup(store, backup, saved(false))
+        add("Kept in memory.")
+        store.flush()
+        assertFalse(File(files, "history").walk().any { it.isFile && it.length() > 0 })
+        restoreBackup(store, backup, zip("profiles/a.json"))  // says nothing about it
+        add("Still in memory.")
+        store.flush()
+        assertFalse(File(files, "history").walk().any { it.isFile && it.length() > 0 })
+        restoreBackup(store, backup, saved(true))
+        add("Saved.")
+        store.flush()
+        assertTrue(File(files, "history/private.game.jsonl").readText().contains("Saved."))
+    }
+
+    @Test
+    fun `settings that cannot be applied are said`() {
+        val broken = Backup(files, File(tmp, "shared_prefs/screentrans.xml")) { throw IOException("/data/private.game") }
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            zip.putNextEntry(ZipEntry("shared_prefs/screentrans.xml"))
+            zip.write("<map/>".toByteArray())
+        }
+        val e = assertFailsWith<BackupError> { restoreBackup(store, broken, ByteArrayInputStream(out.toByteArray())) }
+        assertFalse("private" in e.message!!)
     }
 
     @Test
