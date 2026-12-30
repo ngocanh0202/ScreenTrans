@@ -47,7 +47,7 @@ class Ct2Translator:
         meta_path = model_dir / META_FILE
         if not (model_dir / "model.bin").is_file() or not meta_path.is_file():
             raise ModelNotFound(
-                f"No translation model in {model_dir}. Export one with "
+                f"No translation model in {model_dir.parent.name}/{model_dir.name}. Export one with "
                 f"`python -m models.export ct2 vinai-en2vi` (or opus-mt-en-vi) and pass --model-dir, "
                 f"or let the app download it from the manifest."
             )

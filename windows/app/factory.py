@@ -1,4 +1,5 @@
 """Build the translation Pipeline from config (shared by the CLI and the tray app)."""
+import weakref
 from pathlib import Path
 from typing import Callable
 
@@ -6,7 +7,7 @@ from app.cache import TranslationCache
 from app.config import Config
 from app.datalog import CorrectionLogger, PairLogger
 from app.glossary import COMMON_GLOSSARY, Glossary, ProperNounTracker, load_common_words
-from app.models import ensure_model
+from app.models import ensure_model, hold_newest, release
 from app.ocr.windows_ocr import WindowsOcr
 from app.pipeline import Pipeline
 from app.translate.ct2 import Ct2Translator
@@ -14,13 +15,20 @@ from app.translate.ct2 import Ct2Translator
 
 def resolve_model_dir(config: Config, model_dir: Path | None,
                       progress: Callable[[int, int], None] | None = None, model_id: str | None = None) -> Path:
-    """The folder of `model_id` (default: the configured model; only that one may come from `model_dir`)."""
+    """The folder of `model_id` (default: the configured model; only that one may come from `model_dir`), to be loaded
+    now: the newest version on this computer, kept there until models.release(). Downloaded only when there is none;
+    updates are the model page's."""
     model_id = model_id or config.translator.model
     if model_id == config.translator.model:
         model_dir = model_dir or (Path(config.translator.model_dir) if config.translator.model_dir else None)
         if model_dir is not None:
             return model_dir
-    return ensure_model(model_id, config.models.manifest_url, Path(config.paths.data_dir), progress=progress)
+    data_dir = Path(config.paths.data_dir)
+    here = hold_newest(data_dir, model_id)
+    if here is None:
+        fetched = ensure_model(model_id, config.models.manifest_url, data_dir, progress=progress)
+        here = hold_newest(data_dir, model_id) or fetched
+    return here
 
 
 def build_pipeline(config: Config, model_dir: Path | None, glossaries: list[Path],
@@ -57,7 +65,7 @@ class LazyCt2:
     lazy = True  # the worker's start() leaves it unloaded: a `prepare` job loads it with visible steps
 
     def __init__(self, config, model_dir, progress, model_id: str | None = None):
-        from app.models import installed
+        from app.models import newest_version
 
         self.config = config
         self.model_id = model_id or config.translator.model
@@ -65,14 +73,18 @@ class LazyCt2:
         self.model_dir = model_dir if default else None
         self.progress = progress
         self._translator = None
+        self._release = None
         path = (model_dir or config.translator.model_dir) if default else None
-        items = installed(Path(config.paths.data_dir)).get(self.model_id, [])
-        self.model_version = Path(path).name if path else max(items, default="pending")
+        here = newest_version(Path(config.paths.data_dir), self.model_id)
+        self.model_version = Path(path).name if path else here or "pending"
 
     def warm_up(self) -> None:
         """Download (reporting `progress`) and load the model now; a second call does nothing."""
         if self._translator is None:
             resolved = resolve_model_dir(self.config, self.model_dir, self.progress, self.model_id)
+            if self._release is not None:
+                self._release()  # of a load that failed
+            self._release = weakref.finalize(self, release, resolved)
             self._translator = Ct2Translator(resolved, beam_size=self.config.translator.beam_size,
                                              intra_threads=self.config.translator.intra_threads)
             self.model_version = Path(resolved).name

@@ -176,6 +176,24 @@ def test_offline_the_models_on_this_computer_are_shown(qtbot, tmp_path):
     assert not page.again_button.isVisible() and page.rows[OTHER].name.text() == "ScreenTrans"
 
 
+def test_a_failure_is_forgotten_once_the_version_came_from_elsewhere(qtbot, tmp_path):
+    page, row = _failed_update(qtbot, tmp_path)
+    _installed(tmp_path, "screentrans-en-vi", "2")  # another download of it, e.g. by the app
+    page.update_catalog()
+    assert row.status.text() == "Đã tải" and not row.get_button.isVisible()
+
+
+def test_an_update_that_brought_nothing_is_not_told_as_done(qtbot, tmp_path):
+    """ensure_model() gives the version on this computer when the list cannot be read."""
+    _installed(tmp_path, "screentrans-en-vi", "1")
+    told = []
+    page = _page(qtbot, tmp_path, on_change=told.append,
+                 download=lambda model_id, url, data_dir, progress=None: data_dir / "models" / model_id / "1")
+    page.rows[OTHER].get_button.click()
+    qtbot.waitUntil(lambda: bool(told), timeout=3000)
+    assert "Chưa tải được bản mới" in told[0] and "Chưa tải được bản mới" in page.rows[OTHER].status.text()
+
+
 def test_a_list_that_cannot_be_read_again_stays_as_it_was(qtbot, tmp_path):
     offline = set()
 

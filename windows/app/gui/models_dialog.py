@@ -25,10 +25,11 @@ CONTENT_WIDTH = 760
 TOKEN_NAME = "hf"  # the Hugging Face read token in the encrypted key store
 DEFAULT_REPO = "anhbui02/screentrans-models-private"
 READING = "Đang đọc danh sách model…"
-LISTED = "Model mới hơn được tải khi bấm “Cập nhật”, hoặc tự động khi mở app nếu đang dùng model đó."
+LISTED = "Model mới hơn chỉ được tải khi bấm “Cập nhật”. Model đang dùng chuyển sang bản mới từ lần mở app sau."
 PUBLIC_FAILED = "Không đọc được danh sách model trên mạng: chỉ hiện model đã có trên máy."
 PUBLIC_KEPT = "Không đọc được danh sách model trên mạng: đang hiện danh sách đọc lần trước."
 PRIVATE_FAILED = "Không đọc được danh sách riêng tư (token sai, hết hạn hoặc mất mạng)."
+NOTHING_NEW = "Chưa tải được bản mới, bản trên máy vẫn dùng được. Hãy thử lại."
 NO_SOURCE = "Chọn nguồn chụp ở Trang chính để dùng một bộ dịch cho game đó."
 SAVED = "Đã lưu."
 NOT_SAVED = "Không lưu được. Nội dung vẫn còn ở đây, hãy thử lại."
@@ -316,6 +317,9 @@ class ModelsPage(PageArea):
         inputs = self._inputs()
         models = {row.id: row for row in catalog([*self._shown[0], *self._shown[1]], store.installed(self.data_dir), {},
                                                  self.active)}
+        for row in models.values():  # e.g. downloaded by the app meanwhile; NOT_DELETED is not one of _failed
+            if row.status == "installed" and f"local/{row.id}" in self._failed:
+                self._forget_trouble(row.id)
         downloading = dict(inputs.get("downloading") or {})
         if self._busy is not None:
             downloading[f"local/{self._busy}"] = self._percent
@@ -398,13 +402,16 @@ class ModelsPage(PageArea):
         private, label, bridge, download = model in self._private_ids, self._label(model), self._bridge, self._download
         url = store.private_manifest_url(self._loaded_repo) if private else self.manifest_url
         extra = {"token": self._token()} if private else {}  # public models: never the token
+        before = store.installed(self.data_dir).get(model, [])
+        progress = lambda done, total: bridge.progress.emit(done, total)  # noqa: E731
 
         def run() -> None:
             error = ""
             try:
                 try:
-                    download(model, url, self.data_dir, progress=lambda done, total: bridge.progress.emit(done, total),
-                             **extra)
+                    got = download(model, url, self.data_dir, progress=progress, **extra)
+                    if got is not None and got.name in before:
+                        error = NOTHING_NEW
                 except Exception as reason:  # shown to the user; the page stays usable
                     error = str(reason) or type(reason).__name__
                 bridge.finished.emit(model, label, error)
