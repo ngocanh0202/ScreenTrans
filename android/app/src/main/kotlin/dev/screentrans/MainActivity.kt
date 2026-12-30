@@ -2,12 +2,12 @@ package dev.screentrans
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.Dialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.Drawable
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -31,18 +31,27 @@ import dev.screentrans.core.Step
 import dev.screentrans.core.nextStep
 import dev.screentrans.core.profile.Profile
 import dev.screentrans.core.profile.ProfileLogic
+import dev.screentrans.core.ui.PageStack
+import dev.screentrans.core.ui.Tokens
+import dev.screentrans.ui.BottomNav
 import dev.screentrans.ui.Prefs
 import dev.screentrans.ui.ScreenTheme
 import dev.screentrans.ui.SettingsPanel
+import dev.screentrans.ui.TypedPage
 import dev.screentrans.ui.UpdateDialog
 import dev.screentrans.ui.addDashboardCard
 import dev.screentrans.ui.addDashboardItem
+import dev.screentrans.ui.bottomNav
+import dev.screentrans.ui.button
 import dev.screentrans.ui.dashboardButton
 import dev.screentrans.ui.dashboardLabel
 import dev.screentrans.ui.dashboardRow
 import dev.screentrans.ui.dp
+import dev.screentrans.ui.emptyState
 import dev.screentrans.ui.markDashboardChoice
+import dev.screentrans.ui.outlineIcon
 import dev.screentrans.ui.paintDashboardButton
+import dev.screentrans.ui.space
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -51,6 +60,7 @@ import kotlinx.coroutines.launch
 
 class MainActivity : Activity() {
     private lateinit var content: FrameLayout
+    private lateinit var nav: BottomNav
     private lateinit var home: View
     private lateinit var status: TextView
     private lateinit var sourceHint: TextView
@@ -65,8 +75,11 @@ class MainActivity : Activity() {
     // per mode (Profile.ONE_SHOT / LIVE): the OCR buttons and the "Đang dùng: …" line under each
     private val ocrButtons = HashMap<String, Button>()
     private val ocrInUse = HashMap<String, TextView>()
-    private val pages = ArrayDeque<View>()
-    private var unregisterPageBack: (() -> Unit)? = null
+    private val stack = PageStack()
+    private lateinit var tabView: View                      // the page of stack.tab
+    private val children = HashMap<String, View>()          // the pages of stack.pages, by name
+    private var unregisterBack: (() -> Unit)? = null
+    private var leaveDialog: Dialog? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val prefs by lazy { Prefs(this) }
     private var actionAfterBackground: DashboardAction? = null
@@ -75,9 +88,11 @@ class MainActivity : Activity() {
 
     private val screens by lazy {
         SettingsScreens(this, scope, object : SettingsHost {
-            override fun present(panel: View, focusable: Boolean) = openPage(panel)
+            override fun present(panel: View, focusable: Boolean, page: String) = openPage(page, panel)
 
-            override fun dismiss() = closePage()
+            override fun dismiss() {
+                if (stack.page != null) goBack()
+            }
 
             override fun gameId(): String = CaptureService.dashboardGameId()
                 ?: ProfileLogic.pickGame(null, prefs.manualGame, packageName)
@@ -94,24 +109,36 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         content = FrameLayout(this).apply {
-            setBackgroundColor(ScreenTheme.page)
-            val pad = dp(16)
+            val pad = space("l")
             setPadding(pad, pad, pad, pad)
+        }
+        nav = bottomNav(Tokens.NAV) { tab -> if (tab != stack.tab || stack.page != null) leave(children.values + tabView) { selectTab(tab) } }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(ScreenTheme.page)
+            addView(content, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            addView(nav, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             setOnApplyWindowInsetsListener { v, insets ->
                 if (Build.VERSION.SDK_INT >= 30) {
                     val bars = insets.getInsets(WindowInsets.Type.systemBars() or
                         WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-                    v.setPadding(pad + bars.left, pad + bars.top, pad + bars.right, pad + bars.bottom)
+                    v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
                 }
                 insets
             }
         }
         home = buildHome()
-        setContentView(content)
-        content.requestApplyInsets()
-        renderPage()
-        if (savedInstanceState?.getBoolean(IN_SETTINGS) == true) openSettings()
-        refresh()
+        setContentView(root)
+        // The bar makes room for the keyboard. Asked at the window's top view: before Android 15 the insets that reach
+        // our own views no longer say anything about the keyboard.
+        window.decorView.setOnApplyWindowInsetsListener { v, insets ->
+            nav.visibility = if (keyboardOpen(insets)) View.GONE else View.VISIBLE
+            v.onApplyWindowInsets(insets)
+        }
+        root.requestApplyInsets()
+        val shown = savedInstanceState?.getStringArrayList(PAGES).orEmpty()
+        selectTab(shown.firstOrNull() ?: PageStack.HOME)
+        shown.drop(1).forEach(screens::open)
         AppBackup.runner(this).cleanUp()
         scope.launch { CaptureService.running.collect { refresh() } }
         scope.launch { CaptureService.liveRunning.collect { refresh() } }
@@ -184,48 +211,67 @@ class MainActivity : Activity() {
         }
 
         body.addDashboardCard("Công cụ").apply {
-            addDashboardItem(dashboardRow(
-                dashboardButton("Thuật ngữ", icon = outlineIcon(R.drawable.ic_outline_terms, ScreenTheme.primary), action = screens::showTerms),
-                dashboardButton("Dữ liệu", icon = outlineIcon(R.drawable.ic_outline_data, ScreenTheme.primary), action = screens::showData),
-            ))
+            addDashboardItem(dashboardButton("Dữ liệu", icon = outlineIcon(R.drawable.ic_outline_data, ScreenTheme.primary), action = screens::showData))
         }
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(ScrollView(context).apply {
-                isFillViewport = true
-                addView(body)
-            }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-            addDashboardItem(dashboardButton("Cài đặt đầy đủ", icon = outlineIcon(R.drawable.ic_outline_settings, ScreenTheme.primary), action = ::openSettings), 8)
-        }
+        return scrolling(body)
     }
 
-    private fun outlineIcon(resId: Int, color: Int): Drawable? = getDrawable(resId)?.apply { setTint(color) }
-
-    private fun openSettings() = openPage(screens.settingsPanel(emptyList(), onClose = null))
-
-    private fun openPage(panel: View) {
-        hideEditor()
-        if (pages.isEmpty() && Build.VERSION.SDK_INT >= 33) {
-            val dispatcher = onBackInvokedDispatcher
-            val callback = OnBackInvokedCallback { closePage() }
-            dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
-            unregisterPageBack = { dispatcher.unregisterOnBackInvokedCallback(callback) }
-        }
-        pages.addLast(panel)
-        renderPage()
+    private fun scrolling(page: View) = ScrollView(this).apply {
+        isFillViewport = true
+        addView(page)
     }
 
-    private fun closePage() {
-        if (pages.isEmpty()) return
-        hideEditor()
-        pages.removeLast()
-        if (pages.isEmpty()) {
-            unregisterPageBack?.invoke()
-            unregisterPageBack = null
-        }
+    /** The page of a tab, made anew each time the tab is chosen: what it shows may have changed meanwhile. */
+    private fun tabPage(tab: String): View = when (tab) {
+        "history" -> scrolling(emptyState("Trang này đang được làm", "Câu đã dịch vẫn được lưu như trước.", "Về Trang chính") {
+            selectTab(PageStack.HOME)
+        })
+        "terms" -> screens.termsPanel(
+            onSaved = {
+                Toast.makeText(this, "Đã lưu thuật ngữ.", Toast.LENGTH_SHORT).show()
+                selectTab(tab)
+            },
+            onClose = { selectTab(tab) },  // "Hủy": back to the saved terms
+        )
+        "settings" -> screens.settingsPanel(emptyList(), onClose = null)
+        else -> home
+    }
+
+    private fun selectTab(tab: String) {
+        stack.select(tab)
+        tabView = tabPage(stack.tab)
         renderPage()
         refresh()
     }
+
+    private fun openPage(name: String, panel: View) {
+        stack.push(name)
+        children[name] = panel
+        renderPage()
+    }
+
+    /** What the Back button does while stack.canGoBack. */
+    private fun goBack() {
+        val tab = stack.tab
+        stack.back()
+        if (stack.tab != tab) return selectTab(stack.tab)
+        renderPage()
+        refresh()
+    }
+
+    /** Do [go], which drops [pages]; first ask when one of them holds text that is not saved. */
+    private fun leave(pages: List<View>, go: () -> Unit) {
+        if (pages.none { it is TypedPage && it.unsaved() }) return go()
+        leaveDialog?.dismiss()
+        leaveDialog = AlertDialog.Builder(this)
+            .setTitle("Có thay đổi chưa lưu")
+            .setMessage("Rời trang này thì thay đổi sẽ mất.")
+            .setPositiveButton("Ở lại", null)
+            .setNegativeButton("Bỏ thay đổi") { _, _ -> go() }
+            .show()
+    }
+
+    private fun frontPage(): View = stack.page?.let { children[it] } ?: tabView
 
     private fun hideEditor() {
         val focused = currentFocus ?: return
@@ -234,31 +280,54 @@ class MainActivity : Activity() {
     }
 
     private fun renderPage() {
-        // The last page detaches from its old wrapper before it is shown again.
-        val panel = pages.lastOrNull()
+        hideEditor()
+        children.keys.retainAll(stack.pages.toSet())
+        nav.show(stack.tab)
         content.removeAllViews()
-        if (panel == null) {
-            content.addView(home, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val panel = frontPage()
+        if (stack.page == null) {
+            content.addView(panel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         } else {
-            (panel.parent as? LinearLayout)?.removeView(panel)
+            (panel.parent as? LinearLayout)?.removeView(panel)  // the wrapper it was shown in before
             content.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(dashboardButton("Quay lại", icon = outlineIcon(R.drawable.ic_outline_arrow_back, ScreenTheme.primary), action = ::closePage), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+                addView(button("Quay lại", R.drawable.ic_outline_arrow_back) { leave(listOf(frontPage()), ::goBack) }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
                 addView(panel, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(10) })
             }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
+        listenForBack()
     }
 
-    // API 33+ goes through the platform callback registered by openPage.
+    /** Android 13+: Back is ours only while there is somewhere to go back to. */
+    private fun listenForBack() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (!stack.canGoBack) {
+            unregisterBack?.invoke()
+            unregisterBack = null
+        } else if (unregisterBack == null) {
+            val dispatcher = onBackInvokedDispatcher
+            val callback = OnBackInvokedCallback { leave(listOf(frontPage()), ::goBack) }
+            dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+            unregisterBack = { dispatcher.unregisterOnBackInvokedCallback(callback) }
+        }
+    }
+
+    private fun keyboardOpen(insets: WindowInsets): Boolean {
+        if (Build.VERSION.SDK_INT >= 30) return insets.getInsets(WindowInsets.Type.ime()).bottom > 0
+        @Suppress("DEPRECATION")  // the stable inset is the navigation bar alone
+        return insets.systemWindowInsetBottom > insets.stableInsetBottom
+    }
+
+    // API 33+ goes through the platform callback registered by listenForBack.
     @android.annotation.SuppressLint("GestureBackNavigation")
     @Deprecated("Android versions before API 33 use onBackPressed.")
     override fun onBackPressed() {
         @Suppress("DEPRECATION")
-        if (Build.VERSION.SDK_INT < 33 && pages.isNotEmpty()) closePage() else super.onBackPressed()
+        if (Build.VERSION.SDK_INT < 33 && stack.canGoBack) leave(listOf(frontPage()), ::goBack) else super.onBackPressed()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean(IN_SETTINGS, pages.any { it is SettingsPanel })
+        outState.putStringArrayList(PAGES, ArrayList(listOf(stack.tab) + stack.pages))
         super.onSaveInstanceState(outState)
     }
 
@@ -266,6 +335,12 @@ class MainActivity : Activity() {
         super.onResume()
         refresh()
         maybeAskUpdate()
+    }
+
+    override fun onRestart() {
+        super.onRestart()
+        // the user comes back from a game, maybe another one, where terms can be added too
+        if (stack.tab == "terms" && stack.page == null && (tabView as? TypedPage)?.unsaved() == false) selectTab(stack.tab)
     }
 
     override fun onStart() {
@@ -282,7 +357,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        unregisterPageBack?.invoke()
+        unregisterBack?.invoke()
+        leaveDialog?.dismiss()
         updateDialog?.dismiss()
         scope.cancel()
         super.onDestroy()
@@ -374,7 +450,7 @@ class MainActivity : Activity() {
         }
         translatorGame.text = values.game
         screens.renderTranslator()
-        (pages.lastOrNull() as? SettingsPanel)?.render(values)
+        (frontPage() as? SettingsPanel)?.render(values)
     }
 
     private fun requestSource() {
@@ -415,7 +491,7 @@ class MainActivity : Activity() {
     private companion object {
         const val REQ_NOTIFY = 1
         const val REQ_CAPTURE = 2
-        const val IN_SETTINGS = "screen_settings"
+        const val PAGES = "screen_pages"  // the tab, then the child pages
         val MODES = listOf(Profile.ONE_SHOT to "Dịch một lần", Profile.LIVE to "Live")
     }
 }

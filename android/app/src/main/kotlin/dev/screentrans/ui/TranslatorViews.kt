@@ -2,7 +2,6 @@ package dev.screentrans.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Typeface
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -43,8 +42,10 @@ class TranslatorPicker(
     private val onOpen: () -> Unit = {},
 ) : LinearLayout(context) {
     private var state: PickerState? = null
-    private val offline = segment("Ngoại tuyến", OFFLINE)
-    private val online = segment("Trực tuyến", ONLINE)
+    private val kinds = context.segmented(listOf(OFFLINE to "Ngoại tuyến", ONLINE to "Trực tuyến")) { kind ->
+        val s = state ?: return@segmented
+        s.targets[kind]?.let { (provider, model) -> onChoose(s.game, provider, model) }
+    }
     private val current: Button = context.dashboardButton("") { openList() }.apply {
         setSingleLine()
         ellipsize = TextUtils.TruncateAt.END
@@ -56,7 +57,7 @@ class TranslatorPicker(
 
     init {
         orientation = VERTICAL
-        addView(context.dashboardRow(offline, online), LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(kinds, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addDashboardItem(context.dashboardLabel("Model", 13f))
         addDashboardItem(current, 3)
         addDashboardItem(context.iconRow(icon, line), 6)
@@ -65,8 +66,7 @@ class TranslatorPicker(
     fun render(s: PickerState) {
         if (s == state) return  // nothing to read out again
         state = s
-        mark(offline, s.kind == OFFLINE)
-        mark(online, s.kind == ONLINE)
+        kinds.show(s.kind)
         current.text = s.currentLabel
         current.contentDescription = "Chọn model dịch. Đang chọn ${s.currentLabel}"
         when {
@@ -75,18 +75,6 @@ class TranslatorPicker(
             else -> icon.show(R.drawable.ic_outline_upload, ScreenTheme.primary)
         }
         if (line.text.toString() != s.status.line) line.text = s.status.line
-    }
-
-    private fun segment(label: String, kind: String): Button = context.dashboardButton(label) {
-        val s = state
-        if (s != null && s.kind != kind) s.targets[kind]?.let { (provider, model) -> onChoose(s.game, provider, model) }
-    }
-
-    /** Not orange: that is for the screen's main button. */
-    private fun mark(button: Button, selected: Boolean) {
-        button.isSelected = selected
-        button.paintDashboardButton(if (selected) ScreenTheme.border else ScreenTheme.elevated)
-        button.typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
     }
 
     private fun openList() {

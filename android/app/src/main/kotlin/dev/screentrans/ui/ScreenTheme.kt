@@ -28,9 +28,12 @@ internal object ScreenTheme {
 
     fun translucent(color: Int, alpha: Int): Int = (alpha shl 24) or (color and 0xFFFFFF)
 
-    fun panel(context: Context): GradientDrawable = GradientDrawable().apply {
-        setColor(surface)
-        cornerRadius = context.dp(12).toFloat()
-        setStroke(context.dp(1).coerceAtLeast(1), border)
+    /** A filled shape with the corners of [radius] (Tokens.RADIUS) and a thin edge. */
+    fun box(context: Context, fill: Int, edge: Int = fill, radius: String = "control"): GradientDrawable = GradientDrawable().apply {
+        setColor(fill)
+        cornerRadius = context.dp(Tokens.RADIUS.getValue(radius)).toFloat()
+        setStroke(context.dp(1).coerceAtLeast(1), edge)
     }
+
+    fun panel(context: Context): GradientDrawable = box(context, surface, border, "panel")
 }

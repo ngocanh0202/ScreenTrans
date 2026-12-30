@@ -230,7 +230,7 @@ class Controller(
 
     /** The ⚙ settings screens (the same on the app's start screen), shown as overlays here. */
     private val screens = SettingsScreens(context, scope, object : SettingsHost {
-        override fun present(panel: View, focusable: Boolean) {
+        override fun present(panel: View, focusable: Boolean, page: String) {
             closeMenu()
             val w = (capturer.width * 0.9f).toInt()
             val h = (capturer.height * 0.85f).toInt()

@@ -26,7 +26,8 @@ class TermsPanel(
     rows: List<TermEdit.Row>,
     private val onSave: (List<TermEdit.Row>) -> Unit,
     private val onClose: () -> Unit,
-) : LinearLayout(context) {
+) : LinearLayout(context), TypedPage {
+    private val saved = TermEdit.clean(rows)
     private val idle = ScreenTheme.elevated
     private val list = LinearLayout(context).apply { orientation = VERTICAL }
 
@@ -81,6 +82,8 @@ class TermsPanel(
         rowViews.add(rv)
         return rv
     }
+
+    override fun unsaved(): Boolean = TermEdit.clean(current()) != saved
 
     private fun current(): List<TermEdit.Row> =
         rowViews.map { TermEdit.Row(it.source.text.toString(), it.target.text.toString(), it.caseSensitive) }

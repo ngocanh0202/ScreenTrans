@@ -47,7 +47,7 @@ class LlmPanel(
     private val v: LlmValues,
     private val onSave: (LlmEdit) -> Unit,
     private val onClose: () -> Unit,
-) : LinearLayout(context) {
+) : LinearLayout(context), TypedPage {
     private var engine = ""
     private var deleteKey = false
     private val provider = context.dashboardButton("", icon = context.getDrawable(R.drawable.ic_outline_key)?.apply { setTint(ScreenTheme.primary) }) { chooseProvider() }
@@ -118,19 +118,29 @@ class LlmPanel(
 
     private fun pick(id: String) {
         if (engine == id) return
-        if (engine in NAMES) {
-            drafts[engine] = Draft(key.text.toString(), deleteKey, model.text.toString(), url.text.toString())
-        }
+        if (engine in NAMES) drafts[engine] = draft()
         engine = id
         val draft = drafts[id]
         key.setText(draft?.key.orEmpty())
         deleteKey = draft?.deleteKey ?: false
-        model.setText(draft?.model ?: v.models[id] ?: DEFAULT_MODELS[id] ?: "")
+        model.setText(draft?.model ?: savedModel(id))
         val suggested = dev.screentrans.core.llm.SUGGESTED_MODELS[id].orEmpty()
         modelChips.removeAllViews()
         suggested.forEach { name -> modelChips.addView(suggestion(name) { model.setText(name) }) }
         url.setText(draft?.url ?: v.kaggleUrl)
         show()
+    }
+
+    private fun draft() = Draft(key.text.toString(), deleteKey, model.text.toString(), url.text.toString())
+
+    private fun savedModel(id: String): String = v.models[id] ?: DEFAULT_MODELS[id] ?: ""
+
+    override fun unsaved(): Boolean {
+        val typed = drafts + (engine to draft())
+        return limit.text.toString() != v.dailyLimit.toString() || notes.text.toString().trim() != v.notes.trim() ||
+            typed.any { (id, d) ->
+                d.key.isNotBlank() || d.deleteKey || d.model.trim() != savedModel(id).trim() || d.url.trim() != v.kaggleUrl.trim()
+            }
     }
 
     private fun show() {

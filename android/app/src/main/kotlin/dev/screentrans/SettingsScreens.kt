@@ -68,8 +68,9 @@ private const val PRIVATE_FAILED = "Không đọc được danh sách riêng tư
 
 /** Where the settings screens are shown: the floating overlays (Controller) or the app's own screen (MainActivity). */
 interface SettingsHost {
-    /** Show [panel] instead of what this host shows now; [focusable]: it has text fields (keyboard). */
-    fun present(panel: View, focusable: Boolean)
+    /** Show [panel] instead of what this host shows now; [focusable]: it has text fields (keyboard); [page]: its name,
+     * which [SettingsScreens.open] opens it by. */
+    fun present(panel: View, focusable: Boolean, page: String)
 
     fun dismiss()
 
@@ -115,6 +116,19 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
     private var subtitleListings: List<SubtitleListing>? = null  // null: being read
     private var subtitleMessage: String? = null
     private var subtitleBusy = false
+
+    /** Open a page again by the name it was presented with (the Activity was made anew). */
+    fun open(page: String) {
+        when (page) {
+            "terms" -> showTerms()
+            "keys" -> showLlm()
+            "models" -> showModels()
+            "subtitles" -> showSubtitles()
+            "data" -> showData()
+            // a download ends with the Activity that started it: its page would wait forever
+            "update" -> if (UpdateCenter.flow.phase in listOf("available", "ready")) showUpdate()
+        }
+    }
 
     fun profile(id: String = host.gameId()) = repo.getOrDefault(id, repo.label(id))
 
@@ -330,7 +344,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
                     host.dismiss()
                 },
                 notes = info.notes)
-            host.present(dialog, focusable = false)
+            host.present(dialog, focusable = false, page = "update")
             return
         }
 
@@ -347,7 +361,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
                     host.dismiss()
                 },
                 notes = found.notes)
-            host.present(dialog, focusable = false)
+            host.present(dialog, focusable = false, page = "update")
         }
     }
 
@@ -372,7 +386,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             onInstall = { UpdateCenter.install(context) },
             onClose = host::dismiss)
         updatePanel = panel
-        host.present(panel, focusable = false)
+        host.present(panel, focusable = false, page = "update")
         renderUpdate()
     }
 
@@ -389,7 +403,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             onRestore = ::restoreData,
             onClose = host::dismiss)
         dataPanel = panel
-        host.present(panel, focusable = false)
+        host.present(panel, focusable = false, page = "data")
         renderData()
         dataState?.cancel()
         dataState = scope.launch { AppBackup.runner(context).state.collect { dataMessage = null; renderData() } }
@@ -459,7 +473,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             onRemove = ::removeSubtitles, onRefresh = ::loadSubtitleList, onDownload = ::downloadSubtitles,
             onClose = { subtitlesPanel = null; host.dismiss() })
         subtitlesPanel = panel
-        host.present(panel, focusable = false)
+        host.present(panel, focusable = false, page = "subtitles")
         loadSubtitleList()
     }
 
@@ -599,11 +613,13 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             repo.save(profile(p.id).copy(llmNotes = e.notes))  // the game the panel showed; its translator stays
             translatorChanged()
             host.dismiss()
-        }, onClose = host::dismiss), focusable = true)
+        }, onClose = host::dismiss), focusable = true, page = "keys")
     }
 
     /** 📖 Thuật ngữ: the game's own glossary terms; saved to its file and sent to the engine at once. */
-    fun showTerms() {
+    fun showTerms() = host.present(termsPanel(onSaved = host::dismiss, onClose = host::dismiss), focusable = true, page = "terms")
+
+    fun termsPanel(onSaved: () -> Unit, onClose: () -> Unit): TermsPanel {
         val id = host.gameId()
         val file = repo.userGlossary(id)
         var rows = emptyList<TermEdit.Row>()
@@ -614,11 +630,11 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
                 Toast.makeText(context, "File thuật ngữ hỏng, đã đổi tên thành ${file.name}.bad.", Toast.LENGTH_LONG).show()
             } else rows = parsed
         }
-        host.present(TermsPanel(context, repo.label(id), rows, onSave = { edited ->
+        return TermsPanel(context, repo.label(id), rows, onSave = { edited ->
             repo.saveTerms(id, edited)
             host.changed(SettingsChange.GAME)  // reload the game's glossaries in the engine
-            host.dismiss()
-        }, onClose = host::dismiss), focusable = true)
+            onSaved()
+        }, onClose = onClose)
     }
 
     // ---- models ---------------------------------------------------------------------------------
@@ -672,7 +688,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
                 loadModelLists()
             })
         modelsPanel = panel
-        host.present(panel, focusable = true)  // the token field needs the keyboard
+        host.present(panel, focusable = true, page = "models")  // the token field needs the keyboard
         loadModelLists()
     }
 

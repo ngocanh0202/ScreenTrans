@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.Editable
 import android.text.SpannableString
@@ -88,11 +87,7 @@ internal fun TextView.centerIconAndText() {
 }
 
 internal fun Button.paintDashboardButton(fill: Int) {
-    val shape = GradientDrawable().apply {
-        setColor(fill)
-        cornerRadius = context.dp(8).toFloat()
-        setStroke(context.dp(1).coerceAtLeast(1), if (fill == ScreenTheme.elevated) ScreenTheme.border else fill)
-    }
+    val shape = ScreenTheme.box(context, fill, if (fill == ScreenTheme.elevated) ScreenTheme.border else fill)
     val ripple = if (fill == ScreenTheme.primary) ScreenTheme.translucent(ScreenTheme.page, 38) else ScreenTheme.glow
     background = RippleDrawable(ColorStateList.valueOf(ripple), shape, null)
     setTextColor(ScreenTheme.textOn(fill))
