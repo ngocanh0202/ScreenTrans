@@ -136,7 +136,7 @@ class HistoryView(context: Context, private val actions: Actions) : LinearLayout
     fun state() = Bundle().apply {
         putString("game", state.game)
         putString("query", query)
-        putIntArray("place", intArrayOf(list.firstVisiblePosition - list.headerViewsCount, list.getChildAt(0)?.top ?: 0))
+        putIntArray("place", placeAgain ?: intArrayOf(list.firstVisiblePosition - list.headerViewsCount, list.getChildAt(0)?.top ?: 0))
     }
 
     fun restore(before: Bundle) {

@@ -10,25 +10,27 @@ mkdir -p "$OUT"
 shot() { adb exec-out screencap -p > "$OUT/$1.png"; }
 start() { adb shell am start -W -n "$APP/.MainActivity" > /dev/null; sleep 4; }
 back() { adb shell input keyevent 4; sleep 1; }
-# the middle of the first visible element whose text or description is (or starts with) $1
+# the middle of the first visible element whose text or description is (or starts with) $1; $2: and whose id starts with it
 spot() {
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
   adb exec-out cat /sdcard/ui.xml | python3 -c '
 import re, sys, xml.etree.ElementTree as X
-want = sys.argv[1]
-nodes = list(X.fromstring(sys.stdin.buffer.read()).iter("node"))
+want, id = sys.argv[1:]
+nodes = [n for n in X.fromstring(sys.stdin.buffer.read()).iter("node") if n.get("resource-id", "").startswith(id)]
 for match in (str.__eq__, str.startswith):
     for n in reversed(nodes):  # the bottom bar comes last
         if any(match(n.get(k, ""), want) for k in ("text", "content-desc")):
             a, b, c, d = map(int, re.findall(r"-?\d+", n.get("bounds")))
             print((a + c) // 2, (b + d) // 2); sys.exit()
-' "$1" 2> /dev/null
+' "$1" "${2:-}" 2> /dev/null
 }
-tap() {
-  local at; at=$(spot "$1")
+tap() {  # $2: the name for missing.txt, $3: see spot
+  local at; at=$(spot "$1" "${3:-}")
   if [ -z "$at" ]; then echo "$2: $1" >> "$OUT/missing.txt"; return 1; fi
   adb shell input tap $at; sleep 2
 }
+# a button of a dialog, not one of the page behind it
+tap_dialog() { tap "$1" "$2" android:id/button; }
 # only note that $1 is not on the screen
 see() { [ -n "$(spot "$1")" ] || echo "$2: $1" >> "$OUT/missing.txt"; }
 # scroll the page: a swipe inside its scroll area, wherever that is on this screen; fails when there is none
@@ -162,14 +164,14 @@ open_sentence "Cây cầu sập rồi." unsaved
 if type_in "Cây cầu sập rồi." "+typed" unsaved; then
   shot unsaved-keyboard; hide_keyboard; back; shot unsaved-question
   see "Có thay đổi chưa lưu" unsaved-question
-  tap "Ở lại" unsaved; shot unsaved-stays; see "Lưu bản sửa" unsaved-stays
+  tap_dialog "Ở lại" unsaved; shot unsaved-stays; see "Lưu bản sửa" unsaved-stays
   # the same text after a rotation, and the question again
   adb shell settings put system accelerometer_rotation 0
   adb shell settings put system user_rotation 1; sleep 3; shot unsaved-turned
   adb shell settings put system user_rotation 0; sleep 3; shot unsaved-turned-back
   see "Lưu bản sửa" unsaved-turned-back
   hide_keyboard; back; see "Có thay đổi chưa lưu" unsaved-turned-back
-  tap "Bỏ thay đổi" unsaved; shot unsaved-dropped; see "Tìm câu" unsaved-dropped
+  tap_dialog "Bỏ thay đổi" unsaved; shot unsaved-dropped; see "Tìm câu" unsaved-dropped
 fi
 adb shell am force-stop "$APP"
 

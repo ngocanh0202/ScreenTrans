@@ -683,19 +683,24 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             models = prefs.llmModels, kaggleUrl = prefs.kaggleUrl, dailyLimit = prefs.dailyLimit, usedToday = usage.used(),
             notes = p.llmNotes,
         )
+        var notes = p.llmNotes  // what the file holds, as far as this page knows
         host.present(LlmPanel(context, values, onSave = { e ->
             if (e.deleteKey || (e.engine == "kaggle" && e.kaggleUrl != prefs.kaggleUrl)) CaptureService.stopSending(null)
             if (e.deleteKey) keyVault.set(e.engine, "")
+            var all = true
             e.key?.let {  // encrypted (Android Keystore), never in prefs or logs
-                if (!keyVault.set(e.engine, it)) Toast.makeText(context, "Không lưu được key (Keystore lỗi).", Toast.LENGTH_LONG).show()
+                all = keyVault.set(e.engine, it)
+                if (!all) Toast.makeText(context, "Không lưu được key (Keystore lỗi).", Toast.LENGTH_LONG).show()
             }
             prefs.llmModels = dev.screentrans.core.ui.LlmPrefsLogic.models(prefs.llmModels, e.engine, e.model)
             if (e.engine == "kaggle") prefs.kaggleUrl = e.kaggleUrl
             prefs.dailyLimit = e.dailyLimit
             // the game the panel showed; notes the user did not touch may be defaults, shown while the file could not be read
-            if (e.notes != p.llmNotes) repo.change(p.id) { it.copy(llmNotes = e.notes) }
+            if (e.notes != notes) {
+                if (repo.change(p.id) { it.copy(llmNotes = e.notes) }) notes = e.notes else all = false
+            }
             translatorChanged()
-            host.dismiss()
+            if (all) host.dismiss()  // else what is typed stays, to try again
         }, onClose = host::dismiss), focusable = true, page = "keys")
     }
 
@@ -706,7 +711,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
         val id = host.gameId()
         fun tell(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
         val rows = try {
-            repo.files.terms(id) { kept -> tell("File thuật ngữ hỏng, đã đổi tên thành ${kept.name}.") }
+            repo.files.terms(id)
         } catch (e: IOException) {
             null
         }

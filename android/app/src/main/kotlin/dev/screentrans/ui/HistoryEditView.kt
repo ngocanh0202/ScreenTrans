@@ -17,7 +17,6 @@ import dev.screentrans.core.history.Saved
 
 private const val SAVE_NOTE = "Lần sau gặp đúng câu này sẽ dùng bản của bạn."
 private const val SAVED = "Đã lưu. $SAVE_NOTE"
-internal const val NOT_SAVED = "Không lưu được. Nội dung vẫn còn ở đây, hãy thử lại."
 internal const val RESTORING = "Đang khôi phục dữ liệu. Xong rồi mới sửa được."
 
 /**
@@ -129,12 +128,8 @@ class HistoryEditView(context: Context, entry: HistoryEntry, before: Bundle?,
     }
 
     private fun askToSave() {
-        terms.addTyped()
+        if (!terms.addTyped()) return
         val text = draft.correction(typedText())
-        if (text.isEmpty() && terms.items.isEmpty()) {  // a fixed translation without its words
-            note.text = "Hãy chọn chữ ở câu gốc cho bản dịch cố định."
-            return
-        }
         saving = true
         showButtons()
         onSave(this, text, terms.items)
@@ -145,7 +140,8 @@ class HistoryEditView(context: Context, entry: HistoryEntry, before: Bundle?,
         saving = false
         if (result.text && text.isNotEmpty()) draft.saved(text, typedText())
         if (result.terms) terms.drop(added)
-        note.text = if (result.all) SAVED else if (restoring) RESTORING else NOT_SAVED
+        val failed = result.failed(text.isNotEmpty(), added.isNotEmpty())
+        note.text = if (failed == null) SAVED else if (restoring) RESTORING else failed
         showButtons()
     }
 

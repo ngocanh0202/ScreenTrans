@@ -109,6 +109,24 @@ class CorrectionTest {
         assertEquals(listOf("Go." to "Đi.", "Go north." to "Đi bắc."), correctable(shown).map { it.source to it.translation })
     }
 
+    @Test
+    fun `over the game only real corrections count`() {
+        val shown = listOf("Go." to "Đi.", "Wait." to "Đợi đã.", "Stop." to "Dừng.", "Run." to "Chạy.", "Hide." to "Trốn.")
+            .map { (source, text) -> Segment(Kind.TEXT, source, text, 0f, 0f, 9f, 9f) }
+        assertEquals(listOf(Fix("Hide.", "Trốn.", "Nấp đi.")),
+            fixes(shown, listOf("…", " Đợi  đã.\n", "", "Chạy.", " Nấp  đi. ")))
+    }
+
+    @Test
+    fun `what was not saved is named`() {
+        fun told(text: Boolean, terms: Boolean, texts: Boolean = true, added: Boolean = true) = Saved(text, terms).failed(texts, added)
+        assertEquals(null, told(text = true, terms = true))
+        assertEquals("Đã lưu bản dịch. Chưa lưu được thuật ngữ, hãy thử lại.", told(text = true, terms = false))
+        assertEquals("Đã lưu thuật ngữ. Chưa lưu được bản dịch, hãy thử lại.", told(text = false, terms = true))
+        for (nothing in listOf(told(text = false, terms = false), told(text = false, terms = true, added = false),
+            told(text = true, terms = false, texts = false))) assertEquals(NOT_SAVED, nothing)
+    }
+
     // ---- the text being typed -----------------------------------------------------------------------------------
     @Test
     fun `an untouched box follows a new translation`() {

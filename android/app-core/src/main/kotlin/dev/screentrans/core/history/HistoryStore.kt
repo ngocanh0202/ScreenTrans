@@ -7,11 +7,12 @@ import com.google.gson.JsonPrimitive
 import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
+import dev.screentrans.core.moveOver
+import dev.screentrans.core.replaceFile
 import screentrans.text.normalizeText
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
-import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.io.StringReader
@@ -19,7 +20,6 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
-import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
@@ -530,28 +530,13 @@ internal open class HistoryDisk {
     }
 
     open fun replace(file: File, rows: List<HistoryEntry>) {
-        val tmp = File(file.path + ".tmp")
         if (rows.isEmpty()) {
             Files.deleteIfExists(file.toPath())
-            Files.deleteIfExists(tmp.toPath())
-            return
-        }
-        Files.createDirectories(file.parentFile.toPath())
-        try {
-            FileOutputStream(tmp).use {
-                it.write(dump(rows))
-                it.fd.sync()  // the old file goes away next: the new one must really be on the disk
-            }
-            move(tmp, file)
-        } catch (e: Exception) {
-            tmp.delete()
-            throw e
-        }
+            Files.deleteIfExists(File(file.path + ".tmp").toPath())
+        } else replaceFile(file, dump(rows), ::move)
     }
 
-    protected open fun move(from: File, to: File) {
-        Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-    }
+    protected open fun move(from: File, to: File) = moveOver(from, to)
 }
 
 private fun blank(text: String) = normalizeText(text).let { it.isEmpty() || it == "…" }

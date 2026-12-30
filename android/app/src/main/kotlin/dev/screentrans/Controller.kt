@@ -27,9 +27,11 @@ import dev.screentrans.core.SUPERSEDED
 import dev.screentrans.core.TRANSLATOR_CHANGED
 import dev.screentrans.core.TranslationEngine
 import dev.screentrans.engine.AppEngine
+import dev.screentrans.core.history.Fix
 import dev.screentrans.core.history.HistoryEntry
 import dev.screentrans.core.history.HistoryRecorder
 import dev.screentrans.core.history.OneShot
+import dev.screentrans.core.history.Saved
 import dev.screentrans.core.history.correctable
 import dev.screentrans.core.live.LiveParams
 import dev.screentrans.core.model.EngineGame
@@ -48,12 +50,10 @@ import dev.screentrans.core.ui.TranslateMode
 import dev.screentrans.ui.ControlPanel
 import dev.screentrans.ui.PanelTile
 import dev.screentrans.ui.CorrectView
-import dev.screentrans.ui.Fix
 import dev.screentrans.ui.LlmPanel
 import dev.screentrans.ui.Bubble
 import dev.screentrans.ui.FullScreenLayer
 import dev.screentrans.ui.MenuPanel
-import dev.screentrans.ui.NOT_SAVED
 import dev.screentrans.ui.Overlays
 import dev.screentrans.ui.Prefs
 import dev.screentrans.ui.RESTORING
@@ -694,7 +694,9 @@ class Controller(
                 screens.saveCorrection(game, HistoryEntry(0.0, game, it.source, it.machine, model), it.corrected, emptyList())
             } + screens.saveCorrection(game, HistoryEntry(0.0, game, "", ""), "", terms)
             view.saving(false)
-            if (saved.any { !it.all }) return@launch toast(if (screens.restoring) RESTORING else NOT_SAVED)
+            Saved(text = saved.all { it.text }, terms = saved.all { it.terms }).failed(fixes.isNotEmpty(), terms.isNotEmpty())?.let {
+                return@launch toast(if (screens.restoring) RESTORING else it)
+            }
             if (correctView === view) closeCorrect()
             showCard(null, "Đã lưu ${fixes.size} câu sửa" + if (terms.isEmpty()) "." else " và ${terms.size} thuật ngữ.")
         }

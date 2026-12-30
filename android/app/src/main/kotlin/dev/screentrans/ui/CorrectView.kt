@@ -2,6 +2,7 @@ package dev.screentrans.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.text.Editable
@@ -15,13 +16,12 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import dev.screentrans.R
+import dev.screentrans.core.history.Fix
+import dev.screentrans.core.history.fixes
 import dev.screentrans.core.ui.TermList
 import dev.screentrans.core.ui.WordSelection
 import screentrans.text.Segment
 import screentrans.text.Terms
-
-/** One fix: the source sentence, the machine translation, the user's translation. */
-data class Fix(val source: String, val machine: String, val corrected: String)
 
 /**
  * Correct translations (AGENT.md §9): one edit box per sentence of [rows] (see correctable), then the terms. Shown as a
@@ -47,7 +47,9 @@ class CorrectView(
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         }
     }
-    private val save = context.button("Lưu", R.drawable.ic_outline_check) { terms.addTyped(); onDone(fixes(), terms.items) }
+    private val save = context.button("Lưu", R.drawable.ic_outline_check) {
+        if (terms.addTyped()) onDone(fixes(rows, edits.map { it.text.toString() }), terms.items)
+    }
 
     init {
         orientation = VERTICAL
@@ -77,11 +79,6 @@ class CorrectView(
         save.isEnabled = !now
         save.alpha = if (now) 0.4f else 1f
     }
-
-    private fun fixes(): List<Fix> = rows.mapIndexedNotNull { i, seg ->
-        val text = edits[i].text.toString().trim()
-        if (text.isEmpty() || text == seg.translation) null else Fix(seg.source, seg.translation ?: "", text)
-    }
 }
 
 /**
@@ -107,10 +104,14 @@ class TermPicker(context: Context, private val sources: List<String>, private va
         inputType = InputType.TYPE_CLASS_TEXT
         imeOptions = EditorInfo.IME_ACTION_DONE
         setOnEditorActionListener { _, _, _ -> addTyped(); true }  // Enter adds, never saves
-        whenTyped { onChange() }
+        whenTyped { hideHint(); onChange() }
     }
-    private val keep = context.button("Giữ nguyên", R.drawable.ic_outline_block) { add(null) }
+    private val keep = context.button("Giữ nguyên", R.drawable.ic_outline_block) { keepSelected() }
     private val fixed = context.button("Dịch cố định", R.drawable.ic_outline_edit) { addTyped() }
+    private val needsWords = context.textLabel("Hãy chọn chữ ở câu gốc cho bản dịch cố định.", color = ScreenTheme.warning).apply {
+        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+        visibility = GONE
+    }
     private val added = chips("Thuật ngữ đã thêm (chạm để xóa):")
     private val suggested = chips("Gợi ý tên riêng (chạm để giữ nguyên):")
 
@@ -120,6 +121,7 @@ class TermPicker(context: Context, private val sources: List<String>, private va
         orientation = VERTICAL
         addDashboardItem(context.field("Bản dịch cố định", target), 8)
         addDashboardItem(context.dashboardRow(keep, fixed), 8)  // the box has its own row, its two buttons go under it
+        addDashboardItem(needsWords, 8)
         for (group in listOf(added, suggested)) addDashboardItem(group.first, 12)
         refresh()
     }
@@ -142,9 +144,23 @@ class TermPicker(context: Context, private val sources: List<String>, private va
         group.visibility = shownIf(flow.childCount > 0)
     }
 
-    /** The fixed translation that is typed but not added yet, for the selected words. */
-    fun addTyped() {
-        if (target.text.isNotBlank()) add(target.text.toString())  // "Dịch cố định" needs the Vietnamese
+    /** The fixed translation that is typed but not added yet, for the selected words; false: none are, the user is told. */
+    fun addTyped(): Boolean {
+        val typed = target.text.toString()
+        if (typed.isBlank()) return true  // "Dịch cố định" needs the Vietnamese
+        if (!terms.addTyped(selection.text(tokens), typed)) {
+            needsWords.visibility = VISIBLE
+            needsWords.post { needsWords.requestRectangleOnScreen(Rect(0, 0, needsWords.width, needsWords.height)) }
+            return false
+        }
+        target.setText("")
+        selection.clear()
+        refresh()
+        return true
+    }
+
+    private fun hideHint() {
+        if (target.text.isBlank()) needsWords.visibility = GONE
     }
 
     fun unsaved(): Boolean = items.isNotEmpty() || target.text.isNotBlank()
@@ -176,11 +192,10 @@ class TermPicker(context: Context, private val sources: List<String>, private va
         refresh()
     }
 
-    private fun add(translation: String?) {
+    private fun keepSelected() {
         val source = selection.text(tokens)
         if (source.isEmpty()) return
-        terms.add(source, translation)
-        if (translation != null) target.setText("")
+        terms.add(source, null)
         selection.clear()
         refresh()
     }
@@ -197,9 +212,10 @@ class TermPicker(context: Context, private val sources: List<String>, private va
         selected.text = if (text.isEmpty()) "Chạm chữ ở câu gốc (chạm thêm để chọn cả cụm) để thêm thuật ngữ." else "Đã chọn: “$text”"
         // the box keeps what is typed in it, also when its words are not selected any more
         for (view in listOf(keep, fixed, target)) {
-            view.isEnabled = text.isNotEmpty()
+            view.isEnabled = text.isNotEmpty() || view === target && target.text.isNotEmpty()  // to clear it
             view.alpha = if (view.isEnabled) 1f else 0.4f
         }
+        needsWords.visibility = GONE
         val (group, flow) = added
         flow.removeAllViews()
         for ((source, translation) in items) {

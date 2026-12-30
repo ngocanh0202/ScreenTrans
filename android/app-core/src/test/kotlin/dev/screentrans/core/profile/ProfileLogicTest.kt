@@ -4,7 +4,9 @@ import dev.screentrans.core.RelRect
 import org.junit.jupiter.api.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ProfileLogicTest {
     @Test
@@ -60,20 +62,48 @@ class ProfileLogicTest {
         }
     }
 
+    /** "a.game" opened, "-a.game" left, "a.game/Shop": another activity of it. */
+    private fun front(vararg moves: String) = Front().after(moves.map {
+        val at = it.removePrefix("-")
+        FrontMove(at.substringBefore("/"), at.substringAfter("/", "Main"), came = !it.startsWith("-"))
+    }, ::kind)
+
+    private fun away(vararg moves: String) = front(*moves).noGame(::kind)
+
     @Test
-    fun `no game is in front from the moment the home screen comes until it goes or a game comes`() {
-        fun away(vararg events: Pair<String, Boolean>, before: Boolean = false) =
-            ProfileLogic.noGameInFront(before, events.toList(), ::kind)
-        val opened = true
-        val left = false
-        assertEquals(true, away("a.game" to opened, "a.game" to left, "launcher" to opened))
-        assertEquals(true, away("launcher" to opened, "launcher" to left, "settings" to opened))
-        assertEquals(false, away("launcher" to opened, "launcher" to left, "a.game" to opened))
-        assertEquals(false, away("launcher" to opened, "launcher" to left))  // the game behind it need not say anything
-        assertEquals(true, away("a.game" to opened, "launcher" to opened, "a.game" to left))
-        assertEquals(true, away("launcher" to opened, "systemui" to opened, "dev.screentrans" to left))
-        assertEquals(true, away(before = true))  // nothing happened since
-        assertEquals(false, away())
+    fun `no game is in front while the home screen is and every game has left`() {
+        assertTrue(away("a.game", "-a.game", "launcher"))
+        assertTrue(away("a.game", "launcher", "-a.game"))  // told in the other order
+        assertTrue(away("a.game", "-a.game", "launcher", "-launcher", "settings"))
+        assertTrue(away("a.game", "-a.game", "launcher", "systemui", "-dev.screentrans"))
+        assertFalse(away("a.game", "-a.game", "launcher", "-launcher", "a.game"))
+        assertFalse(away("a.game", "-a.game", "launcher", "-launcher"))  // the game behind it need not say anything
+    }
+
+    @Test
+    fun `a game that has not left is still seen beside the home screen or the settings`() {
+        assertFalse(away("a.game", "settings"))
+        assertTrue(away("a.game", "settings", "-a.game"))
+        assertFalse(away("launcher", "a.game"))  // in a pop-up window, or the home screen of a second display
+        assertFalse(away("a.game", "b.game", "settings", "-b.game"))
+        assertFalse(away("a.game", "-a.game", "a.game/Shop", "settings"))
+        assertFalse(away("a.game/Shop", "a.game", "-a.game/Shop", "settings"))
+    }
+
+    @Test
+    fun `in doubt a game is in front`() {
+        assertFalse(away())
+        assertFalse(away("settings"))  // the game may have been opened before the events begin
+        assertFalse(away("launcher", "-launcher", "settings"))
+    }
+
+    @Test
+    fun `events are told in parts, some of them twice`() {
+        val gone = front("a.game", "-a.game", "launcher")
+        assertTrue(gone.after(emptyList(), ::kind).noGame(::kind))
+        val last = listOf(FrontMove("a.game", "Main", came = false), FrontMove("launcher", "Main", came = true))
+        assertTrue(gone.after(last, ::kind).noGame(::kind))
+        assertFalse(gone.after(listOf(FrontMove("a.game", "Main", came = true)), ::kind).noGame(::kind))
     }
 
     @Test

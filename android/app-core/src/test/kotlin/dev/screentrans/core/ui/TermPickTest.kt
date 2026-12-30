@@ -13,6 +13,17 @@ class TermPickTest {
     )
 
     @Test
+    fun `a typed translation without its words is not added and not forgotten`() {
+        val terms = TermList()
+        assertFalse(terms.addTyped("", "cổng"))
+        assertEquals(emptyList(), terms.items)
+        assertTrue(terms.addTyped("gate", " cổng "))
+        assertTrue(terms.addTyped("", "  "))  // nothing typed
+        assertTrue(terms.addTyped("mill", ""))
+        assertEquals(listOf<Pair<String, String?>>("gate" to "cổng"), terms.items)
+    }
+
+    @Test
     fun `tap selects a word, a second tap extends, tapping the single word again clears`() {
         val sel = WordSelection()
         sel.tap(0, 4)

@@ -7,6 +7,33 @@ import kotlin.math.floor
 /** An app in front: ours; the home screen or Android's settings; without an entry in the app list (dialogs); any other. */
 enum class AppKind { OWN, NO_GAME, HELPER, GAME }
 
+/** An [activity] of [app] came to the front, or left it. */
+data class FrontMove(val app: String, val activity: String, val came: Boolean)
+
+/**
+ * What the user sees, as far as Android has told: with split screen, a pop-up window or a second display several apps are
+ * in front at once, and touching another one of them tells nothing.
+ */
+class Front private constructor(private val open: Set<Pair<String, String>>, private val gameKnown: Boolean) {
+    constructor() : this(emptySet(), false)
+
+    /** After [moves], oldest first; the last ones may be told again. */
+    fun after(moves: List<FrontMove>, kind: (String) -> AppKind): Front {
+        val now = open.toMutableSet()
+        for ((app, activity, came) in moves) if (came) now += app to activity else now -= app to activity
+        return Front(now, gameKnown || moves.any { kind(it.app) == AppKind.GAME })
+    }
+
+    /**
+     * The home screen or Android's settings are in front, and no game is. In doubt "no", then nothing is held back: as long
+     * as no game was told of, one may have been opened before.
+     */
+    fun noGame(kind: (String) -> AppKind): Boolean {
+        val kinds = open.map { kind(it.first) }
+        return gameKnown && AppKind.NO_GAME in kinds && AppKind.GAME !in kinds
+    }
+}
+
 /** Pure rules around game profiles on Android (JVM-tested; the app only does I/O). */
 object ProfileLogic {
     /**
@@ -18,16 +45,6 @@ object ProfileLogic {
 
     /** [app] when it is a game. */
     fun gameInFront(app: String?, kind: (String) -> AppKind): String? = app?.takeIf { kind(it) == AppKind.GAME }
-
-    /**
-     * Is the home screen or Android's settings what the user sees? [events]: (app, true: it came to the front, false: it
-     * left), oldest first; [before]: the answer without them. In doubt "no": then nothing is held back.
-     */
-    fun noGameInFront(before: Boolean, events: List<Pair<String, Boolean>>, kind: (String) -> AppKind): Boolean {
-        val (app, came) = events.lastOrNull { (app, came) -> kind(app) == AppKind.NO_GAME || came && kind(app) == AppKind.GAME }
-            ?: return before
-        return came && kind(app) == AppKind.NO_GAME
-    }
 
     /**
      * The game a capture session works for: the one the home page [asked] for, because its badge said where that game's

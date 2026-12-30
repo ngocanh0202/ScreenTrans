@@ -17,8 +17,9 @@ class ProfileFilesTest {
     lateinit var tmp: File
     private var locked: File? = null
     private var replacing = false
+    private val said = mutableListOf<String>()
     private val files by lazy {
-        ProfileFiles(tmp, { replacing }, { if (it == locked) throw IOException("in use") else it.readText() })
+        ProfileFiles(tmp, { replacing }, { said += it.path }) { if (it == locked) throw IOException("in use") else it.readText() }
     }
     private val profile by lazy { File(tmp, "profiles/other.game.json") }
     private val terms by lazy { File(tmp, "glossary/other.game.json") }
@@ -57,6 +58,7 @@ class ProfileFilesTest {
             files.change("other.game", "") { it.copy(scope = "screen") }
             assertEquals("screen", files.read("other.game")?.scope)
         }
+        assertEquals(listOf(profile.path + ".bad", profile.path + ".bad2"), said)
         assertEquals(setOf("{first", "{second"), profile.parentFile.listFiles()!!.filter { ".bad" in it.name }.map { it.readText() }.toSet())
     }
 
@@ -94,13 +96,13 @@ class ProfileFilesTest {
     @Test
     fun `a broken glossary is kept beside the new one`() {
         put(terms, "{broken")
-        val said = mutableListOf<String>()
-        assertEquals(emptyList(), files.terms("other.game") { said += it.name })
-        assertEquals(listOf("other.game.json.bad"), said)
+        assertEquals(emptyList(), files.terms("other.game"))
+        assertEquals(listOf(terms.path + ".bad"), said)
         assertFalse(terms.exists())
         put(terms, """{"entries": 3}""")
         files.addTerms("other.game", listOf("Gate" to null))
         assertEquals(listOf(TermEdit.Row("Gate", null)), files.terms("other.game"))
+        assertEquals(listOf(terms.path + ".bad", terms.path + ".bad2"), said)
         assertEquals("{broken", File(terms.path + ".bad").readText())
         assertEquals("""{"entries": 3}""", File(terms.path + ".bad2").readText())
     }
@@ -112,6 +114,14 @@ class ProfileFilesTest {
         File(profile.path + ".tmp").mkdirs()  // nothing can be written there
         assertThrows<IOException> { files.change("other.game", "") { it.copy(scope = "screen") } }
         assertEquals(before, profile.readText())
+    }
+
+    @Test
+    fun `nothing is removed before the new file takes its place`() {
+        terms.mkdirs()  // a move in two steps removes an empty folder first, one in a single step refuses
+        assertThrows<IOException> { files.saveTerms("other.game", listOf(TermEdit.Row("Gate", null))) }
+        assertTrue(terms.isDirectory)
+        assertEquals(listOf(terms.name), terms.parentFile.list()!!.toList())  // no temporary file
     }
 
     @Test

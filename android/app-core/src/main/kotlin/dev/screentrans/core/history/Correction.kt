@@ -8,9 +8,12 @@ import screentrans.text.sentenceSegments
 
 // Correcting a translation, on the history page and over the game. Same rules as windows/app/gui/history_page.py.
 
-/** What the user made of the translation of [entry]; "" while [text] is no correction of it. */
-private fun correctionOf(entry: HistoryEntry, text: String): String = normalizeText(text)
-    .takeIf { entry.kind != "subtitle" && it != "…" && it != normalizeText(entry.translation) }.orEmpty()
+/** What the user made of [translation]; "" while [text] is no correction of it. */
+private fun correctionOf(translation: String, text: String): String = normalizeText(text)
+    .takeIf { it != "…" && it != normalizeText(translation) }.orEmpty()
+
+private fun correctionOf(entry: HistoryEntry, text: String): String =
+    if (entry.kind == "subtitle") "" else correctionOf(entry.translation, text)
 
 /** [profile] with [text] as the user's own translation of [entry], the newest one last. */
 fun applyCorrection(profile: Profile, entry: HistoryEntry, text: String): Profile {
@@ -24,9 +27,28 @@ fun applyCorrection(profile: Profile, entry: HistoryEntry, text: String): Profil
 fun correctable(segments: List<Segment>): List<Segment> =
     sentenceSegments(segments).filter { !it.translation.isNullOrEmpty() }.distinctBy { normalizeText(it.source) }
 
+/** One fix: the source sentence, the machine translation, the user's translation. */
+data class Fix(val source: String, val machine: String, val corrected: String)
+
+/** What the user corrected of the [shown] sentences; [typed]: the text of each box. */
+fun fixes(shown: List<Segment>, typed: List<String>): List<Fix> = shown.zip(typed).mapNotNull { (seg, box) ->
+    val machine = seg.translation.orEmpty()
+    correctionOf(machine, box).takeIf { it.isNotEmpty() }?.let { Fix(seg.source, machine, it) }
+}
+
+const val NOT_SAVED = "Không lưu được. Nội dung vẫn còn ở đây, hãy thử lại."
+
 /** Which part was saved; what was not asked for counts as saved. */
 data class Saved(val text: Boolean, val terms: Boolean) {
     val all: Boolean get() = text && terms
+
+    /** What to tell of a save of a translation ([texts]) and of terms ([added]); null: all is saved. */
+    fun failed(texts: Boolean, added: Boolean): String? = when {
+        all -> null
+        text && texts -> "Đã lưu bản dịch. Chưa lưu được thuật ngữ, hãy thử lại."
+        terms && added -> "Đã lưu thuật ngữ. Chưa lưu được bản dịch, hãy thử lại."
+        else -> NOT_SAVED
+    }
 }
 
 /** Saves a correction to the files of the game its sentence belongs to. */

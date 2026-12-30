@@ -12,6 +12,8 @@ import android.provider.Settings
 import android.widget.Toast
 import dev.screentrans.CaptureService
 import dev.screentrans.core.profile.AppKind
+import dev.screentrans.core.profile.Front
+import dev.screentrans.core.profile.FrontMove
 import dev.screentrans.core.profile.Profile
 import dev.screentrans.core.profile.ProfileFiles
 import dev.screentrans.core.profile.ProfileLogic
@@ -22,7 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** The files of the games ([ProfileFiles], the same format as Windows) with what the phone knows about them. */
 class ProfileRepo(private val context: Context) {
-    val files = ProfileFiles(context.filesDir, { CaptureService.sendingHeld })
+    val files = ProfileFiles(context.filesDir, { CaptureService.sendingHeld }, ::tellSetAside)
 
     /** Null also when it cannot be read right now: the defaults then, which translate on the phone (the file stays). */
     fun get(id: String): Profile? = try { files.read(id) } catch (e: IOException) { null }
@@ -34,11 +36,15 @@ class ProfileRepo(private val context: Context) {
         files.change(id, label(id), how)
         true
     } catch (e: IOException) {
-        context.mainExecutor.execute {
-            Toast.makeText(context, "Không lưu được thiết lập của game này. Hãy thử lại.", Toast.LENGTH_LONG).show()
-        }
+        tell("Không lưu được thiết lập của game này. Hãy thử lại.")
         false
     }
+
+    private fun tellSetAside(kept: File) =
+        tell("File ${if (kept.parentFile?.name == "glossary") "thuật ngữ" else "thiết lập"} hỏng, đã đổi tên thành ${kept.name}.")
+
+    /** From any thread. */
+    private fun tell(text: String) = context.mainExecutor.execute { Toast.makeText(context, text, Toast.LENGTH_LONG).show() }
 
     fun all(): List<Profile> = File(context.filesDir, "profiles").listFiles { f -> f.extension == "json" }.orEmpty()
         .mapNotNull { f -> runCatching { Profile.parse(f.readText()) }.getOrNull() }.sortedBy { it.name.ifEmpty { it.id } }
@@ -127,11 +133,11 @@ class GameDetector(private val context: Context) {
         return ProfileLogic.gameInFront(lastKnown, ::kind)
     }
 
-    private var away = false
+    private var front = Front()
     private var askedAt = 0L
 
     /**
-     * See [ProfileLogic.noGameInFront]; without Usage Access: no. Not for the main thread. Only the first call reads hours
+     * See [Front.noGame]; without Usage Access: no. Not for the main thread. Only the first call reads hours
      * of events, so it can be asked again and again.
      */
     @Synchronized
@@ -139,19 +145,21 @@ class GameDetector(private val context: Context) {
         if (!hasAccess()) return false
         val usm = context.getSystemService(UsageStatsManager::class.java) ?: return false
         val now = System.currentTimeMillis()
-        // some seconds twice: an event may be written late, and the newest one decides anyway
+        // some seconds twice: an event may be written late
         val events = usm.queryEvents(if (askedAt == 0L) now - HOURS_MS else askedAt - 5_000, now)
         askedAt = now
         val e = UsageEvents.Event()
-        val moves = ArrayList<Pair<String, Boolean>>()
+        val moves = ArrayList<FrontMove>()
         while (events.hasNextEvent()) {
             events.getNextEvent(e)
             val app = e.packageName ?: continue
-            if (e.eventType == UsageEvents.Event.ACTIVITY_RESUMED) moves += app to true
-            if (e.eventType == UsageEvents.Event.ACTIVITY_PAUSED) moves += app to false
+            // "stopped" always follows "paused", late: a new activity of the same class may be in front by then
+            if (e.eventType == UsageEvents.Event.ACTIVITY_RESUMED || e.eventType == UsageEvents.Event.ACTIVITY_PAUSED) {
+                moves += FrontMove(app, e.className.orEmpty(), came = e.eventType == UsageEvents.Event.ACTIVITY_RESUMED)
+            }
         }
-        away = ProfileLogic.noGameInFront(away, moves, ::kind)
-        return away
+        front = front.after(moves, ::kind)
+        return front.noGame(::kind)
     }
 
     /** For the home page and the capture alike: they must not know different things. */

@@ -56,6 +56,14 @@ class TermList {
         list.add(src to target?.trim()?.takeIf { it.isNotEmpty() })
     }
 
+    /** The fixed translation in the box, for the selected [source] words; false: it is left over, no words are selected. */
+    fun addTyped(source: String, typed: String): Boolean {
+        if (typed.isBlank()) return true
+        if (source.isBlank()) return false
+        add(source, typed)
+        return true
+    }
+
     fun remove(source: String) {
         list.removeAll { it.first == source }
     }
