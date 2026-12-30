@@ -1,5 +1,12 @@
 package screentrans.text
 
+import com.google.gson.Gson
+import com.google.gson.JsonParseException
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
 /** One batch of sentences in, one translation per sentence out (blank in -> ""). */
 fun interface SentenceTranslator {
     fun translate(texts: List<String>): List<String>
@@ -24,8 +31,11 @@ val UNICODE_WS = Regex("[\\s\\p{Z}\\u0085\\u001c-\\u001f]+")
 
 fun normalizeText(text: String): String = text.trim().split(UNICODE_WS).filter { it.isNotEmpty() }.joinToString(" ")
 
-/** In-memory LRU keyed by (model id, normalized sentence). */
-class TranslationCache(private val maxItems: Int) {
+/**
+ * LRU keyed by (model id, normalized sentence). [file]: kept there for the next start, one JSON line for each translation,
+ * only while [saves]; a file that cannot be read or written costs no translation. Use one instance from a single thread.
+ */
+class TranslationCache(private val maxItems: Int, private val file: File? = null, private val saves: () -> Boolean = { true }) {
     private val map = object : LinkedHashMap<String, String>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > maxItems
     }
@@ -33,7 +43,52 @@ class TranslationCache(private val maxItems: Int) {
     private fun key(model: String, text: String) = model + "\u0000" + normalizeText(text)
     fun get(model: String, text: String): String? = map[key(model, text)]
     fun put(model: String, text: String, translation: String) {
-        map[key(model, text)] = translation
+        val key = key(model, text)
+        if (map.put(key, translation) == translation || file == null || !saves()) return
+        try {
+            synchronized(LOCK) {
+                file.parentFile?.mkdirs()
+                file.appendText(line(key, translation))
+            }
+        } catch (e: IOException) {  // no space, no access
+        }
+    }
+
+    init {
+        if (file != null) synchronized(LOCK) { load(file) }
+    }
+
+    private fun load(file: File) {
+        var lines = 0
+        try {
+            if (!file.isFile) return
+            file.forEachLine { text ->
+                if (text.isBlank()) return@forEachLine
+                lines++
+                val pair = try {
+                    GSON.fromJson(text, Array<String?>::class.java)
+                } catch (e: JsonParseException) {  // the app was killed while it wrote this one
+                    null
+                }
+                if (pair?.size == 2) map[pair[0] ?: return@forEachLine] = pair[1] ?: return@forEachLine
+            }
+            if (lines <= 2 * maxItems) return
+            val part = File(file.path + ".part")
+            part.writeText(map.entries.joinToString("") { line(it.key, it.value) })
+            Files.move(part.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: IOException) {
+        }
+    }
+
+    /** The line break comes first: a line that broke off does not swallow the next one. */
+    private fun line(key: String, translation: String) = "\n" + GSON.toJson(arrayOf(key, translation))
+
+    companion object {
+        private val GSON = Gson()
+        private val LOCK = Any()  // what is deleted must not come back with a write that was under way
+
+        /** Any thread: what is saved goes; false when it is still there. */
+        fun forget(file: File): Boolean = synchronized(LOCK) { !file.exists() || file.delete() }
     }
 }
 
@@ -146,7 +201,8 @@ class Pipeline(
     private var glossary: Glossary,
     private val cache: TranslationCache,
     private val tracker: ProperNounTracker? = null,
-    private val modelVersion: String = "0",
+    /** The version of a model by its id: another one must not reuse what the last one translated. */
+    private val versionOf: (String) -> String = { "0" },
     overrides: Map<String, String> = emptyMap(),
     private val pairLogger: PairLogger? = null,
 ) {
@@ -164,7 +220,7 @@ class Pipeline(
     /** Cache key prefix: a new model version or glossary edit must not reuse old translations. */
     val cacheNs: String get() = ns(engine?.modelId ?: modelId)
 
-    private fun ns(model: String) = "$model@$modelVersion#${glossary.digest()}"
+    private fun ns(model: String) = "$model@${versionOf(model)}#${glossary.digest()}"
 
     /** The model that translates now: the remote engine's "engine:model", else the on-device model. */
     val activeModelId: String get() = engine?.modelId ?: modelId

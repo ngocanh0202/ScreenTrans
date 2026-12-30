@@ -21,8 +21,8 @@ Máy đo: Core Ultra 5 225H, 14 nhân; Hy-MT3-1.8B Q4_K_M, llama.cpp b12359, 4 l
 
 - Chỉ khi Hy-MT đang dịch. Bộ dịch khác đủ nhanh hoặc gửi một lần cả vùng.
 - Mỗi câu xong thì thẻ "Đang dịch…" hiện các câu đã có, câu chưa có là "…". Xong hết thì hiện kết quả như bây giờ.
-- Mỗi câu xong được nhớ ngay, nên hỏng giữa chừng không mất câu đã dịch. Trên Android, phần còn lại do model Marian dịch như
-  toàn màn hình đang làm.
+- Mỗi câu xong được nhớ ngay, nên hỏng giữa chừng không mất câu đã dịch. Trên Android, nếu Hy-MT hỏng giữa chừng thì
+  Marian dịch lại cả vùng như trước nay; các câu Hy-MT đã xong vẫn được nhớ cho lần sau.
 - Lịch sử chỉ ghi kết quả cuối.
 
 ## Bỏ dở câu cũ (Windows + Android)
@@ -34,10 +34,10 @@ Máy đo: Core Ultra 5 225H, 14 nhân; Hy-MT3-1.8B Q4_K_M, llama.cpp b12359, 4 l
 
 ## Nhớ bản dịch qua lần mở app (Android)
 
-- Một file trong `filesDir/history/`: thư mục này đã nằm ngoài sao lưu của Android. Mỗi dòng một bản dịch, chỉ ghi thêm; mở app thì
+- Một file trong `noBackupFilesDir`: nằm ngoài sao lưu của Android và cả bản **Sao lưu dữ liệu…** của app (bản này có `history/`). Mỗi dòng một bản dịch, chỉ ghi thêm; mở app thì
   đọc và viết gọn lại khi quá dài. Giữ 5.000 bản, như bộ nhớ hiện nay.
-- Theo công tắc **Lịch sử**: app đã hứa khi tắt thì câu mới chỉ giữ tới lúc thoát. Tắt thì không ghi. Xóa lịch sử mọi game thì xóa luôn
-  file này.
+- Theo công tắc **Lịch sử**: app đã hứa khi tắt thì câu mới chỉ giữ tới lúc thoát. Tắt thì không ghi. Xóa lịch sử, của một
+  game hay mọi game, thì xóa luôn cả file: bản dịch được nhớ không ghi là của game nào.
 - File hỏng, thiếu chỗ, không ghi được: dịch vẫn chạy bình thường.
 - Bản dịch được nhớ theo model, phiên bản và bảng thuật ngữ như hiện nay, nên đổi thuật ngữ hay model thì không dùng nhầm. Model Marian
   tải về được cập nhật mà giữ nguyên tên, nên phiên bản của nó phải nằm trong khóa.

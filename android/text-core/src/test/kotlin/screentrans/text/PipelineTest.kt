@@ -173,7 +173,7 @@ class PipelineTest {
     @Test
     fun `cache namespace follows glossary edits and model version, not auto keep`() {
         val g = Glossary(emptyList())
-        val p = Pipeline(FakeTranslator { it }, "fake", g, TranslationCache(100), modelVersion = "2")
+        val p = Pipeline(FakeTranslator { it }, "fake", g, TranslationCache(100), versionOf = { "2" })
         val ns = p.cacheNs
         assertTrue(ns.startsWith("fake@2#"))
         g.addKeep("Vertin")

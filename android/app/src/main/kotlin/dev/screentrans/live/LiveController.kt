@@ -404,7 +404,7 @@ class LiveController(
                 if (s.owns(e.jobId)) log("job ${e.jobId} failed: ${e.why}")
                 s.onJobFailed(e.jobId, superseded = e.why == SUPERSEDED)
             }
-            is EngineEvent.SegmentReady -> Unit
+            is EngineEvent.SegmentReady, is EngineEvent.SoFar -> Unit
             is EngineEvent.Notice, is EngineEvent.Used, is EngineEvent.Fallback, is EngineEvent.Translator -> Unit  // shown by Controller
         }
     }

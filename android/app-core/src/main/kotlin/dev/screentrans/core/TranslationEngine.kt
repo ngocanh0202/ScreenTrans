@@ -137,6 +137,8 @@ sealed interface EngineState {
 sealed interface EngineEvent {
     /** [translator] here and below: what really translated it (the provider's name, or the id of the on-device model). */
     data class SegmentReady(val jobId: Int, val segment: Segment, val translator: String = "") : EngineEvent
+    /** A region with a slow translator: the segments with a sentence ready, "…" for the rest of them; [Done] follows. */
+    data class SoFar(val jobId: Int, val segments: List<Segment>) : EngineEvent
     data class Done(val jobId: Int, val segments: List<Segment>, val translator: String = "") : EngineEvent
     data class JobFailed(val jobId: Int, val why: String) : EngineEvent
     data class OcrDone(val jobId: Int, val paragraphs: List<List<Paragraph>>) : EngineEvent
@@ -476,7 +478,7 @@ class TranslationEngine<I>(
                 if (!helper.running && text.isNotBlank()) {
                     _events.tryEmit(EngineEvent.Notice("Đang nạp ${providerName(HyMt.PROVIDER)}…"))
                 }
-                helper.translate(listOf(text)).single()
+                helper.translate(listOf(text)) { helperWanted(job) }.single()
             }
         }, helper.modelId)
         return true
@@ -577,7 +579,19 @@ class TranslationEngine<I>(
             }
             val segments = mutableListOf<Segment>()
             fun translate() {
-                if (!job.fullScreen) segments += b.pipeline.translateParagraphs(paragraphs)
+                if (!job.fullScreen) {
+                    if (helperJob == null) {
+                        segments += b.pipeline.translateParagraphs(paragraphs)
+                        return
+                    }
+                    var all = emptyList<Segment>()  // [segments] only when it is whole: the helper may fail
+                    for (now in b.pipeline.iterSentences(paragraphs)) {
+                        all = now
+                        val ready = now.filter { it.sentences.isNotEmpty() }
+                        if (ready.isNotEmpty()) _events.tryEmit(EngineEvent.SoFar(job.id, ready))
+                    }
+                    segments += all
+                }
                 else for (it in b.pipeline.iterSegments(paragraphs.drop(segments.size))) {  // what is shown stays
                     segments += it
                     _events.tryEmit(EngineEvent.SegmentReady(job.id, it, translatedBy(b)))

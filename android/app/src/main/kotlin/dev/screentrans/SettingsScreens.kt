@@ -94,6 +94,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import screentrans.text.TranslationCache
 import screentrans.text.TermEdit
 
 /** What a settings change needs from the running app (engine / Live). */
@@ -642,7 +643,11 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
 
     private fun deleteHistory(game: Pair<String, String>?) {
         val of = "của ${game?.second ?: "mọi game"}"
-        deleting({ clearHistory(AppHistory.store(context), game?.first) }, of, "Đã xóa lịch sử $of.")
+        deleting({
+            // what the translators remember has no game: all of it goes
+            val forgotten = TranslationCache.forget(AppEngine.remembered(context))
+            clearHistory(AppHistory.store(context), game?.first) && forgotten
+        }, of, "Đã xóa lịch sử $of.")
     }
 
     /** [work] on the history's thread, to its end even when this screen goes; it says whether the disk has nothing left. */

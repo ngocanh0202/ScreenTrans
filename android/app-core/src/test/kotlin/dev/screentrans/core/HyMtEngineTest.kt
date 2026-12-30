@@ -31,12 +31,12 @@ class HyMtEngineTest {
         var failOn: String? = null
         var stops = 0
         var during: () -> Unit = {}
-        override fun translate(texts: List<String>): List<String> {
+        override fun translate(texts: List<String>, wanted: () -> Boolean): List<String> {
             running = true
             return texts.map {
                 asked += it
                 during()
-                if (!running || failOn?.let { bad -> bad in it } == true) throw HelperFailed("gone")
+                if (!running || !wanted() || failOn?.let { bad -> bad in it } == true) throw HelperFailed("gone")
                 "HY $it"
             }
         }
@@ -73,6 +73,7 @@ class HyMtEngineTest {
         fun by(id: Int) = events.filterIsInstance<EngineEvent.Done>().single { it.jobId == id }.translator
         val ready get() = events.filterIsInstance<EngineEvent.SegmentReady>().map { it.segment.translation }
         val told get() = events.filterIsInstance<EngineEvent.Translator>().map { Triple(it.name, it.fallback, it.reason) }
+        val soFar get() = events.filterIsInstance<EngineEvent.SoFar>().map { e -> e.segments.map { it.translation } }
         val failed get() = events.filterIsInstance<EngineEvent.JobFailed>().map { it.jobId to it.why }
         val notices get() = events.filterIsInstance<EngineEvent.Notice>().map { it.message }
     }
@@ -119,6 +120,16 @@ class HyMtEngineTest {
         run.shot(2, full = false); run.idle()
         assertEquals(List(3) { "BIG Line number $it." }, run.shown(2))
         assertEquals("big", run.by(2))
+    }
+
+    @Test
+    fun `a region shows each sentence when it is ready, only with the helper`() = engine { run ->
+        run.game(1); run.shot(2, full = false); run.idle()
+        val all = List(3) { "HY Line number $it." }
+        assertEquals((1..3).map { n -> all.take(n) }, run.soFar)
+        assertEquals(all, run.shown(2))
+        run.game(3, "local"); run.shot(4, full = false); run.idle()
+        assertEquals(3, run.soFar.size)
     }
 
     @Test

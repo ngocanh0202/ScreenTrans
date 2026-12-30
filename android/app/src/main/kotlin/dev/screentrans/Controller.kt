@@ -535,6 +535,7 @@ class Controller(
             if (px.isEmpty()) return@launch chooseRegion(p.id) { translateRegion(p.id) }
             regionsPx = px
             regionJob = nextId++
+            translatingCard = null
             if (cap.looksBlack) maybeBlocked.add(regionJob)
             history.sent(regionJob, oneShot(p, cap, px))
             useGameOf(p.id)
@@ -545,7 +546,7 @@ class Controller(
                 EngineState.Ready -> {
                     val id = regionJob
                     delay(300)
-                    if (regionJob == id) {
+                    if (regionJob == id && translatingCard == null) {
                         showCard(px.first(), "Đang dịch…")
                         translatingCard = cards.lastOrNull()
                     }
@@ -940,6 +941,10 @@ class Controller(
             is EngineEvent.SegmentReady -> if (e.jobId == fullJob) {
                 layer?.add(e.segment)
                 history.partial(e.jobId, e.segment, e.translator)
+            }
+            is EngineEvent.SoFar -> if (e.jobId == regionJob && translatingCard.let { it == null || it in cards }) {  // closed: until it is done
+                showCard(regionsPx.firstOrNull(), e.segments.joinToString("\n") { it.translation.orEmpty() })
+                translatingCard = cards.lastOrNull()
             }
             is EngineEvent.Done -> {
                 val game = history.gameOf(e.jobId)

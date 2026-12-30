@@ -54,8 +54,12 @@ class LlamaServerTest {
     private var lowMemory = false
     private var answer: (Fake, String) -> MockResponse = { _, prompt -> said("VI " + prompt.substringAfter("\n\n")) }
 
-    private fun said(text: String) = MockResponse().setBody(
-        """{"choices":[{"message":{"content":${com.google.gson.Gson().toJson(text)}}}]}""")
+    private fun piece(text: String?, finish: String? = null) = "data: " + com.google.gson.Gson().toJson(mapOf("choices" to
+        listOf(mapOf("delta" to if (text == null) emptyMap<String, String>() else mapOf("content" to text), "finish_reason" to finish)))) + "\n\n"
+
+    /** In pieces of two letters, as the server sends it. */
+    private fun said(text: String, finish: String = "stop") =
+        MockResponse().setBody(text.chunked(2).joinToString("") { piece(it) } + piece(null, finish) + "data: [DONE]\n\n")
 
     private fun server(sentenceMs: Int = 3000, launch: (Int, String) -> Process = { port, key -> Fake(port, key) { f, p -> answer(f, p) }.also { started += it } }) =
         LlamaServer(launch, now = { now }, later = { delay, run -> later += delay to run }, loadMs = 3000, sentenceMs = sentenceMs,
@@ -111,7 +115,7 @@ class LlamaServerTest {
     @Test
     fun `an empty or broken reply is a failure, not a translation`() {
         for (reply in listOf(said("  "), MockResponse().setBody("{}"), MockResponse().setBody("<html>"), MockResponse().setResponseCode(500),
-            MockResponse().setBody("""{"choices":[{"finish_reason":"length","message":{"content":"la la la la"}}]}"""))) {
+            said("la la la la", finish = "length"), MockResponse().setBody(piece("Broken off")))) {
             answer = { _, _ -> reply }
             val before = started.size
             val s = server()
@@ -122,6 +126,30 @@ class LlamaServerTest {
             assertEquals(listOf("One", "Two"), started.last().prompts.map { it.substringAfter("\n\n") })  // "One" only once
             assertEquals(before + 1, started.size)
         }
+    }
+
+    @Test
+    fun `a sentence nobody waits for is given up at once and the model stays`() {
+        answer = { _, _ -> said("la ".repeat(200)).throttleBody(300, 100, TimeUnit.MILLISECONDS) }
+        val s = server()
+        var asked = 0
+        val from = System.nanoTime()
+        assertFailsWith<HelperFailed> { s.translate(listOf("One")) { ++asked < 5 } }
+        assertTrue(System.nanoTime() - from < 1_500_000_000L)
+        assertTrue(s.running)
+        answer = { _, _ -> said("Hai") }
+        assertEquals(listOf("Hai"), s.translate(listOf("Two")))
+        assertEquals(1, started.size)
+    }
+
+    @Test
+    fun `a sentence that never ends fails, piece after piece`() {
+        answer = { _, _ -> said("la ".repeat(2000)).throttleBody(100, 50, TimeUnit.MILLISECONDS) }
+        val s = server(sentenceMs = 400)
+        val from = System.nanoTime()
+        assertFailsWith<HelperFailed> { s.translate(listOf("One")) }
+        assertTrue(System.nanoTime() - from < 2_000_000_000L)
+        assertFalse(s.running)
     }
 
     @Test

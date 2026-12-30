@@ -2,6 +2,10 @@
 
 ## Chưa phát hành
 
+- **Dịch vùng bằng Hy-MT hiện từng câu ngay khi dịch xong (Windows + Android)**, không chờ cả vùng. Câu chưa xong hiện "…".
+- **Hy-MT bỏ dở câu không còn ai chờ (Windows + Android)**: khi chữ trong Live trên Windows đã đổi, hoặc khi bạn bấm dịch lại, câu mới được dịch ngay.
+- **Android nhớ bản dịch qua các lần mở app** (5.000 bản gần nhất, chỉ nằm trên máy, không có trong bản sao lưu): câu đã gặp hiện lại ngay. Khi tắt Lịch sử, app không ghi thêm; khi xóa Lịch sử, app xóa cả các bản dịch này.
+
 ## v0.10.0
 
 - **Thêm model ngoại tuyến Tencent Hy-MT3-1.8B (Windows + Android).** Tải ở trang **Model** (1,35 GB) rồi bấm **Dùng**; app không tự tải. Hy-MT2 trên Windows vẫn còn.

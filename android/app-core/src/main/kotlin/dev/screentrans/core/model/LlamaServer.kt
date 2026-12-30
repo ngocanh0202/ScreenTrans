@@ -3,6 +3,7 @@ package dev.screentrans.core.model
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import java.io.BufferedReader
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.InetAddress
@@ -18,8 +19,11 @@ interface OnDeviceHelper {
     val modelId: String
     /** The model is in memory. */
     val running: Boolean
-    /** One result for each text; one caller at a time. Throws [HelperFailed]. */
-    fun translate(texts: List<String>): List<String>
+    /**
+     * One result for each text; one caller at a time. Throws [HelperFailed], also soon after [wanted] says no (asked while it
+     * works); it stays in memory then.
+     */
+    fun translate(texts: List<String>, wanted: () -> Boolean = { true }): List<String>
     /** Any thread, returns at once: its memory back; a [translate] that waits fails. The next one starts it again. */
     fun stop()
 }
@@ -56,12 +60,12 @@ class LlamaServer(
     @Volatile private var lastUsed = 0L
     private var checking = false  // under [lock]: a check is due
 
-    override fun translate(texts: List<String>): List<String> {
+    override fun translate(texts: List<String>, wanted: () -> Boolean): List<String> {
         if (texts.all { it.isBlank() }) return texts.map { "" }
         val stopsBefore = stops
         busy = true
         try {
-            return texts.map { if (it.isBlank()) "" else sentence(it, stopsBefore) }
+            return texts.map { if (it.isBlank()) "" else sentence(it, stopsBefore, wanted) }
         } finally {
             lastUsed = now()
             busy = false
@@ -97,13 +101,15 @@ class LlamaServer(
     }
 
     /** Android may have killed the process, also while it works: then it is started again, once. */
-    private fun sentence(text: String, stopsBefore: Int): String {
+    private fun sentence(text: String, stopsBefore: Int, wanted: () -> Boolean): String {
         for (attempt in 1..2) {
             val s = start(stopsBefore)
             try {
-                return ask(s, text)
+                return ask(s, text, wanted)
             } catch (e: BadReply) {  // it works, only this text gives nothing: it stays
                 throw HelperFailed(NO_TRANSLATION)
+            } catch (e: Unwanted) {
+                throw HelperFailed(STOPPED)
             } catch (e: Exception) {  // no answer
                 if (stops != stopsBefore) throw HelperFailed(STOPPED)
                 val died = !s.alive || !Thread.interrupted() && endsSoon(s)
@@ -141,7 +147,7 @@ class LlamaServer(
         val until = System.nanoTime() + loadMs * 1_000_000
         while (System.nanoTime() < until && s.alive && stops == stopsBefore) {
             val ready = try {
-                JsonParser.parseString(http(s, "/health", null, 1000)).asJsonObject["status"]?.asString == "ok"
+                JsonParser.parseString(http(s, "/health", null, 1000) { it.readText() }).asJsonObject["status"]?.asString == "ok"
             } catch (e: Exception) {  // not listening yet, or still loading (503)
                 false
             }
@@ -153,27 +159,43 @@ class LlamaServer(
         throw HelperFailed(NOT_LOADED)
     }
 
-    private fun ask(s: Running, text: String): String {
+    /**
+     * The reply is read piece by piece: when nobody waits for it any more the connection closes, and the server stops working
+     * on it.
+     */
+    private fun ask(s: Running, text: String, wanted: () -> Boolean): String {
         val body = JsonObject().apply {
             add("messages", JsonArray().apply {
                 add(JsonObject().apply { addProperty("role", "user"); addProperty("content", HyMt.PROMPT + text) })
             })
             addProperty("temperature", 0.0)  // the same text, the same translation
             addProperty("max_tokens", 768)
-            addProperty("stream", false)
+            addProperty("stream", true)
         }
-        val reply = http(s, "/v1/chat/completions", body.toString(), sentenceMs)
-        val said = try {
-            val choice = JsonParser.parseString(reply).asJsonObject["choices"].asJsonArray[0].asJsonObject
-            // "length": it repeats itself until it is cut off
-            if (choice["finish_reason"]?.asString == "length") "" else choice["message"].asJsonObject["content"].asString.trim()
-        } catch (e: RuntimeException) {  // not JSON, or another kind of it
-            ""
+        val until = System.nanoTime() + sentenceMs * 1_000_000L
+        val said = StringBuilder()
+        var finish = ""
+        http(s, "/v1/chat/completions", body.toString(), sentenceMs) { reply ->
+            for (line in reply.lineSequence()) {
+                if (!wanted()) throw Unwanted()
+                if (System.nanoTime() > until) throw IOException("too long")
+                val data = line.takeIf { it.startsWith("data:") }?.drop(5)?.trim() ?: continue
+                if (data == "[DONE]") break
+                try {
+                    val choice = JsonParser.parseString(data).asJsonObject["choices"].asJsonArray[0].asJsonObject
+                    choice["delta"].asJsonObject["content"]?.takeIf { it.isJsonPrimitive }?.let { said.append(it.asString) }
+                    choice["finish_reason"]?.takeIf { it.isJsonPrimitive }?.let { finish = it.asString }
+                } catch (e: RuntimeException) {  // not JSON, or another kind of it
+                    throw BadReply()
+                }
+            }
         }
-        return said.ifEmpty { throw BadReply() }
+        // "length": it repeats itself until it is cut off; "": it broke off
+        if (finish != "stop" || said.isBlank()) throw BadReply()
+        return said.trim().toString()
     }
 
-    private fun http(s: Running, path: String, body: String?, timeoutMs: Int): String {
+    private fun <T> http(s: Running, path: String, body: String?, timeoutMs: Int, read: (BufferedReader) -> T): T {
         val c = URL(s.base + path).openConnection(Proxy.NO_PROXY) as HttpURLConnection
         request = c
         try {
@@ -190,7 +212,7 @@ class LlamaServer(
                 c.outputStream.use { it.write(bytes) }
             }
             if (c.responseCode != 200) throw BadReply()
-            return c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+            return c.inputStream.bufferedReader().use(read)
         } finally {
             request = null
             c.disconnect()
@@ -199,6 +221,8 @@ class LlamaServer(
 
     /** The server answered, but with no translation. */
     private class BadReply : IOException()
+
+    private class Unwanted : Exception()
 
     private companion object {
         const val CHECK_MS = 10_000L

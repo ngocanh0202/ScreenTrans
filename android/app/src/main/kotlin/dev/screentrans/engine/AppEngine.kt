@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import dev.screentrans.core.EngineBundle
 import dev.screentrans.core.ModelInstall
 import dev.screentrans.core.OcrReader
+import dev.screentrans.core.model.HyMt
 import screentrans.mt.Translator
 import screentrans.text.Deskew
 import screentrans.text.Glossary
@@ -44,6 +45,9 @@ object AppEngine {
     const val ML_KIT = "ML Kit"
     private const val KEEP_MODELS = 1  // on-device models loaded beside the default one (the game's)
 
+    /** A downloaded model lies in a folder named after its version; the bundled one has a file that tells it. */
+    private fun versionOf(dir: File) = File(dir, "VERSION").takeIf { it.isFile }?.readText()?.trim() ?: dir.name
+
     private fun marian(dir: File): Pair<Translator, SentenceTranslator> {
         val mt = Translator(dir, threads = 2)
         return mt to SentenceTranslator { texts ->
@@ -52,6 +56,9 @@ object AppEngine {
     }
 
     private fun asset(context: Context, path: String) = context.assets.open(path).bufferedReader().readText()
+
+    /** The translations remembered for the next start: in no backup, and gone with the history. */
+    fun remembered(context: Context) = File(context.noBackupFilesDir, "translations.cache")
 
     /** The models downloaded in Settings → Model. */
     fun store(context: Context) = dev.screentrans.core.model.ModelStore(File(context.filesDir, "models"))
@@ -64,12 +71,15 @@ object AppEngine {
         val modelDir = downloaded ?: ModelInstaller.install(context)
         val modelId = if (downloaded != null) chosen else MODEL_ID
         val (mt, translator) = marian(modelDir)
+        // of what is loaded: a model that is updated keeps its id
+        val versions = hashMapOf(modelId to versionOf(modelDir))
         val games = context.assets.list("glossary/games").orEmpty().sorted().map { asset(context, "glossary/games/$it") }
         val glossary = Glossary.load(*(games + asset(context, "glossary/common.json")).toTypedArray())
         val common = asset(context, "glossary/common_words_en.txt").lines().map { it.trim().lowercase() }.toSet()
         // training data (📊 Dữ liệu, default off): fresh pairs -> filesDir/translations.jsonl, same fields as Windows
         val dataLogger = dev.screentrans.core.DataLogger(context.filesDir) { prefs.savePairs }
-        val pipeline = Pipeline(translator, modelId, glossary, TranslationCache(5000), ProperNounTracker(common),
+        val pipeline = Pipeline(translator, modelId, glossary, TranslationCache(5000, remembered(context)) { prefs.saveHistory },
+            ProperNounTracker(common), versionOf = { versions[it] ?: if (it == HyMt.MODEL_ID) HyMt.model.version else "0" },
             pairLogger = { game, model, source, translation -> dataLogger.logPair(game, model, source, translation) })
         // OCR per mode: PaddleOCR (PP-OCRv5) or ML Kit, each made once on first use; "auto" = the app setting.
         // Paddle that cannot load / keeps failing falls back to ML Kit, and the reader says so (EngineEvent.Fallback).
@@ -106,6 +116,7 @@ object AppEngine {
             val dir = (if (id == MODEL_ID) ModelInstaller.install(context) else store(context).dirFor(id)) ?: return null
             val loaded = marian(dir)
             others[id] = loaded
+            versions[id] = versionOf(dir)
             while (others.size > KEEP_MODELS) {  // the least recently chosen one: native memory back
                 val oldest = others.keys.first()
                 others.remove(oldest)?.first?.close()
