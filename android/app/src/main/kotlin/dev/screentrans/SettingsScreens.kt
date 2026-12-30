@@ -75,6 +75,9 @@ interface SettingsHost {
 
     fun dismiss()
 
+    /** The user closes the page in front without saving: a host may ask first. */
+    fun close() = dismiss()
+
     /** The game the settings are for. */
     fun gameId(): String
 
@@ -681,7 +684,7 @@ class SettingsScreens(private val context: Context, private val scope: Coroutine
             onUse = { item -> chooseTranslator(game, item.provider, item.model) },
             onDelete = ::deleteModel,
             onConfigure = ::showLlm,
-            onClose = host::dismiss,
+            onClose = host::close,
             repo = prefs.privateModelsRepo,
             onSaveToken = { repo, token ->
                 if (repo.isNotBlank()) prefs.privateModelsRepo = repo

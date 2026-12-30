@@ -94,6 +94,8 @@ class MainActivity : Activity() {
                 if (stack.page != null) goBack()
             }
 
+            override fun close() = leave(listOf(frontPage()), ::goBack)
+
             override fun gameId(): String = CaptureService.dashboardGameId()
                 ?: ProfileLogic.pickGame(null, prefs.manualGame, packageName)
 
